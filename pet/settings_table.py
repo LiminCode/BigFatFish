@@ -36,11 +36,13 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import capture_organize as co
 from . import claude_hooks
+from . import desktop_layout as dlay
 from . import memory_distill as md
 from .click_sound import BUILTIN_AGENT_SOUNDS      # 导入时不碰 Qt（QtMultimedia 在它里面是惰性的）
 from . import session_card_themes as sct
@@ -480,6 +482,17 @@ GROUPS: tuple[Group, ...] = (
         Setting("interval_minutes", "number", bounds=vs.INTERVAL_RANGE, unit="settings.unit.minutes", depends_on="enabled"),
         Setting("idle_minutes", "number", bounds=vs.IDLE_RANGE, unit="settings.unit.minutes", depends_on="enabled"),
     ), title_key="settings.vault_sync.section"),
+    # 桌面布局（2026-11-30，生来就在页面上）：哪个窗口放哪个虚拟桌面，登录后放回去。规则是一张 records 小表，五列全是字符串：
+    # 桌面写名字（「*」= 钉在所有桌面）、进程名（必填，没有的行被 normalize 丢掉 → rejected）、标题关键字、VS Code 地址、启动命令。
+    # 「保存当前布局」「立即恢复」是磁贴上的动作，不是设置。只在 Windows 上有虚拟桌面。
+    Group("desktop_layout", "automation", dlay.CONFIG_KEY, "personal", dlay.normalize, (
+        Setting("restore_on_startup", "toggle"),
+        Setting("watch_minutes", "number", bounds=dlay.WATCH_RANGE, unit="settings.unit.minutes", depends_on="restore_on_startup"),
+        Setting("launch_missing", "toggle", depends_on="restore_on_startup"),
+        Setting("desktops", "lines"),
+        Setting("rules", "records", fields=tuple((name, f"settings.desktop_layout.rules.{name}") for name in dlay.RULE_FIELDS)),
+    ), title_key="settings.desktop_layout.section", available=lambda: sys.platform == "win32",
+        unavailable_text="settings.desktop_layout.not_windows"),
     # 会话记忆蒸馏：一个配置键（memory_distill）分两组，和配置全景上的两块磁贴一一对应。
     # 个人侧这组还管抽取（总开关、扫不扫 WSL、保留几天、哪些目录算公司）：抽取在 Windows 这边跑，不靠 WSL。
     # 个人侧的模型存空串 = 跟 AI 对话一致；公司侧的模型名拼进 shell 命令（claude -p --model），过 normalize 的白名单。

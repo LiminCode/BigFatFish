@@ -70,3 +70,4 @@ PR 满足下面**任意一条**才新增一份 ADR：
 | [0020](0020-vault-sync-never-picks-a-side.md) | 知识库同步不自动选边，没人点头不提交大动作 |
 | [0021](0021-captures-land-one-file-each.md) | 随手记一条一个文件；整理的规矩只有一份，在私有库里 |
 | [0022](0022-panorama-service-stays-up.md) | 配置全景的本机服务跟着肥鱼起停，端口和令牌跨重启保留；页面断了自己重连 |
+| [0023](0023-desktop-layout-vendors-a-csharp-helper.md) | 桌面布局读窗口走公开接口，挪别的程序的窗口靠抄进仓库的 C# 源码、本机编译 |

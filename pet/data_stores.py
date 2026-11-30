@@ -236,6 +236,8 @@ STORES: tuple[Store, ...] = (
     Store("probe_cache", "personal", "data", ("harness_probe_cache.json", "balance_cache.json"), "cache",
           ("harness_launcher", "app"), _REBUILD),
     Store("panorama_snapshot", "mixed", "data", ("panorama/*",), "cache", ("panorama",), _REBUILD),
+    Store("desktop_layout_helper", "personal", "data", ("desktop-layout/VirtualDesktop-*.exe",), "cache",
+          ("desktop_layout_backend",), _REBUILD, code_names=("VirtualDesktop-{}.exe",)),
     Store("panorama_session", "personal", "data", ("panorama-session.json", "panorama-session.json.tmp"), "state",
           ("panorama",), _DISPOSABLE),
     # ── 日志、锁和标记 ──

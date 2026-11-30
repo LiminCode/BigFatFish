@@ -153,6 +153,7 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "personal",
         "vault_sync",
         "capture",  # 2026-11-25 随手记的整理任务
+        "desktop_layout",  # 2026-11-30 桌面布局：窗口放哪个虚拟桌面
         "memory_distill",
         "config_backup",  # 2026-11-14 配置备份到 GitHub
         "festival_custom_quotes_cn",

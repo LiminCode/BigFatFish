@@ -34,6 +34,7 @@ def test_modern_default_v1_has_compact_root_and_safety_actions():
         "pet_controls",
         "default.separator-pet",
         "agent_link",
+        "desktop_layout",
         "voice_chime_now",
         "voice_chime_toggle",
         "festival_now",
@@ -328,6 +329,7 @@ def test_missing_user_layout_resolves_versioned_default():
         "golden_spin",
         "edge_probe",
         "agent_link",
+        "desktop_layout",
         "todo_panel",
         "config_panorama",
         "work_briefing",
@@ -369,6 +371,7 @@ def test_missing_user_layout_resolves_versioned_default():
         "wsl_claude_code",
         "pet_controls",
         "agent_link",
+        "desktop_layout",
         "modern_settings",
         "quit",
     ]
