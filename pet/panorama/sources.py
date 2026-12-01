@@ -326,10 +326,12 @@ def fish_features(g: Graph, f: dict) -> None:
                       [L("fact.prompt"), L("prompt.custom", n=s["prompt_chars"]) if s["prompt_chars"] else L("prompt.builtin")]]
         if feature.note:
             facts.append([L("fact.note"), L(f"note.{feature.note}")])
+        for key, values in s.get("facts") or []:            # 功能自己多给的几行（桌面布局：规则数、提醒）
+            facts.append([L(f"{key}_label"), L(key, **values)])
         kind = {"personal": "feature_personal", "work": "feature_work", "link": "link"}[feature.route]
         column = 3 if feature.route == "work" or feature.id == "link_wsl" else 2
         view = ({"face": page_action(feature.report), "actions": [page_action(feature.report), *(dict(a) for a in feature.more)]}
-                if feature.report else {})
+                if feature.report else {"actions": [dict(a) for a in feature.more]} if feature.more else {})
         g.node(node_id, "win", column, kind, L(f"feature.{feature.id}"), sub, "ok" if s["enabled"] else "off", "row",
                icon=feature.icon, group=FISH_NODE, facts=facts, source=_src(f["cfg_path"], feature.config_key),
                page=L(f"page.{feature.page}") if feature.page else "",

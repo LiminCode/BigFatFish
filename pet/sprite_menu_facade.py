@@ -585,6 +585,25 @@ class SpriteMenuFacade:
         if controller is not None:
             controller.open_window()
 
+    # ---- 桌面布局（右键菜单子项；控制器由 AppShell 挂在壳上，见 pet/desktop_layout_ui.py）----
+    def desktop_layout_save(self) -> None:
+        """「保存当前布局」：后台读窗口起草规则，写进配置后冒气泡并打开配置全景那一组。"""
+        controller = getattr(self._shell, "desktop_layout", None)
+        if controller is not None:
+            controller.save(True)
+
+    def desktop_layout_restore(self) -> None:
+        """「立即恢复」：按规则把窗口挪回各自的桌面，挪完冒气泡。"""
+        controller = getattr(self._shell, "desktop_layout", None)
+        if controller is not None:
+            controller.restore()
+
+    def open_desktop_layout_settings(self) -> None:
+        """「设置…」：配置全景翻到「桌面布局」那一组。"""
+        controller = getattr(self._shell, "desktop_layout", None)
+        if controller is not None:
+            controller.open_settings()
+
     # ---- VS Code 工作区（右键菜单子项；条目与点击见 pet/vscode_workspaces.py）----
     def vscode_workspace_entries(self) -> list:
         from .vscode_workspaces import CONFIG_KEY, list_workspaces

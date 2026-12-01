@@ -65,3 +65,6 @@ packaging/build_variant.py
 # Node 依赖树：桥接插件为零依赖红线，本地 pnpm install 残留不许入库——
 # 否则原地 import 门禁蹭到它假绿，且 PyInstaller --add-data 会把 junction 垃圾带进产物
 node_modules/
+
+# 桌面布局帮手的手动编译结果（tools/virtual_desktop/build.bat；肥鱼自己编译到数据目录）
+tools/virtual_desktop/bin/

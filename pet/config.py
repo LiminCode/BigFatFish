@@ -26,6 +26,7 @@ from .personal_vault import normalize as normalize_personal
 from .slack_watch import normalize as normalize_slack_watch
 from .vault_sync import normalize as normalize_vault_sync
 from .capture_organize import normalize as normalize_capture
+from .desktop_layout import normalize as normalize_desktop_layout
 from .work_briefing import normalize as normalize_work_briefing
 from .work_notes import normalize as normalize_work_notes
 
@@ -893,6 +894,8 @@ class Config:
             "vault_sync": normalize_vault_sync(None),
             # 随手记的整理任务（个人 key 照知识库里的规矩把 0-Inbox 整理成笔记；默认开），见 pet/capture_organize.py
             "capture": normalize_capture(None),
+            # 桌面布局（哪个窗口放哪个虚拟桌面；登录后放回去），见 pet/desktop_layout.py
+            "desktop_layout": normalize_desktop_layout(None),
             # 会话记忆蒸馏（把我在 Claude Code 里说过的决定 / 偏好抽进本地候选库，定期总结），见 pet/memory_distill.py
             "memory_distill": normalize_memory_distill(None),
             # 配置备份到 GitHub（用户自己的私有仓库；坏了能拉回来），见 pet/config_backup.py
@@ -1190,6 +1193,7 @@ class Config:
             "personal",
             "vault_sync",
             "capture",
+            "desktop_layout",
             "memory_distill",
             "config_backup",
             "no_move",
@@ -1585,6 +1589,7 @@ class Config:
         self.data["personal"] = normalize_personal(self.data.get("personal"))
         self.data["vault_sync"] = normalize_vault_sync(self.data.get("vault_sync"))
         self.data["capture"] = normalize_capture(self.data.get("capture"))
+        self.data["desktop_layout"] = normalize_desktop_layout(self.data.get("desktop_layout"))
         self.data["memory_distill"] = normalize_memory_distill(self.data.get("memory_distill"))
         self.data["config_backup"] = config_backup.normalize(self.data.get("config_backup"))
         # 音乐关联 / 消费统计（#129 新增的 5 键）：此前只在默认值与 reload 白名单
@@ -1769,6 +1774,7 @@ class Config:
             "personal",
             "vault_sync",
             "capture",
+            "desktop_layout",
             "memory_distill",
             "config_backup",
         }:

@@ -54,6 +54,7 @@ def organize_outcome(result, manual: bool = False) -> tuple[bool, str, str, list
 
 
 CAPTURE_REVIEW = "capture_review"         # 复习打完分之后的那次推送（review_service）
+DESKTOP_LAYOUT = "desktop_layout"         # = desktop_layout.JOB：立即恢复、启动后的那一段监视各一行
 
 
 def review_outcome(result, manual: bool = False) -> tuple[bool, str, str, list[dict]]:
@@ -63,6 +64,15 @@ def review_outcome(result, manual: bool = False) -> tuple[bool, str, str, list[d
         effects.append({"kind": "git", "op": "commit", "repo": "personal", "pushed_ids": [str(result.commit)]})
     return bool(manual), "ok" if result.ok else "failed", "" if result.ok else str(result.error or ""), effects
 
+
+
+def desktop_layout_outcome(report, manual: bool = False) -> tuple[bool, str, str, list[dict]]:
+    """桌面布局的 ``finished(Report, 手动?)``：挪了几个、钉了几个、本来就在的、没出现的、挪不成的、建 / 改名了几个桌面、
+    替你启动了几个。窗口标题和规则的关键字不进运行记录，只记个数。这台 Windows 挪不了窗口时是 ``skipped``。"""
+    effect = {"kind": "windows", "moved": int(report.moved), "pinned": int(report.pinned), "placed": int(report.placed),
+              "missing": len(report.missing), "failed": len(report.failed), "created": int(report.created),
+              "renamed": int(report.renamed), "launched": len(report.launched)}
+    return bool(manual), str(report.state or "failed"), "" if report.ok else str(report.error or ""), [effect]
 
 class Recorder:
     """一个功能的运行记录器。``started`` / ``finished`` 直接接到那个服务的同名信号上。

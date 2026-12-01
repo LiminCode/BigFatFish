@@ -1952,6 +1952,7 @@ class AppShell:
             self._start_personal()
             self._start_memory_distill()
             self._start_vault_sync()
+            self._start_desktop_layout()
         else:
             self._create_ui_with_character_fallback(character_id)
         # 批5.2a：进程级共享全屏 watcher 在主窗就绪后启动（自省任一窗是否需要，
@@ -3288,6 +3289,38 @@ class AppShell:
         elif result.state == "failed" and (manual or said != "failed"):
             self._overlay_shell.show_bubble(t("capture.bubble.failed"), 6000)
 
+    def _start_desktop_layout(self) -> None:
+        """桌面布局（可选服务，2026-11-30，只在 Windows 上）：哪个窗口放哪个虚拟桌面，登录后放回去。启动后过 5 秒开始看
+        「启动后恢复」的那几分钟；右键菜单和配置全景磁贴上的「保存当前布局」「立即恢复」都走壳上这一个控制器。"""
+        if getattr(self, "desktop_layout", None) is not None or sys.platform != "win32":
+            return
+        try:
+            from . import desktop_layout
+            from .desktop_layout_service import DesktopLayoutService
+            from .desktop_layout_ui import SETTINGS_GROUP, DesktopLayoutController
+
+            def refresh_panorama() -> None:
+                panorama = getattr(self, "_panorama_service", None)
+                if panorama is not None and shiboken6.isValid(panorama):
+                    panorama.refresh("win")
+
+            def bubble(text: str, ms: int) -> None:
+                if self._overlay_shell is not None:
+                    self._overlay_shell.show_bubble(text, ms)
+
+            service = DesktopLayoutService(self.config, default_name=lambda n: t("desktop_layout.default_desktop", n=n),
+                                           parent=self.app)
+            self.desktop_layout = DesktopLayoutController(
+                self.config, service, bubble=bubble, open_settings=lambda: self.open_config_panorama(focus=SETTINGS_GROUP),
+                changed=refresh_panorama)
+            if self._overlay_shell is not None:
+                self._overlay_shell.desktop_layout = self.desktop_layout
+            service.finished.connect(lambda *_args: refresh_panorama())
+            self._record_runs(desktop_layout.JOB, service)
+            service.start()
+        except Exception:  # noqa: BLE001 - 可选服务，缺失不阻断启动
+            logging.exception("桌面布局接线失败")
+
     def _start_vault_sync(self) -> None:
         """知识库定时同步（可选服务，2026-11-22）：每分钟看一眼该不该跑，开关默认关。不需要 WSL、不调模型。
         跑完之后：时间轴页开着就重画（后台线程上）；配置全景开着就重探本机一侧；要用户出手的结果冒一句气泡。"""
@@ -3624,7 +3657,8 @@ class AppShell:
 
             outcome = {run_recording.SLACK_WATCH: run_recording.slack_outcome,
                        run_recording.CAPTURE_ORGANIZE: run_recording.organize_outcome,
-                       run_recording.CAPTURE_REVIEW: run_recording.review_outcome}.get(job, run_recording.briefing_outcome)
+                       run_recording.CAPTURE_REVIEW: run_recording.review_outcome,
+                       run_recording.DESKTOP_LAYOUT: run_recording.desktop_layout_outcome}.get(job, run_recording.briefing_outcome)
 
             def timeline_changed() -> None:
                 panorama = getattr(self, "_panorama_service", None)
@@ -3652,7 +3686,7 @@ class AppShell:
         """配置全景的服务对象（第一次要用时才建）。页面、报告页、本机服务都挂在它上面。"""
         service = getattr(self, "_panorama_service", None)
         if service is None or not shiboken6.isValid(service):
-            from . import personal_vault, work_notes
+            from . import desktop_layout_ui, personal_vault, work_notes
             from .panorama import actions as panorama_actions
             from .panorama import activity as panorama_activity
             from .panorama import notes as panorama_notes
@@ -3712,7 +3746,9 @@ class AppShell:
                          panorama_reports.OBSIDIAN_ACTION: panorama_actions.generate_report(
                              {panorama_reports.PERSONAL_BRIEFING: panorama_reports.open_obsidian(personal)}),
                          panorama_notes.NOTE_ACTION: panorama_notes.note_action({panorama_notes.WORK_NOTES: notes_service,
-                                                                                  panorama_notes.SLACK_WATCH: slack_notes_service})},
+                                                                                  panorama_notes.SLACK_WATCH: slack_notes_service}),
+                         "save_desktop_layout": desktop_layout_ui.save_action(lambda: getattr(self, "desktop_layout", None)),
+                         "restore_desktop_layout": desktop_layout_ui.restore_action(lambda: getattr(self, "desktop_layout", None))},
                 reports={panorama_activity.REPORT: panorama_activity.provider(
                              self._runs(), timeline_context, lambda work: self._panorama_service.on_gui(work)),
                          panorama_reports.WORK_BRIEFING: panorama_reports.work_briefing(briefing_service, self.config),

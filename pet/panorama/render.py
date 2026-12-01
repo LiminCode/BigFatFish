@@ -72,7 +72,11 @@ PAGE_KEYS = ("title", "search_placeholder", "motion_on", "motion_off", "help_tit
              "sync_busy", "sync_missing", "activity", "activity_working", "activity_opened", "activity_failed",
                "open_page", "open_page_working", "open_page_opened", "open_page_failed",
              "organize", "organize_working", "organize_started", "organize_busy", "organize_empty", "organize_missing",
-             "organize_failed", "organize_lost", "review_open", "review_open_working", "review_open_opened", "review_open_failed",
+             "organize_failed", "organize_lost",
+             *(f"{words}{suffix}" for words in ("layout_save", "layout_add", "layout_restore")
+               for suffix in ("", "_working", "_started", "_busy", "_failed", "_lost")),
+             "layout_save_confirm_win", "layout_restore_empty",
+             "review_open", "review_open_working", "review_open_opened", "review_open_failed",
              "list_count", "list_filter", "expand_all", "collapse_all", "ago_now", "ago_minutes", "ago_hours", "ago_days", "gutter_tip",
              *("form_" + key for key in (
                  "saving", "saved", "stale", "invalid", "busy", "unavailable", "failed", "lost", "save", "revert", "restore_builtin",

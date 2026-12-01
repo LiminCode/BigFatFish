@@ -48,6 +48,7 @@
     },
     {"type": "separator", "id": "default.separator-pet", "visible": true},
     {"type": "action", "id": "agent_link", "visible": true, "section": "tools"},
+    {"type": "action", "id": "desktop_layout", "visible": true, "section": "tools"},
     {"type": "action", "id": "voice_chime_now", "visible": false, "section": "tools"},
     {"type": "action", "id": "voice_chime_toggle", "visible": false, "section": "tools"},
     {"type": "action", "id": "festival_now", "visible": false, "section": "tools"},

@@ -636,6 +636,23 @@ def add_vscode_workspaces_menu(menu: QMenu, pet, *, icons: bool = True):
     return sub
 
 
+def desktop_layout_available(pet) -> bool:
+    """「桌面布局」这一项有没有：门面背后的壳挂了控制器（只有 Windows 上的 overlay 拓扑有）。"""
+    return callable(getattr(pet, "desktop_layout_save", None)) and getattr(getattr(pet, "_shell", None), "desktop_layout", None) is not None
+
+
+def add_desktop_layout_menu(menu: QMenu, pet, *, icons: bool = True):
+    """「桌面布局」子菜单：保存当前布局 / 立即恢复 / 设置…。规则、桌面名字、启动后恢复都在配置全景那一组里改（ADR 0014）。"""
+    if not desktop_layout_available(pet):
+        return None
+    sub = add_submenu(menu, t("menu.action.desktop_layout"), "screen" if icons else None)
+    add_action(sub, t("menu.shared.desktop_layout_save"), None, pet.desktop_layout_save, close_on_trigger=True)
+    add_action(sub, t("menu.shared.desktop_layout_restore"), None, pet.desktop_layout_restore, close_on_trigger=True)
+    sub.addSeparator()
+    add_action(sub, t("menu.shared.desktop_layout_settings"), None, pet.open_desktop_layout_settings, close_on_trigger=True)
+    return sub
+
+
 def _run_off_main(callable_) -> None:
     """把播放器控制丢到后台线程执行。
 
