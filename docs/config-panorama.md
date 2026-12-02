@@ -76,8 +76,18 @@
 - **页面按地图总宽缩放整张图**（`interact.js` 的 `fit`），所以多一列，所有字都会变小：同类的东西叠在一列里，不要一块占一列。
 - **云端按公司分列**：个人侧是 Claude（账号 + 它的 connector）、Google（Antigravity、Gemini）、模型服务、GitHub。这一层的高度由最高的一列
   决定，全堆在一列里下面就空出一大片；加一家公司先看能不能补进矮的那一列。
-- **账号磁贴用公司图标**（`icon="claude" / "antigravity" / "gemini" / "github"`），模型服务按地址认（`sources._BRAND_HOSTS`），认不出的用芯片。
+- **公司图标**：账号磁贴和本机的程序磁贴用公司的图标（`icon="claude" / "antigravity" / "gemini" / "github"`），模型服务按地址认
+  （`sources._BRAND_HOSTS`），认不出的用芯片。程序名下的文件磁贴留着功能图标（齿轮、书），不然一列全是同一个图标。
   图标是 `util.js` 里自己画的单色简化版，没有搬官方素材；页面没有的图标名会退成圆点，测试守着。
+- **本机那一层按公司分节**（`sources.FAMILY_COLUMNS`）：一家公司一列，列头是公司名和图标（`g.column(..., caption=, icon=)`），
+  列里从上到下是程序 → 设置 → 规矩文件 → 记忆 → 项目与会话 → 扩展 → 落盘数据。列的先后和云端那一排一致，账号线才直着下来。
+  程序是 `std`，它名下的文件是矮一档的 `row`，详情里多一行「属于」——以后别家也有「项目记忆」时不会认错。
+  加一家公司 = `FAMILY_COLUMNS` 加一行、文案加 `panorama.family.<id>`、`util.js` 加同名图标，再把它的磁贴指到那一列。
+- **一列里换了主人要起个小标题**（节点的 `heading`）：肥鱼那一列放满了功能，它的落盘数据借 Google 列的下半段，上方写「肥鱼的数据」
+  （`places.Place.heading`）；三个知识库克隆在公司线那一列的底部，正对着上面的 GitHub，上方写「知识库克隆」。
+  贴底那一摞的第一块，标题放在本来就留着的 26 px 空当里，不另占高度。
+- **公司云端是 账号 | connector | GitHub**，没有照个人侧把 connector 放到 Claude 账号下面：公司的 connector 常常是「已连」和「待处理」
+  两块，再加账号就是三行，整层云端会多出一行空白。所以 Antigravity 的账号仍叠在 Claude 账号下面。
 
 ### 页面脚本是原生模块，离线快照把它们拼起来
 
@@ -158,7 +168,7 @@
 
 工作知识库（AI-Base-Memory）在这台机器上有三处，图上各一块磁贴，连线说的是谁写谁：
 
-- **WSL 克隆**（`vault_wsl`，WSL 那一格第 2 列）：公司侧 Claude 的家，它在这里随时提交、推送（蓝色记忆线从 WSL 的
+- **WSL 克隆**（`vault_wsl`，WSL 那一格「公用」那一列）：公司侧 Claude 的家，它在这里随时提交、推送（蓝色记忆线从 WSL 的
   Claude Code 进来，GitHub 线到公司那块）。状态规则和别的克隆一样（不核对不许绿），数据由 WSL 探针同一趟读回来
   （`claude_home_probe.clone_summary`，`probes.wsl_side` 传 `--clone=` / `--mirror-log=`）：Windows 上够不着那边的 `.git`。
   详情多一行「钩子目录」（`core.hooksPath`）。

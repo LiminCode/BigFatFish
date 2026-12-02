@@ -113,6 +113,19 @@ def _brand_of(host: str) -> str:
     return next((icon for domain, icon in _BRAND_HOSTS.items() if name == domain or name.endswith("." + domain)), "")
 
 
+#: 本机那一层按公司分节：这家公司的程序、设置、规矩文件、记忆、落盘数据都在它那一列，列头是公司名和图标。
+#: 列的先后和上面云端那一排一致（Claude、Google），账号线才直着下来。加一家公司 = 这里加一行，再给它的磁贴指这一列。
+FAMILY_COLUMNS = {"claude": 0, "google": 1}
+SHARED_COLUMN_WSL = 2           # WSL 里不属于哪一家的（命令行凭据、知识库克隆）
+CLONES_COLUMN_WIN = 3           # Windows 上的知识库克隆：公司线那一列的底部，正对着上面的 GitHub
+
+
+def _belongs_to_claude(g: Graph, *node_ids: str) -> None:
+    """项目记忆、项目与会话这些是 Claude Code 的：详情里说一句，以后别家也有同名的东西时不会认错。"""
+    for node_id in node_ids:
+        g.add_fact(node_id, L("fact.belongs_to"), L("place_tile.claude_win"))
+
+
 def _join(items) -> str:
     return L("list_sep").join(str(item) for item in items if item)
 
@@ -123,12 +136,12 @@ def _model_line(model: str, effort: str) -> str:
 
 def _claude_md_node(g: Graph, node_id: str, region: str, md: dict, writer: str, src: dict | None) -> None:
     if not md.get("exists"):
-        g.node(node_id, region, 0, "memory", "CLAUDE.md", L("missing"), "bad", source=src)
+        g.node(node_id, region, 0, "memory", "CLAUDE.md", L("missing"), "bad", "row", source=src)
         return
     block = L("fact.managed_block_has", n=md.get("managed_rules", 0), when=md.get("managed_updated", "")) \
         if md.get("managed_block") else L("fact.managed_block_none")
     g.node(node_id, region, 0, "memory", "CLAUDE.md", L("claude_md.sub", lines=md.get("lines", 0), rules=md.get("managed_rules", 0)),
-           "ok" if md.get("managed_block") else "unknown",
+           "ok" if md.get("managed_block") else "unknown", "row",
            facts=[[L("fact.size"), L("fact.bytes", n=md.get("bytes", 0))], [L("fact.managed_block"), block],
                   [L("fact.modified"), md.get("mtime", "")], [L("fact.writer"), writer]], source=src)
 
@@ -172,7 +185,7 @@ def _workspace_tile(g: Graph, node_id: str, region: str, owner_node: str, zone: 
                                          added=last.get("added", 0), removed=last.get("removed", 0)) if last else ""])})
     listed, missing, empty = spaces.get("total", 0) - spaces.get("empty", 0), spaces.get("missing", 0), spaces.get("empty", 0)
     g.node(node_id, region, 0, "workspace", L("node.workspaces"),
-           L("ws.sub_missing", n=listed, missing=missing) if missing else L("ws.sub", n=listed), "ok", items=rows,
+           L("ws.sub_missing", n=listed, missing=missing) if missing else L("ws.sub", n=listed), "ok", "row", items=rows,
            facts=_pairs([L("fact.location"), folder],
                         [L("ws.sessions_total"), L("ws.sessions_value", n=spaces.get("sessions", 0), size=_size(spaces.get("bytes", 0)))],
                         [L("ws.empty"), L("count", n=empty) if empty else ""], [L("conn.probed"), probed],
@@ -223,6 +236,10 @@ def regions(g: Graph, f: dict) -> None:
     g.group(FISH_NODE, L("app_name"))
     g.column("win", 3, caption=L("caption.work_route"))
     g.column("wsl", 0, spine="right")
+    for region in ("win", "wsl"):
+        for family, col in FAMILY_COLUMNS.items():
+            g.column(region, col, caption=L(f"family.{family}"), icon=family)
+    g.column("wsl", SHARED_COLUMN_WSL, caption=L("caption.shared"))
 
 
 @source
@@ -238,22 +255,18 @@ def claude_code_windows(g: Graph, f: dict) -> None:
     tiles = _connector_tiles(g, "conn_p", "cloud_personal", 0, items, L("zone.personal"), L("conn.how_personal")) if items else []
     hooks = _hook_events(c["hooks"])
     link_on = f["features"]["link_win"]["enabled"]
-    g.node("cc_win", "win", 0, "entry", L("node.claude_cli"), _model_line(c["model"], c["effort"]), "ok",
+    g.node("cc_win", "win", 0, "entry", L("node.claude_cli"), _model_line(c["model"], c["effort"]), "ok", icon="claude",
            facts=[[L("fact.model"), c["model"]], [L("fact.effort"), c["effort"]], [L("fact.allow_rules"), L("count", n=c["allow_rules"])],
                   [L("fact.local_mcp"), _join(c["mcp_servers"]) or L("none")], [L("fact.other_tools"), _join(c["tools"])],
                   [L("conn.probed"), c.get("probed_at", "")]],
            source=_src(c["settings_path"]))
-    if c.get("mcp_detail"):            # 这台机器上登记了 MCP 服务器才多这一块（和 WSL 一侧那块对应）
-        g.node("mcp_win", "win", 0, "connector", L("node.local_mcp"), _join(s["name"] for s in c["mcp_detail"]), "ok",
-               items=_mcp_rows(c["mcp_detail"]), facts=_pairs([L("fact.source"), "~/.claude.json → mcpServers"],
-                                                              [L("conn.probed"), c.get("probed_at", "")]),
-               source=_src(c.get("state_path", ""), "mcpServers"))
-        g.edge("cc_win", "mcp_win", "connector")
-    g.node("set_win", "win", 0, "config", "settings.json", L("hooks.sub", n=len(hooks)), "live" if hooks else "bad" if link_on else "off",
+    g.node("desktop", "win", 0, "entry", L("node.claude_desktop"), L("desktop.sub"), "ok", icon="claude",
+           facts=[[L("fact.note"), L("desktop.note")]])
+    g.node("set_win", "win", 0, "config", "settings.json", L("hooks.sub", n=len(hooks)), "live" if hooks else "bad" if link_on else "off", "row",
            facts=[[L("fact.hooks_fish"), _join(hooks) or L("none")], [L("fact.hooks_all"), _join(c["hooks"])],
                   [L("fact.modified"), c["settings_mtime"]]], source=_src(c["settings_path"], "hooks"))
     _claude_md_node(g, "md_win", "win", c["claude_md"], L("writer.personal"), _src(c["claude_md"].get("path", "")))
-    g.node("mem_win", "win", 0, "memory", L("node.project_memory"), L("memory.sub", n=c["memory_count"], total=c["projects"]), "ok",
+    g.node("mem_win", "win", 0, "memory", L("node.project_memory"), L("memory.sub", n=c["memory_count"], total=c["projects"]), "ok", "row",
            icon="stack", items=[{"name": re.sub(r"^[A-Za-z]--Users-[^-]+-", "", m["name"]), "state": "ok",
                                  "detail": L("memory.item", n=m["files"], when=m["mtime"])} for m in c["memory_projects"]],
            facts=[[L("fact.location"), "~/.claude/projects/<project>/memory/"]],
@@ -262,10 +275,15 @@ def claude_code_windows(g: Graph, f: dict) -> None:
     win_projects = home_win + ("\\" if "\\" in home_win else "/") + ".claude" + ("\\" if "\\" in home_win else "/") + "projects" if home_win else ""
     _workspace_tile(g, "ws_win", "win", "cc_win", "personal", c.get("workspaces"), win_projects, _src(win_projects, folder=True),
                     c.get("probed_at", ""))
-    g.node("plug_win", "win", 0, "plugin", L("node.plugins"), _join(p.split("@")[0] for p in c["plugins"]) or L("none"), "ok",
+    if c.get("mcp_detail"):            # 这台机器上登记了 MCP 服务器才多这一块（和 WSL 一侧那块对应）
+        g.node("mcp_win", "win", 0, "connector", L("node.local_mcp"), _join(s["name"] for s in c["mcp_detail"]), "ok", "row",
+               items=_mcp_rows(c["mcp_detail"]), facts=_pairs([L("fact.source"), "~/.claude.json → mcpServers"],
+                                                              [L("conn.probed"), c.get("probed_at", "")]),
+               source=_src(c.get("state_path", ""), "mcpServers"))
+        g.edge("cc_win", "mcp_win", "connector")
+    g.node("plug_win", "win", 0, "plugin", L("node.plugins"), _join(p.split("@")[0] for p in c["plugins"]) or L("none"), "ok", "row",
            facts=[[L("fact.installed"), _join(c["plugins"])]])
-    g.node("desktop", "win", 1, "entry", L("node.claude_desktop"), L("desktop.sub"), "ok", icon="window",
-           facts=[[L("fact.note"), L("desktop.note")]])
+    _belongs_to_claude(g, "set_win", "md_win", "mem_win", "ws_win", "mcp_win", "plug_win")
     credentials = "ok" if c["credentials_file"] else "broken"
     g.edge("cc_win", "acct_personal", "account", credentials)
     g.edge("desktop", "acct_personal", "account", credentials)
@@ -369,7 +387,7 @@ def claude_code_wsl(g: Graph, f: dict) -> None:
         return
     account, home, distro = w["account"], w["home"], w.get("distro", "")
     src = lambda path, key="", folder=False: _src(path, key, "wsl", distro, folder=folder)  # noqa: E731
-    g.node("acct_work", "cloud_work", 1, "account", L("node.acct_work"), account["email"] or L("unknown_account"),
+    g.node("acct_work", "cloud_work", 0, "account", L("node.acct_work"), account["email"] or L("unknown_account"),
            "ok" if w["credentials_file"] else "bad", "big", icon="claude", lines=[account["organization"], L("acct.used_by_wsl")],
            facts=[[L("fact.account"), account["email"]], [L("fact.organization"), account["organization"]],
                   [L("fact.credentials"), L("fact.credentials_oauth")]], source=src(w["credentials_path"]))
@@ -385,30 +403,31 @@ def claude_code_wsl(g: Graph, f: dict) -> None:
     if looked and f.get("refreshing"):                     # 图上垫着上一轮的结果，新的一轮还在路上
         looked = L("probe.refreshing", when=looked)
     how = L("conn.how_work", seconds=w.get("mcp_probe_seconds")) if w.get("connectors") is not None else L("conn.how_skipped")
-    tiles = _connector_tiles(g, "conn_w", "cloud_work", 2, items, L("zone.work"), how, checked)
+    tiles = _connector_tiles(g, "conn_w", "cloud_work", 1, items, L("zone.work"), how, checked)
     hooks = _hook_events(w["hooks"])
     link_on = f["features"]["link_wsl"]["enabled"]
-    g.node(WSL_ENTRY, "wsl", 0, "entry", L("node.claude_cli"), _model_line(w["model"], w["effort"]), "ok",
+    g.node(WSL_ENTRY, "wsl", 0, "entry", L("node.claude_cli"), _model_line(w["model"], w["effort"]), "ok", icon="claude",
            facts=[[L("fact.model"), w["model"]], [L("fact.effort"), w["effort"]], [L("fact.allow_rules"), L("count", n=w["allow_rules"])],
                   [L("fact.distro"), distro], [L("fact.how_called"), L("wsl.how_called")], [L("conn.probed"), looked]],
            source=src(w["settings_path"]))
-    g.node("set_wsl", "wsl", 0, "config", "settings.json", L("hooks.sub", n=len(hooks)), "live" if hooks else "bad" if link_on else "off",
+    g.node("set_wsl", "wsl", 0, "config", "settings.json", L("hooks.sub", n=len(hooks)), "live" if hooks else "bad" if link_on else "off", "row",
            facts=[[L("fact.hooks_fish"), _join(hooks) or L("none")], [L("fact.hooks_all"), _join(w["hooks"])],
                   [L("fact.modified"), w["settings_mtime"]]], source=src(w["settings_path"], "hooks"))
     _claude_md_node(g, "md_wsl", "wsl", w["claude_md"], L("writer.work"), src(w["claude_md"].get("path", "")))
-    g.node("mem_wsl", "wsl", 0, "memory", L("node.project_memory"), L("memory.sub", n=w["memory_count"], total=w["projects"]), "ok",
+    g.node("mem_wsl", "wsl", 0, "memory", L("node.project_memory"), L("memory.sub", n=w["memory_count"], total=w["projects"]), "ok", "row",
            icon="stack", facts=[[L("fact.location"), "~/.claude/projects/<project>/memory/"], [L("fact.distilled"), L("count", n=w["distilled_files"])]],
            source=src(home + "/.claude/projects", folder=True))
     _workspace_tile(g, "ws_wsl", "wsl", WSL_ENTRY, "work", w.get("workspaces"), home + "/.claude/projects",
                     src(home + "/.claude/projects", folder=True), w.get("probed_at", ""))
-    g.node("mcp_wsl", "wsl", 1, "connector", L("node.local_mcp"), _join(w["mcp_servers"]) or L("none"), "ok", gap=74,
+    g.node("mcp_wsl", "wsl", 0, "connector", L("node.local_mcp"), _join(w["mcp_servers"]) or L("none"), "ok", "row",
            items=_mcp_rows(w.get("mcp_detail")),
            facts=_pairs([L("fact.source"), "~/.claude.json → mcpServers"], [L("conn.probed"), w.get("probed_at", "")]),
            source=src(w["state_path"], "mcpServers"))
-    g.node("plug_wsl", "wsl", 1, "plugin", L("node.plugins"), L("plugins.sub", n=len(w["plugins"])), "ok",
+    g.node("plug_wsl", "wsl", 0, "plugin", L("node.plugins"), L("plugins.sub", n=len(w["plugins"])), "ok", "row",
            items=[{"name": p.split("@")[0], "state": "ok", "detail": "@" + p.split("@")[-1] if "@" in p else ""} for p in w["plugins"]],
            source=src(w["settings_path"], "enabledPlugins"))
-    g.node("tools_wsl", "wsl", 1, "tools", L("node.cli_credentials"), " · ".join([t_.split("/")[-1].lstrip(".") for t_ in w["tools"]] + ["ssh"]), "ok",
+    _belongs_to_claude(g, "set_wsl", "md_wsl", "mem_wsl", "ws_wsl", "mcp_wsl", "plug_wsl")
+    g.node("tools_wsl", "wsl", SHARED_COLUMN_WSL, "tools", L("node.cli_credentials"), " · ".join([t_.split("/")[-1].lstrip(".") for t_ in w["tools"]] + ["ssh"]), "ok",
            facts=[[L("fact.directories"), _join(w["tools"])], [L("fact.ssh_hosts"), _join(w["ssh_hosts"])]])
     g.edge(WSL_ENTRY, "acct_work", "account", "ok" if w["credentials_file"] else "broken")
     for tile in tiles:
@@ -437,13 +456,13 @@ def _antigravity_tiles(g: Graph, side: str, agy: dict, src: dict | None) -> None
     email = agy.get("email", "")
     state = "ok" if agy.get("login_file") else "unknown" if email else "bad"
     account, cli = f"acct_agy_{side}", f"agy_{side}"
-    g.node(account, cloud, 1, "account", L("node.acct_agy"), email or L("unknown_account"), state, "big", icon="antigravity",
+    g.node(account, cloud, 0 if side == "wsl" else 1, "account", L("node.acct_agy"), email or L("unknown_account"), state, "big", icon="antigravity",
            lines=[L("agy.used_by")],
            facts=_pairs([L("fact.account"), email], [L("agy.auth_method"), agy.get("auth_method", "")],
                         [L("agy.seen_at"), agy.get("seen_at", "")],
                         [L("fact.credentials"), L("agy.login_file") if agy.get("login_file") else L("agy.no_login_file")],
                         [L("fact.how_known"), L("agy.how_known")]))
-    g.node(cli, side, 1, "entry", L("node.agy"), L("agy.sub", version=agy.get("version") or "?"), "ok",
+    g.node(cli, side, FAMILY_COLUMNS["google"], "entry", L("node.agy"), L("agy.sub", version=agy.get("version") or "?"), "ok", icon="antigravity",
            facts=_pairs([L("agy.version"), agy.get("version", "")]), source=src)
     g.edge(cli, account, "account", _EDGE_FOR_NODE.get(state, "unknown"))
     if state == "bad":
@@ -473,7 +492,7 @@ def _antigravity_app(g: Graph, app: dict) -> None:
            facts=_pairs([L("agy_app.last_login"), email],
                         [L("agy_app.signed_in"), {True: L("agy_app.yes"), False: L("agy_app.no")}.get(signed_in, L("agy_app.unsure"))],
                         [L("fact.how_known"), L("agy_app.how_known")]))
-    g.node("agy_app", "win", 1, "entry", L("node.agy_app"), L("agy.sub", version=app.get("version") or "?"), "ok", icon="window",
+    g.node("agy_app", "win", FAMILY_COLUMNS["google"], "entry", L("node.agy_app"), L("agy.sub", version=app.get("version") or "?"), "ok", icon="antigravity",
            source=_src(app.get("settings_path", "")))
     g.edge("agy_app", "acct_agy_app", "account", _EDGE_FOR_NODE.get(state, "unknown"))
     if state == "bad":
@@ -492,7 +511,7 @@ def _gemini_app(g: Graph, gemini: dict) -> None:
            lines=[L("gemini.missing", n=missing) if emails and missing else L("gemini.used_by")],
            facts=_pairs([L("fact.account"), _join(emails)], [L("gemini.slot"), "" if slot is None else L("gemini.slot_value", n=slot + 1)],
                         [L("fact.how_known"), L("gemini.how_known") if emails else ""], [L("fact.note"), L("gemini.note")]))
-    g.node("gemini_app", "win", 1, "entry", L("node.gemini_app"), L("agy.sub", version=gemini.get("version") or "?"), "ok", icon="window",
+    g.node("gemini_app", "win", FAMILY_COLUMNS["google"], "entry", L("node.gemini_app"), L("agy.sub", version=gemini.get("version") or "?"), "ok", icon="gemini",
            source=_src(gemini.get("settings_path", "")))
     g.edge("gemini_app", "acct_gemini", "account", _EDGE_FOR_NODE.get(state, "unknown"))
     if missing:
@@ -517,7 +536,7 @@ def repositories(g: Graph, f: dict) -> None:
 
     def vault(node_id: str, column_: int, title: str, info: dict, push: str, check: dict | None = None,
               sync: dict | None = None, last: dict | None = None, more: list | None = None, region: str = "win",
-              src: dict | None = None, extra: list | None = None) -> str:
+              src: dict | None = None, extra: list | None = None, heading: str = "") -> str:
         """一个克隆的磁贴；返回它到 GitHub 那条线该是什么状态（``""`` = 没有特别要说的，按调用方的默认）。
 
         领先 / 落后是按上一次碰到远端时的样子算的，所以**没核对过、核对得太久、或最近一次没连上，就不许显示绿色**：
@@ -529,7 +548,7 @@ def repositories(g: Graph, f: dict) -> None:
         指向 WSL 里的路径；``extra`` 是再补的几行事实。"""
         source_ = src or _src(info["path"])
         if not info["exists"]:
-            g.node(node_id, region, column_, "repo", title, L("missing_dir"), "bad", anchor="bottom",
+            g.node(node_id, region, column_, "repo", title, L("missing_dir"), "bad", anchor="bottom", heading=heading,
                    facts=[[L("fact.push_via"), push]], source=source_)
             return ""
         unpushed, behind, dirty = info.get("unpushed"), info.get("behind"), info.get("dirty")
@@ -541,7 +560,7 @@ def repositories(g: Graph, f: dict) -> None:
         g.node(node_id, region, column_, "repo", title,
                " · ".join(part for part in (L("vault.sub", ahead=short(unpushed), behind=short(behind)),
                                             L("vault.sub_dirty") if dirty else "") if part),
-               "warn" if gap else "unknown" if stale else "ok", anchor="bottom",
+               "warn" if gap else "unknown" if stale else "ok", anchor="bottom", heading=heading,
                lines=[L("vault.check_failed") if failed else L("vault.checked", when=checked[5:]) if checked else L("vault.never_checked")],
                actions=[action for action in (check, sync, *(more or [])) if action],   # more：详情里再多放的动作（「时间轴」）
                face=TIMELINE_ACTION,
@@ -574,20 +593,21 @@ def repositories(g: Graph, f: dict) -> None:
             g.quest("info", text, node_id, action=sync if carrier == "dirty" else None)
         return "warn" if gap else "unknown" if stale else ""
 
-    personal_line = vault("vault_personal", 1, L("node.vault", name=_folder(personal["path"])), personal, L("vault.push_windows"),
+    personal_line = vault("vault_personal", CLONES_COLUMN_WIN, L("node.vault", name=_folder(personal["path"])), personal, L("vault.push_windows"),
+                          heading=L("heading.clones"),
                           check={"name": "check_remote", "words": "check", "ask": False, "body": {"repo": "personal"}},
                           sync={"name": "sync_vault", "words": "sync", "body": {"repo": "personal"}},
                           more=[TIMELINE_ACTION], last=(f.get("vault_sync") or {}).get("personal"))
     clone = (f.get("wsl") or {}).get("clone") if _wsl_ready(f) else None       # 老的 WSL 探针结果没有这一项
     mirror_state = _work_mirror(g, f, clone)                                   # 紧贴在个人克隆下面：它就在那个克隆里
-    work_line = vault("vault_work", 3, L("node.vault", name=_folder(work["path"])), work, L("vault.push_wsl"), more=[TIMELINE_ACTION])
+    work_line = vault("vault_work", CLONES_COLUMN_WIN, L("node.vault", name=_folder(work["path"])), work, L("vault.push_wsl"), more=[TIMELINE_ACTION])
     token_line = "ok" if token["present"] else "unknown"
     g.edge(FISH_NODE, "gh_personal", "github", token_line)      # 知识库同步、GitHub 连接器；配置备份那条线见 storage
     if "github" in personal["remote"]:
         g.edge("vault_personal", "gh_personal", "github", personal_line or token_line)
     if _wsl_ready(f):
         hosts = [h for h in f["wsl"]["ssh_hosts"] if "." in h and not h[0].isdigit()]
-        g.node("gh_work", "cloud_work", 0, "repo", L("node.github", owner=_owner(work["remote"]) or L("zone.work")), " · ".join(hosts), "ok", "big",
+        g.node("gh_work", "cloud_work", 2, "repo", L("node.github", owner=_owner(work["remote"]) or L("zone.work")), " · ".join(hosts), "ok", "big",
                icon="github", lines=["gh · ssh"],
                facts=[[L("fact.remote"), work["remote"]], [L("fact.ssh_hosts"), _join(f["wsl"]["ssh_hosts"])],
                       [L("fact.credentials"), L("github.work_credentials")]])
@@ -597,7 +617,8 @@ def repositories(g: Graph, f: dict) -> None:
         if clone:
             # 公司侧 Claude 在 WSL 克隆里随时提交、推送；那个克隆的 git 钩子把每次提交单向镜像进个人克隆的 4-Work
             distro = f["wsl"].get("distro", "")
-            clone_line = vault("vault_wsl", 1, L("node.vault", name=_folder(clone["path"])), clone, L("vault.push_self"),
+            clone_line = vault("vault_wsl", SHARED_COLUMN_WSL, L("node.vault", name=_folder(clone["path"])), clone, L("vault.push_self"),
+                               heading=L("heading.clones"),
                                more=[TIMELINE_ACTION], region="wsl", src=_src(clone["path"], "", "wsl", distro, folder=True),
                                extra=[[L("fact.hooks_path"), clone.get("hooks_path") or L("mirror.no_hooks")]])
             g.edge(WSL_ENTRY, "vault_wsl", "memory")
@@ -634,7 +655,7 @@ def _work_mirror(g: Graph, f: dict, clone: dict | None) -> str:
     stamp = lambda text: (text or "")[5:16].replace("T", " ")  # noqa: E731
     run = (L("mirror.run_ok", when=stamp(log.get("at")), commit=log.get("commit", "")) if log.get("state") == "ok"
            else log.get("text", "") or L("mirror.run_none")) if present else ""
-    g.node("mirror_work", "win", 1, "repo", title, L("mirror.sub", commit=commit or "?", when=stamp(mirror.get("at"))),
+    g.node("mirror_work", "win", CLONES_COLUMN_WIN, "repo", title, L("mirror.sub", commit=commit or "?", when=stamp(mirror.get("at"))),
            state, anchor="bottom", icon="stack", lines=[L("mirror.read_only")],
            facts=[[L("fact.mirror_source"), commit], [L("fact.mirror_source_at"), mirror.get("at", "")], [L("fact.mirror_run"), run],
                   [L("fact.hooks_path"), (clone.get("hooks_path") or L("mirror.no_hooks")) if present else ""],
@@ -818,6 +839,7 @@ def storage(g: Graph, f: dict) -> None:
                    folder=True)
         members = [s for s in ds.STORES if s.root in place.roots and s.id not in places.OWN_TILE]
         checked = any(root in seen for root in place.roots)
+        heading = L(f"heading.{place.heading}") if place.heading else ""      # 只给这个地方的第一块磁贴
         for stand in ds.STANDINGS:
             stores = [s for s in members if ds.standing(s) == stand]
             if not stores:
@@ -838,7 +860,8 @@ def storage(g: Graph, f: dict) -> None:
                 facts.insert(1, [L("fact.config_backup"), sentence])
             node_id = g.node(f"st_{place.id}_{stand}", place.region, place.col, "store", L(f"store.tile.{stand}"), sub, state,
                              "row" if stand == "free" else "std", items=items, facts=facts, source=src,
-                             page=L("page.config_backup") if backed_up else "")
+                             page=L("page.config_backup") if backed_up else "", heading=heading)
+            heading = ""
             g.edge(place.owner, node_id, "storage")
             if backed_up:
                 g.edge(node_id, "gh_personal", "github", line_state, L("edge.config_backup"))
@@ -850,7 +873,7 @@ def storage(g: Graph, f: dict) -> None:
         total = sum((surveyed.get(root) or {}).get("unknown_count", 0) for root in place.roots)
         if unknown:
             node_id = g.node(f"st_{place.id}_unknown", place.region, place.col, "store", L("store.tile.unknown"),
-                             L("store.sub_unknown", owner=short, n=total), "unknown", "row",
+                             L("store.sub_unknown", owner=short, n=total), "unknown", "row", heading=heading,
                              items=[{"name": name, "state": "unknown", "detail": ""} for name in unknown],
                              facts=[[L("fact.location"), paths.get(place.roots[0], "")], [L("fact.note"), L("store.unknown_note")]], source=src)
             g.edge(place.owner, node_id, "storage", "unknown")
