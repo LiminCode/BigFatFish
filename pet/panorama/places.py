@@ -21,12 +21,13 @@ class Place:
     owner: str                  # 谁往这里写：图上的一个节点，存储线从它出发
     label: str                  # 这个地方叫什么：文案键 panorama.place.<label>
     wsl: bool = False           # 在 WSL 那一侧：那半张图探完才画
+    heading: str = ""           # 这一列不是它主人的列时，第一块磁贴上方的小标题：文案键 panorama.heading.<heading>
 
 
 PLACES: tuple[Place, ...] = (
-    Place("fish", ("data", "keyring", "os"), "win", 1, "pet", "fish"),
-    Place("cc_win", ("claude_home", "home"), "win", 0, "cc_win", "claude_win"),
-    Place("cc_wsl", ("claude_home_wsl",), "wsl", 1, "cc_wsl", "claude_wsl", wsl=True),
+    Place("fish", ("data", "keyring", "os"), "win", 1, "pet", "fish", heading="fish_data"),    # 肥鱼那一列放满了功能，借 Google 列的下半段
+    Place("cc_win", ("claude_home", "home"), "win", 0, "cc_win", "claude_win"),                # Claude 的数据就在 Claude 那一列
+    Place("cc_wsl", ("claude_home_wsl",), "wsl", 0, "cc_wsl", "claude_wsl", wsl=True),
 )
 
 #: 图上本来就有一块磁贴代表它的存储（两个知识库的克隆）：不再进分组磁贴，只在那块磁贴上补一句「丢了从哪恢复」。

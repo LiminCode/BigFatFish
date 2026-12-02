@@ -35,6 +35,8 @@ header input:focus{outline:2px solid var(--m-accent);outline-offset:-1px}
 .region.p-hatch{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.035) 0 2px,transparent 2px 13px)}
 .frame{position:absolute;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.045)}
 .cap{position:absolute;color:var(--muted);font-size:11px;white-space:nowrap}
+.cap.fam{color:#e6ecf2;font-size:13px;font-weight:600;display:flex;align-items:center;gap:6px}
+.cap.fam svg{width:16px;height:16px;stroke:#fff;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .bridge{position:absolute;color:var(--faint);font-size:11px;text-align:center;letter-spacing:.08em}
 .bridge i{display:block;font-style:normal;color:var(--muted);animation:nudge 1.6s ease-in-out infinite}
 svg.roads{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}

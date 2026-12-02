@@ -53,12 +53,15 @@ class Graph:
         self.groups.append({"id": group_id, "title": title})
 
     def column(self, region: str, col: int, **options) -> None:
-        """列选项：``caption`` 列头小字；``spine`` 同列连线走哪一侧（``left`` / ``right``）。"""
+        """列选项：``caption`` 列头小字，带 ``icon`` 就是一家公司的列头（图标 + 加重的字）；
+        ``spine`` 同列连线走哪一侧（``left`` / ``right``）。同一列说几次，后说的补在先说的上面。"""
         self.columns.append({"region": region, "col": col, **options})
 
     def node(self, node_id: str, region: str, col: int, kind: str, title: str, sub: str = "", state: str = "ok",
              size: str = "std", **extra) -> str:
-        """``extra``：icon lines badge facts items source page settings group head anchor gap view memory actions（空值不写进去）。
+        """``extra``：icon lines badge facts items source page settings group head anchor gap heading view memory actions（空值不写进去）。
+
+        ``heading``：这块磁贴上方的一行小字，给一列里换了主人的那一段起个头（「肥鱼的数据」「知识库克隆」）。
 
         ``actions``：这块磁贴详情里一直都有的动作按钮（和待处理的 ``action`` 同一种字典）；没有就退回它名下第一条带动作的待处理。
 
