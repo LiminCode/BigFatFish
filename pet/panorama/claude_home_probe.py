@@ -440,6 +440,55 @@ def antigravity_cli(home):
             "login_file": os.path.isfile(os.path.join(folder, "antigravity-oauth-token"))}
 
 
+def _entries(*folders):
+    """这几个目录里一共有多少项（不存在的算 0）。只数，不读。"""
+    total = 0
+    for folder in folders:
+        try:
+            total += len(os.listdir(folder))
+        except OSError:
+            pass
+    return total
+
+
+def antigravity_config(home):
+    """Antigravity（桌面版和 CLI 共用 ``~/.gemini``）自己的配置：权限设置、启用的插件、MCP 服务器的名字、规矩文件
+    （``GEMINI.md``）、项目和对话各有多少。没有 ``config/config.json`` 是 ``{}``。
+
+    只带出设置里的枚举值和数量。主机名、信任的工作区路径、MCP 的命令和环境变量、项目文件的内容都不带；
+    登录文件（``oauth_creds.json``、``*-oauth-token``、``google_accounts.json``）不碰。
+    权限那几个键没改过时根本不在文件里：照实给空值，不当成「关」。"""
+    root = os.path.join(str(home), ".gemini")
+    path = os.path.join(root, "config", "config.json")
+    if not os.path.isfile(path):
+        return {}
+    config = _load(path)
+    user = config.get("userSettings") if isinstance(config.get("userSettings"), dict) else {}
+    plugins = config.get("plugins") if isinstance(config.get("plugins"), dict) else {}
+    sandbox = user.get("enableTerminalSandbox")
+    cli_path = os.path.join(root, "antigravity-cli", "settings.json")
+    trusted = _load(cli_path).get("trustedWorkspaces") if os.path.isfile(cli_path) else None
+    mcp_path = os.path.join(root, "config", "mcp_config.json")
+    servers = _load(mcp_path).get("mcpServers")
+    homes = [os.path.join(root, name) for name in ("antigravity", "antigravity-cli")]      # 桌面版的、CLI 的
+    projects = os.path.join(root, "config", "projects")
+    return {
+        "folder": root, "settings_path": path, "settings_mtime": _mtime(path),
+        "permission_preset": str(user.get("permissionPreset") or ""), "auto_execution": str(user.get("autoExecutionPolicy") or ""),
+        "file_access": str(user.get("nonWorkspaceFileAccessPolicy") or ""),
+        "terminal_sandbox": sandbox if isinstance(sandbox, bool) else None,
+        "plugins": sorted(str(name) for name, options in plugins.items()
+                          if not isinstance(options, dict) or options.get("enabled", True)),
+        "cli_settings_path": cli_path if os.path.isfile(cli_path) else "",
+        "trusted_workspaces": (len(trusted) if isinstance(trusted, list) else 0) if os.path.isfile(cli_path) else None,
+        "mcp_path": mcp_path, "mcp_servers": sorted(str(name) for name in servers) if isinstance(servers, dict) else [],
+        "rules": claude_md_summary(os.path.join(root, "GEMINI.md")),
+        "projects_path": projects, "projects": len(glob.glob(os.path.join(projects, "*.json"))),
+        "conversations": _entries(*(os.path.join(folder, "conversations") for folder in homes)),
+        "brain": _entries(*(os.path.join(folder, "brain") for folder in homes)),
+    }
+
+
 def probe(home, with_mcp=False, mcp_timeout=90):
     """地图上关于这一个家目录的全部事实。``with_mcp`` 会去跑 ``claude mcp list``（逐个体检，要几秒）。"""
     home = str(home)
@@ -480,7 +529,7 @@ def probe(home, with_mcp=False, mcp_timeout=90):
         "credentials_file": os.path.isfile(os.path.join(claude, ".credentials.json")),
         "tools": [name for name in TOOL_DIRS if os.path.exists(os.path.join(home, *name.split("/")))],
         "ssh_hosts": _ssh_hosts(home), "connectors": connectors, "mcp_probe_seconds": seconds,
-        "antigravity": antigravity_cli(home),
+        "antigravity": antigravity_cli(home), "antigravity_config": antigravity_config(home),
     }
 
 

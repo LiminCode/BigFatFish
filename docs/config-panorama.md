@@ -83,6 +83,10 @@
   列里从上到下是程序 → 设置 → 规矩文件 → 记忆 → 项目与会话 → 扩展 → 落盘数据。列的先后和云端那一排一致，账号线才直着下来。
   程序是 `std`，它名下的文件是矮一档的 `row`，详情里多一行「属于」——以后别家也有「项目记忆」时不会认错。
   加一家公司 = `FAMILY_COLUMNS` 加一行、文案加 `panorama.family.<id>`、`util.js` 加同名图标，再把它的磁贴指到那一列。
+- **Antigravity 自己的配置**（`claude_home_probe.antigravity_config`，两侧都跑）跟在它的程序磁贴下面，顺序和 Claude 那一列一样：
+  设置（权限预设、自动执行、工作区外的文件、终端沙箱、插件）→ `GEMINI.md` → 项目与会话 → MCP。设置那一块一直有，别的有东西才画。
+  只带出枚举值和数量：主机名、信任的工作区路径、MCP 的命令和环境变量、项目文件的内容都不带，登录文件不碰。
+  权限那几个键没改过时不在文件里，照实写「权限没改过」，不当成「关」。Windows 上桌面版和 CLI 共用 `~/.gemini`，配置挂在桌面版下面。
 - **一列里换了主人要起个小标题**（节点的 `heading`）：肥鱼那一列放满了功能，它的落盘数据借 Google 列的下半段，上方写「肥鱼的数据」
   （`places.Place.heading`）；三个知识库克隆在公司线那一列的底部，正对着上面的 GitHub，上方写「知识库克隆」。
   贴底那一摞的第一块，标题放在本来就留着的 26 px 空当里，不另占高度。
@@ -713,6 +717,10 @@ flowchart LR
   `getWindowOpenableFromProtocolUrl`）；VS Code 改了这些规则就要跟着改。
 
 Antigravity CLI / Antigravity 桌面版 / Gemini 桌面版升级后先核对这些（2026-12-02 按 `agy` 1.5.22、Antigravity 2.37.0、Gemini 1.21.1 实测）：
+- 两侧：`~/.gemini/config/config.json` 的 `userSettings.permissionPreset` / `autoExecutionPolicy` / `nonWorkspaceFileAccessPolicy` /
+  `enableTerminalSandbox` 和 `plugins.<名字>.enabled`；`config/mcp_config.json` 的 `mcpServers`（实测是空文件）；`config/projects/*.json`（只数）；
+  `antigravity/` 和 `antigravity-cli/` 下的 `conversations/`、`brain/`（只数）；`antigravity-cli/settings.json` 的 `trustedWorkspaces`（只数）。
+  `~/.gemini/GEMINI.md` 是按 Gemini 系工具的惯例找的，这台机器上没有这个文件，没实测过 Antigravity 读不读它。
 
 - `~/.gemini/antigravity-cli/log/cli-<年月日>_<时分秒>.log` 里的 `applyAuthResult: email=…, authMethod=…`（首次登录和之后的静默登录都写）；
   `~/.gemini/bin/agy.version.json` 的 `version`；`~/.gemini/antigravity-cli/antigravity-oauth-token`（只看在不在）。

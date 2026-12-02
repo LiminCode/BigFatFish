@@ -120,10 +120,14 @@ SHARED_COLUMN_WSL = 2           # WSL 里不属于哪一家的（命令行凭据
 CLONES_COLUMN_WIN = 3           # Windows 上的知识库克隆：公司线那一列的底部，正对着上面的 GitHub
 
 
-def _belongs_to_claude(g: Graph, *node_ids: str) -> None:
-    """项目记忆、项目与会话这些是 Claude Code 的：详情里说一句，以后别家也有同名的东西时不会认错。"""
+def _belongs_to(g: Graph, owner: str, *node_ids: str) -> None:
+    """项目记忆、项目与会话这些各家都有：详情里说一句是谁的，同名的磁贴不会认错。"""
     for node_id in node_ids:
-        g.add_fact(node_id, L("fact.belongs_to"), L("place_tile.claude_win"))
+        g.add_fact(node_id, L("fact.belongs_to"), owner)
+
+
+def _belongs_to_claude(g: Graph, *node_ids: str) -> None:
+    _belongs_to(g, L("place_tile.claude_win"), *node_ids)
 
 
 def _join(items) -> str:
@@ -469,15 +473,71 @@ def _antigravity_tiles(g: Graph, side: str, agy: dict, src: dict | None) -> None
         g.quest("warn", L("quest.agy_signed_out", side=L(f"side.{side}")), account)
 
 
+def _enum_word(value: str) -> str:
+    """``AGENT_PERMISSION_PRESET_AUTO`` → ``auto``：设置里的枚举值只有最后一段是给人看的。"""
+    return str(value or "").rsplit("_", 1)[-1].lower()
+
+
+def _antigravity_config(g: Graph, side: str, cfg: dict, owner: str, src) -> None:
+    """Antigravity 自己的配置，跟在它的程序磁贴（``owner``）下面，顺序和 Claude 那一列一样：设置 → 规矩文件 → 项目与会话 → MCP。
+
+    设置那一块一直有；别的只在有东西时才画（没有 GEMINI.md、没配 MCP、一个项目一个对话都没有 = 不占地方）。
+    老的 WSL 探针结果没有这一段（``cfg`` 是空的），程序卸了只剩配置目录（没有 ``owner``），都什么也不画。"""
+    if not cfg or not g.has(owner):
+        return
+    col, made = FAMILY_COLUMNS["google"], []
+    sandbox, plugins = cfg.get("terminal_sandbox"), cfg.get("plugins") or []
+    preset = _enum_word(cfg.get("permission_preset", ""))
+    parts = [L("agy_cfg.preset", value=preset) if preset else L("agy_cfg.defaults"),
+             "" if sandbox is None else L("agy_cfg.sandbox_on") if sandbox else L("agy_cfg.sandbox_off"),
+             L("agy_cfg.plugins", n=len(plugins)) if plugins else ""]
+    trusted = cfg.get("trusted_workspaces")
+    made.append(g.node(f"agy_set_{side}", side, col, "config", L("node.agy_settings"), " · ".join(p for p in parts if p), "ok", "row",
+                       facts=_pairs([L("agy_cfg.fact_preset"), preset], [L("agy_cfg.fact_auto"), _enum_word(cfg.get("auto_execution", ""))],
+                                    [L("agy_cfg.fact_files"), _enum_word(cfg.get("file_access", ""))],
+                                    [L("agy_cfg.fact_sandbox"), "" if sandbox is None else L("switch.on") if sandbox else L("switch.off")],
+                                    [L("node.plugins"), _join(plugins)],
+                                    [L("agy_cfg.fact_trusted"), "" if trusted is None else L("count", n=trusted)],
+                                    [L("agy_cfg.fact_cli_file"), cfg.get("cli_settings_path", "")],
+                                    [L("fact.modified"), cfg.get("settings_mtime", "")], [L("fact.location"), cfg.get("folder", "")]),
+                       source=src(cfg.get("settings_path", ""))))
+    g.edge(owner, made[-1], "config")
+    rules = cfg.get("rules") or {}
+    if rules.get("exists"):
+        made.append(g.node(f"agy_md_{side}", side, col, "memory", "GEMINI.md", L("gemini_md.sub", lines=rules.get("lines", 0)), "ok", "row",
+                           facts=_pairs([L("fact.size"), L("fact.bytes", n=rules.get("bytes", 0))], [L("fact.modified"), rules.get("mtime", "")]),
+                           source=src(rules.get("path", ""))))
+        g.edge(owner, made[-1], "memory")
+    projects, conversations, brain = (cfg.get(key) or 0 for key in ("projects", "conversations", "brain"))
+    if projects or conversations:
+        made.append(g.node(f"agy_ws_{side}", side, col, "workspace", L("node.workspaces"),
+                           L("agy_ws.sub", projects=projects, conversations=conversations), "ok", "row",
+                           facts=_pairs([L("agy_cfg.fact_brain"), L("count", n=brain) if brain else ""],
+                                        [L("fact.location"), cfg.get("projects_path", "")]),
+                           source=src(cfg.get("projects_path", ""), folder=True)))
+        g.edge(owner, made[-1], "config")
+    servers = cfg.get("mcp_servers") or []
+    if servers:
+        made.append(g.node(f"agy_mcp_{side}", side, col, "connector", L("node.local_mcp"), _join(servers), "ok", "row",
+                           facts=_pairs([L("fact.source"), "~/.gemini/config/mcp_config.json → mcpServers"]),
+                           source=src(cfg.get("mcp_path", ""), "mcpServers")))
+        g.edge(owner, made[-1], "connector")
+    _belongs_to(g, "Antigravity", *made)
+
+
 @source
 def google_tools(g: Graph, f: dict) -> None:
-    """Google 那一家：两侧的 Antigravity CLI，Windows 上的 Antigravity 桌面版和 Gemini 桌面版。"""
+    """Google 那一家：两侧的 Antigravity CLI，Windows 上的 Antigravity 桌面版和 Gemini 桌面版，再加 Antigravity 自己的配置。"""
     agy = f["win"].get("antigravity") or {}
     _antigravity_tiles(g, "win", agy, _src(agy.get("settings_path", "")))
     if _wsl_ready(f):
-        agy = f["wsl"].get("antigravity") or {}
-        _antigravity_tiles(g, "wsl", agy, _src(agy.get("settings_path", ""), "", "wsl", f["wsl"].get("distro", "")))
+        agy, distro = f["wsl"].get("antigravity") or {}, f["wsl"].get("distro", "")
+        _antigravity_tiles(g, "wsl", agy, _src(agy.get("settings_path", ""), "", "wsl", distro))
+        _antigravity_config(g, "wsl", f["wsl"].get("antigravity_config") or {}, "agy_wsl",
+                            lambda path, key="", folder=False: _src(path, key, "wsl", distro, folder=folder))
     _antigravity_app(g, f.get("antigravity_desktop") or {})
+    # Windows 上桌面版和 CLI 共用 ~/.gemini：配置挂在桌面版下面，没装桌面版才挂在 CLI 下面
+    _antigravity_config(g, "win", f["win"].get("antigravity_config") or {}, "agy_app" if g.has("agy_app") else "agy_win", _src)
     _gemini_app(g, f.get("gemini_desktop") or {})
 
 
