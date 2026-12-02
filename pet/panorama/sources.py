@@ -104,6 +104,15 @@ def _last_sync_words(last: dict | None) -> str:
     return f"{str(last.get('at') or '')[:16]} · {how}"
 
 
+#: 模型服务的地址（这个域名或它的子域名）→ 页面上哪家公司的图标。不在这里的用通用的芯片图标。
+_BRAND_HOSTS = {"anthropic.com": "claude", "generativelanguage.googleapis.com": "gemini"}
+
+
+def _brand_of(host: str) -> str:
+    name = str(host or "").lower().partition(":")[0]
+    return next((icon for domain, icon in _BRAND_HOSTS.items() if name == domain or name.endswith("." + domain)), "")
+
+
 def _join(items) -> str:
     return L("list_sep").join(str(item) for item in items if item)
 
@@ -221,12 +230,12 @@ def claude_code_windows(g: Graph, f: dict) -> None:
     c = f["win"]
     account = c["account"]
     g.node("acct_personal", "cloud_personal", 0, "account", L("node.acct_personal"), account["email"] or L("unknown_account"),
-           "ok" if c["credentials_file"] else "bad", "big", lines=[L("acct.used_by_win")],
+           "ok" if c["credentials_file"] else "bad", "big", icon="claude", lines=[L("acct.used_by_win")],
            facts=[[L("fact.account"), account["email"]], [L("fact.organization"), account["organization"]],
                   [L("fact.credentials"), L("fact.credentials_oauth")]], source=_src(c["credentials_path"]))
     # 个人账号的 connector 挂在 claude.ai 账号上：磁盘上只留着「连过哪些」，现状本机读不到
     items = [{"name": name.replace("claude.ai ", ""), "state": "unknown", "detail": L("conn.ever_connected")} for name in c["ever_connected"]]
-    tiles = _connector_tiles(g, "conn_p", "cloud_personal", 1, items, L("zone.personal"), L("conn.how_personal")) if items else []
+    tiles = _connector_tiles(g, "conn_p", "cloud_personal", 0, items, L("zone.personal"), L("conn.how_personal")) if items else []
     hooks = _hook_events(c["hooks"])
     link_on = f["features"]["link_win"]["enabled"]
     g.node("cc_win", "win", 0, "entry", L("node.claude_cli"), _model_line(c["model"], c["effort"]), "ok",
@@ -285,7 +294,7 @@ def model_services(g: Graph, f: dict) -> None:
             state = {"ok": "live", "bad": "bad"}.get(health["state"], "unknown")
         else:
             state = "unknown"
-        g.node(f"prov_{p['id']}", "cloud_personal", 2, "provider", p["name"], p["model"], state, "big",
+        g.node(f"prov_{p['id']}", "cloud_personal", 2, "provider", p["name"], p["model"], state, "big", icon=_brand_of(p["host"]),
                lines=[p["host"], L("key.tail", tail=key["tail"]) if key["present"] else L("key.none")],
                badge=L("in_use") if p["active"] else "",
                facts=[[L("fact.service_id"), p["id"]], [L("fact.address"), p["base_url"]], [L("fact.model"), p["model"]],
@@ -361,7 +370,7 @@ def claude_code_wsl(g: Graph, f: dict) -> None:
     account, home, distro = w["account"], w["home"], w.get("distro", "")
     src = lambda path, key="", folder=False: _src(path, key, "wsl", distro, folder=folder)  # noqa: E731
     g.node("acct_work", "cloud_work", 1, "account", L("node.acct_work"), account["email"] or L("unknown_account"),
-           "ok" if w["credentials_file"] else "bad", "big", lines=[account["organization"], L("acct.used_by_wsl")],
+           "ok" if w["credentials_file"] else "bad", "big", icon="claude", lines=[account["organization"], L("acct.used_by_wsl")],
            facts=[[L("fact.account"), account["email"]], [L("fact.organization"), account["organization"]],
                   [L("fact.credentials"), L("fact.credentials_oauth")]], source=src(w["credentials_path"]))
     detail = {"ok": L("conn.connected"), "auth": L("conn.needs_auth")}
@@ -424,11 +433,11 @@ def _antigravity_tiles(g: Graph, side: str, agy: dict, src: dict | None) -> None
     登录文件在 = 通。只有日志里提过账号 = 不知道（可能退出了，也可能登录存在系统钥匙串里）。都没有 = 没登录。"""
     if not agy:
         return
-    cloud, cloud_col = ("cloud_work", 1) if side == "wsl" else ("cloud_personal", 0)        # 和那一侧的 Claude 账号同一列
+    cloud = "cloud_work" if side == "wsl" else "cloud_personal"
     email = agy.get("email", "")
     state = "ok" if agy.get("login_file") else "unknown" if email else "bad"
     account, cli = f"acct_agy_{side}", f"agy_{side}"
-    g.node(account, cloud, cloud_col, "account", L("node.acct_agy"), email or L("unknown_account"), state, "big",
+    g.node(account, cloud, 1, "account", L("node.acct_agy"), email or L("unknown_account"), state, "big", icon="antigravity",
            lines=[L("agy.used_by")],
            facts=_pairs([L("fact.account"), email], [L("agy.auth_method"), agy.get("auth_method", "")],
                         [L("agy.seen_at"), agy.get("seen_at", "")],
@@ -459,8 +468,8 @@ def _antigravity_app(g: Graph, app: dict) -> None:
         return
     email, signed_in = app.get("email", ""), app.get("signed_in")
     state = "bad" if signed_in is False else "ok" if signed_in and email else "unknown"
-    g.node("acct_agy_app", "cloud_personal", 0, "account", L("node.acct_agy_app"), email or L("unknown_account"), state, "big",
-           lines=[L("agy_app.used_by")],
+    g.node("acct_agy_app", "cloud_personal", 1, "account", L("node.acct_agy_app"), email or L("unknown_account"), state, "big",
+           icon="antigravity", lines=[L("agy_app.used_by")],
            facts=_pairs([L("agy_app.last_login"), email],
                         [L("agy_app.signed_in"), {True: L("agy_app.yes"), False: L("agy_app.no")}.get(signed_in, L("agy_app.unsure"))],
                         [L("fact.how_known"), L("agy_app.how_known")]))
@@ -479,7 +488,7 @@ def _gemini_app(g: Graph, gemini: dict) -> None:
     missing = max(0, (slot or 0) + 1 - len(emails))
     state = "unknown" if missing else "ok"
     sub = _join(emails) or (L("unknown_account") if slot is None else L("gemini.at_least", n=slot + 1))
-    g.node("acct_gemini", "cloud_personal", 0, "account", L("node.acct_gemini"), sub, state, "big",
+    g.node("acct_gemini", "cloud_personal", 1, "account", L("node.acct_gemini"), sub, state, "big", icon="gemini",
            lines=[L("gemini.missing", n=missing) if emails and missing else L("gemini.used_by")],
            facts=_pairs([L("fact.account"), _join(emails)], [L("gemini.slot"), "" if slot is None else L("gemini.slot_value", n=slot + 1)],
                         [L("fact.how_known"), L("gemini.how_known") if emails else ""], [L("fact.note"), L("gemini.note")]))

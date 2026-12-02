@@ -63,6 +63,7 @@ svg.roads{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 .tile.sel{outline:2px solid #fff;outline-offset:2px}
 .tile .plate{flex:none;width:34px;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.2)}
 .tile .plate svg{width:18px;height:18px;stroke:#fff;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tile.sz-big .plate svg{width:22px;height:22px}
 .tile.sz-bar .plate{width:28px}.tile.sz-bar .plate svg{width:15px;height:15px}
 .tile .txt{flex:1;min-width:0;padding:6px 22px 5px 10px;display:flex;flex-direction:column;justify-content:center}
 .tile b{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
