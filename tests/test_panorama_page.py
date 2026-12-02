@@ -146,6 +146,26 @@ def test_every_tile_sits_inside_the_map_and_no_two_tiles_overlap(engine):
             assert x + w <= x2 or x2 + w2 <= x or y + h <= y2 or y2 + h2 <= y
 
 
+def test_the_cloud_tiles_are_as_tight_as_the_connector_tiles_next_to_them(engine):
+    """账号 / 模型服务 / GitHub 那几块（``big``）和旁边的 connector（``tall``）同宽同高，一行能对齐；
+    82 px 放得下标题、副标题和两行字，所以来源最多给两行。"""
+    i18n.set_language("zh")
+    graph = sources.build(samples.facts())
+    sizes = {}
+    for size, width, height in re.findall(r'class="tile sz-(\w+) [^"]*" data-id="[^"]+" style="[^"]*?width:([\d.]+)px;height:([\d.]+)px', _run(engine, graph)["map"]):
+        sizes.setdefault(size, set()).add((width, height))
+    assert sizes["big"] == sizes["tall"] == {("206", "82")}
+    big = [n for n in graph["nodes"] if n["size"] == "big"]
+    assert len(big) >= 5 and all(len(n.get("lines") or []) <= 2 for n in big)
+
+
+def test_more_model_services_do_not_make_the_map_wider(engine):
+    """页面把整张图按总宽缩放，图一宽所有字都变小：模型服务叠在一列里，加多少个都不撑宽。"""
+    i18n.set_language("zh")
+    widths = {_run(engine, sources.build(samples.facts(providers=[samples.provider(f"api-{i}", active=not i) for i in range(n)])))["width"] for n in (1, 2, 4)}
+    assert len(widths) == 1
+
+
 def test_page_text_follows_the_interface_language(engine):
     i18n.set_language("en")
     try:

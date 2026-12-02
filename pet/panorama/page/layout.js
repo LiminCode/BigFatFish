@@ -1,6 +1,6 @@
 /* 版面：位置全由数据算出。layout(G) 给每个节点、分区、通道算好坐标，返回后面几步共用的模型。
    哪里都不写死坐标：账号带 × 层的格子里放分区，分区里是列，节点在列里从上往下排。 */
-export const SZ = {bar:[176,28], row:[176,44], std:[206,60], tall:[206,82], big:[168,174]};
+export const SZ = {bar:[176,28], row:[176,44], std:[206,60], tall:[206,82], big:[206,82]};
 export const CH = 46, PADX = 30, PADT = 40, PADB = 24, VG = 10, GUT = 118, BRIDGE = 150, MX = 26, MY = 44, CAP = 36, BOT = 54;
 
 export function layout(G) {
