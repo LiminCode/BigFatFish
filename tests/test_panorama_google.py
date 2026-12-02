@@ -240,6 +240,44 @@ def test_without_either_the_map_has_no_google_tiles():
     assert not ids & {"agy_wsl", "agy_win", "acct_agy_wsl", "acct_agy_win", "gemini_app", "acct_gemini", "agy_app", "acct_agy_app"}
 
 
+def _everything() -> dict:
+    """两侧都装齐了的样子：Claude、Antigravity（CLI 和桌面版）、Gemini、两个模型服务、GitHub。"""
+    return {**_with_gemini(["dev@home.example"]), "wsl": _wsl(),
+            "antigravity_desktop": {"version": "2.37.0", "email": "dev@home.example", "signed_in": True, "settings_path": ""}}
+
+
+def test_each_account_wears_its_company_mark_instead_of_a_key():
+    from pet.panorama import render
+
+    graph = sources.build(_everything())
+    icons = {node_id: _node(graph, node_id).get("icon") for node_id in
+             ("acct_personal", "acct_work", "acct_agy_wsl", "acct_agy_app", "acct_gemini", "gh_personal")}
+    assert icons == {"acct_personal": "claude", "acct_work": "claude", "acct_agy_wsl": "antigravity", "acct_agy_app": "antigravity",
+                     "acct_gemini": "gemini", "gh_personal": "github"}
+    drawn = render.asset("util.js").decode("utf-8")
+    assert all(f"\n  {icon}:'" in drawn.replace("\r\n", "\n") for icon in icons.values()), "页面没有的图标会悄悄退成一个圆点"
+
+
+@pytest.mark.parametrize("host, icon", [
+    ("api.anthropic.com", "claude"), ("generativelanguage.googleapis.com", "gemini"), ("api.acme.example", None),
+    ("anthropic.com.evil.example", None), ("", None)])
+def test_a_model_service_wears_the_mark_of_the_company_behind_its_address(host, icon):
+    graph = sources.build(samples.facts(providers=[{**samples.provider(), "host": host}]))
+    assert _node(graph, "prov_api-1").get("icon") == icon
+
+
+def test_the_cloud_is_grouped_by_company_and_two_rows_are_enough():
+    """云端那一层的高度由最高的一列决定：Claude 账号和它的 connector 一列，Google 的账号一列，别全堆在一列里。"""
+    graph = sources.build(_everything())
+    columns: dict[tuple, list] = {}
+    for node in graph["nodes"]:
+        if node["region"].startswith("cloud_"):
+            columns.setdefault((node["region"], node["col"]), []).append(node["id"])
+    assert max(map(len, columns.values())) == 2, columns
+    assert columns["cloud_personal", 0] == ["acct_personal", "conn_p_rest"]
+    assert columns["cloud_personal", 1] == ["acct_agy_app", "acct_gemini"]
+
+
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_every_word_on_these_tiles_is_translated(language):
     i18n.set_language(language)
