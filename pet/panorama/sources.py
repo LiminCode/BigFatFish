@@ -277,7 +277,7 @@ def claude_code_windows(g: Graph, f: dict) -> None:
 @source
 def model_services(g: Graph, f: dict) -> None:
     health = f["api_health"]
-    for index, p in enumerate(f["providers"]):
+    for p in f["providers"]:                    # 全叠在一列：地图按总宽缩放，一块占一列会让整张图的字都变小
         key = p["key"]
         if not key["present"]:
             state = "bad"
@@ -285,7 +285,7 @@ def model_services(g: Graph, f: dict) -> None:
             state = {"ok": "live", "bad": "bad"}.get(health["state"], "unknown")
         else:
             state = "unknown"
-        g.node(f"prov_{p['id']}", "cloud_personal", 2 + index, "provider", p["name"], p["model"], state, "big",
+        g.node(f"prov_{p['id']}", "cloud_personal", 2, "provider", p["name"], p["model"], state, "big",
                lines=[p["host"], L("key.tail", tail=key["tail"]) if key["present"] else L("key.none")],
                badge=L("in_use") if p["active"] else "",
                facts=[[L("fact.service_id"), p["id"]], [L("fact.address"), p["base_url"]], [L("fact.model"), p["model"]],
@@ -494,9 +494,8 @@ def _gemini_app(g: Graph, gemini: dict) -> None:
 def repositories(g: Graph, f: dict) -> None:
     token, chat, backup = f["github_token"], f["chat"], f["config_backup"]
     personal, work = f["personal_vault"], f["work_vault"]
-    column = 2 + len(f["providers"])
     kb = chat["knowledge_base_repo"] or (L("kb.no_repo") if chat["knowledge_base_enabled"] else L("state.off"))
-    g.node("gh_personal", "cloud_personal", column, "repo", L("node.github", owner=_owner(personal["remote"]) or L("zone.personal")),
+    g.node("gh_personal", "cloud_personal", 3, "repo", L("node.github", owner=_owner(personal["remote"]) or L("zone.personal")),
            L("key.token_tail", tail=token["tail"]) if token["present"] else L("key.no_token"), "ok" if token["present"] else "warn", "big",
            icon="github", lines=[L("github.personal_uses")],
            facts=[[L("fact.fish_token"), L("key.token_where") if token["present"] else L("none")],
