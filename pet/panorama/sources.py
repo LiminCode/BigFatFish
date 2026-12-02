@@ -443,23 +443,51 @@ def _antigravity_tiles(g: Graph, side: str, agy: dict, src: dict | None) -> None
 
 @source
 def google_tools(g: Graph, f: dict) -> None:
-    """Google 那一家：两侧的 Antigravity CLI，和 Windows 上的 Gemini 桌面版（账号读不到，照实画成探测不到）。"""
+    """Google 那一家：两侧的 Antigravity CLI，Windows 上的 Antigravity 桌面版和 Gemini 桌面版。"""
     agy = f["win"].get("antigravity") or {}
     _antigravity_tiles(g, "win", agy, _src(agy.get("settings_path", "")))
     if _wsl_ready(f):
         agy = f["wsl"].get("antigravity") or {}
         _antigravity_tiles(g, "wsl", agy, _src(agy.get("settings_path", ""), "", "wsl", f["wsl"].get("distro", "")))
-    gemini = f.get("gemini_desktop") or {}
+    _antigravity_app(g, f.get("antigravity_desktop") or {})
+    _gemini_app(g, f.get("gemini_desktop") or {})
+
+
+def _antigravity_app(g: Graph, app: dict) -> None:
+    """Windows 上的 Antigravity 桌面版。登录着而且知道是谁 = 通；日志说没登录 = 断开；别的都是不知道。"""
+    if not app:
+        return
+    email, signed_in = app.get("email", ""), app.get("signed_in")
+    state = "bad" if signed_in is False else "ok" if signed_in and email else "unknown"
+    g.node("acct_agy_app", "cloud_personal", 0, "account", L("node.acct_agy_app"), email or L("unknown_account"), state, "big",
+           lines=[L("agy_app.used_by")],
+           facts=_pairs([L("agy_app.last_login"), email],
+                        [L("agy_app.signed_in"), {True: L("agy_app.yes"), False: L("agy_app.no")}.get(signed_in, L("agy_app.unsure"))],
+                        [L("fact.how_known"), L("agy_app.how_known")]))
+    g.node("agy_app", "win", 1, "entry", L("node.agy_app"), L("agy.sub", version=app.get("version") or "?"), "ok", icon="window",
+           source=_src(app.get("settings_path", "")))
+    g.edge("agy_app", "acct_agy_app", "account", _EDGE_FOR_NODE.get(state, "unknown"))
+    if state == "bad":
+        g.quest("warn", L("quest.agy_app_signed_out"), "acct_agy_app")
+
+
+def _gemini_app(g: Graph, gemini: dict) -> None:
+    """Windows 上的 Gemini 桌面版。认得出的账号写邮箱；还差几个认不出就照实说，不显示「通」。"""
     if not gemini:
         return
-    slot = gemini.get("account_slot")
-    g.node("acct_gemini", "cloud_personal", 0, "account", L("node.acct_gemini"),
-           L("unknown_account") if slot is None else L("gemini.at_least", n=slot + 1), "unknown", "big", lines=[L("gemini.used_by")],
-           facts=_pairs([L("gemini.slot"), "" if slot is None else L("gemini.slot_value", n=slot + 1)], [L("fact.note"), L("gemini.note")]))
+    slot, emails = gemini.get("account_slot"), gemini.get("emails") or []
+    missing = max(0, (slot or 0) + 1 - len(emails))
+    state = "unknown" if missing else "ok"
+    sub = _join(emails) or (L("unknown_account") if slot is None else L("gemini.at_least", n=slot + 1))
+    g.node("acct_gemini", "cloud_personal", 0, "account", L("node.acct_gemini"), sub, state, "big",
+           lines=[L("gemini.missing", n=missing) if emails and missing else L("gemini.used_by")],
+           facts=_pairs([L("fact.account"), _join(emails)], [L("gemini.slot"), "" if slot is None else L("gemini.slot_value", n=slot + 1)],
+                        [L("fact.how_known"), L("gemini.how_known") if emails else ""], [L("fact.note"), L("gemini.note")]))
     g.node("gemini_app", "win", 1, "entry", L("node.gemini_app"), L("agy.sub", version=gemini.get("version") or "?"), "ok", icon="window",
            source=_src(gemini.get("settings_path", "")))
-    g.edge("gemini_app", "acct_gemini", "account", "unknown")
-    g.quest("unknown", L("quest.gemini_accounts"), "acct_gemini")
+    g.edge("gemini_app", "acct_gemini", "account", _EDGE_FOR_NODE.get(state, "unknown"))
+    if missing:
+        g.quest("unknown", L("quest.gemini_accounts", n=missing), "acct_gemini")
 
 
 @source

@@ -674,8 +674,11 @@ flowchart LR
   所以 Windows 和 WSL 两侧用的是同一段代码，哪边装了哪边就有磁贴。账号从 `agy` 自己的运行日志里认，不读登录文件：登录文件在 = 通，
   只有日志提过账号 = 探测不到（可能退出了，也可能登录在系统钥匙串里），都没有 = 断开并进待处理。
   `~/.gemini/google_accounts.json` 是旧的 Gemini CLI 的，不拿来当 Antigravity 的账号。
-- **Gemini 桌面版的账号画成「探测不到」**（`probes.gemini_desktop`）：它的设置里只有 `lastAccountUrl` 里的登录位，日志里账号被它自己抹掉，
-  邮箱只在会话存储（Cookie、Local Storage）里。那是凭据，不读；所以只说「至少几个」，不猜是谁。
+- **Antigravity 桌面版**（`probes.antigravity_desktop`）：邮箱是它界面设置里的上次登录名；登没登录看语言服务日志末尾 2 MB 里，
+  「没登录」的报错和登录后才有的 `loadCodeAssist` 请求谁在最后。登录着且知道是谁 = 通，没登录 = 断开并进待处理，别的 = 探测不到。
+- **Gemini 桌面版的账号靠对 ID 认**（`probes.gemini_desktop`）：它自己的明文文件里没有邮箱，只有账号数字 ID（`flags/<ID>.json`）。
+  拿 ID 去 Chrome 的 profile 列表里对邮箱，只带出对得上的。登录位说「至少 n 个」、认出来的不够 n 个，就还是「探测不到」并写明差几个。
+  不说哪个正在用：实测加第二个账号之后 `active_account.json` 没跟着变。会话存储（Cookie、Local Storage）是凭据，不读。
 - 个人账号的 connector 只能画成「探测不到」：它们挂在 claude.ai 账号上，磁盘上只有「连过哪些」，Windows 上
   `claude mcp list` 返回空。如实画成灰点线并写进待处理，不猜。
 
@@ -692,11 +695,14 @@ flowchart LR
 - 依据是 VS Code 源码 `src/vs/code/electron-main/app.ts` 里处理协议链接的那两个函数（`handleProtocolUrl`、
   `getWindowOpenableFromProtocolUrl`）；VS Code 改了这些规则就要跟着改。
 
-Antigravity CLI / Gemini 桌面版升级后先核对这些（2026-12-02 按 `agy` 1.5.22、Gemini 1.21.1 实测）：
+Antigravity CLI / Antigravity 桌面版 / Gemini 桌面版升级后先核对这些（2026-12-02 按 `agy` 1.5.22、Antigravity 2.37.0、Gemini 1.21.1 实测）：
 
 - `~/.gemini/antigravity-cli/log/cli-<年月日>_<时分秒>.log` 里的 `applyAuthResult: email=…, authMethod=…`（首次登录和之后的静默登录都写）；
   `~/.gemini/bin/agy.version.json` 的 `version`；`~/.gemini/antigravity-cli/antigravity-oauth-token`（只看在不在）。
-- Windows：`%LOCALAPPDATA%/Google/Gemini/app-<版本>/`（取最大的版本号）；`%APPDATA%/gemini/settings.json` 的 `lastAccountUrl`（`…/u/<n>/app`，n 从 0 数）。
+- Windows：`%LOCALAPPDATA%/Google/Gemini/app-<版本>/`（取最大的版本号）；`%APPDATA%/gemini/settings.json` 的 `lastAccountUrl`（`…/u/<n>/app`，n 从 0 数）；
+  同目录 `flags/<账号数字 ID>.json`（只看文件名）；Chrome 的 `%LOCALAPPDATA%/Google/Chrome/User Data/Local State` 里 `profile.info_cache` 的 `gaia_id`、`user_name`。
+- Windows：`%LOCALAPPDATA%/Programs/antigravity/Antigravity.exe`（在不在）；`%APPDATA%/Antigravity/app_storage.json` 的 `agy.onboarding.lastLoginUsername`；
+  `logs/main.log` 的 `Starting app (v…)`；`logs/language_server.log` 的 `You are not logged into Antigravity` 和 `v1internal:loadCodeAssist`。
 
 Claude Code 升级后先核对 `claude_home_probe.py` 读的这些：
 

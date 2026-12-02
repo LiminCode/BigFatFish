@@ -22,6 +22,7 @@ SecretGet = Callable[[str], str]
 GitRunner = Callable[..., "tuple[int, str]"]
 WSL_TIMEOUT_S = 150.0      # 发行版冷启动 + ``claude mcp list`` 逐个体检（实测 6-9 秒），留足余量
 GIT_TIMEOUT_S = 10.0
+APP_LOG_BYTES = 2 * 1024 * 1024   # 桌面应用的日志只读末尾这么多
 TAIL_MIN_LENGTH = 12       # 比这短的秘密不露末位：露 4 位就是露了三分之一
 SCHEDULE_RUNS = 12         # 定时同步磁贴的历史条留最近几次
 SCHEDULE_LOOKBACK = 600    # 为了给每项功能凑出那几次，最多往回看这么多条运行记录（Slack 关注一天就上百条）
@@ -208,11 +209,55 @@ def mirror_info(vault_dir: str | Path) -> dict:
     return {**info, "exists": True, "commit": found.group(1) if found else "", "at": found.group(2).strip() if found else ""}
 
 
-def gemini_desktop(home: str | Path) -> dict:
-    """Windows 上的 Gemini 桌面版：版本、上次停在第几个登录位。没装是 ``{}``。
+def _json_dict(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
-    它登录的是谁，明文文件里没有：设置里只有 ``lastAccountUrl``（``…/u/<n>/app``，n 从 0 数），所以只能说「至少 n+1 个账号」。
-    邮箱在它的会话存储（Cookie、Local Storage）里，那是凭据，不读。"""
+
+def _chrome_emails(data: Path, ids: set[str]) -> list[str]:
+    """这几个 Google 账号数字 ID 各是哪个邮箱：查 Chrome 的 profile 列表（``Local State`` 的 ``profile.info_cache``，明文）。
+    只带出对得上的邮箱；同一个文件里别的东西（别的 profile、加密用的密钥）不看、不留。"""
+    profile = _json_dict(data / "Local" / "Google" / "Chrome" / "User Data" / "Local State").get("profile")
+    rows = profile.get("info_cache") if isinstance(profile, dict) else None
+    return sorted({str(row["user_name"]) for row in (rows.values() if isinstance(rows, dict) else ())
+                   if isinstance(row, dict) and row.get("user_name") and str(row.get("gaia_id") or "") in ids})
+
+
+def _log_tail(path: Path) -> str:
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(max(0, path.stat().st_size - APP_LOG_BYTES))
+            return fh.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def antigravity_desktop(home: str | Path) -> dict:
+    """Windows 上的 Antigravity 桌面版：版本、上次登录的邮箱、现在登没登录。没装是 ``{}``。
+
+    邮箱是它界面设置里的 ``agy.onboarding.lastLoginUsername``。``signed_in`` 看语言服务日志里谁在最后：「没登录」的报错，
+    还是登录后才有的 ``loadCodeAssist`` 请求；两样都没有是 ``None``。登录令牌在哪、里面是什么，不看。"""
+    data = Path(home) / "AppData"
+    if not (data / "Local" / "Programs" / "antigravity" / "Antigravity.exe").is_file():
+        return {}
+    folder = data / "Roaming" / "Antigravity"
+    settings = folder / "app_storage.json"
+    started = re.findall(r"Starting app \(v([\d.]+)\)", _log_tail(folder / "logs" / "main.log"))
+    log = _log_tail(folder / "logs" / "language_server.log")
+    inside, outside = log.rfind("v1internal:loadCodeAssist"), log.rfind("You are not logged into Antigravity")
+    return {"version": started[-1] if started else "", "email": str(_json_dict(settings).get("agy.onboarding.lastLoginUsername") or ""),
+            "signed_in": None if inside == outside else inside > outside, "settings_path": str(settings)}
+
+
+def gemini_desktop(home: str | Path) -> dict:
+    """Windows 上的 Gemini 桌面版：版本、上次停在第几个登录位、认得出的账号邮箱。没装是 ``{}``。
+
+    它自己的明文文件里没有邮箱，只有两样：设置里的 ``lastAccountUrl``（``…/u/<n>/app``，n 从 0 数 = 至少 n+1 个账号），
+    和按账号数字 ID 命名的 ``flags/<ID>.json``。ID 拿去 Chrome 的 profile 列表里对邮箱；没在 Chrome 登录过的、Gemini 还没给它
+    建文件的，就认不出来。哪个是正在用的也不说：``active_account.json`` 换账号后不一定跟着变。会话存储是凭据，不读。"""
     data = Path(home) / "AppData"
     versions = [tuple(int(part) for part in match.group(1).split("."))
                 for folder in (data / "Local" / "Google" / "Gemini").glob("app-*")
@@ -220,13 +265,10 @@ def gemini_desktop(home: str | Path) -> dict:
     if not versions:
         return {}
     settings = data / "Roaming" / "gemini" / "settings.json"
-    try:
-        saved = json.loads(settings.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        saved = {}
-    slot = re.search(r"/u/(\d+)(?:/|$)", str(saved.get("lastAccountUrl") or "")) if isinstance(saved, dict) else None
+    slot = re.search(r"/u/(\d+)(?:/|$)", str(_json_dict(settings).get("lastAccountUrl") or ""))
+    ids = {path.stem for path in (settings.parent / "flags").glob("*.json") if path.stem.isdigit()}
     return {"version": ".".join(str(part) for part in max(versions)), "account_slot": int(slot.group(1)) if slot else None,
-            "settings_path": str(settings)}
+            "emails": _chrome_emails(data, ids) if ids else [], "settings_path": str(settings)}
 
 
 def windows_side(cfg: dict, *, cfg_path: str | Path, secret_get: SecretGet, api_health: tuple[str, str] = ("unknown", ""),
@@ -256,6 +298,7 @@ def windows_side(cfg: dict, *, cfg_path: str | Path, secret_get: SecretGet, api_
         "schedules": schedules(cfg_path.parent),
         "win": claude_home_probe.probe(home or Path.home()),
         "gemini_desktop": gemini_desktop(home or Path.home()),
+        "antigravity_desktop": antigravity_desktop(home or Path.home()),
     }
     storage_started = time.perf_counter()
     facts["storage"] = storage_probe.collect(cfg, config_dir=cfg_path.parent, home=home or Path.home(),

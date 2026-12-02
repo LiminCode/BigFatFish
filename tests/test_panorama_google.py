@@ -83,7 +83,7 @@ def _gemini(home: Path, url: str = "https://gemini.google.com/u/1/app") -> Path:
 def test_the_gemini_app_gives_its_version_and_how_many_accounts_at_least(tmp_path):
     out = probes.gemini_desktop(_gemini(tmp_path))
     assert out["version"] == "1.21.1", "按数字比，不按字母比"
-    assert out["account_slot"] == 1 and out["settings_path"].endswith("settings.json")
+    assert out["account_slot"] == 1 and out["settings_path"].endswith("settings.json") and out["emails"] == []
     assert "device-id" not in json.dumps(out)
 
 
@@ -94,6 +94,60 @@ def test_without_a_slot_in_the_address_the_count_is_unknown(tmp_path, url):
 
 def test_no_gemini_app_is_empty(tmp_path):
     assert probes.gemini_desktop(tmp_path) == {}
+
+
+def _chrome(home: Path, *profiles: tuple[str, str]) -> None:
+    rows = {f"Profile {i}": {"gaia_id": gaia, "user_name": email} for i, (gaia, email) in enumerate(profiles)}
+    _write(home / "AppData" / "Local" / "Google" / "Chrome" / "User Data" / "Local State",
+           json.dumps({"os_crypt": {"encrypted_key": SECRET}, "profile": {"info_cache": rows}}))
+
+
+def test_gemini_accounts_are_named_by_the_id_chrome_also_knows(tmp_path):
+    """Gemini 给每个账号留一份 ``flags/<账号数字 ID>.json``；Chrome 的 profile 列表里有同一个 ID 和它的邮箱。"""
+    home = _gemini(tmp_path)
+    flags = home / "AppData" / "Roaming" / "gemini" / "flags"
+    for name in ("111", "333", "default", "active_account"):
+        _write(flags / f"{name}.json", "{}")
+    _chrome(home, ("111", "dev@home.example"), ("222", "other@acme.example"))
+    out = probes.gemini_desktop(home)
+    assert out["emails"] == ["dev@home.example"], "只带出对得上的；Chrome 里别的账号和 Gemini 无关，不带"
+    assert SECRET not in json.dumps(out) and "other@" not in json.dumps(out)
+
+
+def test_a_broken_chrome_profile_list_only_costs_the_emails(tmp_path):
+    home = _gemini(tmp_path)
+    _write(home / "AppData" / "Roaming" / "gemini" / "flags" / "111.json", "{}")
+    _write(home / "AppData" / "Local" / "Google" / "Chrome" / "User Data" / "Local State", '{"profile": {"info_cache": ["odd"]}}')
+    assert probes.gemini_desktop(home)["emails"] == []
+
+
+# ───────────────────────── 探针：Antigravity 桌面版 ─────────────────────────
+
+OUT_LINE, IN_LINE = "E1202 errorreport.go:282] You are not logged into Antigravity.", "I1202 http_helpers.go:787] URL: https://x/v1internal:loadCodeAssist Trace: 0x1"
+
+
+def _antigravity(home: Path, *log: str, email: str = "dev@home.example") -> Path:
+    _write(home / "AppData" / "Local" / "Programs" / "antigravity" / "Antigravity.exe")
+    data = home / "AppData" / "Roaming" / "Antigravity"
+    _write(data / "app_storage.json", json.dumps({"agy.onboarding.lastLoginUsername": email, "aux-pane-v2-session": "private"}))
+    _write(data / "logs" / "main.log", "[info] Starting app (v2.36.0) with\n[info] Starting app (v2.37.0) with dynamic port")
+    _write(data / "logs" / "language_server.log", "\n".join(log))
+    return home
+
+
+@pytest.mark.parametrize("log, signed_in", [
+    ((OUT_LINE, IN_LINE), True), ((OUT_LINE, IN_LINE, OUT_LINE), False), ((IN_LINE,), True), ((OUT_LINE,), False), (("noise",), None)])
+def test_the_last_word_in_the_log_says_whether_it_is_signed_in(tmp_path, log, signed_in):
+    out = probes.antigravity_desktop(_antigravity(tmp_path, *log))
+    assert out["signed_in"] is signed_in and out["email"] == "dev@home.example" and out["version"] == "2.37.0"
+    assert "private" not in json.dumps(out)
+
+
+def test_no_antigravity_app_is_empty_and_a_fresh_one_has_no_account(tmp_path):
+    assert probes.antigravity_desktop(tmp_path) == {}
+    _write(tmp_path / "AppData" / "Local" / "Programs" / "antigravity" / "Antigravity.exe")
+    out = probes.antigravity_desktop(tmp_path)
+    assert (out["version"], out["email"], out["signed_in"]) == ("", "", None)
 
 
 # ───────────────────────── 图 ─────────────────────────
@@ -141,23 +195,55 @@ def test_the_same_cli_on_windows_lands_on_the_personal_side():
     assert _node(graph, "acct_agy_win")["region"] == "cloud_personal" and _node(graph, "agy_win")["region"] == "win"
 
 
+def _with_gemini(emails=(), slot=1) -> dict:
+    return {**samples.facts(), "gemini_desktop": {"version": "1.21.1", "account_slot": slot, "emails": list(emails),
+                                                  "settings_path": "C:\\x\\settings.json"}}
+
+
 def test_the_gemini_app_says_its_accounts_cannot_be_read_instead_of_guessing():
-    facts = {**samples.facts(), "gemini_desktop": {"version": "1.21.1", "account_slot": 1, "settings_path": "C:\\x\\settings.json"}}
-    graph = sources.build(facts)
+    graph = sources.build(_with_gemini())
     account = _node(graph, "acct_gemini")
     assert account["state"] == "unknown" and "2" in account["sub"] and "@" not in json.dumps(account, ensure_ascii=False)
     assert _line(graph, "gemini_app", "acct_gemini") == "unknown"
     assert any(q["sev"] == "unknown" and q["node"] == "acct_gemini" for q in graph["quests"])
 
 
+def test_a_gemini_account_that_is_known_is_named_and_the_missing_one_is_still_admitted():
+    """上次停在第 2 个登录位，只认出 1 个：写出来，但不说它就是正在用的那个，也不显示「通」。"""
+    graph = sources.build(_with_gemini(["dev@home.example"]))
+    account = _node(graph, "acct_gemini")
+    assert account["sub"] == "dev@home.example" and account["state"] == "unknown"
+    assert any("1" in line for line in account["lines"]) and any(q["node"] == "acct_gemini" for q in graph["quests"])
+
+
+@pytest.mark.parametrize("slot", [0, 1])
+def test_all_gemini_accounts_known_is_green(slot):
+    graph = sources.build(_with_gemini(["dev@home.example", "dev@work.example"], slot=slot))
+    assert _node(graph, "acct_gemini")["state"] == "ok" and _line(graph, "gemini_app", "acct_gemini") == "ok"
+    assert not any(q["node"] == "acct_gemini" for q in graph["quests"])
+
+
+@pytest.mark.parametrize("signed_in, email, state, line", [
+    (True, "dev@home.example", "ok", "ok"), (None, "dev@home.example", "unknown", "unknown"),
+    (True, "", "unknown", "unknown"), (False, "dev@home.example", "bad", "broken")])
+def test_the_antigravity_app_is_a_tile_with_its_account(signed_in, email, state, line):
+    facts = {**samples.facts(), "antigravity_desktop": {"version": "2.37.0", "email": email, "signed_in": signed_in, "settings_path": ""}}
+    graph = sources.build(facts)
+    account, app = _node(graph, "acct_agy_app"), _node(graph, "agy_app")
+    assert account["state"] == state and _line(graph, "agy_app", "acct_agy_app") == line
+    assert account["region"] == "cloud_personal" and app["region"] == "win" and "2.37.0" in app["sub"]
+    assert any(q["node"] == "acct_agy_app" for q in graph["quests"]) is (signed_in is False)
+
+
 def test_without_either_the_map_has_no_google_tiles():
     ids = {n["id"] for n in sources.build(samples.facts())["nodes"]}
-    assert not ids & {"agy_wsl", "agy_win", "acct_agy_wsl", "acct_agy_win", "gemini_app", "acct_gemini"}
+    assert not ids & {"agy_wsl", "agy_win", "acct_agy_wsl", "acct_agy_win", "gemini_app", "acct_gemini", "agy_app", "acct_agy_app"}
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_every_word_on_these_tiles_is_translated(language):
     i18n.set_language(language)
     facts = {**samples.facts(wsl=_wsl(login_file=False, email=""), win={**samples.home(), "antigravity": _agy()}),
-             "gemini_desktop": {"version": "", "account_slot": None, "settings_path": ""}}
+             "gemini_desktop": {"version": "", "account_slot": None, "emails": ["dev@home.example"], "settings_path": ""},
+             "antigravity_desktop": {"version": "", "email": "", "signed_in": False, "settings_path": ""}}
     assert "panorama." not in json.dumps(sources.build(facts), ensure_ascii=False)
