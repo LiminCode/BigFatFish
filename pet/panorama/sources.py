@@ -418,6 +418,50 @@ def claude_code_wsl(g: Graph, f: dict) -> None:
                 action={"name": "repair_hooks", "agent": "claude_wsl", "side": "wsl"})
 
 
+def _antigravity_tiles(g: Graph, side: str, agy: dict, src: dict | None) -> None:
+    """一侧的 Antigravity CLI：本机一块、账号一块、中间一条账号线。没装就什么都不画。
+
+    登录文件在 = 通。只有日志里提过账号 = 不知道（可能退出了，也可能登录存在系统钥匙串里）。都没有 = 没登录。"""
+    if not agy:
+        return
+    cloud, cloud_col = ("cloud_work", 1) if side == "wsl" else ("cloud_personal", 0)        # 和那一侧的 Claude 账号同一列
+    email = agy.get("email", "")
+    state = "ok" if agy.get("login_file") else "unknown" if email else "bad"
+    account, cli = f"acct_agy_{side}", f"agy_{side}"
+    g.node(account, cloud, cloud_col, "account", L("node.acct_agy"), email or L("unknown_account"), state, "big",
+           lines=[L("agy.used_by")],
+           facts=_pairs([L("fact.account"), email], [L("agy.auth_method"), agy.get("auth_method", "")],
+                        [L("agy.seen_at"), agy.get("seen_at", "")],
+                        [L("fact.credentials"), L("agy.login_file") if agy.get("login_file") else L("agy.no_login_file")],
+                        [L("fact.how_known"), L("agy.how_known")]))
+    g.node(cli, side, 1, "entry", L("node.agy"), L("agy.sub", version=agy.get("version") or "?"), "ok",
+           facts=_pairs([L("agy.version"), agy.get("version", "")]), source=src)
+    g.edge(cli, account, "account", _EDGE_FOR_NODE.get(state, "unknown"))
+    if state == "bad":
+        g.quest("warn", L("quest.agy_signed_out", side=L(f"side.{side}")), account)
+
+
+@source
+def google_tools(g: Graph, f: dict) -> None:
+    """Google 那一家：两侧的 Antigravity CLI，和 Windows 上的 Gemini 桌面版（账号读不到，照实画成探测不到）。"""
+    agy = f["win"].get("antigravity") or {}
+    _antigravity_tiles(g, "win", agy, _src(agy.get("settings_path", "")))
+    if _wsl_ready(f):
+        agy = f["wsl"].get("antigravity") or {}
+        _antigravity_tiles(g, "wsl", agy, _src(agy.get("settings_path", ""), "", "wsl", f["wsl"].get("distro", "")))
+    gemini = f.get("gemini_desktop") or {}
+    if not gemini:
+        return
+    slot = gemini.get("account_slot")
+    g.node("acct_gemini", "cloud_personal", 0, "account", L("node.acct_gemini"),
+           L("unknown_account") if slot is None else L("gemini.at_least", n=slot + 1), "unknown", "big", lines=[L("gemini.used_by")],
+           facts=_pairs([L("gemini.slot"), "" if slot is None else L("gemini.slot_value", n=slot + 1)], [L("fact.note"), L("gemini.note")]))
+    g.node("gemini_app", "win", 1, "entry", L("node.gemini_app"), L("agy.sub", version=gemini.get("version") or "?"), "ok", icon="window",
+           source=_src(gemini.get("settings_path", "")))
+    g.edge("gemini_app", "acct_gemini", "account", "unknown")
+    g.quest("unknown", L("quest.gemini_accounts"), "acct_gemini")
+
+
 @source
 def repositories(g: Graph, f: dict) -> None:
     token, chat, backup = f["github_token"], f["chat"], f["config_backup"]
