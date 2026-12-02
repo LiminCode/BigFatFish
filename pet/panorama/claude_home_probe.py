@@ -31,6 +31,10 @@ _CWD_RE = re.compile(r'"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"')
 _FRONT_RE = re.compile(r"\ufeff?---\r?\n(.*?)\r?\n---", re.S)
 _RULE_RE = re.compile(r"^- \*\*(.+?)\*\*[ \t]*(?:[—–-]+[ \t]*)?(.*)$", re.M)
 TOOL_DIRS = (".config/gh", ".aws", ".kube", ".cursor", ".gemini")
+AGY_LOG_LIMIT = 10              # 找 Antigravity 登录的是谁，最多往回翻这么多份日志
+AGY_LOG_BYTES = 2 * 1024 * 1024  # 一份日志最多读开头这么多
+_AGY_LOGIN_RE = re.compile(r"applyAuthResult: email=([^,\s]+), authMethod=([^,\s]*)")
+_AGY_LOG_NAME_RE = re.compile(r"cli-(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)\d\d\.log$")
 
 
 def _load(path):
@@ -410,6 +414,32 @@ def mirror_log_summary(path):
     return {**out, "state": "error", "text": last[:200]}
 
 
+def antigravity_cli(home):
+    """Google 的 Antigravity CLI（``agy``）：版本、登录的是谁、登录文件在不在。没装是 ``{}``。
+
+    账号只从它自己的运行日志里认（每次启动，包括不用重新登录的那种，都写一行 ``applyAuthResult: email=…``）：最新一份
+    提到账号的日志里的最后一次。登录文件是凭据，照这里的规矩只看在不在。旁边的 ``~/.gemini/google_accounts.json``
+    是旧的 Gemini CLI 的，不是它的，不拿来充数。"""
+    folder = os.path.join(str(home), ".gemini", "antigravity-cli")
+    if not os.path.isdir(folder):
+        return {}
+    email, method, seen = "", "", ""
+    for path in sorted(glob.glob(os.path.join(folder, "log", "cli-*.log")), reverse=True)[:AGY_LOG_LIMIT]:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                logins = _AGY_LOGIN_RE.findall(fh.read(AGY_LOG_BYTES))
+        except OSError:
+            continue
+        if logins:
+            email, method = logins[-1]
+            stamp = _AGY_LOG_NAME_RE.search(path)
+            seen = "{}-{}-{} {}:{}".format(*stamp.groups()) if stamp else _mtime(path)
+            break
+    return {"version": str(_load(os.path.join(str(home), ".gemini", "bin", "agy.version.json")).get("version") or ""),
+            "email": email, "auth_method": method, "seen_at": seen, "settings_path": os.path.join(folder, "settings.json"),
+            "login_file": os.path.isfile(os.path.join(folder, "antigravity-oauth-token"))}
+
+
 def probe(home, with_mcp=False, mcp_timeout=90):
     """地图上关于这一个家目录的全部事实。``with_mcp`` 会去跑 ``claude mcp list``（逐个体检，要几秒）。"""
     home = str(home)
@@ -450,6 +480,7 @@ def probe(home, with_mcp=False, mcp_timeout=90):
         "credentials_file": os.path.isfile(os.path.join(claude, ".credentials.json")),
         "tools": [name for name in TOOL_DIRS if os.path.exists(os.path.join(home, *name.split("/")))],
         "ssh_hosts": _ssh_hosts(home), "connectors": connectors, "mcp_probe_seconds": seconds,
+        "antigravity": antigravity_cli(home),
     }
 
 

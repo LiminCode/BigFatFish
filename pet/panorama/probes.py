@@ -208,6 +208,27 @@ def mirror_info(vault_dir: str | Path) -> dict:
     return {**info, "exists": True, "commit": found.group(1) if found else "", "at": found.group(2).strip() if found else ""}
 
 
+def gemini_desktop(home: str | Path) -> dict:
+    """Windows 上的 Gemini 桌面版：版本、上次停在第几个登录位。没装是 ``{}``。
+
+    它登录的是谁，明文文件里没有：设置里只有 ``lastAccountUrl``（``…/u/<n>/app``，n 从 0 数），所以只能说「至少 n+1 个账号」。
+    邮箱在它的会话存储（Cookie、Local Storage）里，那是凭据，不读。"""
+    data = Path(home) / "AppData"
+    versions = [tuple(int(part) for part in match.group(1).split("."))
+                for folder in (data / "Local" / "Google" / "Gemini").glob("app-*")
+                if (match := re.fullmatch(r"app-(\d+(?:\.\d+)*)", folder.name))]
+    if not versions:
+        return {}
+    settings = data / "Roaming" / "gemini" / "settings.json"
+    try:
+        saved = json.loads(settings.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    slot = re.search(r"/u/(\d+)(?:/|$)", str(saved.get("lastAccountUrl") or "")) if isinstance(saved, dict) else None
+    return {"version": ".".join(str(part) for part in max(versions)), "account_slot": int(slot.group(1)) if slot else None,
+            "settings_path": str(settings)}
+
+
 def windows_side(cfg: dict, *, cfg_path: str | Path, secret_get: SecretGet, api_health: tuple[str, str] = ("unknown", ""),
                  home: str | Path | None = None, run_git: GitRunner = personal_vault.run_git) -> dict:
     """这台 Windows 上能读到的全部事实（不含 WSL）。``api_health`` 是岛上那个体检器的最近结论。"""
@@ -234,6 +255,7 @@ def windows_side(cfg: dict, *, cfg_path: str | Path, secret_get: SecretGet, api_
         "vault_schedule": vault_schedule(cfg, cfg_path.parent),
         "schedules": schedules(cfg_path.parent),
         "win": claude_home_probe.probe(home or Path.home()),
+        "gemini_desktop": gemini_desktop(home or Path.home()),
     }
     storage_started = time.perf_counter()
     facts["storage"] = storage_probe.collect(cfg, config_dir=cfg_path.parent, home=home or Path.home(),

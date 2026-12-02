@@ -670,6 +670,12 @@ flowchart LR
 - **读 WSL 里的文件每次起一个 `wsl.exe`**，没有做常驻的代理：点「查看」是偶尔的事，0.1 秒可以接受，常驻进程要管生命周期。
 - 菜单项放根菜单而不是子菜单：一次右键就点得到，代价是根菜单又长一项（「工具与帮助」子菜单 2026-11-18 已删，ADR 0017；2026-11-21 起和
   四张内容页排在第一组）。旧版菜单模板（`pet/context_menus/legacy.py`）有意没加它（四张内容页旧版有）。
+- **Google 那一家（来源 `google_tools`）**：Antigravity CLI 的探针 `claude_home_probe.antigravity_cli` 在同一份家目录探针里，
+  所以 Windows 和 WSL 两侧用的是同一段代码，哪边装了哪边就有磁贴。账号从 `agy` 自己的运行日志里认，不读登录文件：登录文件在 = 通，
+  只有日志提过账号 = 探测不到（可能退出了，也可能登录在系统钥匙串里），都没有 = 断开并进待处理。
+  `~/.gemini/google_accounts.json` 是旧的 Gemini CLI 的，不拿来当 Antigravity 的账号。
+- **Gemini 桌面版的账号画成「探测不到」**（`probes.gemini_desktop`）：它的设置里只有 `lastAccountUrl` 里的登录位，日志里账号被它自己抹掉，
+  邮箱只在会话存储（Cookie、Local Storage）里。那是凭据，不读；所以只说「至少几个」，不猜是谁。
 - 个人账号的 connector 只能画成「探测不到」：它们挂在 claude.ai 账号上，磁盘上只有「连过哪些」，Windows 上
   `claude mcp list` 返回空。如实画成灰点线并写进待处理，不猜。
 
@@ -685,6 +691,12 @@ flowchart LR
   和手头的项目混在一起。VS Code 打开之前会把这个参数摘掉，不会变成路径的一部分。
 - 依据是 VS Code 源码 `src/vs/code/electron-main/app.ts` 里处理协议链接的那两个函数（`handleProtocolUrl`、
   `getWindowOpenableFromProtocolUrl`）；VS Code 改了这些规则就要跟着改。
+
+Antigravity CLI / Gemini 桌面版升级后先核对这些（2026-12-02 按 `agy` 1.5.22、Gemini 1.21.1 实测）：
+
+- `~/.gemini/antigravity-cli/log/cli-<年月日>_<时分秒>.log` 里的 `applyAuthResult: email=…, authMethod=…`（首次登录和之后的静默登录都写）；
+  `~/.gemini/bin/agy.version.json` 的 `version`；`~/.gemini/antigravity-cli/antigravity-oauth-token`（只看在不在）。
+- Windows：`%LOCALAPPDATA%/Google/Gemini/app-<版本>/`（取最大的版本号）；`%APPDATA%/gemini/settings.json` 的 `lastAccountUrl`（`…/u/<n>/app`，n 从 0 数）。
 
 Claude Code 升级后先核对 `claude_home_probe.py` 读的这些：
 

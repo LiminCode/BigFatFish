@@ -5,6 +5,10 @@
 
 新的一条加在最上面（规则见 [`AGENTS.md`](AGENTS.md) 的 Delivery evidence discipline）。
 
+## 2026-12
+
+- 12-02 配置全景看得到 Google 那一家了：Antigravity CLI（`agy`）的版本和登录的账号（WSL、Windows 两侧都认）；Windows 上的 Gemini 桌面版显示版本和「至少几个账号」，邮箱本机读不到就如实标「探测不到」
+
 ## 2026-11
 
 - 11-27 配置全景和报告页放在后台多久都不会断了；肥鱼重启时页面顶上显示「正在重连」，肥鱼回来后自己接上，不用再从肥鱼里重新打开
