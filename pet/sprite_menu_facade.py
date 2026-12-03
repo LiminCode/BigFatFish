@@ -587,10 +587,11 @@ class SpriteMenuFacade:
 
     # ---- VS Code 工作区（右键菜单子项；条目与点击见 pet/vscode_workspaces.py）----
     def vscode_workspace_entries(self) -> list:
-        from .vscode_workspaces import CONFIG_KEY, list_workspaces
+        # 限时拿：清单要读 WSL 里的文件，WSL 不回话时一次读要等一两分钟，菜单不能跟着等
+        from .vscode_workspaces import CONFIG_KEY, menu_entries
 
         try:
-            return list_workspaces(self.cfg.get(CONFIG_KEY))
+            return menu_entries(self.cfg.get(CONFIG_KEY))
         except Exception:  # noqa: BLE001 - VS Code 的记录读坏了只是列不出来，不能让菜单打不开
             logging.exception("VS Code 工作区：读取列表失败")
             return []

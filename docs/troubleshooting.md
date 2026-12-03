@@ -92,6 +92,21 @@ localhost 绕过。已知没做：只有代理能出网的用户，歌词会取�
 - 从 Git Bash 起的 Python 访问不到 `\\wsl.localhost`（报 `WinError 3`）。要读共享的探针从 PowerShell 起。
 - 在 Windows 侧用 `code --remote wsl+<发行版> <路径>` 打开 WSL 目录不可靠（返回 0 却不开窗口）；
   改成在 WSL 里执行 `code .`。
+- **GUI 线程上不许读共享**。发行版「在运行」不等于会回话：虚拟机卡住时 `wsl --list --running` 照样列出它，
+  而对共享的 `open` / `isdir` 要等 90～110 秒才超时返回，`wsl.exe -e` 也不回。读共享放后台线程，
+  GUI 线程限时等、等不到用旧结果（做法见 `vscode_workspaces.BoundedListing`）。
+
+### 症状：右键肥鱼后整只鱼「未响应」一两分钟，之后自己恢复
+
+2026-12-02 遇到：右键菜单在 GUI 线程上读「VS Code 工作区」清单，其中有 WSL 里的工作区文件；WSL 虚拟机当时卡住。
+认法：
+
+- 日志里有 `tick 间隔 … max=9xxxx ms` 这种上万毫秒的一行，前后没有报错；卡住时进程几乎不占 CPU（在等，不是死循环）。
+- `py-spy dump --pid <pid>` 的主线程停在 `claude_session_jump._read_workspace_file` 的 `open` 上。
+- 在 PowerShell 里 `Test-Path \\wsl.localhost\<发行版>\home` 十秒不回（放进 `Start-Job` 里问，别直接问——会把自己的终端也卡住）。
+
+菜单这条路已经改成限时拿清单，日志里会留一行「清单 0.6 秒内没读完」。WSL 本身要恢复只能 `wsl --shutdown`
+（会结束里面所有会话，自己决定什么时候做）。
 
 ## 无界面 `claude -p` 里的连接器：要登录的是 claude.ai 连接器，不是插件
 

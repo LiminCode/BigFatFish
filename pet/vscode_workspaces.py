@@ -18,10 +18,12 @@
 
 from __future__ import annotations
 
+import logging
 import ntpath
 import os
 import posixpath
 import re
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -323,6 +325,68 @@ def list_workspaces(settings, *, opened: list[WorkspaceEntry] | None = None,
     # 稳定排序：开着的几个之间保持 VS Code 清单里的顺序；目录里的按文件名；最近的按时间
     ordered = sorted(merged.values(), key=lambda item: (rank(item), -item.last_used))
     return disambiguate(ordered[:settings["menu_limit"]])
+
+
+# ---------------------------------------------------------------- 菜单拿清单：限时
+
+MENU_BUDGET_S = 0.6     # 右键到菜单出来，最多为这份清单多等这么久
+
+
+class BoundedListing:
+    """在后台线程读清单，调用方最多等 ``budget`` 秒；等不到就先用上一次读成的。
+
+    为什么要有：右键菜单是在界面线程上建的，而这份清单要经 ``\\\\wsl.localhost`` 读 WSL 里的
+    文件。WSL 不回话时一次读要等共享超时（实测 90～110 秒），整只鱼就跟着「未响应」。
+
+    - 读得完：和直接调一样，每次右键都是新读的；
+    - 读不完：返回上一次读成的（还没读成过就是空的）；迟到的结果留着，下一次右键用；
+    - 上一次还卡在路上：不再起新的线程，立刻返回——卡多久都只占一个线程。
+    """
+
+    def __init__(self, load: Callable[[object], list[WorkspaceEntry]], *, budget: float = MENU_BUDGET_S):
+        self._load, self._budget = load, budget
+        self._lock = threading.Lock()
+        self._last: list[WorkspaceEntry] = []
+        self._pending: threading.Event | None = None
+
+    def peek(self) -> list[WorkspaceEntry]:
+        """上一次读成的那份（不触发读）。"""
+        with self._lock:
+            return list(self._last)
+
+    def get(self, settings) -> list[WorkspaceEntry]:
+        with self._lock:
+            if self._pending is not None:
+                return list(self._last)
+            done = self._pending = threading.Event()
+        threading.Thread(target=self._run, args=(settings, done), name="vscode-workspaces", daemon=True).start()
+        if not done.wait(self._budget):
+            logging.warning("VS Code 工作区：清单 %.1f 秒内没读完（多半是 WSL 没回话），菜单先用上一次的", self._budget)
+        return self.peek()
+
+    def _run(self, settings, done: threading.Event) -> None:
+        began = time.monotonic()
+        try:
+            found = list(self._load(settings))
+        except Exception:  # noqa: BLE001 - VS Code 的记录读坏了只是列不出新的，不能让菜单打不开
+            logging.exception("VS Code 工作区：读取列表失败")
+            found = None
+        took = time.monotonic() - began
+        with self._lock:
+            if found is not None:
+                self._last = found
+            self._pending = None
+        done.set()
+        if took > self._budget:
+            logging.warning("VS Code 工作区：清单读了 %.1f 秒才回来", took)
+
+
+_MENU_LISTING = BoundedListing(lambda settings: list_workspaces(settings))
+
+
+def menu_entries(settings) -> list[WorkspaceEntry]:
+    """右键菜单用的清单：不会让界面线程等超过 ``MENU_BUDGET_S``。"""
+    return _MENU_LISTING.get(settings)
 
 
 def disambiguate(entries: list[WorkspaceEntry]) -> list[WorkspaceEntry]:
