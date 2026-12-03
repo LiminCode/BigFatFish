@@ -3007,7 +3007,7 @@ class AppShell:
             jumped = jumper is not None and bool(jumper.jump_key(entry.key))
             self._say_island_history(t("history.status.jumping") if jumped else t("history.status.no_window"))
             return
-        self._say_island_history(self._history_actions().activate(entry))
+        self._history_actions().activate_later(entry, self._say_island_history)   # 可能要碰 WSL 共享：不在界面线程上等
 
     def _on_island_history_action(self, action: str, key) -> None:
         history = self._session_history()
@@ -3025,7 +3025,7 @@ class AppShell:
         if action in ("pin", "unpin"):
             history.set_pinned(entry.key, action == "pin")   # 列表自己的事：排序由数据层定，界面随 changed 刷新
             return
-        self._say_island_history(self._history_actions().run(action, entry))
+        self._history_actions().run_later(action, entry, self._say_island_history)
 
     def _on_island_history_toggled(self, is_open: bool) -> None:
         history = self._session_history()
@@ -3535,7 +3535,8 @@ class AppShell:
         if entry is None:
             island.show_message_status(t("messages.status.gone"))
             return
-        island.show_message_status(self._history_actions().activate(entry))
+        self._history_actions().activate_later(
+            entry, lambda text: island.show_message_status(text) if shiboken6.isValid(island) else None)
 
     def _on_island_message_action(self, action: str, uid) -> None:
         log = self._message_log()

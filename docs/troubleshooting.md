@@ -93,8 +93,11 @@ localhost 绕过。已知没做：只有代理能出网的用户，歌词会取�
 - 在 Windows 侧用 `code --remote wsl+<发行版> <路径>` 打开 WSL 目录不可靠（返回 0 却不开窗口）；
   改成在 WSL 里执行 `code .`。
 - **GUI 线程上不许读共享**。发行版「在运行」不等于会回话：虚拟机卡住时 `wsl --list --running` 照样列出它，
-  而对共享的 `open` / `isdir` 要等 90～110 秒才超时返回，`wsl.exe -e` 也不回。读共享放后台线程，
-  GUI 线程限时等、等不到用旧结果（做法见 `vscode_workspaces.BoundedListing`）。
+  而对共享的 `open` / `isdir` 要等 90～110 秒才超时返回，`wsl.exe -e` 也不回。读共享放后台线程，两种做法：
+  - 当场要给出结果的（菜单里的清单）：GUI 线程限时等、等不到用旧结果，`vscode_workspaces.BoundedListing`；
+  - 点一下去做件事的（打开 WSL 里的文件夹、用 VS Code 打开、看目录在不在）：不等，做完再说，`pet/off_ui.OffUi`。
+    它一次只做一件，上一件没回来时当场说明而不排队——否则连点十下，WSL 一回话就十件一起发作。
+  - `os.startfile` 一个共享路径也算读共享。本机路径不用绕这一道。
 
 ### 症状：右键肥鱼后整只鱼「未响应」一两分钟，之后自己恢复
 
@@ -105,8 +108,19 @@ localhost 绕过。已知没做：只有代理能出网的用户，歌词会取�
 - `py-spy dump --pid <pid>` 的主线程停在 `claude_session_jump._read_workspace_file` 的 `open` 上。
 - 在 PowerShell 里 `Test-Path \\wsl.localhost\<发行版>\home` 十秒不回（放进 `Start-Job` 里问，别直接问——会把自己的终端也卡住）。
 
-菜单这条路已经改成限时拿清单，日志里会留一行「清单 0.6 秒内没读完」。WSL 本身要恢复只能 `wsl --shutdown`
-（会结束里面所有会话，自己决定什么时候做）。
+菜单这条路已经改成限时拿清单，日志里会留一行「清单 0.6 秒内没读完」。同一天排查出的另外三处（设置页
+「VS Code 工作区」的目录提示、「最近的对话」里用 VS Code 打开 / 打开文件夹、会话小鱼的「打开项目文件夹」）
+也都挪出了 GUI 线程。WSL 本身要恢复只能 `wsl --shutdown`（会结束里面所有会话，自己决定什么时候做）。
+
+**那次不是内存不够**。认法是看上一次启动的系统日志（重启 WSL 之后还在）：
+
+```
+wsl.exe -e journalctl -b -1 --no-pager | grep -E "UtilAcceptVsock|Out of memory|oom"
+```
+
+那次是从某一刻起每 30 秒一条 `UtilAcceptVsock: accept4 failed 110`（主机连进虚拟机超时），两小时约 510 条，
+没有一条 OOM；虚拟机自己一直在正常写日志，虚拟机进程只占 6 GB（上限 24 GB）。也就是主机和虚拟机之间的连接断了，
+里面的东西还活着。连接为什么断没查到。要是日志里是 OOM，那才是 `.wslconfig` 里 `memory` 的事。
 
 ## 无界面 `claude -p` 里的连接器：要登录的是 claude.ai 连接器，不是插件
 

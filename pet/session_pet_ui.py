@@ -42,6 +42,7 @@ from .claude_session_info import SessionDetail
 from . import ui_fonts
 from .i18n import t
 from .note_meta_bar import meta_icon, short_count
+from .off_ui import OffUi
 from .notification_toast import wrap_lines
 from .settings_widgets import TiltButton
 from .context_menus.icons import vector_widget_icon
@@ -932,6 +933,7 @@ class SessionPetActions(QObject):
         self.desktop_raiser = claude_session_jump.raise_desktop      # 冻结的桌面版对话没记下桌面版 id：调出桌面版
         self.workspace_finder = claude_session_jump.workspace_from_storage   # 老会话：从 VS Code 的状态库找回工作区
         self._history_actions = None                         # 冻结鱼：在终端里 claude --resume（懒建）
+        self._folder_runner = OffUi(self, name="session-folder")   # WSL 里的文件夹：经共享打开，不在界面线程上等
         QTimer.singleShot(_ICON_WARM_DELAY_MS, self, self._warm_host_icons)
 
     def _warm_host_icons(self) -> None:
@@ -1159,7 +1161,8 @@ class SessionPetActions(QObject):
             self._say(key, t("menu.session.no_record"))
             return False
         from .claude_session_history import default_action
-        self._say(key, self._history_runner().run(default_action(entry), entry))
+        # 用 VS Code 打开 / 打开文件夹可能要碰 WSL 共享：不在界面线程上等，那句话做完再说
+        self._history_runner().run_later(default_action(entry), entry, lambda text, key=key: self._say(key, text))
         return True
 
     def open_in_desktop(self, sprite) -> bool:
@@ -1198,6 +1201,16 @@ class SessionPetActions(QObject):
 
     def _open_folder(self, key, detail: SessionDetail) -> bool:
         path = claude_session_jump.explorer_path(detail)
+        if path and detail.is_wsl:
+            # 经 WSL 共享打开：WSL 不回话时这一步要等一两分钟（2026-12-02），放后台线程；
+            # 上一次还没回来就当场说明，不再起一个
+            def opened(ok) -> None:
+                if not ok:
+                    self._say(key, t("menu.session.couldn_t_open_project_folder"))
+
+            if not self._folder_runner.start(lambda: self.opener(path), opened, on_error=False):
+                self._say(key, t("history.status.busy"))
+            return True
         if not path or not self.opener(path):
             self._say(key, t("menu.session.couldn_t_open_project_folder"))
             return False

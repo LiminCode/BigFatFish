@@ -96,6 +96,7 @@
   "history.result.copied_path": "Path copied",
   "history.status.jumping": "Swimming over to that chat…",
   "history.status.no_window": "Can't find that chat's window",
+  "history.status.busy": "Still working on the last one (WSL may not be answering). Try again in a bit.",
   "history.where.vscode": "VS Code",
   "history.where.terminal": "Terminal",
   "history.where.script": "Script",

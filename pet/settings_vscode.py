@@ -10,6 +10,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QLineEdit
 
 from . import vscode_workspaces as vw
+from .off_ui import OffUi
 from .settings_widgets import BrowserSpinBox, ResourcePathPicker, SettingRow
 from .i18n import t
 
@@ -57,9 +58,25 @@ def workspace_rows(dialog) -> list[SettingRow]:
 def _row_with_check(row_id, title, hint, control, edit, exists) -> SettingRow:
     row = SettingRow(row_id, title, hint, control, stacked=True)
 
+    # 目录在不在要碰磁盘，WSL 那几行还要碰 ``\\wsl.localhost`` 共享：WSL 不回话时一次要等一两分钟，
+    # 所以在后台线程问（打开设置页、每敲一个字都会进来）。还没问到时先显示平常的提示；
+    # 问的时候文字又变了，等它回来只补问最新的那一次。
+    checker = OffUi(edit, name="pet-settings-dir-check")
+    answered: dict[str, bool] = {}        # 最近一次问到的：文字 → 在不在
+
+    def learned(text: str, found) -> None:
+        answered.clear()
+        answered[text] = bool(found)
+        sync_hint()
+
     def sync_hint(*_args) -> None:
         text = edit.text().strip()
-        row.hint_label.setText(hint if not text or exists(text) else t(_MISSING_HINT))
+        if not text or answered.get(text, True):
+            row.hint_label.setText(hint)
+        else:
+            row.hint_label.setText(t(_MISSING_HINT))
+        if text and text not in answered:
+            checker.start(lambda: exists(text), lambda found: learned(text, found), on_error=True)
 
     edit.textChanged.connect(sync_hint)
     sync_hint()
