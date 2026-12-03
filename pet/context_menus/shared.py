@@ -609,7 +609,8 @@ def add_vscode_workspaces_menu(menu: QMenu, pet, *, icons: bool = True):
     """「VS Code 工作区」子菜单：开着的（带 ●）、最近用过的、用户目录里的；点一条切过去或打开。
 
     宿主没有这两个回调（旧 PetWindow）就不出这一项。条目在菜单弹出时现算
-    （``pet.vscode_workspace_entries``，读几个小文件，十几毫秒）。"""
+    （``pet.vscode_workspace_entries``：平时读几个小文件、十几毫秒；其中有 WSL 里的文件，
+    所以是限时拿的，WSL 不回话时用上一次的，见 ``vscode_workspaces.BoundedListing``）。"""
     entries_of = getattr(pet, "vscode_workspace_entries", None)
     opener = getattr(pet, "open_vscode_workspace", None)
     if not callable(entries_of) or not callable(opener):
