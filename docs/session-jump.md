@@ -9,8 +9,9 @@
 | `pet/claude_session_jump.py` | 找窗口、跳转、重开的全部逻辑（零 Qt）：`jump`、`resume_in_vscode`、`raise_desktop`、`opened_workspaces`、`workspace_from_storage`、`select_terminal_tab` |
 | `pet/claude_session_info.py` | 读运行清单 / transcript，给出 `SessionDetail`（`entrypoint`、`extra["start_cwd"]`、`extra["host_session"]`） |
 | `pet/claude_session_history.py` | 「最近的对话」的记录：`HistoryEntry.workspace` / `host_session`，`terminal_resume_argv` |
-| `pet/session_history_service.py` | 活着时后台认工作区（`WORKSPACE_RECHECK_S`）、`note_workspace`；`SessionHistoryActions`（列表里点一行） |
+| `pet/session_history_service.py` | 活着时后台认工作区（`WORKSPACE_RECHECK_S`）、`note_workspace`；`SessionHistoryActions`（列表里点一行；界面上只用 `run_later` / `activate_later`） |
 | `pet/session_pet_ui.py` | `SessionPetActions.resume_key`：冻结鱼按入口分流；`resume_label` 菜单文案 |
+| `pet/off_ui.py` | `OffUi`：会碰 WSL 共享的界面动作放后台线程、结果回界面线程，一次只做一件（为什么见 [排障](troubleshooting.md) 的 WSL 一节） |
 | `pet/vscode_workspaces.py` | 菜单「VS Code 工作区」：三个来源、合并排序、`activate`；WSL 发行版列表 |
 | `pet/settings_vscode.py` | 设置页「VS Code 工作区」一节（本机目录 + 每个发行版一行 + 条数） |
 | `pet/claude_launchers.py` | 「Claude Desktop」「Claude Code（WSL）」：找程序、拼命令行、拉起、摆新终端窗口（零 Qt） |

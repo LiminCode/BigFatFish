@@ -95,6 +95,7 @@
   "history.result.copied_path": "路径已复制",
   "history.status.jumping": "正在切到这个对话…",
   "history.status.no_window": "找不到这个对话的窗口",
+  "history.status.busy": "上一个动作还没做完（WSL 可能没有回话），等一会儿再试",
   "history.where.vscode": "VS Code",
   "history.where.terminal": "终端",
   "history.where.script": "脚本",

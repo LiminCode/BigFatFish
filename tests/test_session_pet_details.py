@@ -536,6 +536,43 @@ def test_copy_and_open_folder_use_the_sessions_own_data(shell):
     assert actions.copy_resume(shell.sprite) is False, "主肥鱼不是会话"
 
 
+def test_opening_a_wsl_sessions_folder_does_not_wait_for_the_share(shell):
+    """WSL 里的目录要经 ``\\\\wsl.localhost`` 打开：WSL 不回话时要等一两分钟，界面线程不能跟着等。"""
+    import threading
+
+    shell.session_pets.on_session_update("claude_wsl", {
+        "sessionId": "W", "phase": "working", "title": "修登录", "project": "proj",
+        "cwd": "/home/u/proj", "transcript": "/t/W.jsonl"})
+    fish = shell.session_pets.sprite_of(("claude_wsl", "W"))
+    actions = shell.session_actions
+
+    def with_distro(detail):
+        detail.distro = "Ubuntu"
+        return detail
+
+    actions.loader = with_distro
+    entered, release, calls, said = threading.Event(), threading.Event(), [], []
+
+    def opener(path):
+        calls.append((path, threading.get_ident()))
+        entered.set()
+        assert release.wait(20.0), "测试忘了放行"
+        return False
+
+    actions.opener = opener
+    actions._say = lambda key, message: said.append((key, message))
+    try:
+        assert actions.open_folder(fish) is True
+        assert _pump(entered.is_set), "确实去开了"
+        assert calls[0][0] == "\\\\wsl.localhost\\Ubuntu\\home\\u\\proj" and calls[0][1] != threading.get_ident()
+        assert said == [], "界面线程已经回来了，共享还没回话"
+        assert actions.open_folder(fish) is True and _pump(lambda: len(said) == 1)
+        assert "WSL" in said[0][1] and len(calls) == 1, "上一次还卡着：当场说明，不再起一个"
+    finally:
+        release.set()
+    assert _pump(lambda: len(said) == 2) and said[1] == (("claude_wsl", "W"), "打不开这个项目文件夹")
+
+
 def test_dismissed_fish_stays_away_until_its_session_is_active_again(shell):
     """用户 2026-11-02：关掉的小鱼在会话又活跃（提问 / 等批准）时要能再正常显示；只是休息着不回来。"""
     fish = _session(shell)
