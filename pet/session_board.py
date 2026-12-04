@@ -1,0 +1,469 @@
+# -*- coding: utf-8 -*-
+"""会话看板：把所有 Claude Code 对话（本机 + WSL）排成一张能清点的表（纯逻辑 + 读文件，零 Qt）。
+
+会话小鱼回答的是「哪个进程在动」；这里回答的是「我手上有哪些对话、哪些在等我、哪些早该收掉」。
+一个对话的内容在 ``~/.claude/projects/<启动目录编码>/<会话ID>.jsonl``——编辑器里的标签页只是指向它的指针，
+关掉不丢。所以这张表按**对话记录**列，不按进程列：进程不在的、三个月前的都在。
+
+四块：
+
+- 扫描（``scan_local`` / ``scan_wsl``）：最近 ``SCAN_DAYS`` 天动过的对话记录，每份只取头尾里的几个字段
+  （目录、入口、分支、标题、最后一句提问）。那是 Claude Code 的**内部格式**，读不到就少一个字段，绝不因此出错。
+  WSL 那一侧是一次 ``wsl.exe``：在发行版里用 grep 把字段挑出来，不把整段记录搬过来。
+- 决定（``BoardDecisions``）：用户在看板上点的「完成」「搁置到某天」和写下的一句「下一步」，落盘到
+  ``session-board.json``。只存会话 ID、通道、时间、那句话和「当时最后一句提问」的摘要（不是原文）。
+- 归类（``build``）：扫到的对话 + 此刻活着的会话 + 决定 → 每行落在哪一栏。完成 / 搁置在对话**又动了**
+  （在干活、等批准，或最后一句提问换了）时自动作废——和会话小鱼「关闭这只」同一个道理。
+- 主题（``topic_of``）：标题或分支里像工单号的那一段 → 所在工作区 → 文件夹名；看板按它把同一件事的对话归到一起。
+
+阻塞调用（读文件、起 wsl.exe）都由调用方放到后台线程。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import time
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Callable, Iterable
+
+from . import claude_hooks, claude_session_info
+from .claude_session_history import WSL_AGENT, normalize_cwd, parse_transcript_head
+
+log = logging.getLogger(__name__)
+
+BOARD_FILE = "session-board.json"
+LOCAL_AGENT = "claude"
+AGENTS = (LOCAL_AGENT, WSL_AGENT)
+Key = tuple[str, str]
+
+#: 扫多久以内动过的对话、最多多少份（按最后改动时间从新到旧）
+SCAN_DAYS = 90
+SCAN_LIMIT = 400
+HEAD_BYTES = 64 * 1024
+TAIL_BYTES = 256 * 1024
+#: 页面上「最后一句提问」「下一步」的长度上限
+PROMPT_MAX = 240
+NOTE_MAX = 300
+#: 分栏的两条线：这么多天没动算「这周」之外 / 算该清点了
+RECENT_DAYS = 3
+STALE_DAYS = 7
+#: 「搁置」能选的天数
+PARK_CHOICES = (1, 3, 7)
+_DAY_S = 86400.0
+
+STATE_DONE, STATE_PARKED, STATE_DUE = "done", "parked", "due"
+#: 栏的顺序 = 页面从上到下：要人管的在前，收掉的在后
+SECTIONS = ("attention", "working", "recent", "week", "stale", "parked", "done")
+
+_STEM_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F-]{20,}$")
+_KEY_RE = re.compile(r"^(claude|claude_wsl):([0-9A-Za-z][0-9A-Za-z-]{7,63})$")
+#: 标题里的工单号：大写项目键 + 至少两位数字。分支里的不分大小写，但只认开头或 ``/`` 之后的那一段。
+_TICKET_TITLE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,9})-(\d{2,7})(?![A-Za-z0-9])")
+_TICKET_BRANCH_RE = re.compile(r"(?:^|/)([A-Za-z][A-Za-z0-9]{1,9})-(\d{2,7})(?![A-Za-z0-9])")
+#: 长得像工单号、其实是技术名词或分支惯用词的前缀
+_NOT_TICKETS = frozenset({"SHA", "ISO", "UTF", "CVE", "RFC", "HTTP", "TLS", "AES", "RSA", "MD", "PEP", "ADR", "ES", "PY",
+                          "PYTHON", "GPT", "CLAUDE", "V", "RC", "STAG", "PROD", "DEV", "QA", "RELEASE", "HOTFIX", "BUGFIX",
+                          "FEATURE", "FEAT", "FIX", "VERSION", "SPRINT", "PATCH", "UPDATE", "TEST", "TMP", "BACKUP", "SNAPSHOT"})
+
+
+def parse_key(text) -> Key | None:
+    """页面上的行键 ``通道:会话ID`` → ``(通道, 会话ID)``；不像的返回 None（它会被拿去查表，也会拼进命令行）。"""
+    match = _KEY_RE.match(str(text or ""))
+    return (match.group(1), match.group(2)) if match else None
+
+
+def key_text(key: Key) -> str:
+    return f"{key[0]}:{key[1]}"
+
+
+def digest(text: str) -> str:
+    """一句话的摘要（落盘用：记「当时最后一句提问是哪一句」，不存原文）。空串的摘要是空串。"""
+    text = str(text or "").strip()
+    return hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:12] if text else ""
+
+
+def _clean(value, limit: int) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+# ---------------------------------------------------------------- 扫描
+#: 发行版里跑的那一段。``$1`` = 天数，``$2`` = 份数上限。每份输出：
+#: ``@@file <改动时间> <字节数> <路径>``，头部里 cwd / entrypoint / gitBranch 各自**最靠前**的一次，``@@tail``，
+#: 尾部里 customTitle / aiTitle / lastPrompt / gitBranch 各自**最靠后**的一次（截到 900 字符）。
+WSL_SCAN_SCRIPT = r'''
+echo "@@distro ${WSL_DISTRO_NAME:-}"
+d="$HOME/.claude/projects"
+[ -d "$d" ] || exit 0
+find "$d" -mindepth 2 -maxdepth 2 -name '*.jsonl' -mtime "-${1:-90}" -printf '%T@ %s %p\n' 2>/dev/null \
+  | sort -rn | head -n "${2:-400}" | while read -r t s p; do
+    echo "@@file $t $s $p"
+    head -c ''' + str(HEAD_BYTES) + r''' "$p" 2>/dev/null \
+      | grep -o -e '"cwd":"[^"]*"' -e '"entrypoint":"[^"]*"' -e '"gitBranch":"[^"]*"' \
+      | awk -F'":"' '!seen[$1]++'
+    echo "@@tail"
+    tail -c ''' + str(TAIL_BYTES) + r''' "$p" 2>/dev/null \
+      | grep -o -e '"customTitle":"\(\\.\|[^"\\]\)*"' -e '"aiTitle":"\(\\.\|[^"\\]\)*"' \
+                -e '"lastPrompt":"\(\\.\|[^"\\]\)*"' -e '"gitBranch":"[^"]*"' \
+      | awk -F'":"' '{v[$1]=substr($0,1,900)} END{for(k in v) print v[k]}'
+done
+:
+'''
+
+_FIELD_LINE_RE = re.compile(r'^"([A-Za-z]+)":"(.*)$')
+
+
+def _json_text(raw: str) -> str:
+    """``"键":"值"`` 里值的那一段（可能被截断过，末尾的引号也可能不在了）→ 文字。按 JSON 字符串解；
+    截断把转义劈开了就一个字符一个字符往回退，退不出来就把反斜杠转义原样留着。"""
+    body = raw[:-1] if raw.endswith('"') and not raw.endswith('\\"') else raw
+    for cut in range(0, 7):
+        piece = body[:len(body) - cut] if cut else body
+        try:
+            return str(json.loads('"' + piece + '"'))
+        except ValueError:
+            continue
+    return body
+
+
+def parse_field_lines(lines: Iterable[str]) -> dict[str, str]:
+    """``"键":"值"`` 的那些行 → ``{键: 文字}``；同一个键只认第一次出现（脚本已经挑好了要哪一次）。"""
+    found: dict[str, str] = {}
+    for line in lines:
+        match = _FIELD_LINE_RE.match(line.strip())
+        if match and match.group(1) not in found:
+            found[match.group(1)] = _json_text(match.group(2))
+    return found
+
+
+def _row(agent: str, session_id: str, head: dict, tail: dict, *, seen: float, size: int, path: str, distro: str = "") -> dict | None:
+    cwd = normalize_cwd(agent, head.get("cwd") or tail.get("cwd") or "")
+    if not _STEM_RE.match(session_id):
+        return None
+    return {"agent": agent, "session_id": session_id, "cwd": cwd, "entrypoint": str(head.get("entrypoint") or ""),
+            "git_branch": str(tail.get("gitBranch") or head.get("gitBranch") or ""),
+            "title": _clean(tail.get("customTitle") or tail.get("aiTitle"), 120),
+            "last_prompt": _clean(tail.get("lastPrompt"), PROMPT_MAX), "seen": float(seen), "size": int(size),
+            "path": str(path), "distro": distro}
+
+
+def parse_wsl_scan(text: str) -> list[dict]:
+    """``WSL_SCAN_SCRIPT`` 的输出 → 扫到的对话（见 ``_row`` 的字段）。坏掉的块跳过。"""
+    distro, found = "", []
+    block: dict | None = None
+
+    def close() -> None:
+        if block is None:
+            return
+        item = _row(WSL_AGENT, PurePosixPath(block["path"]).stem, parse_field_lines(block["head"]),
+                    parse_field_lines(block["tail"]), seen=block["seen"], size=block["size"], path=block["path"], distro=distro)
+        if item is not None:
+            found.append(item)
+
+    for line in text.splitlines():
+        if line.startswith("@@distro "):
+            distro = line[len("@@distro "):].strip()
+        elif line.startswith("@@file "):
+            close()
+            parts = line[len("@@file "):].split(" ", 2)
+            try:
+                block = {"seen": float(parts[0]), "size": int(parts[1]), "path": parts[2], "head": [], "tail": [], "part": "head"}
+            except (IndexError, ValueError):
+                block = None
+        elif block is None:
+            continue
+        elif line == "@@tail":
+            block["part"] = "tail"
+        else:
+            block[block["part"]].append(line)
+    close()
+    return found
+
+
+def scan_wsl(*, runner=claude_hooks.run_wsl, days: int = SCAN_DAYS, limit: int = SCAN_LIMIT) -> list[dict] | None:
+    """WSL 默认发行版里的对话（阻塞：一次 wsl.exe）。**问不出来返回 None**，不是空列表：调用方要分得清
+    「那边一个对话都没有」和「这一次没问到」（后者不能把那一侧的决定当成没主的清掉）。"""
+    code, out = runner(["-e", "sh", "-c", WSL_SCAN_SCRIPT, "sh", str(int(days)), str(int(limit))])
+    if code != 0 and "@@distro" not in out:
+        return None
+    return parse_wsl_scan(out)
+
+
+def _tail_fields(text: str) -> dict:
+    parsed = claude_session_info.parse_transcript_tail(text)
+    return {"customTitle": parsed.get("title", ""), "lastPrompt": parsed.get("last_prompt", ""),
+            "gitBranch": parsed.get("git_branch", ""), "cwd": parsed.get("cwd", "")}
+
+
+def scan_local(home: Path | None = None, *, days: int = SCAN_DAYS, limit: int = SCAN_LIMIT, now: float | None = None) -> list[dict]:
+    """本机 ``~/.claude/projects`` 里的对话（阻塞：读文件）。"""
+    projects = (home or Path.home()) / ".claude" / "projects"
+    cutoff = (time.time() if now is None else now) - days * _DAY_S
+    recent: list[tuple[float, int, Path]] = []
+    try:
+        for path in projects.glob("*/*.jsonl"):
+            if not _STEM_RE.match(path.stem):
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            if stat.st_mtime >= cutoff:
+                recent.append((stat.st_mtime, stat.st_size, path))
+    except OSError:
+        return []
+    found = []
+    for mtime, size, path in sorted(recent, key=lambda item: -item[0])[:limit]:
+        try:
+            with open(path, "rb") as handle:
+                head_text = handle.read(HEAD_BYTES).decode("utf-8", "replace")
+        except OSError:
+            continue
+        head = parse_transcript_head(head_text)
+        item = _row(LOCAL_AGENT, path.stem, {"cwd": head.get("cwd", ""), "entrypoint": head.get("entrypoint", ""),
+                                             "gitBranch": head.get("git_branch", "")},
+                    _tail_fields(claude_session_info.read_tail(path, TAIL_BYTES)), seen=mtime, size=size, path=str(path))
+        if item is not None:
+            found.append(item)
+    return found
+
+
+# ---------------------------------------------------------------- 决定
+class BoardDecisions:
+    """``{(通道, 会话ID): {"state", "until", "note", "at", "sig"}}``，变了就写盘。不是线程安全的：只在 GUI 线程上用。
+
+    ``state``：``done`` / ``parked`` / 空（只有一句「下一步」）。``until``：搁置到哪一刻（Unix 秒）。
+    ``sig``：做决定时那个对话最后一句提问的摘要——之后摘要变了就是它又被用了，决定作废（见 ``build``）。
+    """
+
+    def __init__(self, path: Path | str | None = None, *, clock: Callable[[], float] = time.time) -> None:
+        self._path = Path(path) if path else None
+        self._clock = clock
+        self._entries: dict[Key, dict] = {}
+
+    # ---------------------------------------------------------------- 读
+    def get(self, key) -> dict:
+        return dict(self._entries.get(tuple(key), {}))
+
+    def snapshot(self) -> dict[Key, dict]:
+        return {key: dict(entry) for key, entry in self._entries.items()}
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    # ---------------------------------------------------------------- 改
+    def mark(self, key, state: str, *, until: float = 0.0, sig: str = "") -> bool:
+        """标成完成 / 搁置。返回有没有变化。"""
+        key = tuple(key)
+        if state not in (STATE_DONE, STATE_PARKED) or len(key) != 2 or not all(key):
+            return False
+        entry = self._entries.get(key, {})
+        fresh = {"state": state, "until": float(until) if state == STATE_PARKED else 0.0, "note": str(entry.get("note") or ""),
+                 "at": float(self._clock()), "sig": str(sig or "")}
+        if {name: entry.get(name) for name in ("state", "until", "sig")} == {name: fresh[name] for name in ("state", "until", "sig")}:
+            return False
+        self._entries[key] = fresh
+        self.save()
+        return True
+
+    def clear(self, keys: Iterable) -> int:
+        """把这些对话放回「继续」：决定去掉，写过的「下一步」留着。返回改了几条。"""
+        changed = 0
+        for key in (tuple(key) for key in keys):
+            entry = self._entries.get(key)
+            if entry is None or not entry.get("state"):
+                continue
+            changed += 1
+            if entry.get("note"):
+                self._entries[key] = {"state": "", "until": 0.0, "note": entry["note"], "at": float(self._clock()), "sig": ""}
+            else:
+                del self._entries[key]
+        if changed:
+            self.save()
+        return changed
+
+    def set_note(self, key, text: str) -> bool:
+        key = tuple(key)
+        if len(key) != 2 or not all(key):
+            return False
+        note = _clean(text, NOTE_MAX)
+        entry = self._entries.get(key)
+        if entry is None:
+            if not note:
+                return False
+            entry = self._entries[key] = {"state": "", "until": 0.0, "note": "", "at": float(self._clock()), "sig": ""}
+        if entry.get("note", "") == note:
+            return False
+        entry["note"] = note
+        if not note and not entry.get("state"):
+            del self._entries[key]
+        self.save()
+        return True
+
+    def prune(self, keep: Iterable, agents: Iterable[str]) -> int:
+        """只留还扫得到的对话的决定。``agents``：这一次**问到了**的通道——没问到的那一侧（WSL 没回话）一条都不动。"""
+        wanted = {tuple(key) for key in keep}
+        asked = set(agents)
+        stale = [key for key in self._entries if key[0] in asked and key not in wanted]
+        for key in stale:
+            del self._entries[key]
+        if stale:
+            self.save()
+        return len(stale)
+
+    # ---------------------------------------------------------------- 盘
+    def load(self) -> None:
+        self._entries.clear()
+        if self._path is None:
+            return
+        try:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        rows = data.get("sessions") if isinstance(data, dict) else None
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict):
+                continue
+            key = parse_key(f"{row.get('agent')}:{row.get('session_id')}")
+            state = row.get("state") if row.get("state") in (STATE_DONE, STATE_PARKED) else ""
+            note = _clean(row.get("note"), NOTE_MAX)
+            if key is None or not (state or note):
+                continue
+            try:
+                until, at = float(row.get("until") or 0.0), float(row.get("at") or 0.0)
+            except (TypeError, ValueError):
+                until, at = 0.0, 0.0
+            self._entries[key] = {"state": state, "until": until if state == STATE_PARKED else 0.0, "note": note, "at": at,
+                                  "sig": str(row.get("sig") or "")[:40]}
+
+    def save(self) -> bool:
+        if self._path is None:
+            return False
+        rows = [{"agent": agent, "session_id": sid, **entry} for (agent, sid), entry in self._entries.items()]
+        temp = self._path.with_name(self._path.name + ".tmp")
+        try:
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            temp.write_text(json.dumps({"version": 1, "sessions": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(temp, self._path)
+            return True
+        except OSError:
+            log.warning("会话看板：写入 %s 失败", self._path, exc_info=True)
+            return False
+
+
+# ---------------------------------------------------------------- 归类
+def folder_of(agent: str, cwd: str) -> str:
+    if not cwd:
+        return ""
+    return (PurePosixPath(cwd) if agent == WSL_AGENT else PureWindowsPath(cwd)).name
+
+
+_WORKTREE_RE = re.compile(r"^(.*?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+$")
+
+
+def project_of(agent: str, cwd: str) -> str:
+    """这个目录算哪个项目：文件夹名；Claude Code 自己建的 worktree（``<仓库>/.claude/worktrees/<名字>``）算回那个仓库——
+    不然同一个仓库的对话会按随机的 worktree 名散成一堆主题。"""
+    match = _WORKTREE_RE.match(str(cwd or "").rstrip("\\/"))
+    return folder_of(agent, match.group(1) if match else cwd)
+
+
+def ticket_of(title: str, branch: str) -> str:
+    """标题或分支里像工单号的那一段（大写）；没有就是空。"""
+    for regex, text in ((_TICKET_TITLE_RE, title), (_TICKET_BRANCH_RE, branch)):
+        for match in regex.finditer(str(text or "")):
+            if match.group(1).upper() not in _NOT_TICKETS:
+                return f"{match.group(1).upper()}-{match.group(2)}"
+    return ""
+
+
+def topic_of(title: str, branch: str, workspace: str, folder: str) -> str:
+    """这个对话算哪件事：工单号 → 所在工作区 → 文件夹名。"""
+    return ticket_of(title, branch) or str(workspace or "") or str(folder or "")
+
+
+def effective_state(decision: dict, *, phase: str, sig: str, now: float) -> str:
+    """决定此刻还算不算数：``done`` / ``parked`` / ``due``（搁置到期了）/ 空（没有决定，或对话又动了、决定作废）。"""
+    state = decision.get("state") or ""
+    if state not in (STATE_DONE, STATE_PARKED):
+        return ""
+    if phase in ("working", "waiting"):
+        return ""
+    if decision.get("sig") and sig and decision["sig"] != sig:
+        return ""                                    # 最后一句提问换了：它又被用过
+    if state == STATE_PARKED and float(decision.get("until") or 0.0) <= now:
+        return STATE_DUE
+    return state
+
+
+def section_of(*, state: str, phase: str, age_days: float) -> str:
+    """一行落在哪一栏（``SECTIONS`` 里的一个）。"""
+    if state == STATE_DONE:
+        return "done"
+    if state == STATE_PARKED:
+        return "parked"
+    if state == STATE_DUE or phase in ("waiting", "review"):
+        return "attention"
+    if phase == "working":
+        return "working"
+    if age_days < RECENT_DAYS:
+        return "recent"
+    return "week" if age_days < STALE_DAYS else "stale"
+
+
+def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, decisions: dict | None = None,
+          tabs: dict | None = None, workspaces: dict | None = None) -> dict:
+    """扫到的对话 + 活着的会话 + 决定 → 看板的行。
+
+    ``live``：``{键: {"phase", "title", "since", "cwd", "entrypoint"}}``（会话小鱼那一层给的；``phase`` 是显示阶段）。
+    ``decisions``：``BoardDecisions.snapshot()``。``tabs``：``{会话ID: {"label", "open"}}``（VS Code 的状态库）。
+    ``workspaces``：``{键: 工作区名}``（「最近的对话」里记着的）。
+
+    返回 ``{"rows": [...], "reopened": [键…]}``：行按栏的顺序、栏内新的在前（搁置的按到期时间）；``reopened`` 是决定
+    作废了的那些，调用方回 GUI 线程把它们从决定里清掉。活着却没扫到的会话（刚开、还没有记录）也有一行。
+    """
+    live, decisions, tabs, workspaces = live or {}, decisions or {}, tabs or {}, workspaces or {}
+    rows, reopened, seen_keys = [], [], set()
+
+    def add(key: Key, item: dict) -> None:
+        info = live.get(key) or {}
+        phase = str(info.get("phase") or "")
+        decision = decisions.get(key) or {}
+        sig = digest(item.get("last_prompt", ""))
+        state = effective_state(decision, phase=phase, sig=sig, now=now)
+        if decision.get("state") and not state:
+            reopened.append(key)
+        seen = float(item.get("seen") or 0.0)
+        if phase and info.get("since"):
+            seen = max(seen, float(info["since"]))
+        tab = tabs.get(key[1]) or {}
+        workspace = str(workspaces.get(key) or tab.get("label") or "")
+        title = str(info.get("title") or item.get("title") or "")
+        cwd = str(item.get("cwd") or info.get("cwd") or "")
+        folder = folder_of(key[0], cwd)
+        age_days = max(0.0, (now - seen) / _DAY_S)
+        rows.append({
+            "agent": key[0], "session_id": key[1], "title": title, "folder": folder, "cwd": cwd,
+            "topic": topic_of(title, item.get("git_branch", ""), workspace, project_of(key[0], cwd)), "ticket": ticket_of(title, item.get("git_branch", "")),
+            "entrypoint": str(item.get("entrypoint") or info.get("entrypoint") or ""), "git_branch": str(item.get("git_branch") or ""),
+            "last_prompt": str(item.get("last_prompt") or ""), "seen": seen, "age_days": age_days, "size": int(item.get("size") or 0),
+            "path": str(item.get("path") or ""), "distro": str(item.get("distro") or ""), "phase": phase, "live": bool(phase),
+            "state": state, "until": float(decision.get("until") or 0.0) if state in (STATE_PARKED, STATE_DUE) else 0.0,
+            "note": str(decision.get("note") or ""), "workspace": workspace, "tab_open": bool(tab.get("open")),
+            "section": section_of(state=state, phase=phase, age_days=age_days),
+        })
+
+    for item in scanned:
+        key = (str(item.get("agent") or ""), str(item.get("session_id") or ""))
+        if key in seen_keys or not all(key):
+            continue
+        seen_keys.add(key)
+        add(key, item)
+    for key, info in live.items():
+        if key not in seen_keys and info.get("phase"):
+            add(key, {"seen": float(info.get("since") or now)})
+    order = {name: index for index, name in enumerate(SECTIONS)}
+    rows.sort(key=lambda row: (order[row["section"]], row["until"] if row["section"] == "parked" else -row["seen"]))
+    return {"rows": rows, "reopened": reopened}

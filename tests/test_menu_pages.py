@@ -77,6 +77,7 @@ def test_the_pages_are_the_first_group_and_each_entry_only_opens_its_page(shell)
     assert log == ["work_briefing", "personal", ("work_notes", ""), "slack_watch", "memory_distill"]
     icons = {action_id: MENU_ACTIONS.default_icon(action_id) for action_id, *_rest in PAGE_ENTRIES}
     assert icons == {"work_briefing": "briefing", "personal_briefing": "person", "work_notes": "note", "slack_watch": "slack",
+                     "session_board": "multi_select",
                      "memory_distill": "automation"}
     assert all(not _find(menu, label).icon().isNull() for label in PAGES)
 

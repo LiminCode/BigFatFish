@@ -1,0 +1,211 @@
+# -*- coding: utf-8 -*-
+"""会话看板的纯逻辑：扫描输出的解析、本机扫描、决定的落盘、归类。
+
+纪律：不起 wsl.exe（runner 是假的）、不读真机的 ``~/.claude``（home 指到临时目录）；样例文字中性。
+"""
+from __future__ import annotations
+
+import json
+import os
+
+from pet import session_board as sb
+
+SID_A = "11111111-2222-4333-8444-555555555555"
+SID_B = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+SID_C = "99999999-8888-4777-8666-555555555555"
+NOW = 1_800_000_000.0
+DAY = 86400.0
+
+
+def _wsl_block(sid: str, seen: float, *, title="", custom="", prompt="", cwd="/home/dev/code/alpha", branch="main", size=2048) -> str:
+    tail = [f'"gitBranch":"{branch}"']
+    if title:
+        tail.append(f'"aiTitle":"{title}"')
+    if custom:
+        tail.append(f'"customTitle":"{custom}"')
+    if prompt:
+        tail.append(f'"lastPrompt":"{prompt}"')
+    return "\n".join([f"@@file {seen} {size} /home/dev/.claude/projects/-home-dev-code-alpha/{sid}.jsonl",
+                      '"entrypoint":"claude-vscode"', f'"cwd":"{cwd}"', f'"gitBranch":"{branch}"', "@@tail", *tail])
+
+
+# ───────────────────────── 扫描 ─────────────────────────
+
+def test_the_wsl_scan_output_becomes_one_row_per_transcript_with_the_users_title_winning():
+    text = "\n".join(["@@distro Ubuntu-24.04",
+                      _wsl_block(SID_A, NOW - 60, title="Auto title", custom="My name", prompt='say \\"hi\\" twice\\nplease'),
+                      _wsl_block(SID_B, NOW - 5 * DAY, title="Only auto", cwd="/home/dev/code/beta", branch="feature/x"),
+                      "@@file not-a-number 1 /x/y.jsonl", '"cwd":"/ignored"'])
+    rows = sb.parse_wsl_scan(text)
+    assert [row["session_id"] for row in rows] == [SID_A, SID_B]
+    first = rows[0]
+    assert first["agent"] == "claude_wsl" and first["distro"] == "Ubuntu-24.04" and first["cwd"] == "/home/dev/code/alpha"
+    assert first["title"] == "My name" and first["last_prompt"] == 'say "hi" twice please' and first["entrypoint"] == "claude-vscode"
+    assert first["seen"] == NOW - 60 and first["size"] == 2048 and first["path"].endswith(f"{SID_A}.jsonl")
+    assert rows[1]["title"] == "Only auto" and rows[1]["git_branch"] == "feature/x" and rows[1]["last_prompt"] == ""
+
+
+def test_a_prompt_cut_in_the_middle_of_an_escape_still_reads_and_long_ones_are_capped():
+    cut = _wsl_block(SID_A, NOW, prompt="tail of a long question \\u4e")[:-1]     # 截断落在一个转义的中间，收尾的引号也没了
+    row = sb.parse_wsl_scan("@@distro d\n" + cut)[0]
+    assert row["last_prompt"] == "tail of a long question"
+    long_row = sb.parse_wsl_scan("@@distro d\n" + _wsl_block(SID_A, NOW, prompt="x" * 800))[0]
+    assert len(long_row["last_prompt"]) == sb.PROMPT_MAX
+
+
+def test_scan_wsl_tells_no_answer_apart_from_no_sessions():
+    calls = []
+
+    def runner(args, **_kw):
+        calls.append(args)
+        return 0, "@@distro Ubuntu\n" + _wsl_block(SID_A, NOW, title="T")
+
+    assert [row["session_id"] for row in sb.scan_wsl(runner=runner, days=30, limit=50)] == [SID_A]
+    assert calls[0][:3] == ["-e", "sh", "-c"] and calls[0][-2:] == ["30", "50"]
+    assert sb.scan_wsl(runner=lambda args, **_kw: (0, "@@distro Ubuntu\n")) == []
+    assert sb.scan_wsl(runner=lambda args, **_kw: (1, "")) is None, "wsl.exe 没回话：None，不是「一个都没有」"
+
+
+def _transcript(path, *, cwd, title="", custom="", prompt="", mtime=NOW):
+    lines = [{"type": "user", "cwd": cwd, "entrypoint": "cli", "gitBranch": "main", "message": {"content": "hello"}}]
+    if title:
+        lines.append({"type": "ai-title", "aiTitle": title})
+    if custom:
+        lines.append({"type": "custom-title", "customTitle": custom})
+    if prompt:
+        lines.append({"type": "last-prompt", "lastPrompt": prompt})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(line) for line in lines) + "\n", encoding="utf-8")
+    os.utime(path, (mtime, mtime))
+
+
+def test_the_local_scan_reads_recent_transcripts_newest_first_and_skips_old_and_foreign_files(tmp_path):
+    projects = tmp_path / ".claude" / "projects"
+    _transcript(projects / "C--code-alpha" / f"{SID_A}.jsonl", cwd="C:\\code\\alpha", title="Alpha work", prompt="next step?", mtime=NOW - 10)
+    _transcript(projects / "C--code-beta" / f"{SID_B}.jsonl", cwd="c:\\code\\beta", title="auto", custom="Beta renamed", mtime=NOW - 2 * DAY)
+    _transcript(projects / "C--code-old" / f"{SID_C}.jsonl", cwd="C:\\code\\old", mtime=NOW - 200 * DAY)
+    _transcript(projects / "C--code-alpha" / "agent-notes.jsonl", cwd="C:\\code\\alpha", mtime=NOW)
+    rows = sb.scan_local(tmp_path, now=NOW)
+    assert [row["session_id"] for row in rows] == [SID_A, SID_B]
+    assert rows[0]["agent"] == "claude" and rows[0]["cwd"] == "C:\\code\\alpha" and rows[0]["title"] == "Alpha work"
+    assert rows[0]["last_prompt"] == "next step?" and rows[0]["entrypoint"] == "cli" and rows[0]["size"] > 0
+    assert rows[1]["title"] == "Beta renamed" and rows[1]["cwd"] == "C:\\code\\beta", "盘符归一成大写"
+    assert sb.scan_local(tmp_path / "nowhere", now=NOW) == []
+
+
+# ───────────────────────── 决定 ─────────────────────────
+
+def test_decisions_survive_a_restart_and_keep_the_note_when_the_state_is_cleared(tmp_path):
+    path = tmp_path / sb.BOARD_FILE
+    clock = [NOW]
+    store = sb.BoardDecisions(path, clock=lambda: clock[0])
+    a, b = ("claude_wsl", SID_A), ("claude", SID_B)
+    assert store.mark(a, sb.STATE_DONE, sig="abc") is True and store.mark(a, sb.STATE_DONE, sig="abc") is False
+    assert store.mark(b, sb.STATE_PARKED, until=NOW + 3 * DAY) is True
+    assert store.set_note(b, "  ask for   review\n") is True and store.set_note(b, "ask for review") is False
+    assert store.mark(a, "bogus") is False and store.mark(("", ""), sb.STATE_DONE) is False
+
+    again = sb.BoardDecisions(path)
+    again.load()
+    assert again.get(a) == {"state": "done", "until": 0.0, "note": "", "at": NOW, "sig": "abc"}
+    assert again.get(b)["state"] == "parked" and again.get(b)["until"] == NOW + 3 * DAY and again.get(b)["note"] == "ask for review"
+    assert again.clear([a, b, ("claude", SID_C)]) == 2
+    assert again.get(a) == {} and again.get(b) == {"state": "", "until": 0.0, "note": "ask for review", "at": again.get(b)["at"], "sig": ""}
+    assert again.set_note(b, "") is True and len(again) == 0
+    raw = path.read_text(encoding="utf-8")
+    assert json.loads(raw) == {"version": 1, "sessions": []}
+
+
+def test_pruning_never_touches_a_side_that_did_not_answer(tmp_path):
+    store = sb.BoardDecisions(tmp_path / sb.BOARD_FILE)
+    local, wsl, gone = ("claude", SID_A), ("claude_wsl", SID_B), ("claude", SID_C)
+    for key in (local, wsl, gone):
+        store.mark(key, sb.STATE_DONE)
+    assert store.prune([local], agents=["claude"]) == 1, "WSL 没问到：它那一侧的决定原样留着"
+    assert set(store.snapshot()) == {local, wsl}
+    assert store.prune([local], agents=["claude", "claude_wsl"]) == 1 and set(store.snapshot()) == {local}
+
+
+def test_a_broken_or_foreign_file_loads_as_empty(tmp_path):
+    path = tmp_path / sb.BOARD_FILE
+    path.write_text('{"sessions": [{"agent": "claude", "session_id": "../x", "state": "done"}, 7, {"agent": "other", "session_id": "'
+                    + SID_A + '", "state": "done"}]}', encoding="utf-8")
+    store = sb.BoardDecisions(path)
+    store.load()
+    assert len(store) == 0
+    path.write_text("not json", encoding="utf-8")
+    store.load()
+    assert len(store) == 0
+
+
+# ───────────────────────── 归类 ─────────────────────────
+
+def test_a_topic_is_the_ticket_then_the_workspace_then_the_folder():
+    assert sb.topic_of("PROJ-1234 fix the parser", "main", "ws", "alpha") == "PROJ-1234"
+    assert sb.topic_of("fix the parser", "feature/proj-77-parser", "ws", "alpha") == "PROJ-77"
+    assert sb.topic_of("explain SHA-256 and ISO-8601", "release-2026-11", "ws", "alpha") == "ws", "技术名词不是工单号"
+    assert sb.topic_of("just a chat", "", "", "alpha") == "alpha" and sb.topic_of("", "", "", "") == ""
+    assert sb.parse_key(f"claude_wsl:{SID_A}") == ("claude_wsl", SID_A)
+    assert sb.parse_key("claude:../../etc") is None and sb.parse_key(f"other:{SID_A}") is None and sb.parse_key(None) is None
+
+
+def _scanned(sid, age_days, *, agent="claude_wsl", title="", prompt="", branch="main", cwd="/home/dev/code/alpha"):
+    return {"agent": agent, "session_id": sid, "cwd": cwd, "entrypoint": "claude-vscode", "git_branch": branch, "title": title,
+            "last_prompt": prompt, "seen": NOW - age_days * DAY, "size": 1000, "path": f"/p/{sid}.jsonl", "distro": "Ubuntu"}
+
+
+def test_rows_fall_into_sections_by_who_must_act_and_how_long_they_have_been_quiet():
+    sids = [f"0000000{i}-0000-4000-8000-000000000000" for i in range(7)]
+    scanned = [_scanned(sids[0], 0.1, title="waiting one"), _scanned(sids[1], 0.2, title="busy one"),
+               _scanned(sids[2], 1, title="fresh"), _scanned(sids[3], 5, title="this week"), _scanned(sids[4], 20, title="old"),
+               _scanned(sids[5], 30, title="parked one"), _scanned(sids[6], 40, title="finished")]
+    live = {("claude_wsl", sids[0]): {"phase": "review", "since": NOW - 30}, ("claude_wsl", sids[1]): {"phase": "working", "since": NOW - 5},
+            ("claude_wsl", sids[2]): {"phase": "resting", "since": NOW - DAY}}
+    decisions = {("claude_wsl", sids[5]): {"state": "parked", "until": NOW + DAY, "note": "after the release", "at": NOW - DAY, "sig": ""},
+                 ("claude_wsl", sids[6]): {"state": "done", "until": 0.0, "note": "", "at": NOW - DAY, "sig": ""}}
+    out = sb.build(scanned, now=NOW, live=live, decisions=decisions)
+    assert [(row["title"], row["section"]) for row in out["rows"]] == [
+        ("waiting one", "attention"), ("busy one", "working"), ("fresh", "recent"), ("this week", "week"), ("old", "stale"),
+        ("parked one", "parked"), ("finished", "done")]
+    assert out["reopened"] == []
+    parked = out["rows"][5]
+    assert parked["state"] == "parked" and parked["until"] == NOW + DAY and parked["note"] == "after the release"
+    assert out["rows"][0]["live"] is True and out["rows"][4]["live"] is False and round(out["rows"][4]["age_days"]) == 20
+
+
+def test_a_decision_lapses_when_the_conversation_moves_again_and_a_parked_one_comes_due():
+    a, b, c, d = (("claude_wsl", sid) for sid in (SID_A, SID_B, SID_C, "12345678-0000-4000-8000-000000000000"))
+    scanned = [_scanned(SID_A, 10, prompt="a new question"), _scanned(SID_B, 10, prompt="same question"),
+               _scanned(SID_C, 10), _scanned(d[1], 10)]
+    decisions = {a: {"state": "done", "until": 0.0, "note": "keep me", "at": NOW - DAY, "sig": sb.digest("the old question")},
+                 b: {"state": "done", "until": 0.0, "note": "", "at": NOW - DAY, "sig": sb.digest("same question")},
+                 c: {"state": "parked", "until": NOW - 60, "note": "", "at": NOW - 5 * DAY, "sig": ""},
+                 d: {"state": "done", "until": 0.0, "note": "", "at": NOW - DAY, "sig": ""}}
+    out = sb.build(scanned, now=NOW, live={d: {"phase": "working", "since": NOW - 1}}, decisions=decisions)
+    rows = {(row["agent"], row["session_id"]): row for row in out["rows"]}
+    assert rows[a]["state"] == "" and rows[a]["section"] == "stale" and rows[a]["note"] == "keep me", "又问了新问题：完成作废，那句话还在"
+    assert rows[b]["state"] == "done" and rows[b]["section"] == "done"
+    assert rows[c]["state"] == "due" and rows[c]["section"] == "attention", "搁置到期：回到最上面"
+    assert rows[d]["state"] == "" and rows[d]["section"] == "working"
+    assert sorted(out["reopened"]) == sorted([a, d])
+
+
+def test_tabs_workspaces_and_live_only_sessions_are_merged_in():
+    key = ("claude_wsl", SID_A)
+    out = sb.build([_scanned(SID_A, 1, title="t")], now=NOW, tabs={SID_A: {"label": "multi-repo", "open": True}},
+                   workspaces={}, live={("claude", SID_B): {"phase": "working", "title": "brand new", "since": NOW - 3,
+                                                            "cwd": "C:\\code\\gamma", "entrypoint": "cli"}})
+    rows = {(row["agent"], row["session_id"]): row for row in out["rows"]}
+    assert rows[key]["workspace"] == "multi-repo" and rows[key]["tab_open"] is True and rows[key]["topic"] == "multi-repo"
+    fresh = rows[("claude", SID_B)]
+    assert fresh["title"] == "brand new" and fresh["section"] == "working" and fresh["folder"] == "gamma" and fresh["path"] == ""
+    named = sb.build([_scanned(SID_A, 1)], now=NOW, tabs={SID_A: {"label": "from-tab", "open": False}}, workspaces={key: "from-history"})
+    assert named["rows"][0]["workspace"] == "from-history", "「最近的对话」里记着的工作区压过状态库猜的"
+
+
+def test_a_conversation_in_a_claude_worktree_belongs_to_its_repository():
+    assert sb.project_of("claude", "C:\\code\\gamma\\.claude\\worktrees\\quick-fix-1a2b3c") == "gamma"
+    assert sb.project_of("claude_wsl", "/home/dev/code/alpha/.claude/worktrees/feature-x/") == "alpha"
+    assert sb.project_of("claude_wsl", "/home/dev/code/alpha") == "alpha" and sb.project_of("claude", "") == ""
+    out = sb.build([_scanned(SID_A, 1, cwd="/home/dev/code/alpha/.claude/worktrees/feature-x")], now=NOW)
+    assert out["rows"][0]["topic"] == "alpha" and out["rows"][0]["folder"] == "feature-x"

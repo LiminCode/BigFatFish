@@ -404,6 +404,7 @@ PAGE_ENTRIES = (
     ("personal_briefing", "personal", "open_personal_briefing", "person"),
     ("work_notes", "work_notes", "open_work_notes", "note"),
     ("slack_watch", "slack_watch", "open_slack_watch", "slack"),
+    ("session_board", "session_board", "open_session_board", "multi_select"),
     ("memory_distill", "memory_distill", "open_memory_distill", "automation"),
 )
 _PAGE_BY_ID = {entry[0]: entry for entry in PAGE_ENTRIES}

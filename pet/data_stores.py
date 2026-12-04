@@ -214,6 +214,7 @@ STORES: tuple[Store, ...] = (
     Store("island_icons", "personal", "data", ("island-icons/*",), "content", ("settings_island_icon",), _GAP),
     Store("user_assets", "personal", "data", ("characters/*", "sounds/*"), "content", ("user",), _GAP),
     Store("session_history", "personal", "data", ("claude-session-history.json",), "state", ("claude_session_history",), _GAP),
+    Store("session_board", "mixed", "data", ("session-board.json",), "content", ("session_board",), _GAP),
     # ── 自愈的簿记 ──
     Store("distill_state", "mixed", "data", ("memory-distill/cursors.json", "memory-distill/distill-state*.json",
                                              "memory-distill/backups/*", "memory-distill/*"), "state",

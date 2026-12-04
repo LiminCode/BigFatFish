@@ -579,6 +579,12 @@ class SpriteMenuFacade:
         if controller is not None:
             controller.open_window()
 
+    def open_session_board(self) -> None:
+        """「会话看板」：浏览器里的那张表——所有 Claude Code 对话，在页面上清点（完成 / 搁置 / 下一步 / 打开）。"""
+        controller = getattr(self._shell, "session_board", None)
+        if controller is not None:
+            controller.open_window()
+
     def open_memory_distill(self) -> None:
         """「会话记忆蒸馏」：独立流程页；宿主没接这个服务就什么都不做。"""
         controller = getattr(self._shell, "memory_distill", None)
