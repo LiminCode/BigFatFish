@@ -1,0 +1,71 @@
+/* 会话看板（/report/sessions）。颜色令牌和 Qt 共用（tokens.css 的 --m-*，深色默认、data-theme="light" 换浅色）。
+   Metro：方角、行无边框、悬停提亮。阶段只用一个色点和一个词说话：等你 = 琥珀，在跑 = 绿，其余不上色。 */
+:root{color-scheme:dark;--bad:#ff6b61;--ok:#3cb371;--warn:#ffa94d;--info:#6cb4ff}
+:root[data-theme="light"]{color-scheme:light;--bad:#d93025;--ok:#2e8b57;--warn:#c2630a;--info:#0a6fd6}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--m-page);color:var(--m-text);font:14px/1.55 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+[hidden]{display:none !important}
+button{font:inherit;color:inherit}
+
+.top{position:sticky;top:0;z-index:5;background:var(--m-page);box-shadow:0 1px 0 var(--m-divider)}
+.bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 24px;padding-top:14px;padding-bottom:8px}
+.tl{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;min-width:0}
+.tl h1{margin:0;font-size:26px;font-weight:300;letter-spacing:.02em;color:var(--m-title)}
+.counts{color:var(--m-muted);font-size:13px}
+.tr{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.status{color:var(--m-muted);font-size:13px;max-width:340px}.status.bad{color:var(--bad)}.status.ok{color:var(--ok)}
+.search{background:var(--m-tile);color:var(--m-text);border:0;padding:7px 10px;font:inherit;font-size:13px;width:240px;max-width:100%}
+.search:focus-visible{outline:2px solid var(--m-outline);outline-offset:1px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;padding-bottom:10px}.chips:empty{padding-bottom:2px}
+.lost{max-width:1180px;margin:10px auto 0;padding:10px 28px;color:var(--warn);font-size:13px}
+
+.btn{background:var(--m-accent);color:var(--m-selected-text);border:0;padding:5px 12px;font-size:13px;cursor:pointer;line-height:1.3;white-space:nowrap}
+.btn:hover{filter:brightness(1.08)}.btn:focus-visible{outline:2px solid var(--m-outline);outline-offset:2px}
+.btn:disabled{background:var(--m-tile);color:var(--m-disabled);cursor:default;filter:none}
+.btn.ghost{background:var(--m-tile);color:var(--m-text)}.btn.ghost:hover{background:var(--m-tile-hover);filter:none}
+.btn.sm{padding:3px 9px;font-size:12px}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--m-tile);color:var(--m-muted);border:0;padding:1px 8px;font-size:12px;line-height:1.6;white-space:nowrap}
+button.chip{cursor:pointer}button.chip:hover{background:var(--m-tile-hover);color:var(--m-text)}
+.chip.topic{color:var(--m-text)}.chip.on{background:var(--m-accent);color:var(--m-selected-text)}
+.chip i{font-style:normal;opacity:.7}.chip.tab{color:var(--info)}
+
+main{padding-top:14px;padding-bottom:56px}
+.empty{color:var(--m-muted);margin:24px 0}
+.foot{color:var(--m-muted);font-size:12.5px;margin:28px 0 0;max-width:820px}
+
+.sec{margin:0 0 22px}
+.sec h2{display:flex;align-items:center;gap:10px;margin:0 0 2px;font-size:15px;font-weight:600;color:var(--m-title)}
+.sec h2 .fold{background:none;border:0;padding:4px 0;cursor:pointer;font-weight:600;color:var(--m-title)}
+.sec h2 .n{color:var(--m-muted);font-weight:400;font-size:13px}
+.sec .hint{margin:0 0 8px;color:var(--m-muted);font-size:12.5px}
+.sec-attention h2 .fold{color:var(--warn)}.sec-working h2 .fold{color:var(--ok)}
+
+.row{display:flex;align-items:flex-start;gap:8px;padding:8px 10px 8px 4px;background:var(--m-tile);margin-bottom:2px}
+.row:hover{background:var(--m-tile-hover)}
+.tog{background:none;border:0;cursor:pointer;color:var(--m-muted);padding:1px 4px;font-size:12px;line-height:1.7}
+.main{flex:1;min-width:0}
+.l1{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--m-disabled);flex:none}
+.name{font-weight:600;color:var(--m-title);overflow-wrap:anywhere}
+.ph{color:var(--m-muted);font-size:12.5px}
+.ph-waiting .dot,.ph-review .dot,.st-due .dot{background:var(--warn)}.ph-waiting .ph,.ph-review .ph,.st-due .ph{color:var(--warn)}
+.ph-working .dot{background:var(--ok)}.ph-working .ph{color:var(--ok)}
+.ph-resting .dot{background:var(--info)}
+.st-done .name,.st-parked .name{font-weight:400;color:var(--m-text)}
+.l2{color:var(--m-muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.row.open .l2{display:none}
+.l3{margin-top:2px;display:flex;align-items:center;gap:6px}
+.note{background:none;border:0;padding:0;cursor:pointer;text-align:left;font-size:12.5px;color:var(--m-text);overflow-wrap:anywhere}
+.note b{font-weight:600;color:var(--info)}
+.note:hover{text-decoration:underline}
+.note-in{flex:1;min-width:120px;max-width:560px;background:var(--m-page);color:var(--m-text);border:0;padding:4px 8px;font:inherit;font-size:13px}
+.note-in:focus-visible{outline:2px solid var(--m-outline);outline-offset:1px}
+.side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
+.ago{color:var(--m-muted);font-size:12.5px;white-space:nowrap}
+.acts,.parks{display:flex;gap:4px}
+.acts{opacity:.25}.row:hover .acts,.row:focus-within .acts,.row.open .acts,.sec-attention .acts{opacity:1}
+.more{margin:8px 0 2px;display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;font-size:12.5px}
+.more dt{color:var(--m-muted)}.more dd{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.more code{font:12px/1.5 "Cascadia Mono",Consolas,monospace;color:var(--m-text);overflow-wrap:anywhere;white-space:pre-wrap}
+@media (max-width:720px){.wrap{padding:0 14px}.row{flex-wrap:wrap}.side{flex-direction:row;align-items:center;width:100%;justify-content:space-between;padding-left:26px}.acts{opacity:1}}

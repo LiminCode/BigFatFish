@@ -44,17 +44,23 @@ REVIEW_SHELL = "review.html"
 REVIEW_STYLES = ("tokens.css", "review.css")
 REVIEW_MODULES = ("util.js", "client.js", "review.js")
 REVIEW_SCRIPT_TAG = '<script type="module" src="/review.js"></script>'
+#: 会话看板（``/report/sessions``，见 ``sessions.py``）：所有对话一张表、在页面上清点，同一条数据路、自己的外壳和模块。
+SESSIONS_SHELL = "sessions.html"
+SESSIONS_STYLES = ("tokens.css", "sessions.css")
+SESSIONS_MODULES = ("util.js", "client.js", "sessions.js")
+SESSIONS_SCRIPT_TAG = '<script type="module" src="/sessions.js"></script>'
 #: 报告类页面的种类 → （外壳文件, 它的 script 标签）。provider 函数的 ``page`` 属性选哪一种（没有就是 report）。
 PAGE_SHELLS = {"report": (REPORT_SHELL, REPORT_SCRIPT_TAG), "notes": (NOTES_SHELL, NOTES_SCRIPT_TAG),
-               "review": (REVIEW_SHELL, REVIEW_SCRIPT_TAG)}
+               "review": (REVIEW_SHELL, REVIEW_SCRIPT_TAG), "sessions": (SESSIONS_SHELL, SESSIONS_SCRIPT_TAG)}
 #: 页面脚本的原生模块，**按依赖顺序**：被 import 的排在前面，入口 ``boot.js`` 在最后。
 #: 本机服务把它们一个个发出去，浏览器按 import 自己装配；离线快照没法这样（``file://`` 页面加载不了模块），
 #: 所以 ``bundle()`` 按这个顺序把它们拼成一段普通脚本。加模块就在这里登记。
 MODULES = ("util.js", "layout.js", "roads.js", "draw.js", "viewer.js", "memory.js", "form.js", "settings.js", "repair.js",
            "timeline.js", "interact.js", "app.js", "client.js", "boot.js")
 #: 本机服务发的静态文件：名字 → 内容类型。**都不含用户数据**，所以不要令牌。
-ASSETS = {**{name: "text/css; charset=utf-8" for name in STYLES + REPORT_STYLES + NOTES_STYLES + REVIEW_STYLES},
-          **{name: "text/javascript; charset=utf-8" for name in MODULES + REPORT_MODULES + NOTES_MODULES + REVIEW_MODULES}}
+ASSETS = {**{name: "text/css; charset=utf-8" for name in STYLES + REPORT_STYLES + NOTES_STYLES + REVIEW_STYLES + SESSIONS_STYLES},
+          **{name: "text/javascript; charset=utf-8"
+             for name in MODULES + REPORT_MODULES + NOTES_MODULES + REVIEW_MODULES + SESSIONS_MODULES}}
 # 模块里只许这两种写法，bundle() 才拼得起来：整行的具名 import，和顶层声明前的 export。
 _IMPORT_LINE = re.compile(r"^import \{\w+(?:, \w+)*\} from '\./[a-z]+\.js';\n", re.M)
 _EXPORT_PREFIX = re.compile(r"^export (?=(?:function|const) )", re.M)
@@ -100,7 +106,16 @@ NOTES_KEYS = ("report_lost", "report_action_started", "report_action_busy", "rep
 REVIEW_KEYS = ("report_lost", "report_action_lost", "review_left", "review_show", "review_points", "review_words", "review_counts", "review_push",
                "review_keys", "review_graded", "review_busy", "review_missing", "review_failed", "review_flush_started",
                "review_flush_busy", "review_flush_empty", "review_flush_missing")
-PAGE_STRING_KEYS = {"report": REPORT_KEYS, "notes": NOTES_KEYS, "review": REVIEW_KEYS}
+#: 会话看板的界面文字（表头、按钮、行里的字、动作的回答）；「多久前」那几句和配置全景共用
+SESSIONS_KEYS = ("report_lost", "report_action_lost", "ago_now", "ago_minutes", "ago_hours", "ago_days",
+                 "sessions_total", "sessions_tabs", "sessions_search", "sessions_rescan", "sessions_scanned", "sessions_wsl_failed",
+                 "sessions_all", "sessions_open", "sessions_done", "sessions_park", "sessions_keep", "sessions_until",
+                 "sessions_note_add", "sessions_note_label", "sessions_note_placeholder", "sessions_note_save", "sessions_note_cancel",
+                 "sessions_all_done", "sessions_confirm_all", "sessions_empty", "sessions_no_match", "sessions_tab_open",
+                 "sessions_copy", "sessions_copied", "sessions_d_prompt", "sessions_d_cwd", "sessions_d_branch", "sessions_d_workspace",
+                 "sessions_d_store", "sessions_d_resume", "sessions_act_done", "sessions_act_started", "sessions_act_missing",
+                 "sessions_act_saved", "sessions_act_failed")
+PAGE_STRING_KEYS = {"report": REPORT_KEYS, "notes": NOTES_KEYS, "review": REVIEW_KEYS, "sessions": SESSIONS_KEYS}
 NODE_STATE_KEYS = ("live", "ok", "warn", "bad", "unknown", "off", "info")
 EDGE_STATE_KEYS = ("live", "ok", "warn", "broken", "unknown", "off")
 

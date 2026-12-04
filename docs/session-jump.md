@@ -124,6 +124,8 @@ VS Code 所有窗口同属一个主进程，窗口只能靠标题分辨；而标
 - 工作区文件 `*.code-workspace`：JSONC（注释、行尾逗号），`folders[].path`（相对工作区文件）或 `folders[].uri`。未命名工作区是 `%APPDATA%/Code/Workspaces/<id>/workspace.json`，窗口关掉即删。
 - `%APPDATA%/Code/User/workspaceStorage/<id>/workspace.json`：`folder`，或 `workspace`（字符串或 `{configPath}`）。
 - 同目录的 `state.vscdb`：sqlite，表 `ItemTable(key, value)`；键 `memento/workbench.parts.editor`（编辑器区标签页）与 `Anthropic.claude-code`（插件状态）的值里以子串出现会话 ID。文件修改时间被当作「最后用过」。
+- `storage_sessions()` 把这两行里出现的会话 ID 一次全读出来（哪个窗口、是不是存着的标签页），给[会话看板](session-board.md)用；
+  它只看 `workspace.json` 里的地址，不读工作区文件（不碰 WSL 共享）。
 - 全局 `state.vscdb` 里**没有** `history.recentlyOpenedPathsList`（2026-10-13 实测），所以「最近」才取状态目录的修改时间。
 - 窗口标题：按 ` - ` 分段，一段是 `名字`、`名字 [WSL: 发行版]` 或 `名字 (Workspace)`，另一段是当前标签页标题（过长截成 `前缀…`）。用户把 `window.title` 改得不带 `rootName` 时标题线索全失效。
 - `code` 命令：按文件夹 / 工作区文件去重；给多个文件夹开成一个未命名多文件夹窗口。`--remote wsl+… <工作区文件>` 这一种没有亲手验证过。

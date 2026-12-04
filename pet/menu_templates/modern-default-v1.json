@@ -11,6 +11,7 @@
     {"type": "action", "id": "personal_briefing", "visible": true, "section": "pages"},
     {"type": "action", "id": "work_notes", "visible": true, "section": "pages"},
     {"type": "action", "id": "slack_watch", "visible": true, "section": "pages"},
+    {"type": "action", "id": "session_board", "visible": true, "section": "pages"},
     {"type": "action", "id": "config_panorama", "visible": true, "section": "pages"},
     {"type": "separator", "id": "default.separator-pages", "visible": true},
     {"type": "action", "id": "chat", "visible": true, "section": "interaction"},

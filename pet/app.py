@@ -1939,6 +1939,7 @@ class AppShell:
             if sessions_changed is not None:
                 sessions_changed.connect(self._on_claude_sessions_changed)
             self._wire_session_history()
+            self._wire_session_board()
             self._start_message_log()
             # 点击自言自语的朗读走同一条音频通道（AppShell 持有，进程内唯一）；
             # overlay 拓扑没有 PetWindow 可注入（app.py:481 的 legacy 落点是
@@ -2944,6 +2945,79 @@ class AppShell:
             history.changed.connect(self._push_island_history)
         self._push_island_history()
 
+    # ------------------------------------------------------------ 会话看板（浏览器里的页，见 panorama/sessions.py）
+    SESSION_BOARD_SETTLE_MS = 2000
+
+    def _wire_session_board(self) -> None:
+        """壳上挂「会话看板」的入口（右键 / 托盘菜单的页面那一组靠它出现），会话有增减 / 换阶段时让开着的看板跟着变。
+        接不上只记日志：看板是旁路，不能挡住启动。只做登记，不建本机服务、不扫对话记录——那些等第一次打开页面。"""
+        shell = getattr(self, "_overlay_shell", None)
+        if shell is None:
+            return
+        try:
+            from .panorama.sessions import REPORT, BoardEntry
+
+            shell.session_board = BoardEntry(lambda: self._open_report(REPORT))
+            changed = getattr(self._claude_session_registry(), "sessions_changed", None)
+            if changed is not None:
+                # 一次提问会连着来好几条更新：攒两秒重做一次
+                timer = self._session_board_timer = QTimer(self.app)
+                timer.setSingleShot(True)
+                timer.setInterval(self.SESSION_BOARD_SETTLE_MS)
+                timer.timeout.connect(lambda: self._refresh_session_board())
+                changed.connect(lambda: timer.start())
+        except Exception:  # noqa: BLE001
+            logging.exception("会话看板：入口没接上")
+
+    def _session_board_decisions(self):
+        """会话看板上的决定（完成 / 搁置 / 一句下一步；第一次要用时才建、读盘）。只在界面线程上碰。"""
+        decisions = getattr(self, "_board_decisions", None)
+        if decisions is None:
+            from . import session_board
+
+            decisions = self._board_decisions = session_board.BoardDecisions(Path(self.config.dir) / session_board.BOARD_FILE)
+            decisions.load()
+        return decisions
+
+    def _session_board_context(self) -> dict:
+        """（界面线程）看板这一刻要的东西：主题、活着的会话、决定、「最近的对话」里记着的工作区、WSL 联动开没开。"""
+        from .panorama import reports as panorama_reports
+        from .panorama import sessions as panorama_sessions
+
+        agent_cfg = self.config.get("agent_link", {})
+        return {"theme": panorama_reports.theme(self.config),
+                "live": panorama_sessions.live_sessions(self._claude_session_registry()),
+                "decisions": self._session_board_decisions().snapshot(),
+                "workspaces": panorama_sessions.known_workspaces(self._session_history()),
+                "wsl": bool(isinstance(agent_cfg, dict) and agent_cfg.get("claude_wsl"))}
+
+    def _session_board_dismiss(self, key) -> None:
+        """看板上标了完成 / 搁置：那个会话的小鱼离场（它再干活时照常回来，和「关闭这只」同一个决定）。"""
+        pets = self._claude_session_registry()
+        sprite = pets.sprite_of(tuple(key)) if pets is not None else None
+        if sprite is not None:
+            pets.dismiss(sprite)
+
+    def _refresh_session_board(self, *, force: bool = False) -> None:
+        """看板的内容变了：在后台线程里重做那一页（它要读对话记录、起 wsl.exe，不能在界面线程上做）。
+        ``force`` 为假时只在有页面正挂着等更新（= 标签页在前台）时才做；藏着的标签页回到前台会自己来要。
+        从没开过看板就什么都不做（``refresh_report`` 自己判）。"""
+        service = getattr(self, "_panorama_service", None)
+        if service is None or not shiboken6.isValid(service):
+            return
+        from .panorama.sessions import REPORT
+
+        if not force and not service.report_watched(REPORT):
+            return
+
+        def run() -> None:
+            try:
+                service.refresh_report(REPORT)
+            except Exception:  # noqa: BLE001 - 界面线程忙、应用正在退出：这一次不重做，下一次变化再来
+                logging.debug("会话看板：重做页面失败", exc_info=True)
+
+        threading.Thread(target=run, daemon=True, name="pet-session-board").start()
+
     def _live_session_keys(self) -> set:
         registry = self._claude_session_registry()
         if registry is None:
@@ -3658,8 +3732,11 @@ class AppShell:
             from .panorama import activity as panorama_activity
             from .panorama import notes as panorama_notes
             from .panorama import reports as panorama_reports
+            from .panorama import sessions as panorama_sessions
             from .panorama.service import PanoramaService
 
+            # 会话看板：扫描的缓存由页面数据和页面上的动作共用（动作要查「那一行此刻最后一句提问是哪一句」）
+            board_scanner = panorama_sessions.BoardScanner()
             briefing_service = lambda: getattr(getattr(self, "_work_briefing", None), "service", None)  # noqa: E731
             personal = lambda: getattr(self, "_personal", None)  # noqa: E731
             personal_service = lambda: getattr(personal(), "service", None)  # noqa: E731
@@ -3713,7 +3790,14 @@ class AppShell:
                          panorama_reports.OBSIDIAN_ACTION: panorama_actions.generate_report(
                              {panorama_reports.PERSONAL_BRIEFING: panorama_reports.open_obsidian(personal)}),
                          panorama_notes.NOTE_ACTION: panorama_notes.note_action({panorama_notes.WORK_NOTES: notes_service,
-                                                                                  panorama_notes.SLACK_WATCH: slack_notes_service})},
+                                                                                  panorama_notes.SLACK_WATCH: slack_notes_service}),
+                         # 会话看板上的动作：完成 / 搁置 / 继续 / 下一步 / 打开 / 重新扫描（panorama/sessions.py）
+                         panorama_sessions.ACTION: panorama_sessions.board_action(
+                             self._session_board_decisions, board_scanner,
+                             jump=panorama_sessions.opener(
+                                 self._claude_session_registry,
+                                 lambda: getattr(getattr(self, "_overlay_shell", None), "session_actions", None)),
+                             dismiss=self._session_board_dismiss, after=lambda: self._refresh_session_board(force=True))},
                 reports={panorama_activity.REPORT: panorama_activity.provider(
                              self._runs(), timeline_context, lambda work: self._panorama_service.on_gui(work)),
                          panorama_reports.WORK_BRIEFING: panorama_reports.work_briefing(briefing_service, self.config),
@@ -3721,7 +3805,11 @@ class AppShell:
                              personal_service, self.config, review_of=lambda: getattr(self, "_review", None)),
                          panorama_reports.REVIEW: panorama_reports.review_page(lambda: getattr(self, "_review", None), self.config),
                          panorama_notes.WORK_NOTES: panorama_notes.work_notes(notes_service, self.config),
-                         panorama_notes.SLACK_WATCH: panorama_notes.slack_watch(slack_notes_service, slack_watch_service, self.config)})
+                         panorama_notes.SLACK_WATCH: panorama_notes.slack_watch(slack_notes_service, slack_watch_service, self.config),
+                         # 会话看板：所有 Claude Code 对话一张表。要读对话记录、起 wsl.exe，所以和时间轴页一样不在界面线程上做
+                         panorama_sessions.REPORT: panorama_sessions.provider(
+                             board_scanner, self._session_board_context, lambda work: self._panorama_service.on_gui(work),
+                             settle=panorama_sessions.settle_decisions(self._session_board_decisions))})
         return service
 
     def _open_report(self, name: str, *, note: str = "") -> bool:
