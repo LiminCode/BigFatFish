@@ -10,6 +10,7 @@
 
 - ``title`` / ``theme`` / ``available`` / ``scanned``（这份是几点扫的）/ ``wsl``（``ok`` / ``failed`` / ``off``）/ ``note``（对话存在哪的那句话）；
 - ``counts``：每栏几条；``total``；``tabs_open``（编辑器里还开着标签页的有几个）；``park``：搁置能选的 ``[{days, label}]``；
+- ``recheck``：再过多少秒页面该自己要一份新的（「在跑」的行里最早的一行到那时算没动静了）；0 = 不用；
 - ``sections[]``：``{id, title, hint, rows[]}``，顺序即 ``session_board.SECTIONS``，空的不给；
 - 每行：``key``（``通道:会话ID``）、``title``、``topic``、``ticket``、``side``（``wsl`` / ``win``）、``where``、``folder``、``cwd``、``branch``、
   ``prompt``（最后一句提问，截过）、``reply``（Claude 在主对话里最后说的那段，去掉 Markdown 记号、截过）、``seen``（``YYYY-MM-DD HH:MM:SS``，页面自己算多久前）、``days``、``phase`` / ``phase_text``（标着在干活却很久没动静的是 ``stalled``）、``live``、
@@ -177,7 +178,7 @@ def page_data(rows: list[dict], *, theme: str, scan: dict, now: float) -> dict:
         "id": REPORT, "page": PAGE, "title": t("sessions.title"), "theme": theme, "available": True,
         "scanned": f"{dt.datetime.fromtimestamp(now):%H:%M:%S}", "wsl": scan.get("wsl", "off"), "note": t("sessions.note"),
         "counts": {section["id"]: len(section["rows"]) for section in sections}, "total": len(rows),
-        "tabs_open": sum(1 for row in rows if row["tab_open"]),
+        "tabs_open": sum(1 for row in rows if row["tab_open"]), "recheck": sb.next_quiet_check(rows, now=now),
         "park": [{"days": days, "label": t(f"sessions.park.d{days}")} for days in sb.PARK_CHOICES], "sections": sections,
     }
 

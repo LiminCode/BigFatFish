@@ -101,7 +101,7 @@ export function sectionHtml(section, rows, S, view) {
   if (typeof document === 'undefined' || !document.getElementById('board')) return;
   var taken = takeToken('report-token'), api = makeApi(taken.token);
   var el = function (id) { return document.getElementById(id); };
-  var dead = false, S = {}, R = {};
+  var dead = false, S = {}, R = {}, alarm = 0;
   var query = '', topic = '', folded = {done: true, parked: true}, open = {}, parking = '', editing = '', draft = '', draftFresh = false;
 
   function gone() { dead = true; el('rescan').disabled = true; }   /* 令牌作废：重连也没用 */
@@ -157,6 +157,15 @@ export function sectionHtml(section, rows, S, view) {
     el('foot').textContent = [R.note || '', fill(S.sessions_scanned, {time: R.scanned || ''}), R.wsl === 'failed' ? (S.sessions_wsl_failed || '') : '']
       .filter(Boolean).join(' ');
     paint();
+    recheckIn(R.recheck);
+  }
+
+  /* 「在跑」的行到点会算成没动静、换到「等你」，但那一刻没有会话换阶段，服务不会自己重做：页面到点要一份。
+     每来一份新数据就重新定；旧闹钟到点时发现自己不是最新的那个，什么都不做。 */
+  function recheckIn(seconds) {
+    var mine = ++alarm;
+    if (!(seconds > 0)) return;
+    setTimeout(function () { if (mine === alarm && document.visibilityState === 'visible') act({op: 'refresh'}); }, seconds * 1000);
   }
 
   function act(body) {
