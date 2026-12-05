@@ -94,6 +94,48 @@ def test_the_local_scan_reads_recent_transcripts_newest_first_and_skips_old_and_
     assert sb.scan_local(tmp_path / "nowhere", now=NOW) == []
 
 
+def _say(text, **over):
+    """主对话里 Claude 的一条文字（真的记录一条只放一个内容块）。"""
+    return {"type": "assistant", "isSidechain": False, "message": {"role": "assistant", "model": "m",
+                                                                   "content": [{"type": "text", "text": text}]}, **over}
+
+
+def test_the_last_reply_is_claudes_last_words_on_the_main_thread(tmp_path):
+    path = tmp_path / ".claude" / "projects" / "C--code-alpha" / f"{SID_A}.jsonl"
+    _transcript(path, cwd="C:\\code\\alpha", title="Alpha work", mtime=NOW - 60)
+    turn = [_say("an earlier answer"),
+            {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "go on"}]}},
+            _say("**Pushed** the `fix`.\n\n## Next\n- watch the   run"),
+            {"type": "assistant", "isSidechain": False, "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Bash"}]}},
+            {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": [{"type": "text", "text": "tool output"}]}]}},
+            _say("a subagent talking", isSidechain=True),
+            _say("API Error: overloaded", isApiErrorMessage=True),
+            _say("No response requested.", message={"role": "assistant", "model": "<synthetic>",
+                                                    "content": [{"type": "text", "text": "No response requested."}]}),
+            {"type": "last-prompt", "lastPrompt": "go on"}]
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write("\n".join(json.dumps(line, separators=(",", ":")) for line in turn) + "\n")
+    os.utime(path, (NOW - 60, NOW - 60))
+    row = sb.scan_local(tmp_path, now=NOW)[0]
+    assert row["last_reply"] == "Pushed the fix. Next - watch the run", "主对话里最后一段文字；子代理、出错、补位的不算；去掉 Markdown 记号"
+
+    long = tmp_path / "long"
+    _transcript(long / ".claude" / "projects" / "C--code-alpha" / f"{SID_A}.jsonl", cwd="C:\\code\\alpha", mtime=NOW - 60)
+    with open(long / ".claude" / "projects" / "C--code-alpha" / f"{SID_A}.jsonl", "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(_say("y" * 2000), separators=(",", ":")) + "\n")
+    assert len(sb.scan_local(long, now=NOW)[0]["last_reply"]) == sb.REPLY_MAX
+    assert sb.scan_local(tmp_path / "nothing-said", now=NOW) == []
+
+
+def test_the_wsl_scan_reads_the_last_reply_too():
+    block = _wsl_block(SID_A, NOW, title="T") + '\n"lastReply":"**Done**: tests \\"green\\"\\nnext: merge"'
+    assert sb.parse_wsl_scan("@@distro d\n" + block)[0]["last_reply"] == 'Done: tests "green" next: merge'
+    assert sb.parse_wsl_scan("@@distro d\n" + _wsl_block(SID_A, NOW))[0]["last_reply"] == ""
+    script = sb.WSL_SCAN_SCRIPT
+    assert '"lastReply":' in script and '"isSidechain":true' in script and '"isApiErrorMessage":true' in script, \
+        "发行版里那一段只挑主对话里 Claude 自己的文字"
+
+
 def _iso(stamp: float) -> str:
     return dt.datetime.fromtimestamp(stamp, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + "000Z"
 

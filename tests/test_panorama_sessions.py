@@ -35,9 +35,9 @@ def _chinese():
     i18n.set_language("zh")
 
 
-def _scanned(sid, age_days, *, agent=WSL, title="", prompt="", branch="main", cwd="/home/dev/code/alpha", entry="claude-vscode"):
+def _scanned(sid, age_days, *, agent=WSL, title="", prompt="", reply="", branch="main", cwd="/home/dev/code/alpha", entry="claude-vscode"):
     return {"agent": agent, "session_id": sid, "cwd": cwd, "entrypoint": entry, "git_branch": branch, "title": title,
-            "last_prompt": prompt, "seen": NOW - age_days * DAY, "size": 3 * 1024 * 1024, "path": f"/home/dev/.claude/projects/x/{sid}.jsonl",
+            "last_prompt": prompt, "last_reply": reply, "seen": NOW - age_days * DAY, "size": 3 * 1024 * 1024, "path": f"/home/dev/.claude/projects/x/{sid}.jsonl",
             "distro": "Ubuntu"}
 
 
@@ -90,7 +90,8 @@ def _context(**over):
 
 
 def test_the_page_data_lists_every_conversation_in_sections_with_readable_fields():
-    rows = [_scanned(SID[0], 0.01, title="PROJ-12 fix the parser", prompt="why does it fail?"), _scanned(SID[1], 20, title="old chat"),
+    rows = [_scanned(SID[0], 0.01, title="PROJ-12 fix the parser", prompt="why does it fail?", reply="It fails on empty input; fixed."),
+            _scanned(SID[1], 20, title="old chat"),
             _scanned(SID[2], 1, agent=WIN, cwd="C:\\code\\beta", entry="cli", title="local work")]
     scanner = sessions.BoardScanner(local=lambda: [rows[2]], wsl=lambda: rows[:2], tabs=lambda: {SID[1]: {"label": "multi", "open": True}})
     live = {(WSL, SID[0]): {"phase": "review", "since": NOW - 60}}
@@ -106,6 +107,7 @@ def test_the_page_data_lists_every_conversation_in_sections_with_readable_fields
     assert waiting["key"] == f"{WSL}:{SID[0]}" and waiting["title"] == "PROJ-12 fix the parser" and waiting["topic"] == "PROJ-12"
     assert waiting["phase"] == "review" and waiting["phase_text"] == "等你回复" and waiting["live"] is True and waiting["side"] == "wsl"
     assert waiting["where"] == "VS Code 插件 · WSL" and waiting["prompt"] == "why does it fail?" and waiting["resume"] == f"claude --resume {SID[0]}"
+    assert waiting["reply"] == "It fails on empty input; fixed." and data["sections"][2]["rows"][0]["reply"] == ""
     assert waiting["store"].endswith(f"{SID[0]}.jsonl") and waiting["size"] == "3.0 MB"
     stale = data["sections"][2]["rows"][0]
     assert stale["phase_text"] == "没开着" and stale["days"] == 20 and stale["workspace"] == "multi" and stale["tab"] == "open"
@@ -353,7 +355,8 @@ A, B, C, D = (f"{WSL}:{SID[i]}" for i in range(4))
 
 
 def _report() -> dict:
-    scanned = [_scanned(SID[0], 0.01, title="PROJ-12 fix the parser", prompt="why <b> fails?"), _scanned(SID[1], 9, title="PROJ-12 follow up"),
+    scanned = [_scanned(SID[0], 0.01, title="PROJ-12 fix the parser", prompt="why <b> fails?", reply="found it: <i> was unescaped"),
+               _scanned(SID[1], 9, title="PROJ-12 follow up"),
                _scanned(SID[2], 30, title="old chat", cwd="/home/dev/code/beta"), _scanned(SID[3], 40, title="finished thing")]
     live = {(WSL, SID[0]): {"phase": "review", "since": NOW - 60}}
     decisions = {(WSL, SID[1]): {"state": "", "until": 0.0, "note": "rerun the tests", "at": NOW, "sig": ""},
@@ -387,6 +390,8 @@ def test_the_board_paints_sections_rows_and_a_header(engine):
     assert "▾ 等你" in board and "▾ 超过 7 天没动" in board and "▸ 完成" in board
     assert 'data-key="' + A + '"' in board and "PROJ-12 fix the parser" in board and "等你回复" in board
     assert "why &lt;b&gt; fails?" in board and "<b> fails" not in board, "提问原文一律转义"
+    assert "<b>Claude：</b>found it: &lt;i&gt; was unescaped" in board, "Claude 最后说的那句跟在提问下面，同样转义"
+    assert board.index("why &lt;b&gt; fails?") < board.index("found it:"), "先提问、后回答"
     assert "<b>下一步：</b>rerun the tests" in board and "标签页还在" in board and "这一栏全部标完成" in board
     assert "finished thing" not in board, "「完成」那一栏默认折着"
     assert 'data-topic="PROJ-12"' in dom["chips"] and "<i>2</i>" in dom["chips"], "出现两次的主题才上片"
@@ -430,6 +435,8 @@ def test_filters_folding_and_the_detail_are_the_pages_own_view(engine):
     assert "1 / 2" in topic["board"], "栏头写着筛出来几条、一共几条"
     nothing = _page(engine, [_payload(_report()), HANG], "\nsearch('zzz');")["dom"]
     assert nothing["board"] == "" and nothing["emptyHidden"] is False and nothing["empty"] == "没有符合筛选的对话。"
+    by_reply = _page(engine, [_payload(_report()), HANG], "\nsearch('unescaped');")["dom"]["board"]
+    assert "PROJ-12 fix the parser" in by_reply and "old chat" not in by_reply, "搜索也看 Claude 最后说的那句"
     found_done = _page(engine, [_payload(_report()), HANG], "\nsearch('FINISHED');")["dom"]["board"]
     assert "finished thing" in found_done, "搜索时折着的栏也打开"
     unfolded = _page(engine, [_payload(_report()), HANG], "\nclick('board', 'fold', '', {section: 'done'});")["dom"]["board"]

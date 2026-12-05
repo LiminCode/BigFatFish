@@ -12,13 +12,13 @@
 - ``counts``：每栏几条；``total``；``tabs_open``（编辑器里还开着标签页的有几个）；``park``：搁置能选的 ``[{days, label}]``；
 - ``sections[]``：``{id, title, hint, rows[]}``，顺序即 ``session_board.SECTIONS``，空的不给；
 - 每行：``key``（``通道:会话ID``）、``title``、``topic``、``ticket``、``side``（``wsl`` / ``win``）、``where``、``folder``、``cwd``、``branch``、
-  ``prompt``（最后一句提问，截过）、``seen``（``YYYY-MM-DD HH:MM:SS``，页面自己算多久前）、``days``、``phase`` / ``phase_text``、``live``、
+  ``prompt``（最后一句提问，截过）、``reply``（Claude 在主对话里最后说的那段，去掉 Markdown 记号、截过）、``seen``（``YYYY-MM-DD HH:MM:SS``，页面自己算多久前）、``days``、``phase`` / ``phase_text``、``live``、
   ``state``（``done`` / ``parked`` / ``due`` / 空）、``until``（``MM-DD``）、``note``、``workspace``、``tab``、``store``（记录文件在哪）、``size``、``resume``。
 
 动作 ``POST /api/actions/session_board {op, keys?, key?, days?, text?}``（界面线程上跑）：``done`` / ``park`` / ``keep``（多选）、
 ``note`` / ``jump``（单条）、``rescan``、``refresh``（页面回到前台时叫一声：它藏着的时候服务不替它重做）。
 
-隐私：最后一句提问只在内存里、只经带令牌的接口给本机浏览器；不落盘、不进日志、没有离线快照。
+隐私：最后一句提问和 Claude 最后说的那段只在内存里、只经带令牌的接口给本机浏览器；不落盘、不进日志、没有离线快照。
 """
 from __future__ import annotations
 
@@ -156,7 +156,7 @@ def row_dict(row: dict) -> dict:
     return {
         "key": sb.key_text((agent, sid)), "title": row["title"] or row["folder"] or sid[:8], "topic": row["topic"], "ticket": row["ticket"],
         "side": "wsl" if agent == sb.WSL_AGENT else "win", "where": where, "folder": row["folder"], "cwd": row["cwd"],
-        "branch": row["git_branch"], "prompt": row["last_prompt"],
+        "branch": row["git_branch"], "prompt": row["last_prompt"], "reply": row["last_reply"],
         "seen": f"{dt.datetime.fromtimestamp(row['seen']):%Y-%m-%d %H:%M:%S}" if row["seen"] else "", "days": int(row["age_days"]),
         "phase": phase, "phase_text": phase_text, "live": row["live"], "state": state,
         "until": f"{dt.datetime.fromtimestamp(row['until']):%m-%d}" if row["until"] else "", "note": row["note"],
