@@ -11,8 +11,8 @@ import {takeToken, makeApi, follow, banner} from './client.js';
 /* 看板自己的图标（24×24 线描，描边跟字色走）：阶段、来源、WSL、标签页、详情各项。认不出的不画 */
 var BOARD_ICONS = {
   play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5l5 3.5-5 3.5z"/>',
-  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
-  chat: ICONS.chat,
+  sleep: '<path d="M3.5 11.5h7.5l-7.5 9h7.5M14 4h6.5L14 11.5h6.5"/>',              /* 休息中：一大一小两个 Z */
+  ask: '<circle cx="12" cy="12" r="9"/><path d="M9.3 9.4a2.8 2.8 0 0 1 5.4 1c0 2-2.7 2.3-2.7 4.2M12 17.6h.01"/>',   /* 等你回复：问号 */
   shield: '<path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
   pause: '<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>',
   off: '<circle cx="12" cy="12" r="8"/>',
@@ -39,7 +39,7 @@ var BOARD_ICONS = {
   grid: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
   file: ICONS.file,
 };
-var PHASE_ICON = {working: 'play', resting: 'moon', waiting: 'chat', review: 'shield', stalled: 'pause'};
+var PHASE_ICON = {working: 'play', resting: 'sleep', waiting: 'ask', review: 'shield', stalled: 'pause'};
 var STATE_ICON = {due: 'bell', done: 'check', parked: 'calendar'};
 var HOST_ICON = {vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', wsl: 'terminal', script: 'gear'};
 
@@ -55,7 +55,7 @@ var FACETS = [
   {id: 'tab', label: 'sessions_f_tab', values: ['open', 'closed'], of: function (row) { return row.tab ? 'open' : 'closed'; }},
 ];
 var FACET_ICON = {host: {vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', script: 'gear'}, side: {win: 'windows', wsl: 'wsl'},
-  phase: {run: 'play', wait: 'chat', rest: 'moon', off: 'off'}, tab: {open: 'tab', closed: 'notab'}};
+  phase: {run: 'play', wait: 'ask', rest: 'sleep', off: 'off'}, tab: {open: 'tab', closed: 'notab'}};
 
 function icon(name) {
   return BOARD_ICONS[name] ? '<svg class="ic ic-' + name + '" viewBox="0 0 24 24" aria-hidden="true">' + BOARD_ICONS[name] + '</svg>' : '';
