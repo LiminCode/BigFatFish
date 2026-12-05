@@ -1,7 +1,8 @@
 /* 会话看板的脚本（/report/sessions）：取令牌 → 向 /api/report/sessions 要那张表 → 按栏画出来 → 带着编号去等更新
    （会话换了阶段、点了按钮，服务都会发布新的一份，页面原地重画）。
 
-   页面自己只管看法：搜索词、主题片、哪一栏折着、哪一行展开着、正在给哪一行写「下一步」。这些不发给服务，重画后还在。
+   页面自己只管看法：搜索词、主题片、顶上那排筛选、哪一栏折着、哪一行展开着、正在给哪一行写「下一步」。这些不发给服务，重画后还在；
+   筛选还记在本机（localStorage），重开页面照旧。
    改东西一律 POST /api/actions/session_board {op, keys | key, days?, text?}：done / park / keep / note / jump / rescan。
    页面不自己改表，等服务的新数据。 */
 import {esc, ago, ICONS} from './util.js';
@@ -18,12 +19,15 @@ var BOARD_ICONS = {
   calendar: '<rect x="3" y="5" width="18" height="16" rx="1.5"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   bell: ICONS.bell,
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
-  vscode: '<path d="M16.5 3.5L21 5.7v12.6l-4.5 2.2L3 9.2l1.8-1.6 11.7 9.6V6.8L4.8 16.4 3 14.8z"/>',
+  /* VS Code 自己的标（Simple Icons 的路径，CC0；标志归微软，这里只用来认出是哪个编辑器）。实心，见 sessions.css 的 .ic-vscode */
+  vscode: '<path d="M23.15 2.587L18.21.21a1.494 1.494 0 0 0-1.705.29l-9.46 8.63-4.12-3.128a.999.999 0 0 0-1.276.057L.327 7.261A1 1 0 0 0 .326 8.74L3.899 12 .326 15.26a1 1 0 0 0 .001 1.479L1.65 17.94a.999.999 0 0 0 1.276.057l4.12-3.128 9.46 8.63a1.492 1.492 0 0 0 1.704.29l4.942-2.377A1.5 1.5 0 0 0 24 20.06V3.939a1.5 1.5 0 0 0-.85-1.352zm-5.146 14.861L10.826 12l7.178-5.448v10.896z"/>',
+  windows: '<path d="M3 5.6l7.5-1.1V11.5H3zM12.5 4.2L21 3v8.5h-8.5zM3 12.5h7.5v7L3 18.4zM12.5 12.5H21V21l-8.5-1.2z"/>',
   desktop: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>',
   terminal: ICONS.terminal,
   gear: ICONS.gear,
   wsl: '<ellipse cx="12" cy="12.5" rx="6.5" ry="8.5"/><ellipse cx="12" cy="15" rx="3.3" ry="4.8"/><path d="M10 7.8h.01M14 7.8h.01M11 10.2h2M7.5 21.5h3.5M13 21.5h3.5"/>',
   tab: '<rect x="3" y="5" width="18" height="15" rx="1.5"/><path d="M3 10h18M9 5v5"/>',
+  notab: '<rect x="3" y="5" width="18" height="15" rx="1.5" stroke-dasharray="3 2.5"/>',
   user: ICONS.user,
   claude: ICONS.claude,
   folder: ICONS.folder,
@@ -35,6 +39,20 @@ var PHASE_ICON = {working: 'play', resting: 'moon', waiting: 'chat', review: 'sh
 var STATE_ICON = {due: 'bell', done: 'check', parked: 'calendar'};
 var HOST_ICON = {vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', wsl: 'terminal', script: 'gear'};
 
+/* 顶上那排筛选：四组，组里多选是「或」，组和组之间是「且」。of(row) 说这一行落在组里哪个值上；values 是显示顺序 */
+var FACETS = [
+  {id: 'host', label: 'sessions_f_host', values: ['vscode', 'desktop', 'terminal', 'script', 'other'],
+    of: function (row) { return row.host === 'wsl' ? 'terminal' : (row.host || 'other'); }},       /* WSL 终端和本机终端算一种 */
+  {id: 'side', label: 'sessions_f_side', values: ['win', 'wsl'], of: function (row) { return row.side === 'wsl' ? 'wsl' : 'win'; }},
+  {id: 'phase', label: 'sessions_f_phase', values: ['run', 'wait', 'rest', 'off'], of: function (row) {
+    var p = row.phase;
+    return p === 'working' || p === 'stalled' ? 'run' : p === 'waiting' || p === 'review' ? 'wait' : p === 'resting' ? 'rest' : 'off';
+  }},
+  {id: 'tab', label: 'sessions_f_tab', values: ['open', 'closed'], of: function (row) { return row.tab ? 'open' : 'closed'; }},
+];
+var FACET_ICON = {host: {vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', script: 'gear'}, side: {win: 'windows', wsl: 'wsl'},
+  phase: {run: 'play', wait: 'chat', rest: 'moon', off: 'off'}, tab: {open: 'tab', closed: 'notab'}};
+
 function icon(name) {
   return BOARD_ICONS[name] ? '<svg class="ic ic-' + name + '" viewBox="0 0 24 24" aria-hidden="true">' + BOARD_ICONS[name] + '</svg>' : '';
 }
@@ -43,9 +61,21 @@ function fill(text, values) {
   return String(text || '').replace(/\{(\w+)\}/g, function (all, name) { return name in values ? values[name] : all; });
 }
 
-/* 一行合不合筛选：主题片要正好是它；搜索词在标题、主题、提问、Claude 最后说的、下一步、目录、分支、工作区里任一处出现（不分大小写） */
-export function sessionMatches(row, query, topic) {
+/* 这一行合不合顶上那排筛选。picked：{组: {值: true}}；skip：算某一组的数字时不看这一组自己 */
+export function facetsMatch(row, picked, skip) {
+  for (var i = 0; i < FACETS.length; i++) {
+    var facet = FACETS[i], on = picked && picked[facet.id];
+    if (facet.id === skip || !on) continue;
+    if (!on[facet.of(row)]) return false;
+  }
+  return true;
+}
+
+/* 一行合不合筛选：主题片要正好是它；顶上那排筛选都合；搜索词在标题、主题、提问、Claude 最后说的、下一步、目录、分支、工作区里
+   任一处出现（不分大小写） */
+export function sessionMatches(row, query, topic, picked) {
   if (topic && row.topic !== topic) return false;
+  if (picked && !facetsMatch(row, picked)) return false;
   var q = String(query || '').trim().toLowerCase();
   if (!q) return true;
   return [row.title, row.topic, row.prompt, row.reply, row.note, row.cwd, row.branch, row.workspace].join(' ').toLowerCase().indexOf(q) >= 0;
@@ -58,13 +88,13 @@ export function topicTone(name) {
   return hash % 8;
 }
 
-/* 页面顶上那排主题片：没收掉的对话里出现两次以上的主题，多的在前，最多 limit 个 */
-export function topTopics(sections, limit) {
+/* 页面顶上那排主题片：没收掉的对话里出现两次以上的主题，多的在前，最多 limit 个。picked：只数合顶上那排筛选的 */
+export function topTopics(sections, limit, picked) {
   var counts = {}, order = [];
   (sections || []).forEach(function (section) {
     if (section.id === 'done') return;
     (section.rows || []).forEach(function (row) {
-      if (!row.topic) return;
+      if (!row.topic || (picked && !facetsMatch(row, picked))) return;
       if (!(row.topic in counts)) { counts[row.topic] = 0; order.push(row.topic); }
       counts[row.topic]++;
     });
@@ -72,6 +102,61 @@ export function topTopics(sections, limit) {
   return order.filter(function (name) { return counts[name] > 1; })
     .sort(function (a, b) { return counts[b] - counts[a] || order.indexOf(a) - order.indexOf(b); })
     .slice(0, limit).map(function (name) { return {topic: name, count: counts[name]}; });
+}
+
+/* 顶上那排筛选。每个选项后面的数字是「再点它会多出 / 剩下几个」：按别的组已选的、搜索词和主题片筛过，不看本组自己（所以同组再点是「或」）。
+   「完成」那一栏不算（和主题片一样）。整份表里没有的选项不画（选着的除外），剩不到两个选项的组整组不画 */
+export function facetsHtml(sections, S, query, topic, picked) {
+  var total = {}, count = {}, label = {host: {}}, any = false;
+  FACETS.forEach(function (facet) { total[facet.id] = {}; count[facet.id] = {}; if (picked[facet.id]) any = true; });
+  (sections || []).forEach(function (section) {
+    if (section.id === 'done') return;
+    (section.rows || []).forEach(function (row) {
+      var matches = sessionMatches(row, query, topic);
+      FACETS.forEach(function (facet) {
+        var value = facet.of(row);
+        total[facet.id][value] = (total[facet.id][value] || 0) + 1;
+        if (matches && facetsMatch(row, picked, facet.id)) count[facet.id][value] = (count[facet.id][value] || 0) + 1;
+      });
+      if (row.host_text && !label.host[FACETS[0].of(row)]) label.host[FACETS[0].of(row)] = row.host_text;
+    });
+  });
+  function text(facet, value) {
+    if (facet.id === 'host') return label.host[value] || (value === 'other' ? S.sessions_f_other : value);
+    if (facet.id === 'side') return value === 'wsl' ? 'WSL' : 'Windows';
+    return S['sessions_f_' + (facet.id === 'tab' ? 'tab_' : '') + value] || value;
+  }
+  var html = FACETS.map(function (facet) {
+    var on = picked[facet.id] || {};
+    var values = facet.values.filter(function (value) { return total[facet.id][value] || on[value]; });
+    if (values.length < 2) return '';
+    return '<span class="fg"><span class="fl">' + esc(S[facet.label] || '') + '</span>' + values.map(function (value) {
+      var n = count[facet.id][value] || 0;
+      return '<button class="chip f f-' + facet.id + '-' + value + (on[value] ? ' on' : n ? '' : ' zero') + '" data-op="facet" data-facet="' + facet.id +
+        '" data-value="' + value + '" aria-pressed="' + (on[value] ? 'true' : 'false') + '">' + icon((FACET_ICON[facet.id] || {})[value]) +
+        esc(text(facet, value)) + '<i>' + n + '</i></button>';
+    }).join('') + '</span>';
+  }).join('');
+  return html + (any ? '<button class="chip clear" data-op="facet-clear">' + esc(S.sessions_f_clear || '') + '</button>' : '');
+}
+
+/* 存在本机的筛选 ↔ {组: {值: true}}：只认 FACETS 里有的组和值，坏的、认不出的一律当没选 */
+export function readPicked(text) {
+  var picked = {}, raw;
+  try { raw = JSON.parse(text || '{}'); } catch (e) { return picked; }
+  FACETS.forEach(function (facet) {
+    var values = raw && Array.isArray(raw[facet.id]) ? raw[facet.id] : [];
+    values.forEach(function (value) {
+      if (facet.values.indexOf(value) < 0) return;
+      (picked[facet.id] = picked[facet.id] || {})[value] = true;
+    });
+  });
+  return picked;
+}
+function writePicked(picked) {
+  var out = {};
+  Object.keys(picked).forEach(function (id) { out[id] = Object.keys(picked[id]); });
+  return JSON.stringify(out);
 }
 
 /* 展开后的详情：每项一个图标；路径、分支、命令用代码格式，提问和工作区名是话，照常排 */
@@ -92,7 +177,7 @@ function detailHtml(row, S) {
 export function rowHtml(row, S, view) {
   var cls = 'row' + (row.state ? ' st-' + row.state : '') + (row.phase ? ' ph-' + row.phase : '') + (view.open ? ' open' : '');
   var chips = (row.topic ? '<button class="chip topic tone-' + topicTone(row.topic) + '" data-op="topic" data-topic="' + esc(row.topic) + '">' + esc(row.topic) + '</button>' : '') +
-    (row.host_text ? '<span class="src">' + icon(HOST_ICON[row.host]) + esc(row.host_text) + '</span>' : (row.where ? '<span class="src">' + esc(row.where) + '</span>' : '')) +
+    (row.host_text ? '<span class="src h-' + esc(row.host) + '">' + icon(HOST_ICON[row.host]) + esc(row.host_text) + '</span>' : (row.where ? '<span class="src">' + esc(row.where) + '</span>' : '')) +
     (row.side === 'wsl' ? '<span class="wsl">' + icon('wsl') + 'WSL</span>' : '') +
     (row.tab ? '<span class="chip tab">' + icon('tab') + esc(S.sessions_tab_open || '') + '</span>' : '');
   var phaseIcon = icon(STATE_ICON[row.state] || PHASE_ICON[row.phase] || 'off');
@@ -147,10 +232,26 @@ export function sectionHtml(section, rows, S, view) {
   var el = function (id) { return document.getElementById(id); };
   var dead = false, S = {}, R = {};
   var query = '', topic = '', folded = {done: true, parked: true}, open = {}, parking = '', editing = '', draft = '', draftFresh = false;
+  var PICKED_KEY = 'sessions-facets', picked = readPicked(local());
+
+  function local(write) {        /* 本机记着的筛选；存不了（隐私模式、没有 localStorage）就只在这一页里 */
+    try {
+      if (typeof localStorage === 'undefined') return '';
+      if (write !== undefined) localStorage.setItem(PICKED_KEY, write);
+      return localStorage.getItem(PICKED_KEY) || '';
+    } catch (e) { return ''; }
+  }
+  function pick(id, value) {
+    var on = picked[id] = picked[id] || {};
+    if (on[value]) delete on[value]; else on[value] = true;
+    if (!Object.keys(on).length) delete picked[id];
+    local(writePicked(picked));
+    paint();
+  }
 
   function gone() { dead = true; el('rescan').disabled = true; }   /* 令牌作废：重连也没用 */
   function say(text, cls) { el('status').textContent = text || ''; el('status').className = 'status' + (cls ? ' ' + cls : ''); }
-  function rowsOf(section) { return (section.rows || []).filter(function (row) { return sessionMatches(row, query, topic); }); }
+  function rowsOf(section) { return (section.rows || []).filter(function (row) { return sessionMatches(row, query, topic, picked); }); }
   function sectionById(id) { return (R.sections || []).filter(function (section) { return section.id === id; })[0] || null; }
   function rowByKey(key) {
     var found = null;
@@ -161,18 +262,20 @@ export function sectionHtml(section, rows, S, view) {
   function paint() {
     if (editing && !draftFresh) { var typed = el('note-in'); if (typed && typeof typed.value === 'string') draft = typed.value; }
     draftFresh = false;
-    var html = '', shown = 0, filtering = !!(query || topic);
+    /* 搜索、主题片是临时找东西：折着的栏也打开。顶上那排筛选是常开的看法：栏照样折着，栏头写筛出几条 */
+    var html = '', shown = 0, finding = !!(query || topic), filtering = finding || Object.keys(picked).length > 0;
     (R.sections || []).forEach(function (section) {
       var rows = rowsOf(section);
       if (!rows.length && filtering) return;
       shown += rows.length;
-      html += sectionHtml(section, rows, S, {folded: !!folded[section.id] && !filtering, open: open, parking: parking, editing: editing,
+      html += sectionHtml(section, rows, S, {folded: !!folded[section.id] && !finding, open: open, parking: parking, editing: editing,
         draft: draft, park: R.park || []});
     });
     el('board').innerHTML = html;
     el('empty').hidden = shown > 0;
     el('empty').textContent = filtering ? (S.sessions_no_match || '') : (S.sessions_empty || '');
-    el('chips').innerHTML = topTopics(R.sections, 14).map(function (item) {
+    el('facets').innerHTML = facetsHtml(R.sections, S, query, topic, picked);
+    el('chips').innerHTML = topTopics(R.sections, 14, picked).map(function (item) {
       return '<button class="chip topic tone-' + topicTone(item.topic) + (item.topic === topic ? ' on' : '') + '" data-op="topic" data-topic="' + esc(item.topic) + '">' +
         esc(item.topic) + '<i>' + item.count + '</i></button>';
     }).join('') + (topic ? '<button class="chip clear" data-op="topic" data-topic="">' + esc(S.sessions_all || '') + '</button>' : '');
@@ -227,6 +330,8 @@ export function sectionHtml(section, rows, S, view) {
     var op = b.dataset.op, holder = event.target.closest('[data-key]'), key = holder ? holder.dataset.key : '';
     if (op === 'fold') { folded[b.dataset.section] = !folded[b.dataset.section]; paint(); }
     else if (op === 'toggle') { open[key] = !open[key]; paint(); }
+    else if (op === 'facet') pick(b.dataset.facet, b.dataset.value);
+    else if (op === 'facet-clear') { picked = {}; local(writePicked(picked)); paint(); }
     else if (op === 'topic') { topic = topic === b.dataset.topic ? '' : b.dataset.topic; paint(); }
     else if (op === 'park-menu') { parking = parking === key ? '' : key; paint(); }
     else if (op === 'park') { parking = ''; paint(); act({op: 'park', keys: [key], days: +b.dataset.days}); }
@@ -248,6 +353,7 @@ export function sectionHtml(section, rows, S, view) {
 
   el('board').addEventListener('click', onClick);
   el('chips').addEventListener('click', onClick);
+  el('facets').addEventListener('click', onClick);
   el('search').addEventListener('input', function () { query = el('search').value || ''; paint(); });
   el('rescan').addEventListener('click', function () { act({op: 'rescan'}); });
   document.addEventListener('keydown', function (event) {
