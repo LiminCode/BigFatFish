@@ -253,6 +253,26 @@ def test_an_open_but_idle_session_keeps_the_age_of_its_last_activity():
     assert rows["asked"]["section"] == "attention" and rows["asked"]["seen"] == NOW - 60
 
 
+def test_a_session_marked_working_but_silent_for_long_is_waiting_on_the_user():
+    # 一个停在「等用户点一下」的弹窗上的工具调用不发任何 hook：肥鱼那一层一直当它在干活，对话记录却一条新的都没有。
+    quiet, slow, fresh, unseen, idle = (("claude_wsl", f"0000000{i}-0000-4000-8000-000000000000") for i in range(5))
+    limit = sb.QUIET_WORKING_S
+    assert limit > 10 * 60, "前台命令最长能跑 10 分钟，这条线得在它之外"
+    scanned = [_scanned(quiet[1], (limit + 60) / DAY, title="quiet"), _scanned(slow[1], (limit - 60) / DAY, title="slow"),
+               _scanned(fresh[1], 20, title="fresh"), _scanned(idle[1], 20, title="idle")]
+    hours_ago = NOW - 4 * 3600
+    live = {quiet: {"phase": "working", "since": hours_ago}, slow: {"phase": "working", "since": hours_ago},
+            fresh: {"phase": "working", "since": NOW - 60}, unseen: {"phase": "working", "since": hours_ago, "title": "unseen"},
+            idle: {"phase": "resting", "since": hours_ago}}
+    rows = {row["title"]: row for row in sb.build(scanned, now=NOW, live=live)["rows"]}
+    assert rows["quiet"]["section"] == "attention" and rows["quiet"]["stalled"] is True
+    assert rows["quiet"]["phase"] == "working" and round(NOW - rows["quiet"]["seen"]) == limit + 60, "阶段和时间照实给，只是换了一栏"
+    assert rows["slow"]["section"] == "working" and rows["slow"]["stalled"] is False, "一条命令本来就可能跑这么久"
+    assert rows["fresh"]["section"] == "working" and rows["fresh"]["stalled"] is False, "这一回合刚开始"
+    assert rows["unseen"]["section"] == "working" and rows["unseen"]["stalled"] is False, "没扫到记录就没有凭据说它没动静"
+    assert rows["idle"]["section"] == "stale" and rows["idle"]["stalled"] is False
+
+
 def test_a_decision_lapses_when_the_conversation_moves_again_and_a_parked_one_comes_due():
     a, b, c, d = (("claude_wsl", sid) for sid in (SID_A, SID_B, SID_C, "12345678-0000-4000-8000-000000000000"))
     scanned = [_scanned(SID_A, 10, prompt="a new question"), _scanned(SID_B, 10, prompt="same question"),

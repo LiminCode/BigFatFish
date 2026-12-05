@@ -116,6 +116,26 @@ def test_the_page_data_lists_every_conversation_in_sections_with_readable_fields
     assert local["side"] == "win" and local["where"] == "终端" and local["folder"] == "beta" and local["topic"] == "beta"
 
 
+def test_a_working_session_that_went_silent_is_listed_under_waiting_on_you_in_its_own_words():
+    scanner = sessions.BoardScanner(local=list, wsl=lambda: [_scanned(SID[0], 0.5, title="stuck on a dialog"), _scanned(SID[1], 0.5, title="busy")],
+                                    tabs=dict)
+    live = {(WSL, SID[0]): {"phase": "working", "since": NOW - 0.6 * DAY}, (WSL, SID[1]): {"phase": "working", "since": NOW - 30}}
+    data = sessions.provider(scanner, _context(live=live), _on_gui, now=lambda: NOW)()
+    assert data["counts"] == {"attention": 1, "working": 1}
+    stuck, busy = data["sections"][0]["rows"][0], data["sections"][1]["rows"][0]
+    assert stuck["title"] == "stuck on a dialog" and stuck["phase"] == "stalled" and stuck["phase_text"] == "没动静，可能在等你"
+    assert stuck["live"] is True
+    assert busy["phase"] == "working" and busy["phase_text"] == "工作中"
+    i18n.set_language("en")
+    try:
+        assert sessions.row_dict(sb.build([_scanned(SID[0], 0.5)], now=NOW, live={(WSL, SID[0]): live[(WSL, SID[0])]})["rows"][0])["phase_text"] \
+            == "Quiet; may be waiting on you"
+    finally:
+        i18n.set_language("zh")
+    with open(os.path.join(os.path.dirname(sessions.__file__), "page", "sessions.css"), encoding="utf-8") as handle:
+        assert ".ph-stalled" in handle.read(), "页面按 ph-<phase> 上色：服务给的每个值都得有样式"
+
+
 def test_lapsed_and_orphaned_decisions_are_settled_on_the_gui_thread_only_when_there_is_something_to_settle():
     a, b, gone = (WSL, SID[0]), (WSL, SID[1]), (WSL, SID[7])
     scanner = sessions.BoardScanner(local=list, wsl=lambda: [_scanned(SID[0], 9, prompt="new one"), _scanned(SID[1], 9)], tabs=dict)

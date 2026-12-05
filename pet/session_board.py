@@ -52,6 +52,9 @@ NOTE_MAX = 300
 #: 分栏的两条线：这么多天没动算「这周」之外 / 算该清点了
 RECENT_DAYS = 3
 STALE_DAYS = 7
+#: 标着「在干活」、对话记录却这么久没有一条新的：多半停在一个等用户点的弹窗上（那种工具调用不发 hook，
+#: 肥鱼那一层不知道它在等人），归到「等你」。前台命令最长跑 10 分钟，所以这条线在它之外。
+QUIET_WORKING_S = 15 * 60.0
 #: 「搁置」能选的天数
 PARK_CHOICES = (1, 3, 7)
 _DAY_S = 86400.0
@@ -463,13 +466,13 @@ def effective_state(decision: dict, *, phase: str, sig: str, now: float) -> str:
     return state
 
 
-def section_of(*, state: str, phase: str, age_days: float) -> str:
-    """一行落在哪一栏（``SECTIONS`` 里的一个）。"""
+def section_of(*, state: str, phase: str, age_days: float, stalled: bool = False) -> str:
+    """一行落在哪一栏（``SECTIONS`` 里的一个）。``stalled``：标着在干活、记录却很久没动（见 ``QUIET_WORKING_S``）。"""
     if state == STATE_DONE:
         return "done"
     if state == STATE_PARKED:
         return "parked"
-    if state == STATE_DUE or phase in ("waiting", "review"):
+    if state == STATE_DUE or stalled or phase in ("waiting", "review"):
         return "attention"
     if phase == "working":
         return "working"
@@ -509,15 +512,17 @@ def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, deci
         cwd = str(item.get("cwd") or info.get("cwd") or "")
         folder = folder_of(key[0], cwd)
         age_days = max(0.0, (now - seen) / _DAY_S)
+        # 没扫到记录的（刚开的会话）只有阶段起点，没有凭据说它没动静
+        stalled = phase == "working" and bool(item.get("path")) and now - seen >= QUIET_WORKING_S
         rows.append({
             "agent": key[0], "session_id": key[1], "title": title, "folder": folder, "cwd": cwd,
             "topic": topic_of(title, item.get("git_branch", ""), workspace, project_of(key[0], cwd)), "ticket": ticket_of(title, item.get("git_branch", "")),
             "entrypoint": str(item.get("entrypoint") or info.get("entrypoint") or ""), "git_branch": str(item.get("git_branch") or ""),
             "last_prompt": str(item.get("last_prompt") or ""), "last_reply": str(item.get("last_reply") or ""), "seen": seen, "age_days": age_days, "size": int(item.get("size") or 0),
-            "path": str(item.get("path") or ""), "distro": str(item.get("distro") or ""), "phase": phase, "live": bool(phase),
+            "path": str(item.get("path") or ""), "distro": str(item.get("distro") or ""), "phase": phase, "live": bool(phase), "stalled": stalled,
             "state": state, "until": float(decision.get("until") or 0.0) if state in (STATE_PARKED, STATE_DUE) else 0.0,
             "note": str(decision.get("note") or ""), "workspace": workspace, "tab_open": bool(tab.get("open")),
-            "section": section_of(state=state, phase=phase, age_days=age_days),
+            "section": section_of(state=state, phase=phase, age_days=age_days, stalled=stalled),
         })
 
     for item in scanned:
