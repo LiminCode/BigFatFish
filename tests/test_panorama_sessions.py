@@ -653,3 +653,25 @@ def test_the_vs_code_source_wears_its_own_blue_and_logo():
     with open(os.path.join(os.path.dirname(sessions.__file__), "page", "sessions.css"), encoding="utf-8") as handle:
         css = handle.read()
     assert "--vscode:#007acc" in css.lower() and ".src.h-vscode{" in css and ".ic-vscode{fill:currentColor;stroke:none" in css
+
+
+def test_windows_wsl_and_the_desktop_app_wear_their_own_colours_and_marks(engine):
+    report = _mixed_report()
+    strings = json.loads(render.report_payload(report, page="sessions"))["strings"]
+    rows = [row for section in report["sections"] for row in section["rows"]]
+    desk = next(row for row in rows if row["host"] == "desktop")
+    wsl = next(row for row in rows if row["side"] == "wsl")
+    script = (render.bundle(render.SESSIONS_MODULES).split("(function () {\n  if (typeof document")[0] +
+              f"\nvar S = {json.dumps(strings)}, desk = {json.dumps(desk)}, wsl = {json.dumps(wsl)};"
+              "\nreturn JSON.stringify({desk: rowHtml(desk, S, {now: 0}), wsl: rowHtml(wsl, S, {now: 0}),"
+              " facets: facetsHtml([{id: 'recent', rows: [desk, wsl]}], S, '', '', {})});")
+    out = _evaluate(engine, script)
+    assert 'class="ic ic-wsl"' in out["wsl"] and 'class="bd"' in out["wsl"] and 'class="rg"' in out["wsl"], "WSL：Ubuntu 的橙底圆环"
+    assert "ic-desktop" in out["desk"] and "ic-windows" in out["facets"]
+    with open(os.path.join(os.path.dirname(sessions.__file__), "page", "sessions.css"), encoding="utf-8") as handle:
+        css = handle.read()
+    assert "--ubuntu:#e95420" in css and "--win:" in css
+    assert ".ic-windows{fill:currentColor;stroke:none;color:var(--win)}" in css, "Windows：Win11 的四块蓝"
+    assert ".ic-wsl .bd{fill:var(--ubuntu)}" in css and ".ic-desktop{color:var(--claude)}" in css, "Claude 桌面版：Claude 的橙色星芒"
+    for chip, colour in (("f-side-win", "--win"), ("f-side-wsl", "--ubuntu"), ("f-host-desktop", "--claude")):
+        assert f".chip.{chip}.on{{background:var({colour});color:#fff}}" in css, f"选中的筛选片是各自的颜色：{chip}"
