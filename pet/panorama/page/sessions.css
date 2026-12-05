@@ -49,7 +49,7 @@ main{padding-top:14px;padding-bottom:56px}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--m-disabled);flex:none}
 .name{font-weight:600;color:var(--m-title);overflow-wrap:anywhere}
 .ph{color:var(--m-muted);font-size:12.5px}
-.ph-waiting .dot,.ph-review .dot,.st-due .dot{background:var(--warn)}.ph-waiting .ph,.ph-review .ph,.st-due .ph{color:var(--warn)}
+.ph-waiting .dot,.ph-review .dot,.ph-stalled .dot,.st-due .dot{background:var(--warn)}.ph-waiting .ph,.ph-review .ph,.ph-stalled .ph,.st-due .ph{color:var(--warn)}
 .ph-working .dot{background:var(--ok)}.ph-working .ph{color:var(--ok)}
 .ph-resting .dot{background:var(--info)}
 .st-done .name,.st-parked .name{font-weight:400;color:var(--m-text)}

@@ -12,7 +12,7 @@
 - ``counts``：每栏几条；``total``；``tabs_open``（编辑器里还开着标签页的有几个）；``park``：搁置能选的 ``[{days, label}]``；
 - ``sections[]``：``{id, title, hint, rows[]}``，顺序即 ``session_board.SECTIONS``，空的不给；
 - 每行：``key``（``通道:会话ID``）、``title``、``topic``、``ticket``、``side``（``wsl`` / ``win``）、``where``、``folder``、``cwd``、``branch``、
-  ``prompt``（最后一句提问，截过）、``reply``（Claude 在主对话里最后说的那段，去掉 Markdown 记号、截过）、``seen``（``YYYY-MM-DD HH:MM:SS``，页面自己算多久前）、``days``、``phase`` / ``phase_text``、``live``、
+  ``prompt``（最后一句提问，截过）、``reply``（Claude 在主对话里最后说的那段，去掉 Markdown 记号、截过）、``seen``（``YYYY-MM-DD HH:MM:SS``，页面自己算多久前）、``days``、``phase`` / ``phase_text``（标着在干活却很久没动静的是 ``stalled``）、``live``、
   ``state``（``done`` / ``parked`` / ``due`` / 空）、``until``（``MM-DD``）、``note``、``workspace``、``tab``、``store``（记录文件在哪）、``size``、``resume``。
 
 动作 ``POST /api/actions/session_board {op, keys?, key?, days?, text?}``（界面线程上跑）：``done`` / ``park`` / ``keep``（多选）、
@@ -149,6 +149,8 @@ def row_dict(row: dict) -> dict:
         phase_text = t("sessions.state.due")
     elif state in (sb.STATE_DONE, sb.STATE_PARKED):
         phase_text = t(f"sessions.state.{state}")
+    elif row["stalled"]:
+        phase, phase_text = "stalled", t("sessions.state.stalled")     # 页面按 ph-<phase> 上色：这一种要和真在干活的分开
     elif phase in claude_hooks.PHASE_TEXT:
         phase_text = claude_hooks.PHASE_TEXT[phase]
     else:
