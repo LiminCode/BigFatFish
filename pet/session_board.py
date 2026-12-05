@@ -481,6 +481,15 @@ def section_of(*, state: str, phase: str, age_days: float, stalled: bool = False
     return "week" if age_days < STALE_DAYS else "stale"
 
 
+def next_quiet_check(rows: Iterable[dict], *, now: float) -> int:
+    """再过多少秒，「在跑」那一栏里最早的一行会被算成没动静（``QUIET_WORKING_S``）；没有这样的行给 0。
+
+    页面拿它定一个闹钟，到点自己要一份新的：人不在的时候没有会话换阶段，一直挂着的看板不会自己重做，停在弹窗上的
+    那一行就一直留在「在跑」。多给一两秒，保证到点时那一行确实已经越线。"""
+    due = [float(row["seen"]) + QUIET_WORKING_S - now for row in rows if row["section"] == "working" and row["path"]]
+    return int(min(due)) + 2 if due else 0
+
+
 def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, decisions: dict | None = None,
           tabs: dict | None = None, workspaces: dict | None = None) -> dict:
     """扫到的对话 + 活着的会话 + 决定 → 看板的行。
