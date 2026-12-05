@@ -517,3 +517,24 @@ def test_the_shell_and_assets_are_served_and_every_string_exists_in_both_languag
     i18n.set_language("en")
     data = _report()
     assert data["title"] == "Session board" and data["sections"][0]["title"] == "Waiting on you" and data["park"][0]["label"] == "Tomorrow"
+
+
+def test_hierarchy_and_colour_topics_wear_a_stable_tone_and_the_prompt_is_labelled(engine):
+    report = _report()
+    row = report["sections"][0]["rows"][0]
+    strings = json.loads(render.report_payload(report, page="sessions"))["strings"]
+    script = (render.bundle(render.SESSIONS_MODULES).split("(function () {\n  if (typeof document")[0] +
+              f"\nvar S = {json.dumps(strings)}, row = {json.dumps(row)};"
+              "\nvar names = ['PROJ-12', 'BigFatFish', 'limin', 'oncall', 'ath-core', 'gateway', 'license', 'probe'];"
+              "\nreturn JSON.stringify({html: rowHtml(row, S, {now: 0}), tone: topicTone(row.topic), again: topicTone(row.topic),"
+              " tones: names.map(topicTone), blank: topicTone('')});")
+    out = _evaluate(engine, script)
+    assert out["tone"] == out["again"] and all(0 <= tone < 8 for tone in out["tones"]) and len(set(out["tones"])) >= 4, "同一主题同一个色，八个色铺得开"
+    assert f'class="chip topic tone-{out["tone"]}"' in out["html"], "行里的主题片带色"
+    assert '<div class="l2 ask"><b>你：</b>' in out["html"], "提问带「你：」，和「Claude：」那行分得开"
+    board = _page(engine, [_payload(_report()), HANG])["dom"]
+    assert f'class="chip topic tone-{out["tone"]}"' in board["chips"], "顶上那排片和行里同一个主题同一个色"
+    with open(os.path.join(os.path.dirname(sessions.__file__), "page", "sessions.css"), encoding="utf-8") as handle:
+        css = handle.read()
+    assert [n for n in range(8) if f".tone-{n}" not in css] == [], "八个主题色都有样式"
+    assert [name for name in sb.SECTIONS if f".sec-{name}" not in css] == [], "每一栏都有自己的颜色"

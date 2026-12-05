@@ -1,7 +1,14 @@
 /* 会话看板（/report/sessions）。颜色令牌和 Qt 共用（tokens.css 的 --m-*，深色默认、data-theme="light" 换浅色）。
-   Metro：方角、行无边框、悬停提亮。阶段只用一个色点和一个词说话：等你 = 琥珀，在跑 = 绿，其余不上色。 */
-:root{color-scheme:dark;--bad:#ff6b61;--ok:#3cb371;--warn:#ffa94d;--info:#6cb4ff}
-:root[data-theme="light"]{color-scheme:light;--bad:#d93025;--ok:#2e8b57;--warn:#c2630a;--info:#0a6fd6}
+   Metro：方角、实色块、白字不描边、悬停提亮加玻璃阴影。一眼看的顺序：
+   栏的颜色（栏头色块 + 行左边的色条）→ 标题 → Claude 最后说的那段 → 自己最后那句提问（淡）→ 其余（主题片、在哪、时间，更淡）。
+   深色主题的阶段色是亮色，压在上面的字用深色（--on-fill），浅色主题用白字。
+   阶段色：等你 = 琥珀，在跑 = 绿，休息中 = 蓝，其余不上色。主题片按名字取八个偏淡的实色之一（和工作简报的来源色同一套）。 */
+:root{color-scheme:dark;--bad:#ff6b61;--ok:#3cb371;--warn:#ffa94d;--info:#6cb4ff;--teal:#4fb3a9;--plum:#a08ce0;--claude:#e08a64;--on-fill:#17171c;
+  --glass:0 8px 24px rgba(0,0,0,.30);
+  --tone0:#c4603a;--tone1:#3b7dc4;--tone2:#7a62b8;--tone3:#b85c7a;--tone4:#2f8f86;--tone5:#b8832e;--tone6:#5a8a3c;--tone7:#5468b8}
+:root[data-theme="light"]{color-scheme:light;--bad:#d93025;--ok:#2e8b57;--warn:#c2630a;--info:#0a6fd6;--teal:#2a8a80;--plum:#7560b8;--claude:#c15f3c;--on-fill:#fff;
+  --glass:0 8px 22px rgba(0,0,0,.10);
+  --tone0:#d6764f;--tone1:#4a8ed6;--tone2:#8a74c8;--tone3:#c8708c;--tone4:#3aa398;--tone5:#cf9a3a;--tone6:#6b9c4a;--tone7:#6a7ed0}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--m-page);color:var(--m-text);font:14px/1.55 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}
 .wrap{max-width:1180px;margin:0 auto;padding:0 28px}
@@ -23,52 +30,86 @@ button{font:inherit;color:inherit}
 .btn{background:var(--m-accent);color:var(--m-selected-text);border:0;padding:5px 12px;font-size:13px;cursor:pointer;line-height:1.3;white-space:nowrap}
 .btn:hover{filter:brightness(1.08)}.btn:focus-visible{outline:2px solid var(--m-outline);outline-offset:2px}
 .btn:disabled{background:var(--m-tile);color:var(--m-disabled);cursor:default;filter:none}
-.btn.ghost{background:var(--m-tile);color:var(--m-text)}.btn.ghost:hover{background:var(--m-tile-hover);filter:none}
+.btn.ghost{background:var(--m-tile);color:var(--m-text)}.row .btn.ghost{background:var(--m-page)}.btn.ghost:hover{background:var(--m-tile-hover);filter:none}
 .btn.sm{padding:3px 9px;font-size:12px}
-.chip{display:inline-flex;align-items:center;gap:6px;background:var(--m-tile);color:var(--m-muted);border:0;padding:1px 8px;font-size:12px;line-height:1.6;white-space:nowrap}
-button.chip{cursor:pointer}button.chip:hover{background:var(--m-tile-hover);color:var(--m-text)}
-.chip.topic{color:var(--m-text)}.chip.on{background:var(--m-accent);color:var(--m-selected-text)}
-.chip i{font-style:normal;opacity:.7}.chip.tab{color:var(--info)}
 
-main{padding-top:14px;padding-bottom:56px}
+/* 主题片：顶上那排是实色白字；行里同一个色、淡底色字，不和标题抢眼 */
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--m-tile);color:var(--m-muted);border:0;padding:1px 8px;font-size:12px;line-height:1.6;white-space:nowrap}
+button.chip{cursor:pointer}button.chip:hover{filter:brightness(1.1)}
+.chip.topic{background:var(--tc,var(--m-tile));color:#fff}
+.chip.topic:focus-visible{outline:2px solid var(--m-outline);outline-offset:1px}
+.chip.on{box-shadow:0 0 0 2px var(--m-page),0 0 0 4px var(--tc,var(--m-accent))}
+.chip.clear{background:var(--m-tile);color:var(--m-text)}
+.chip i{font-style:normal;opacity:.8}
+.chips .chip.topic{padding:2px 10px;font-size:12.5px}
+.row .chip.topic{background:color-mix(in srgb,var(--tc) 16%,transparent);color:color-mix(in srgb,var(--tc) 72%,var(--m-title));font-weight:600}
+.row button.chip.topic:hover{background:color-mix(in srgb,var(--tc) 28%,transparent);filter:none}
+.tone-0{--tc:var(--tone0)}.tone-1{--tc:var(--tone1)}.tone-2{--tc:var(--tone2)}.tone-3{--tc:var(--tone3)}
+.tone-4{--tc:var(--tone4)}.tone-5{--tc:var(--tone5)}.tone-6{--tc:var(--tone6)}.tone-7{--tc:var(--tone7)}
+
+main{padding-top:16px;padding-bottom:56px}
 .empty{color:var(--m-muted);margin:24px 0}
 .foot{color:var(--m-muted);font-size:12.5px;margin:28px 0 0;max-width:820px}
 
-.sec{margin:0 0 22px}
-.sec h2{display:flex;align-items:center;gap:10px;margin:0 0 2px;font-size:15px;font-weight:600;color:var(--m-title)}
-.sec h2 .fold{background:none;border:0;padding:4px 0;cursor:pointer;font-weight:600;color:var(--m-title)}
-.sec h2 .n{color:var(--m-muted);font-weight:400;font-size:13px}
-.sec .hint{margin:0 0 8px;color:var(--m-muted);font-size:12.5px}
-.sec-attention h2 .fold{color:var(--warn)}.sec-working h2 .fold{color:var(--ok)}
+/* 栏：每栏一个颜色，栏头的数字是那个颜色的实色块 */
+.sec{margin:0 0 26px;--sc:var(--m-muted)}
+.sec-attention{--sc:var(--warn)}.sec-working{--sc:var(--ok)}.sec-recent{--sc:var(--info)}.sec-week{--sc:var(--teal)}
+.sec-stale{--sc:var(--m-muted)}.sec-parked{--sc:var(--plum)}.sec-done{--sc:var(--m-disabled)}
+.sec h2{display:flex;align-items:center;gap:10px;margin:0 0 4px;font-size:17px;font-weight:600;color:var(--m-title)}
+.sec h2 .fold{background:none;border:0;padding:4px 0;cursor:pointer;font-weight:600;color:var(--sc)}
+.sec h2 .fold:focus-visible{outline:2px solid var(--m-outline);outline-offset:2px}
+.sec h2 .n{background:var(--sc);color:var(--on-fill);font-weight:600;font-size:12px;line-height:1.6;padding:0 8px;min-width:24px;text-align:center}
+.sec .hint{margin:0 0 10px;color:var(--m-muted);font-size:12.5px}
+.sec.folded h2{margin-bottom:0}
 
-.row{display:flex;align-items:flex-start;gap:8px;padding:8px 10px 8px 4px;background:var(--m-tile);margin-bottom:2px}
-.row:hover{background:var(--m-tile-hover)}
-.tog{background:none;border:0;cursor:pointer;color:var(--m-muted);padding:1px 4px;font-size:12px;line-height:1.7}
+/* 一行：左边的色条说阶段，标题最显眼，Claude 那段次之，提问再淡一档，主题 / 在哪 / 时间最淡 */
+.row{position:relative;display:flex;align-items:flex-start;gap:8px;padding:10px 14px 10px 6px;background:var(--m-tile);margin-bottom:6px;
+  border-left:4px solid transparent;transition:background-color .12s,box-shadow .12s}
+.row:hover{background:var(--m-tile-hover);box-shadow:var(--glass)}
+.ph-waiting,.ph-review,.ph-stalled,.st-due{border-left-color:var(--warn)}
+.ph-working{border-left-color:var(--ok)}
+.ph-resting{border-left-color:var(--info)}
+.tog{background:none;border:0;cursor:pointer;color:var(--m-muted);padding:2px 4px;font-size:12px;line-height:1.9}
+.tog:focus-visible{outline:2px solid var(--m-outline)}
 .main{flex:1;min-width:0}
-.l1{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--m-disabled);flex:none}
-.name{font-weight:600;color:var(--m-title);overflow-wrap:anywhere}
-.ph{color:var(--m-muted);font-size:12.5px}
-.ph-waiting .dot,.ph-review .dot,.ph-stalled .dot,.st-due .dot{background:var(--warn)}.ph-waiting .ph,.ph-review .ph,.ph-stalled .ph,.st-due .ph{color:var(--warn)}
-.ph-working .dot{background:var(--ok)}.ph-working .ph{color:var(--ok)}
-.ph-resting .dot{background:var(--info)}
+.l1{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.name{font-size:15.5px;font-weight:600;color:var(--m-title);overflow-wrap:anywhere}
+.ph{color:var(--m-muted);font-size:12px;line-height:1.6;white-space:nowrap}
+.ph-waiting .ph,.ph-review .ph,.ph-stalled .ph,.st-due .ph{background:var(--warn);color:var(--on-fill);padding:0 7px}
+.ph-working .ph{background:var(--ok);color:var(--on-fill);padding:0 7px}
+.ph-resting .ph{color:var(--info)}
+.where{color:var(--m-muted);font-size:12px;white-space:nowrap}
+.chip.tab{background:none;color:var(--info);padding:0}
 .st-done .name,.st-parked .name{font-weight:400;color:var(--m-text)}
-.l2{color:var(--m-muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
-.row.open .l2{display:none}
+.st-done .name{color:var(--m-muted)}
+
+.l2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.l2 b{font-weight:600;margin-right:2px}
+.l2.ask{color:var(--m-muted);font-size:12.5px}
+.l2.reply{color:var(--m-text);font-size:13.5px}
+.l2.reply b{color:var(--claude)}
+.row.open .l2.ask{display:none}
 /* Claude 最后说的那段：收着时一行省略；展开时整段折行显示（详情里没有它这一项） */
-.l2.reply b{font-weight:600;color:var(--m-text)}
-.row.open .l2.reply{display:block;white-space:normal;overflow-wrap:anywhere}
-.l3{margin-top:2px;display:flex;align-items:center;gap:6px}
-.note{background:none;border:0;padding:0;cursor:pointer;text-align:left;font-size:12.5px;color:var(--m-text);overflow-wrap:anywhere}
+.row.open .l2.reply{white-space:normal;overflow-wrap:anywhere}
+
+/* 下一步：用户自己写的那句，淡蓝底的一块，最该一眼看到 */
+.l3{margin-top:6px;display:flex;align-items:center;gap:6px}
+.note{background:color-mix(in srgb,var(--info) 13%,transparent);border:0;border-left:3px solid var(--info);padding:3px 10px;cursor:pointer;text-align:left;
+  font-size:13px;color:var(--m-text);overflow-wrap:anywhere}
 .note b{font-weight:600;color:var(--info)}
-.note:hover{text-decoration:underline}
+.note:hover{background:color-mix(in srgb,var(--info) 20%,transparent)}
+.note:focus-visible{outline:2px solid var(--m-outline);outline-offset:1px}
 .note-in{flex:1;min-width:120px;max-width:560px;background:var(--m-page);color:var(--m-text);border:0;padding:4px 8px;font:inherit;font-size:13px}
 .note-in:focus-visible{outline:2px solid var(--m-outline);outline-offset:1px}
-.side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
-.ago{color:var(--m-muted);font-size:12.5px;white-space:nowrap}
+
+.side{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none}
+.ago{color:var(--m-muted);font-size:12px;white-space:nowrap}
+.ph-working .ago,.ph-waiting .ago,.ph-review .ago,.ph-stalled .ago{color:var(--m-text)}
 .acts,.parks{display:flex;gap:4px}
-.acts{opacity:.25}.row:hover .acts,.row:focus-within .acts,.row.open .acts,.sec-attention .acts{opacity:1}
+/* 按钮平时藏着（一屏几十行的「打开 / 完成 / 搁置」是噪音），悬停、键盘落到这一行、展开时出来；「等你」那栏一直露着 */
+.acts{opacity:0;transition:opacity .12s}.row:hover .acts,.row:focus-within .acts,.row.open .acts,.sec-attention .acts{opacity:1}
 .more{margin:8px 0 2px;display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;font-size:12.5px}
 .more dt{color:var(--m-muted)}.more dd{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
 .more code{font:12px/1.5 "Cascadia Mono",Consolas,monospace;color:var(--m-text);overflow-wrap:anywhere;white-space:pre-wrap}
 @media (max-width:720px){.wrap{padding:0 14px}.row{flex-wrap:wrap}.side{flex-direction:row;align-items:center;width:100%;justify-content:space-between;padding-left:26px}.acts{opacity:1}}
+@media (prefers-reduced-motion:reduce){.row,.acts{transition:none}}
