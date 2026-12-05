@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import sqlite3
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -355,11 +356,13 @@ location.pathname = '/report/sessions';
 location.origin = 'http://127.0.0.1:1';
 var handlers = {}, confirms = [], confirmAnswer = true;
 var confirm = function (text) { confirms.push(text); return confirmAnswer; };
-['board', 'chips', 'search', 'rescan'].forEach(function (id) {
+var localStore = {};
+var localStorage = {getItem: function (k) { return k in localStore ? localStore[k] : null; }, setItem: function (k, v) { localStore[k] = String(v); }};
+['board', 'chips', 'facets', 'search', 'rescan'].forEach(function (id) {
   document.getElementById(id).addEventListener = function (type, fn) { handlers[id + ':' + type] = fn; };
 });
 var dom = function () { var el = document.getElementById; return {title: el('title').textContent, counts: el('counts').textContent,
-  board: el('board').innerHTML, chips: el('chips').innerHTML, empty: el('empty').textContent, emptyHidden: el('empty').hidden,
+  board: el('board').innerHTML, chips: el('chips').innerHTML, facets: el('facets').innerHTML, empty: el('empty').textContent, emptyHidden: el('empty').hidden,
   status: el('status').textContent, statusClass: el('status').className, foot: el('foot').textContent,
   search: el('search').placeholder, rescan: el('rescan').textContent, lost: el('lost').hidden}; };
 var click = function (where, op, key, extra) {
@@ -389,10 +392,10 @@ def _payload(report: dict, revision: int = 1) -> str:
     return '{"status": 200, "data": ' + render.report_payload(report, revision=revision, page="sessions").decode("utf-8") + "}"
 
 
-def _page(engine, responses: list[str], steps: str = "") -> dict:
-    setup = SESSIONS_DOM + "location.hash = '#tok-1';\nresponses = [" + ",".join(responses) + "];\n"
+def _page(engine, responses: list[str], steps: str = "", before: str = "") -> dict:
+    setup = SESSIONS_DOM + "location.hash = '#tok-1';\nresponses = [" + ",".join(responses) + "];\n" + before
     return _evaluate(engine, FAKE_DOM + FAKE_BROWSER + setup + render.bundle(render.SESSIONS_MODULES) + steps +
-                     "\nreturn JSON.stringify({dom: dom(), confirms: confirms, requests: requests.map(function (r) { return {path: r.path, "
+                     "\nreturn JSON.stringify({dom: dom(), confirms: confirms, stored: localStore, requests: requests.map(function (r) { return {path: r.path, "
                      "method: r.method, body: r.body ? JSON.parse(r.body) : undefined}; })});")
 
 
@@ -558,7 +561,7 @@ def test_icons_tiles_and_code_source_wsl_tab_and_phase_wear_icons_and_paths_read
     out = _evaluate(engine, script)
     html = out["html"]
     assert 'ic-shield' in html and 'ic-moon' in out["resting"] and 'ic-check' in out["done"], "阶段带图标，状态（完成 / 搁置）优先"
-    assert '<span class="src">' in html and 'ic-vscode' in html and "VS Code 插件</span>" in html, "来源：图标 + 名字"
+    assert '<span class="src h-vscode">' in html and 'ic-vscode' in html and "VS Code 插件</span>" in html, "来源：图标 + 名字"
     assert 'class="wsl"' in html and 'ic-wsl' in html and 'ic-tab' in html, "WSL、标签页还在各带图标"
     assert '<div class="tile ask">' in html and '<div class="tile reply">' in html and "<b>Claude：</b>found it" in html, "提问和 Claude 那段各在一块磁贴里"
     opened = out["open"]
@@ -570,3 +573,83 @@ def test_icons_tiles_and_code_source_wsl_tab_and_phase_wear_icons_and_paths_read
     with open(os.path.join(os.path.dirname(sessions.__file__), "page", "sessions.css"), encoding="utf-8") as handle:
         css = handle.read()
     assert ".tile" in css and ".ic{" in css
+
+
+def _mixed_report() -> dict:
+    """来源、系统、阶段、标签页各不相同的五个对话：一个桌面版、两个 WSL 里的 VS Code、一个 WSL 终端、一个本机 VS Code。"""
+    scanned = [_scanned(SID[0], 0.01, agent=sb.LOCAL_AGENT, entry="claude-desktop", title="desk work", cwd="C:\\code\\a"),
+               _scanned(SID[1], 0.02, title="vsc one"), _scanned(SID[2], 2, title="vsc two"),
+               _scanned(SID[3], 3, title="shell job", entry="cli"),
+               _scanned(SID[4], 4, agent=sb.LOCAL_AGENT, title="win vsc", cwd="C:\\code\\b")]
+    live = {(sb.LOCAL_AGENT, SID[0]): {"phase": "resting", "since": NOW - 60}, (WSL, SID[1]): {"phase": "working", "since": NOW - 60}}
+    rows = sb.build(scanned, now=NOW, live=live, tabs={SID[1]: {"label": "w", "open": True}, SID[4]: {"label": "w", "open": True}})["rows"]
+    return sessions.page_data(rows, theme="dark", scan={"wsl": "ok"}, now=NOW)
+
+
+def _facet(facets: str, group: str, value: str) -> str:
+    match = re.search(r'<button class="chip f[^"]*"[^>]*data-facet="%s" data-value="%s"[^>]*>(.*?)</button>' % (group, value), facets)
+    return match.group(0) if match else ""
+
+
+def test_the_filter_bar_narrows_by_source_system_state_and_tab_and_remembers_the_choice(engine):
+    def topic_count(chips):
+        found = re.search(r'data-topic="w">w<i>(\d+)</i>', chips)
+        return int(found.group(1)) if found else 0
+
+    out = _page(engine, [_payload(_mixed_report()), HANG])["dom"]
+    facets = out["facets"]
+    for label in ("来源", "系统", "状态", "标签页"):
+        assert f'<span class="fl">{label}</span>' in facets, f"四组筛选都在：{label}"
+    assert "VS Code 插件<i>3</i>" in _facet(facets, "host", "vscode") and "Claude 桌面版<i>1</i>" in _facet(facets, "host", "desktop")
+    assert "<i>1</i>" in _facet(facets, "host", "terminal"), "WSL 终端和本机终端算一种来源"
+    assert "WSL<i>3</i>" in _facet(facets, "side", "wsl") and "Windows<i>2</i>" in _facet(facets, "side", "win")
+    assert "休息中<i>1</i>" in _facet(facets, "phase", "rest") and "在干活<i>1</i>" in _facet(facets, "phase", "run")
+    assert "没开着<i>3</i>" in _facet(facets, "phase", "off") and _facet(facets, "phase", "wait") == "", "没有的选项不画"
+    assert "还在<i>2</i>" in _facet(facets, "tab", "open") and "不在<i>3</i>" in _facet(facets, "tab", "closed")
+    assert "ic-vscode" in _facet(facets, "host", "vscode") and "ic-wsl" in _facet(facets, "side", "wsl") and "ic-moon" in _facet(facets, "phase", "rest")
+    assert 'data-op="facet-clear"' not in facets, "没选东西时没有「清除」"
+
+    one = _page(engine, [_payload(_mixed_report()), HANG], "\nclick('facets', 'facet', '', {facet: 'host', value: 'vscode'});")
+    board, facets = one["dom"]["board"], one["dom"]["facets"]
+    assert "vsc one" in board and "win vsc" in board and "desk work" not in board and "shell job" not in board
+    assert 'aria-pressed="true"' in _facet(facets, "host", "vscode") and 'data-op="facet-clear"' in facets
+    assert "WSL<i>2</i>" in _facet(facets, "side", "wsl"), "别的组的数字按已选的筛过"
+    assert "zero" in _facet(facets, "phase", "rest") and "zero" not in _facet(facets, "phase", "run"), "点了会一个不剩的选项淡下去"
+    assert "Claude 桌面版<i>1</i>" in _facet(facets, "host", "desktop"), "同一组的数字不受本组影响：再点就是「或」"
+    assert json.loads(one["stored"]["sessions-facets"]) == {"host": ["vscode"]}, "选了什么记在本机，重开页面还在"
+    wsl_only = _page(engine, [_payload(_mixed_report()), HANG], "\nclick('facets', 'facet', '', {facet: 'side', value: 'wsl'});")["dom"]["chips"]
+    assert topic_count(_page(engine, [_payload(_mixed_report()), HANG])["dom"]["chips"]) == 2 and topic_count(wsl_only) == 0, \
+        "主题片也只数筛出来的那些（剩一个就不上片）"
+
+    either = _page(engine, [_payload(_mixed_report()), HANG], "\nclick('facets', 'facet', '', {facet: 'host', value: 'vscode'});"
+                   "\nclick('facets', 'facet', '', {facet: 'host', value: 'desktop'});")["dom"]["board"]
+    assert "desk work" in either and "vsc two" in either and "shell job" not in either, "同一组里是「或」"
+    both = _page(engine, [_payload(_mixed_report()), HANG], "\nclick('facets', 'facet', '', {facet: 'host', value: 'vscode'});"
+                 "\nclick('facets', 'facet', '', {facet: 'tab', value: 'open'});")["dom"]["board"]
+    assert "vsc one" in both and "win vsc" in both and "vsc two" not in both, "组和组之间是「且」"
+    off = _page(engine, [_payload(_mixed_report()), HANG], "\nclick('facets', 'facet', '', {facet: 'host', value: 'vscode'});"
+                "\nclick('facets', 'facet', '', {facet: 'host', value: 'vscode'});")
+    assert "desk work" in off["dom"]["board"] and json.loads(off["stored"]["sessions-facets"]) == {}, "再点一次取消"
+    cleared = _page(engine, [_payload(_mixed_report()), HANG], "\nclick('facets', 'facet', '', {facet: 'side', value: 'wsl'});"
+                    "\nclick('facets', 'facet-clear', '');")["dom"]
+    assert "desk work" in cleared["board"] and 'aria-pressed="true"' not in cleared["facets"]
+
+    remembered = _page(engine, [_payload(_mixed_report()), HANG], before="localStore['sessions-facets'] = JSON.stringify({phase: ['rest']});\n")["dom"]
+    assert "desk work" in remembered["board"] and "vsc one" not in remembered["board"], "重开页面按上次选的筛"
+    broken = _page(engine, [_payload(_mixed_report()), HANG], before="localStore['sessions-facets'] = '{nope';\n")["dom"]
+    assert "vsc one" in broken["board"] and "desk work" in broken["board"], "存的东西坏了就当没选"
+
+
+def test_a_filter_with_only_one_kind_present_is_not_offered_and_the_folded_columns_stay_folded(engine):
+    out = _page(engine, [_payload(_report()), HANG])["dom"]
+    assert 'data-facet="host"' not in out["facets"] and 'data-facet="side"' not in out["facets"], "只有一种来源 / 系统：这组不画"
+    assert 'data-facet="tab"' in out["facets"]
+    picked = _page(engine, [_payload(_report()), HANG], "\nclick('facets', 'facet', '', {facet: 'tab', value: 'closed'});")["dom"]["board"]
+    assert "old chat" in picked and "PROJ-12 follow up" not in picked
+    assert "finished thing" not in picked and "▸ 完成" in picked, "筛选是常开的看法：折着的栏照样折着，只在栏头写筛出几条"
+
+
+def test_the_vs_code_source_wears_its_own_blue_and_logo():
+    with open(os.path.join(os.path.dirname(sessions.__file__), "page", "sessions.css"), encoding="utf-8") as handle:
+        css = handle.read()
+    assert "--vscode:#007acc" in css.lower() and ".src.h-vscode{" in css and ".ic-vscode{fill:currentColor;stroke:none" in css
