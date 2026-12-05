@@ -20,6 +20,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import logging
@@ -92,7 +93,8 @@ def _clean(value, limit: int) -> str:
 # ---------------------------------------------------------------- 扫描
 #: 发行版里跑的那一段。``$1`` = 天数，``$2`` = 份数上限。每份输出：
 #: ``@@file <改动时间> <字节数> <路径>``，头部里 cwd / entrypoint / gitBranch 各自**最靠前**的一次，``@@tail``，
-#: 尾部里 customTitle / aiTitle / lastPrompt / gitBranch 各自**最靠后**的一次（截到 900 字符）。
+#: 尾部里 customTitle / aiTitle / lastPrompt / gitBranch 各自**最靠后**的一次（截到 900 字符），和 timestamp **最大**的
+#: 一次（最后一条带时间的记录；取最大不取最靠后，是因为一条记录里时间后面还可能跟着工具结果里的旧时间）。
 WSL_SCAN_SCRIPT = r'''
 echo "@@distro ${WSL_DISTRO_NAME:-}"
 d="$HOME/.claude/projects"
@@ -106,8 +108,8 @@ find "$d" -mindepth 2 -maxdepth 2 -name '*.jsonl' -mtime "-${1:-90}" -printf '%T
     echo "@@tail"
     tail -c ''' + str(TAIL_BYTES) + r''' "$p" 2>/dev/null \
       | grep -o -e '"customTitle":"\(\\.\|[^"\\]\)*"' -e '"aiTitle":"\(\\.\|[^"\\]\)*"' \
-                -e '"lastPrompt":"\(\\.\|[^"\\]\)*"' -e '"gitBranch":"[^"]*"' \
-      | awk -F'":"' '{v[$1]=substr($0,1,900)} END{for(k in v) print v[k]}'
+                -e '"lastPrompt":"\(\\.\|[^"\\]\)*"' -e '"gitBranch":"[^"]*"' -e '"timestamp":"20[0-9T:.-]*Z"' \
+      | awk -F'":"' '$1=="\"timestamp"{if($0>v[$1])v[$1]=$0;next} {v[$1]=substr($0,1,900)} END{for(k in v) print v[k]}'
 done
 :
 '''
@@ -138,10 +140,31 @@ def parse_field_lines(lines: Iterable[str]) -> dict[str, str]:
     return found
 
 
+_STAMP_RE = re.compile(r'"timestamp":"(20[0-9T:.-]*Z)"')
+
+
+def last_stamp(text: str) -> str:
+    """一段记录里最大的那个 ``timestamp``（ISO、UTC、带 ``Z``，所以按字符串比就是按时间比）；没有就是空。
+    消息文字里引用的时间不会被认成记录的时间：那里的引号是转义过的。"""
+    return max(_STAMP_RE.findall(text), default="")
+
+
+def activity_time(stamp: str, modified: float) -> float:
+    """这个对话最后一次真的动是什么时候：最后一条带时间的记录。开着的会话空闲时也会往记录里追加不带时间的簿记行，
+    文件的修改时间会比它新；没有带时间的记录、认不出来、或者比修改时间还晚（工具结果里带的未来时间），就用修改时间。"""
+    try:
+        at = dt.datetime.fromisoformat(str(stamp or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return float(modified)
+    return at if 0.0 < at <= modified else float(modified)
+
+
 def _row(agent: str, session_id: str, head: dict, tail: dict, *, seen: float, size: int, path: str, distro: str = "") -> dict | None:
+    """``seen`` 传进来的是文件的修改时间；行里的 ``seen`` 是最后活动的时刻（见 ``activity_time``）。"""
     cwd = normalize_cwd(agent, head.get("cwd") or tail.get("cwd") or "")
     if not _STEM_RE.match(session_id):
         return None
+    seen = activity_time(tail.get("timestamp", ""), seen)
     return {"agent": agent, "session_id": session_id, "cwd": cwd, "entrypoint": str(head.get("entrypoint") or ""),
             "git_branch": str(tail.get("gitBranch") or head.get("gitBranch") or ""),
             "title": _clean(tail.get("customTitle") or tail.get("aiTitle"), 120),
@@ -194,7 +217,7 @@ def scan_wsl(*, runner=claude_hooks.run_wsl, days: int = SCAN_DAYS, limit: int =
 def _tail_fields(text: str) -> dict:
     parsed = claude_session_info.parse_transcript_tail(text)
     return {"customTitle": parsed.get("title", ""), "lastPrompt": parsed.get("last_prompt", ""),
-            "gitBranch": parsed.get("git_branch", ""), "cwd": parsed.get("cwd", "")}
+            "gitBranch": parsed.get("git_branch", ""), "cwd": parsed.get("cwd", ""), "timestamp": last_stamp(text)}
 
 
 def scan_local(home: Path | None = None, *, days: int = SCAN_DAYS, limit: int = SCAN_LIMIT, now: float | None = None) -> list[dict]:
@@ -384,6 +407,9 @@ def topic_of(title: str, branch: str, workspace: str, folder: str) -> str:
     return ticket_of(title, branch) or str(workspace or "") or str(folder or "")
 
 
+_TURN_PHASES = ("working", "waiting", "review")      # 这几个阶段的起点是一回合里真发生的事，比对话记录的修改时间新就用它
+
+
 def effective_state(decision: dict, *, phase: str, sig: str, now: float) -> str:
     """决定此刻还算不算数：``done`` / ``parked`` / ``due``（搁置到期了）/ 空（没有决定，或对话又动了、决定作废）。"""
     state = decision.get("state") or ""
@@ -436,8 +462,8 @@ def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, deci
         if decision.get("state") and not state:
             reopened.append(key)
         seen = float(item.get("seen") or 0.0)
-        if phase and info.get("since"):
-            seen = max(seen, float(info["since"]))
+        if phase in _TURN_PHASES and info.get("since"):
+            seen = max(seen, float(info["since"]))   # 休息中的起点可能只是肥鱼认领它的时刻（一启动就认领），不算活动
         tab = tabs.get(key[1]) or {}
         workspace = str(workspaces.get(key) or tab.get("label") or "")
         title = str(info.get("title") or item.get("title") or "")

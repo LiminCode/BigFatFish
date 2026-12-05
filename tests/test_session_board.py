@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 
@@ -93,6 +94,30 @@ def test_the_local_scan_reads_recent_transcripts_newest_first_and_skips_old_and_
     assert sb.scan_local(tmp_path / "nowhere", now=NOW) == []
 
 
+def _iso(stamp: float) -> str:
+    return dt.datetime.fromtimestamp(stamp, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + "000Z"
+
+
+def test_the_last_activity_is_the_last_dated_record_not_the_files_modification_time(tmp_path):
+    # 开着的会话空闲时也往记录里追加不带时间的簿记行，文件的修改时间跟着变新；最后一次真的动是最后一条带时间的记录。
+    block = _wsl_block(SID_A, NOW - 3600, title="idle for weeks") + f'\n"timestamp":"{_iso(NOW - 15 * DAY)}"'
+    assert sb.parse_wsl_scan("@@distro d\n" + block)[0]["seen"] == NOW - 15 * DAY
+    for odd in (_iso(NOW + DAY), "yesterday", ""):
+        row = sb.parse_wsl_scan("@@distro d\n" + _wsl_block(SID_A, NOW - 3600) + f'\n"timestamp":"{odd}"')[0]
+        assert row["seen"] == NOW - 3600, "比修改时间还晚、认不出来、没有：用修改时间"
+    assert '"timestamp":"20' in sb.WSL_SCAN_SCRIPT, "发行版里那一段也得把时间挑出来"
+
+    path = tmp_path / ".claude" / "projects" / "C--code-alpha" / f"{SID_A}.jsonl"
+    _transcript(path, cwd="C:\\code\\alpha", title="Alpha work", mtime=NOW - 60)
+    turn = [{"type": "user", "timestamp": _iso(NOW - 9 * DAY), "message": {"content": 'quoted: {"timestamp":"2099-01-01T00:00:00.000Z"}'}},
+            {"type": "assistant", "timestamp": _iso(NOW - 8 * DAY), "message": {"content": "done"}},
+            {"type": "bookkeeping", "note": "no time on this one"}]
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write("\n".join(json.dumps(line, separators=(",", ":")) for line in turn) + "\n")   # 真的记录是紧凑写法
+    os.utime(path, (NOW - 60, NOW - 60))
+    assert sb.scan_local(tmp_path, now=NOW)[0]["seen"] == NOW - 8 * DAY, "引用在消息文字里的时间不算（那里的引号是转义过的）"
+
+
 # ───────────────────────── 决定 ─────────────────────────
 
 def test_decisions_survive_a_restart_and_keep_the_note_when_the_state_is_cleared(tmp_path):
@@ -171,6 +196,19 @@ def test_rows_fall_into_sections_by_who_must_act_and_how_long_they_have_been_qui
     parked = out["rows"][5]
     assert parked["state"] == "parked" and parked["until"] == NOW + DAY and parked["note"] == "after the release"
     assert out["rows"][0]["live"] is True and out["rows"][4]["live"] is False and round(out["rows"][4]["age_days"]) == 20
+
+
+def test_an_open_but_idle_session_keeps_the_age_of_its_last_activity():
+    # 肥鱼一启动就把开着的会话认领成「休息中」，那个阶段的起点是认领的时刻，不是这个对话上次动的时刻。
+    idle, busy, asked = (("claude_wsl", f"0000000{i}-0000-4000-8000-000000000000") for i in range(3))
+    scanned = [_scanned(idle[1], 20, title="idle"), _scanned(busy[1], 20, title="busy"), _scanned(asked[1], 20, title="asked")]
+    live = {idle: {"phase": "resting", "since": NOW - 60}, busy: {"phase": "working", "since": NOW - 60},
+            asked: {"phase": "review", "since": NOW - 60}}
+    rows = {row["title"]: row for row in sb.build(scanned, now=NOW, live=live)["rows"]}
+    assert rows["idle"]["section"] == "stale" and rows["idle"]["seen"] == NOW - 20 * DAY and round(rows["idle"]["age_days"]) == 20
+    assert rows["idle"]["live"] is True, "还开着这件事照旧看得出来"
+    assert rows["busy"]["section"] == "working" and rows["busy"]["seen"] == NOW - 60, "在跑的：这一回合的起点就是最近一次活动"
+    assert rows["asked"]["section"] == "attention" and rows["asked"]["seen"] == NOW - 60
 
 
 def test_a_decision_lapses_when_the_conversation_moves_again_and_a_parked_one_comes_due():
