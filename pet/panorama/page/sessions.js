@@ -11,12 +11,12 @@ function fill(text, values) {
   return String(text || '').replace(/\{(\w+)\}/g, function (all, name) { return name in values ? values[name] : all; });
 }
 
-/* 一行合不合筛选：主题片要正好是它；搜索词在标题、主题、提问、下一步、目录、分支、工作区里任一处出现（不分大小写） */
+/* 一行合不合筛选：主题片要正好是它；搜索词在标题、主题、提问、Claude 最后说的、下一步、目录、分支、工作区里任一处出现（不分大小写） */
 export function sessionMatches(row, query, topic) {
   if (topic && row.topic !== topic) return false;
   var q = String(query || '').trim().toLowerCase();
   if (!q) return true;
-  return [row.title, row.topic, row.prompt, row.note, row.cwd, row.branch, row.workspace].join(' ').toLowerCase().indexOf(q) >= 0;
+  return [row.title, row.topic, row.prompt, row.reply, row.note, row.cwd, row.branch, row.workspace].join(' ').toLowerCase().indexOf(q) >= 0;
 }
 
 /* 页面顶上那排主题片：没收掉的对话里出现两次以上的主题，多的在前，最多 limit 个 */
@@ -77,7 +77,8 @@ export function rowHtml(row, S, view) {
     '<button class="tog" data-op="toggle" aria-expanded="' + (view.open ? 'true' : 'false') + '">' + (view.open ? '▾' : '▸') + '</button>' +
     '<div class="main"><div class="l1"><span class="dot"></span><span class="name">' + esc(row.title) + '</span>' +
     '<span class="ph">' + esc(row.phase_text || '') + '</span>' + chips + '</div>' +
-    (row.prompt ? '<div class="l2">' + esc(row.prompt) + '</div>' : '') + note + (view.open ? detailHtml(row, S) : '') + '</div>' +
+    (row.prompt ? '<div class="l2">' + esc(row.prompt) + '</div>' : '') +
+    (row.reply ? '<div class="l2 reply"><b>' + esc(S.sessions_reply_label || '') + '</b>' + esc(row.reply) + '</div>' : '') + note + (view.open ? detailHtml(row, S) : '') + '</div>' +
     '<div class="side"><span class="ago">' + esc(when) + '</span><div class="acts">' + acts + '</div>' + parks + '</div></div>';
 }
 

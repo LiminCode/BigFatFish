@@ -55,6 +55,9 @@ main{padding-top:14px;padding-bottom:56px}
 .st-done .name,.st-parked .name{font-weight:400;color:var(--m-text)}
 .l2{color:var(--m-muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 .row.open .l2{display:none}
+/* Claude 最后说的那段：收着时一行省略；展开时整段折行显示（详情里没有它这一项） */
+.l2.reply b{font-weight:600;color:var(--m-text)}
+.row.open .l2.reply{display:block;white-space:normal;overflow-wrap:anywhere}
 .l3{margin-top:2px;display:flex;align-items:center;gap:6px}
 .note{background:none;border:0;padding:0;cursor:pointer;text-align:left;font-size:12.5px;color:var(--m-text);overflow-wrap:anywhere}
 .note b{font-weight:600;color:var(--info)}

@@ -2761,6 +2761,7 @@
   "panorama.ui.sessions_until": "到 {date}",
   "panorama.ui.sessions_note_add": "+ 下一步",
   "panorama.ui.sessions_note_label": "下一步：",
+  "panorama.ui.sessions_reply_label": "Claude：",
   "panorama.ui.sessions_note_placeholder": "回来时先做什么（一句话）",
   "panorama.ui.sessions_note_save": "保存",
   "panorama.ui.sessions_note_cancel": "取消",

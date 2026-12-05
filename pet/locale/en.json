@@ -2769,6 +2769,7 @@
   "panorama.ui.sessions_until": "until {date}",
   "panorama.ui.sessions_note_add": "+ Next step",
   "panorama.ui.sessions_note_label": "Next: ",
+  "panorama.ui.sessions_reply_label": "Claude: ",
   "panorama.ui.sessions_note_placeholder": "What to do first when you come back (one line)",
   "panorama.ui.sessions_note_save": "Save",
   "panorama.ui.sessions_note_cancel": "Cancel",

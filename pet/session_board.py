@@ -8,7 +8,7 @@
 四块：
 
 - 扫描（``scan_local`` / ``scan_wsl``）：最近 ``SCAN_DAYS`` 天动过的对话记录，每份只取头尾里的几个字段
-  （目录、入口、分支、标题、最后一句提问）。那是 Claude Code 的**内部格式**，读不到就少一个字段，绝不因此出错。
+  （目录、入口、分支、标题、最后一句提问、Claude 最后说的那段）。那是 Claude Code 的**内部格式**，读不到就少一个字段，绝不因此出错。
   WSL 那一侧是一次 ``wsl.exe``：在发行版里用 grep 把字段挑出来，不把整段记录搬过来。
 - 决定（``BoardDecisions``）：用户在看板上点的「完成」「搁置到某天」和写下的一句「下一步」，落盘到
   ``session-board.json``。只存会话 ID、通道、时间、那句话和「当时最后一句提问」的摘要（不是原文）。
@@ -45,8 +45,9 @@ SCAN_DAYS = 90
 SCAN_LIMIT = 400
 HEAD_BYTES = 64 * 1024
 TAIL_BYTES = 256 * 1024
-#: 页面上「最后一句提问」「下一步」的长度上限
+#: 页面上「最后一句提问」「Claude 最后说的」「下一步」的长度上限
 PROMPT_MAX = 240
+REPLY_MAX = 240
 NOTE_MAX = 300
 #: 分栏的两条线：这么多天没动算「这周」之外 / 算该清点了
 RECENT_DAYS = 3
@@ -90,11 +91,21 @@ def _clean(value, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
+_MD_LINE_RE = re.compile(r"^\s*(?:#{1,6}|>)\s+", re.M)
+
+
+def _plain(value, limit: int) -> str:
+    """Claude 的回答 → 一行字：去掉标题 / 引用的行首记号、粗体和代码的记号，空白并成一个空格。"""
+    text = _MD_LINE_RE.sub("", str(value or "")).replace("**", "").replace("`", "")
+    return _clean(text, limit)
+
+
 # ---------------------------------------------------------------- 扫描
 #: 发行版里跑的那一段。``$1`` = 天数，``$2`` = 份数上限。每份输出：
 #: ``@@file <改动时间> <字节数> <路径>``，头部里 cwd / entrypoint / gitBranch 各自**最靠前**的一次，``@@tail``，
 #: 尾部里 customTitle / aiTitle / lastPrompt / gitBranch 各自**最靠后**的一次（截到 900 字符），和 timestamp **最大**的
 #: 一次（最后一条带时间的记录；取最大不取最靠后，是因为一条记录里时间后面还可能跟着工具结果里的旧时间）。
+#: 最后是 Claude 在主对话里最后一段文字，写成 ``"lastReply":"…"``（子代理、出错提示、补位的那条不算；见 ``last_reply``）。
 WSL_SCAN_SCRIPT = r'''
 echo "@@distro ${WSL_DISTRO_NAME:-}"
 d="$HOME/.claude/projects"
@@ -110,6 +121,10 @@ find "$d" -mindepth 2 -maxdepth 2 -name '*.jsonl' -mtime "-${1:-90}" -printf '%T
       | grep -o -e '"customTitle":"\(\\.\|[^"\\]\)*"' -e '"aiTitle":"\(\\.\|[^"\\]\)*"' \
                 -e '"lastPrompt":"\(\\.\|[^"\\]\)*"' -e '"gitBranch":"[^"]*"' -e '"timestamp":"20[0-9T:.-]*Z"' \
       | awk -F'":"' '$1=="\"timestamp"{if($0>v[$1])v[$1]=$0;next} {v[$1]=substr($0,1,900)} END{for(k in v) print v[k]}'
+    tail -c ''' + str(TAIL_BYTES) + r''' "$p" 2>/dev/null | grep -F '"type":"assistant"' \
+      | grep -vF -e '"isSidechain":true' -e '"isApiErrorMessage":true' -e '"model":"<synthetic>"' \
+      | grep -o '"type":"text","text":"\(\\.\|[^"\\]\)*"' | tail -n 1 | cut -c1-900 \
+      | sed 's/^"type":"text","text":/"lastReply":/'
 done
 :
 '''
@@ -168,7 +183,8 @@ def _row(agent: str, session_id: str, head: dict, tail: dict, *, seen: float, si
     return {"agent": agent, "session_id": session_id, "cwd": cwd, "entrypoint": str(head.get("entrypoint") or ""),
             "git_branch": str(tail.get("gitBranch") or head.get("gitBranch") or ""),
             "title": _clean(tail.get("customTitle") or tail.get("aiTitle"), 120),
-            "last_prompt": _clean(tail.get("lastPrompt"), PROMPT_MAX), "seen": float(seen), "size": int(size),
+            "last_prompt": _clean(tail.get("lastPrompt"), PROMPT_MAX), "last_reply": _plain(tail.get("lastReply"), REPLY_MAX),
+            "seen": float(seen), "size": int(size),
             "path": str(path), "distro": distro}
 
 
@@ -214,10 +230,33 @@ def scan_wsl(*, runner=claude_hooks.run_wsl, days: int = SCAN_DAYS, limit: int =
     return parse_wsl_scan(out)
 
 
+def last_reply(text: str) -> str:
+    """一段记录尾部里 Claude 在**主对话**里说的最后一段文字（一条记录只放一个内容块，取最靠后的文字块）。
+    子代理的（``isSidechain``）、出错提示（``isApiErrorMessage``）、Claude Code 自己补位的（模型 ``<synthetic>``）不算。
+    没有就是空。"""
+    for line in reversed(text.splitlines()):
+        if '"assistant"' not in line or not line.startswith("{"):
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or entry.get("type") != "assistant" or entry.get("isSidechain") or entry.get("isApiErrorMessage"):
+            continue
+        message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+        if message.get("model") == "<synthetic>" or not isinstance(message.get("content"), list):
+            continue
+        for block in reversed(message["content"]):
+            if isinstance(block, dict) and block.get("type") == "text" and str(block.get("text") or "").strip():
+                return str(block["text"])
+    return ""
+
+
 def _tail_fields(text: str) -> dict:
     parsed = claude_session_info.parse_transcript_tail(text)
     return {"customTitle": parsed.get("title", ""), "lastPrompt": parsed.get("last_prompt", ""),
-            "gitBranch": parsed.get("git_branch", ""), "cwd": parsed.get("cwd", ""), "timestamp": last_stamp(text)}
+            "gitBranch": parsed.get("git_branch", ""), "cwd": parsed.get("cwd", ""), "timestamp": last_stamp(text),
+            "lastReply": last_reply(text)}
 
 
 def scan_local(home: Path | None = None, *, days: int = SCAN_DAYS, limit: int = SCAN_LIMIT, now: float | None = None) -> list[dict]:
@@ -474,7 +513,7 @@ def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, deci
             "agent": key[0], "session_id": key[1], "title": title, "folder": folder, "cwd": cwd,
             "topic": topic_of(title, item.get("git_branch", ""), workspace, project_of(key[0], cwd)), "ticket": ticket_of(title, item.get("git_branch", "")),
             "entrypoint": str(item.get("entrypoint") or info.get("entrypoint") or ""), "git_branch": str(item.get("git_branch") or ""),
-            "last_prompt": str(item.get("last_prompt") or ""), "seen": seen, "age_days": age_days, "size": int(item.get("size") or 0),
+            "last_prompt": str(item.get("last_prompt") or ""), "last_reply": str(item.get("last_reply") or ""), "seen": seen, "age_days": age_days, "size": int(item.get("size") or 0),
             "path": str(item.get("path") or ""), "distro": str(item.get("distro") or ""), "phase": phase, "live": bool(phase),
             "state": state, "until": float(decision.get("until") or 0.0) if state in (STATE_PARKED, STATE_DUE) else 0.0,
             "note": str(decision.get("note") or ""), "workspace": workspace, "tab_open": bool(tab.get("open")),
