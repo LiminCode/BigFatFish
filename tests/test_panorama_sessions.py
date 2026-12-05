@@ -555,12 +555,14 @@ def test_icons_tiles_and_code_source_wsl_tab_and_phase_wear_icons_and_paths_read
     script = (render.bundle(render.SESSIONS_MODULES).split("(function () {\n  if (typeof document")[0] +
               f"\nvar S = {json.dumps(strings)}, row = {json.dumps(row)};"
               "\nvar resting = JSON.parse(JSON.stringify(row)); resting.phase = 'resting';"
+              "\nvar waiting = JSON.parse(JSON.stringify(row)); waiting.phase = 'waiting';"
               "\nvar done = JSON.parse(JSON.stringify(row)); done.state = 'done'; done.phase = '';"
               "\nreturn JSON.stringify({html: rowHtml(row, S, {now: 0}), open: rowHtml(row, S, {now: 0, open: true}),"
-              " resting: rowHtml(resting, S, {now: 0}), done: rowHtml(done, S, {now: 0})});")
+              " resting: rowHtml(resting, S, {now: 0}), waiting: rowHtml(waiting, S, {now: 0}), done: rowHtml(done, S, {now: 0})});")
     out = _evaluate(engine, script)
     html = out["html"]
-    assert 'ic-shield' in html and 'ic-moon' in out["resting"] and 'ic-check' in out["done"], "阶段带图标，状态（完成 / 搁置）优先"
+    assert 'ic-shield' in html and 'ic-check' in out["done"], "阶段带图标，状态（完成 / 搁置）优先"
+    assert 'ic-sleep' in out["resting"] and 'ic-ask' in out["waiting"], "休息中是睡觉的 Zz，等你回复是问号"
     assert '<span class="src h-vscode">' in html and 'ic-vscode' in html and "VS Code 插件</span>" in html, "来源：图标 + 名字"
     assert 'class="wsl"' in html and 'ic-wsl' in html and 'ic-tab' in html, "WSL、标签页还在各带图标"
     assert '<div class="tile ask">' in html and '<div class="tile reply">' in html and "<b>Claude：</b>found it" in html, "提问和 Claude 那段各在一块磁贴里"
@@ -606,7 +608,7 @@ def test_the_filter_bar_narrows_by_source_system_state_and_tab_and_remembers_the
     assert "休息中<i>1</i>" in _facet(facets, "phase", "rest") and "在干活<i>1</i>" in _facet(facets, "phase", "run")
     assert "没开着<i>3</i>" in _facet(facets, "phase", "off") and _facet(facets, "phase", "wait") == "", "没有的选项不画"
     assert "还在<i>2</i>" in _facet(facets, "tab", "open") and "不在<i>3</i>" in _facet(facets, "tab", "closed")
-    assert "ic-vscode" in _facet(facets, "host", "vscode") and "ic-wsl" in _facet(facets, "side", "wsl") and "ic-moon" in _facet(facets, "phase", "rest")
+    assert "ic-vscode" in _facet(facets, "host", "vscode") and "ic-wsl" in _facet(facets, "side", "wsl") and "ic-sleep" in _facet(facets, "phase", "rest")
     assert 'data-op="facet-clear"' not in facets, "没选东西时没有「清除」"
 
     one = _page(engine, [_payload(_mixed_report()), HANG], "\nclick('facets', 'facet', '', {facet: 'host', value: 'vscode'});")
