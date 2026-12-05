@@ -21,11 +21,15 @@ var BOARD_ICONS = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   /* VS Code 自己的标（Simple Icons 的路径，CC0；标志归微软，这里只用来认出是哪个编辑器）。实心，见 sessions.css 的 .ic-vscode */
   vscode: '<path d="M23.15 2.587L18.21.21a1.494 1.494 0 0 0-1.705.29l-9.46 8.63-4.12-3.128a.999.999 0 0 0-1.276.057L.327 7.261A1 1 0 0 0 .326 8.74L3.899 12 .326 15.26a1 1 0 0 0 .001 1.479L1.65 17.94a.999.999 0 0 0 1.276.057l4.12-3.128 9.46 8.63a1.492 1.492 0 0 0 1.704.29l4.942-2.377A1.5 1.5 0 0 0 24 20.06V3.939a1.5 1.5 0 0 0-.85-1.352zm-5.146 14.861L10.826 12l7.178-5.448v10.896z"/>',
-  windows: '<path d="M3 5.6l7.5-1.1V11.5H3zM12.5 4.2L21 3v8.5h-8.5zM3 12.5h7.5v7L3 18.4zM12.5 12.5H21V21l-8.5-1.2z"/>',
-  desktop: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>',
+  /* Windows 11 的四块方，实心蓝（.ic-windows） */
+  windows: '<path d="M3 3h8.4v8.4H3zM12.6 3H21v8.4h-8.4zM3 12.6h8.4V21H3zM12.6 12.6H21V21h-8.4z"/>',
+  /* Claude 桌面版：Claude 的星芒，Claude 的橙（.ic-desktop） */
+  desktop: ICONS.claude,
   terminal: ICONS.terminal,
   gear: ICONS.gear,
-  wsl: '<ellipse cx="12" cy="12.5" rx="6.5" ry="8.5"/><ellipse cx="12" cy="15" rx="3.3" ry="4.8"/><path d="M10 7.8h.01M14 7.8h.01M11 10.2h2M7.5 21.5h3.5M13 21.5h3.5"/>',
+  /* WSL：Ubuntu 的「朋友圈」——橙底圆（bd），白色断开的圆环（rg，三个缺口对着三个头）和三个头（mk）。选中的筛选片里反过来：白底橙环 */
+  wsl: '<circle class="bd" cx="12" cy="12" r="12"/><circle class="rg" cx="12" cy="12" r="5.4" stroke-dasharray="8.3 3" stroke-dashoffset="9.8"/>' +
+    '<circle class="mk" cx="20.4" cy="12" r="2.2"/><circle class="mk" cx="7.8" cy="19.27" r="2.2"/><circle class="mk" cx="7.8" cy="4.73" r="2.2"/>',
   tab: '<rect x="3" y="5" width="18" height="15" rx="1.5"/><path d="M3 10h18M9 5v5"/>',
   notab: '<rect x="3" y="5" width="18" height="15" rx="1.5" stroke-dasharray="3 2.5"/>',
   user: ICONS.user,

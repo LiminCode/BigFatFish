@@ -2,11 +2,12 @@
    Metro：方角、实色块、白字不描边、悬停提亮加玻璃阴影。一眼看的顺序：
    栏的颜色（栏头色块 + 行左边的色条）→ 标题 → Claude 最后说的那段 → 自己最后那句提问（淡）→ 其余（主题片、在哪、时间，更淡）。
    深色主题的阶段色是亮色，压在上面的字用深色（--on-fill），浅色主题用白字。
-   阶段色：等你 = 琥珀，在跑 = 绿，休息中 = 蓝，其余不上色。VS Code 这个来源用它自己的蓝和标（最常用，要一眼认出）。主题片按名字取八个偏淡的实色之一（和工作简报的来源色同一套）。 */
-:root{color-scheme:dark;--bad:#ff6b61;--ok:#3cb371;--warn:#ffa94d;--info:#6cb4ff;--teal:#4fb3a9;--plum:#a08ce0;--claude:#e08a64;--on-fill:#17171c;--vscode:#007acc;
+   阶段色：等你 = 琥珀，在跑 = 绿，休息中 = 蓝，其余不上色。VS Code 这个来源用它自己的蓝和标（最常用，要一眼认出）；
+   Windows / WSL / Claude 桌面版的图标也是各自的标和颜色（Win11 的蓝、Ubuntu 的橙、Claude 的橙），只是图标上色、底不上色。主题片按名字取八个偏淡的实色之一（和工作简报的来源色同一套）。 */
+:root{color-scheme:dark;--bad:#ff6b61;--ok:#3cb371;--warn:#ffa94d;--info:#6cb4ff;--teal:#4fb3a9;--plum:#a08ce0;--claude:#e08a64;--on-fill:#17171c;--vscode:#007acc;--win:#2b8fe6;--ubuntu:#e95420;
   --glass:0 8px 24px rgba(0,0,0,.30);
   --tone0:#c4603a;--tone1:#3b7dc4;--tone2:#7a62b8;--tone3:#b85c7a;--tone4:#2f8f86;--tone5:#b8832e;--tone6:#5a8a3c;--tone7:#5468b8}
-:root[data-theme="light"]{color-scheme:light;--bad:#d93025;--ok:#2e8b57;--warn:#c2630a;--info:#0a6fd6;--teal:#2a8a80;--plum:#7560b8;--claude:#c15f3c;--on-fill:#fff;--vscode:#007acc;
+:root[data-theme="light"]{color-scheme:light;--bad:#d93025;--ok:#2e8b57;--warn:#c2630a;--info:#0a6fd6;--teal:#2a8a80;--plum:#7560b8;--claude:#c15f3c;--on-fill:#fff;--vscode:#007acc;--win:#0078d4;--ubuntu:#e95420;
   --glass:0 8px 22px rgba(0,0,0,.10);
   --tone0:#d6764f;--tone1:#4a8ed6;--tone2:#8a74c8;--tone3:#c8708c;--tone4:#3aa398;--tone5:#cf9a3a;--tone6:#6b9c4a;--tone7:#6a7ed0}
 *{box-sizing:border-box}
@@ -52,6 +53,10 @@ button.chip{cursor:pointer}button.chip:hover{filter:brightness(1.1)}
 .chip.f:focus-visible{outline:2px solid var(--m-outline);outline-offset:1px}.chip.f.zero{opacity:.45}
 .f-host-vscode .ic{color:var(--vscode)}
 .chip.f-host-vscode.on{background:var(--vscode);color:#fff}.chip.f-host-vscode.on .ic{color:#fff}
+.chip.f-side-win.on{background:var(--win);color:#fff}.chip.f-side-win.on .ic{color:#fff}
+.chip.f-side-wsl.on{background:var(--ubuntu);color:#fff}
+.chip.f-side-wsl.on .ic-wsl .bd{fill:#fff}.chip.f-side-wsl.on .ic-wsl .mk{fill:var(--ubuntu)}.chip.f-side-wsl.on .ic-wsl .rg{stroke:var(--ubuntu)}
+.chip.f-host-desktop.on{background:var(--claude);color:#fff}.chip.f-host-desktop.on .ic{color:#fff}
 .row .chip.topic{background:color-mix(in srgb,var(--tc) 16%,transparent);color:color-mix(in srgb,var(--tc) 72%,var(--m-title));font-weight:600}
 .row button.chip.topic:hover{background:color-mix(in srgb,var(--tc) 28%,transparent);filter:none}
 .tone-0{--tc:var(--tone0)}.tone-1{--tc:var(--tone1)}.tone-2{--tc:var(--tone2)}.tone-3{--tc:var(--tone3)}
@@ -94,6 +99,9 @@ main{padding-top:16px;padding-bottom:56px}
 .src{color:var(--m-muted);font-size:12px;white-space:nowrap}
 .src.h-vscode{background:var(--vscode);color:#fff;font-weight:600;padding:0 7px;line-height:1.6}
 .ic-vscode{fill:currentColor;stroke:none}
+.ic-windows{fill:currentColor;stroke:none;color:var(--win)}
+.ic-wsl{stroke:none}.ic-wsl .bd{fill:var(--ubuntu)}.ic-wsl .mk{fill:#fff}.ic-wsl .rg{fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:butt}
+.ic-desktop{color:var(--claude)}
 .wsl{color:var(--m-text);font-size:11.5px;font-weight:600;letter-spacing:.03em;background:var(--m-page);padding:0 6px;line-height:1.6}
 .chip.tab{background:none;color:var(--info);padding:0}
 .st-done .name,.st-parked .name{font-weight:400;color:var(--m-text)}
