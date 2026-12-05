@@ -4,8 +4,40 @@
    页面自己只管看法：搜索词、主题片、哪一栏折着、哪一行展开着、正在给哪一行写「下一步」。这些不发给服务，重画后还在。
    改东西一律 POST /api/actions/session_board {op, keys | key, days?, text?}：done / park / keep / note / jump / rescan。
    页面不自己改表，等服务的新数据。 */
-import {esc, ago} from './util.js';
+import {esc, ago, ICONS} from './util.js';
 import {takeToken, makeApi, follow, banner} from './client.js';
+
+/* 看板自己的图标（24×24 线描，描边跟字色走）：阶段、来源、WSL、标签页、详情各项。认不出的不画 */
+var BOARD_ICONS = {
+  play: '<circle cx="12" cy="12" r="9"/><path d="M10 8.5l5 3.5-5 3.5z"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  chat: ICONS.chat,
+  shield: '<path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  pause: '<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>',
+  off: '<circle cx="12" cy="12" r="8"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="1.5"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  bell: ICONS.bell,
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  vscode: '<path d="M16.5 3.5L21 5.7v12.6l-4.5 2.2L3 9.2l1.8-1.6 11.7 9.6V6.8L4.8 16.4 3 14.8z"/>',
+  desktop: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>',
+  terminal: ICONS.terminal,
+  gear: ICONS.gear,
+  wsl: '<ellipse cx="12" cy="12.5" rx="6.5" ry="8.5"/><ellipse cx="12" cy="15" rx="3.3" ry="4.8"/><path d="M10 7.8h.01M14 7.8h.01M11 10.2h2M7.5 21.5h3.5M13 21.5h3.5"/>',
+  tab: '<rect x="3" y="5" width="18" height="15" rx="1.5"/><path d="M3 10h18M9 5v5"/>',
+  user: ICONS.user,
+  claude: ICONS.claude,
+  folder: ICONS.folder,
+  branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 4-12 7"/>',
+  grid: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
+  file: ICONS.file,
+};
+var PHASE_ICON = {working: 'play', resting: 'moon', waiting: 'chat', review: 'shield', stalled: 'pause'};
+var STATE_ICON = {due: 'bell', done: 'check', parked: 'calendar'};
+var HOST_ICON = {vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', wsl: 'terminal', script: 'gear'};
+
+function icon(name) {
+  return BOARD_ICONS[name] ? '<svg class="ic ic-' + name + '" viewBox="0 0 24 24" aria-hidden="true">' + BOARD_ICONS[name] + '</svg>' : '';
+}
 
 function fill(text, values) {
   return String(text || '').replace(/\{(\w+)\}/g, function (all, name) { return name in values ? values[name] : all; });
@@ -42,23 +74,28 @@ export function topTopics(sections, limit) {
     .slice(0, limit).map(function (name) { return {topic: name, count: counts[name]}; });
 }
 
+/* 展开后的详情：每项一个图标；路径、分支、命令用代码格式，提问和工作区名是话，照常排 */
 function detailHtml(row, S) {
-  function line(label, value, copy) {
+  function line(name, label, value, opts) {
     if (!value) return '';
-    return '<dt>' + esc(label) + '</dt><dd><code>' + esc(value) + '</code>' +
-      (copy ? '<button class="btn ghost sm" data-op="copy" data-copy="' + esc(value) + '">' + esc(S.sessions_copy || '') + '</button>' : '') + '</dd>';
+    var o = opts || {};
+    return '<dt>' + icon(name) + esc(label) + '</dt><dd>' + (o.code ? '<code>' + esc(value) + '</code>' : esc(value)) + (o.after || '') +
+      (o.copy ? '<button class="btn ghost sm" data-op="copy" data-copy="' + esc(value) + '">' + esc(S.sessions_copy || '') + '</button>' : '') + '</dd>';
   }
-  return '<dl class="more">' + line(S.sessions_d_prompt, row.prompt) + line(S.sessions_d_cwd, row.cwd, true) +
-    line(S.sessions_d_branch, row.branch) + line(S.sessions_d_workspace, row.workspace) +
-    line(S.sessions_d_store, row.store + (row.size ? '  (' + row.size + ')' : ''), false) + line(S.sessions_d_resume, row.resume, true) + '</dl>';
+  return '<dl class="more">' + line('user', S.sessions_d_prompt, row.prompt) + line('folder', S.sessions_d_cwd, row.cwd, {code: true, copy: true}) +
+    line('branch', S.sessions_d_branch, row.branch, {code: true}) + line('grid', S.sessions_d_workspace, row.workspace) +
+    line('file', S.sessions_d_store, row.store, {code: true, after: row.size ? '<span class="size">' + esc(row.size) + '</span>' : ''}) +
+    line('terminal', S.sessions_d_resume, row.resume, {code: true, copy: true}) + '</dl>';
 }
 
 /* 一行。view：{open, parking, editing, draft, park[], now}——这一行展开着没有、搁置的几个选项露没露出来、是不是正在写下一步 */
 export function rowHtml(row, S, view) {
   var cls = 'row' + (row.state ? ' st-' + row.state : '') + (row.phase ? ' ph-' + row.phase : '') + (view.open ? ' open' : '');
   var chips = (row.topic ? '<button class="chip topic tone-' + topicTone(row.topic) + '" data-op="topic" data-topic="' + esc(row.topic) + '">' + esc(row.topic) + '</button>' : '') +
-    (row.where ? '<span class="where">' + esc(row.where) + '</span>' : '') +
-    (row.tab ? '<span class="chip tab">' + esc(S.sessions_tab_open || '') + '</span>' : '');
+    (row.host_text ? '<span class="src">' + icon(HOST_ICON[row.host]) + esc(row.host_text) + '</span>' : (row.where ? '<span class="src">' + esc(row.where) + '</span>' : '')) +
+    (row.side === 'wsl' ? '<span class="wsl">' + icon('wsl') + 'WSL</span>' : '') +
+    (row.tab ? '<span class="chip tab">' + icon('tab') + esc(S.sessions_tab_open || '') + '</span>' : '');
+  var phaseIcon = icon(STATE_ICON[row.state] || PHASE_ICON[row.phase] || 'off');
   var when = row.state === 'parked' || row.state === 'due' ? fill(S.sessions_until, {date: row.until}) : (ago(row.seen, S, view.now) || row.seen);
   var acts = '<button class="btn" data-op="jump">' + esc(S.sessions_open || '') + '</button>';
   if (row.state === 'done' || row.state === 'parked') {
@@ -83,9 +120,9 @@ export function rowHtml(row, S, view) {
   return '<div class="' + cls + '" data-key="' + esc(row.key) + '">' +
     '<button class="tog" data-op="toggle" aria-expanded="' + (view.open ? 'true' : 'false') + '">' + (view.open ? '▾' : '▸') + '</button>' +
     '<div class="main"><div class="l1"><span class="name">' + esc(row.title) + '</span>' +
-    '<span class="ph">' + esc(row.phase_text || '') + '</span>' + chips + '</div>' +
-    (row.prompt ? '<div class="l2 ask"><b>' + esc(S.sessions_prompt_label || '') + '</b>' + esc(row.prompt) + '</div>' : '') +
-    (row.reply ? '<div class="l2 reply"><b>' + esc(S.sessions_reply_label || '') + '</b>' + esc(row.reply) + '</div>' : '') + note + (view.open ? detailHtml(row, S) : '') + '</div>' +
+    '<span class="ph">' + phaseIcon + esc(row.phase_text || '') + '</span>' + chips + '</div>' +
+    (row.prompt ? '<div class="tile ask">' + icon('user') + '<div class="say"><b>' + esc(S.sessions_prompt_label || '') + '</b>' + esc(row.prompt) + '</div></div>' : '') +
+    (row.reply ? '<div class="tile reply">' + icon('claude') + '<div class="say"><b>' + esc(S.sessions_reply_label || '') + '</b>' + esc(row.reply) + '</div></div>' : '') + note + (view.open ? detailHtml(row, S) : '') + '</div>' +
     '<div class="side"><span class="ago">' + esc(when) + '</span><div class="acts">' + acts + '</div>' + parks + '</div></div>';
 }
 

@@ -531,10 +531,42 @@ def test_hierarchy_and_colour_topics_wear_a_stable_tone_and_the_prompt_is_labell
     out = _evaluate(engine, script)
     assert out["tone"] == out["again"] and all(0 <= tone < 8 for tone in out["tones"]) and len(set(out["tones"])) >= 4, "同一主题同一个色，八个色铺得开"
     assert f'class="chip topic tone-{out["tone"]}"' in out["html"], "行里的主题片带色"
-    assert '<div class="l2 ask"><b>你：</b>' in out["html"], "提问带「你：」，和「Claude：」那行分得开"
+    assert '<div class="say"><b>你：</b>' in out["html"], "提问带「你：」，和「Claude：」那行分得开"
     board = _page(engine, [_payload(_report()), HANG])["dom"]
     assert f'class="chip topic tone-{out["tone"]}"' in board["chips"], "顶上那排片和行里同一个主题同一个色"
     with open(os.path.join(os.path.dirname(sessions.__file__), "page", "sessions.css"), encoding="utf-8") as handle:
         css = handle.read()
     assert [n for n in range(8) if f".tone-{n}" not in css] == [], "八个主题色都有样式"
     assert [name for name in sb.SECTIONS if f".sec-{name}" not in css] == [], "每一栏都有自己的颜色"
+
+
+def test_icons_tiles_and_code_source_wsl_tab_and_phase_wear_icons_and_paths_read_as_code(engine):
+    desk = sessions.row_dict(sb.build([_scanned(SID[4], 1, agent=sb.LOCAL_AGENT, entry="claude-desktop")],
+                                      now=NOW)["rows"][0])
+    assert desk["host"] == "desktop" and desk["host_text"] == "Claude 桌面版" and desk["side"] == "win"
+    report = _report()
+    row = report["sections"][0]["rows"][0]
+    assert row["host"] == "vscode" and row["host_text"] == "VS Code 插件" and row["side"] == "wsl", "来源和 WSL 分开给，页面各配各的图标"
+    row["tab"] = "open"
+    strings = json.loads(render.report_payload(report, page="sessions"))["strings"]
+    script = (render.bundle(render.SESSIONS_MODULES).split("(function () {\n  if (typeof document")[0] +
+              f"\nvar S = {json.dumps(strings)}, row = {json.dumps(row)};"
+              "\nvar resting = JSON.parse(JSON.stringify(row)); resting.phase = 'resting';"
+              "\nvar done = JSON.parse(JSON.stringify(row)); done.state = 'done'; done.phase = '';"
+              "\nreturn JSON.stringify({html: rowHtml(row, S, {now: 0}), open: rowHtml(row, S, {now: 0, open: true}),"
+              " resting: rowHtml(resting, S, {now: 0}), done: rowHtml(done, S, {now: 0})});")
+    out = _evaluate(engine, script)
+    html = out["html"]
+    assert 'ic-shield' in html and 'ic-moon' in out["resting"] and 'ic-check' in out["done"], "阶段带图标，状态（完成 / 搁置）优先"
+    assert '<span class="src">' in html and 'ic-vscode' in html and "VS Code 插件</span>" in html, "来源：图标 + 名字"
+    assert 'class="wsl"' in html and 'ic-wsl' in html and 'ic-tab' in html, "WSL、标签页还在各带图标"
+    assert '<div class="tile ask">' in html and '<div class="tile reply">' in html and "<b>Claude：</b>found it" in html, "提问和 Claude 那段各在一块磁贴里"
+    opened = out["open"]
+    for value in ("/home/dev/code/alpha", f"claude --resume {SID[0]}", "main"):
+        assert f"<code>{value}</code>" in opened, f"路径 / 命令 / 分支用代码格式：{value}"
+    assert "<code>why &lt;b&gt; fails?</code>" not in opened and "<dd>why &lt;b&gt; fails?" in opened, "提问是话，不用代码格式"
+    for icon in ("ic-folder", "ic-branch", "ic-file", "ic-terminal", "ic-user"):
+        assert icon in opened, f"详情每一项带图标：{icon}"
+    with open(os.path.join(os.path.dirname(sessions.__file__), "page", "sessions.css"), encoding="utf-8") as handle:
+        css = handle.read()
+    assert ".tile" in css and ".ic{" in css
