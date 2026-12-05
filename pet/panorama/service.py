@@ -49,6 +49,12 @@ def _open_in_browser(target: str) -> bool:
     return QDesktopServices.openUrl(url)
 
 
+def _open_in_app_window(url: str) -> bool:
+    from .app_window import open_app_window
+
+    return open_app_window(url)
+
+
 def _secret_get(ref: str) -> str:
     from ..chat.models import SecretStore
 
@@ -90,7 +96,8 @@ class PanoramaService(QObject):
     def __init__(self, config, *, health: Callable[[], tuple[str, str]] | None = None,
                  secret_get: Callable[[str], str] | None = None, windows: Callable[..., dict] | None = None,
                  wsl: Callable[[], dict] | None = None, write: Callable[[dict, Path], Path] | None = None,
-                 open_page: Callable[[str], object] | None = None, spawn: Callable | None = None,
+                 open_page: Callable[[str], object] | None = None, open_app: Callable[[str], bool] | None = None,
+                 spawn: Callable | None = None,
                  server=None, apply: Callable[[], object] | None = None, audit=None,
                  actions: dict | None = None, reports: dict | None = None, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -101,6 +108,7 @@ class PanoramaService(QObject):
         self._wsl = wsl or probes.wsl_side
         self._write = write or (lambda facts, out_dir: render.write(sources.build(facts), out_dir))
         self._open_page = open_page or _open_in_browser
+        self._open_app = open_app or _open_in_app_window   # provider 标了 window = "app" 的报告用它开（见 open_report）
         self._spawn = spawn or _spawn_thread
         self._server = server                   # 第一次要开页面时才创建（见 _page_target）
         self._feed = Feed()                     # 发布台：采集线程往上放，本机服务的请求线程来取、来等
@@ -471,7 +479,8 @@ class PanoramaService(QObject):
     def open_report(self, name: str, *, note: str = "") -> bool:
         """（界面线程）在浏览器里打开一份报告：起本机服务（**不**采集全景那一轮），开 ``/report/<名字>``。
         没登记这个名字、或服务起不来返回 False（报告没有离线快照可退）。
-        ``note``：笔记页要直接选中的那一条（跟在令牌后面的 ``&note=<名字>`` 片段：不发给服务器、不进日志）。"""
+        ``note``：笔记页要直接选中的那一条（跟在令牌后面的 ``&note=<名字>`` 片段：不发给服务器、不进日志）。
+        provider 标了 ``window = "app"``（会话看板）：在独立的应用窗口里开（``app_window``），开不了退回默认浏览器。"""
         if name not in self._reports:
             return False
         self.publish_report(name, force=True)
@@ -482,6 +491,8 @@ class PanoramaService(QObject):
             from urllib.parse import quote
 
             url += "&note=" + quote(str(note), safe="")
+        if getattr(self._reports[name], "window", "") == "app" and self._open_app(url):
+            return True
         self._open_page(url)
         return True
 
