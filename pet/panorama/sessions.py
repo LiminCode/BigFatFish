@@ -11,7 +11,7 @@
 - ``title`` / ``theme`` / ``available`` / ``scanned``（这份是几点扫的）/ ``wsl``（``ok`` / ``failed`` / ``off``）/ ``note``（对话存在哪的那句话）；
 - ``counts``：每栏几条；``total``；``tabs_open``（编辑器里还开着标签页的有几个）；``park``：搁置能选的 ``[{days, label}]``；
 - ``sections[]``：``{id, title, hint, rows[]}``，顺序即 ``session_board.SECTIONS``，空的不给；
-- 每行：``key``（``通道:会话ID``）、``title``、``topic``、``ticket``、``side``（``wsl`` / ``win``）、``where``、``folder``、``cwd``、``branch``、
+- 每行：``key``（``通道:会话ID``）、``title``、``topic``、``ticket``、``side``（``wsl`` / ``win``）、``where``（来源 + 「· WSL」）、``host`` / ``host_text``（来源的图标种类和名字，不带 WSL）、``folder``、``cwd``、``branch``、
   ``prompt``（最后一句提问，截过）、``reply``（Claude 在主对话里最后说的那段，去掉 Markdown 记号、截过）、``seen``（``YYYY-MM-DD HH:MM:SS``，页面自己算多久前）、``days``、``phase`` / ``phase_text``（标着在干活却很久没动静的是 ``stalled``）、``live``、
   ``state``（``done`` / ``parked`` / ``due`` / 空）、``until``（``MM-DD``）、``note``、``workspace``、``tab``、``store``（记录文件在哪）、``size``、``resume``。
 
@@ -143,7 +143,9 @@ def _size_text(size: int) -> str:
 def row_dict(row: dict) -> dict:
     """看板的一行（``session_board.build`` 的原始值）→ 页面要摆的字典。"""
     agent, sid = row["agent"], row["session_id"]
-    where = claude_session_info.SessionDetail(agent=agent, session_id=sid, entrypoint=row["entrypoint"]).entry_text
+    detail = claude_session_info.SessionDetail(agent=agent, session_id=sid, entrypoint=row["entrypoint"])
+    where, entry = detail.entry_text, row["entrypoint"]
+    host_text = t(claude_session_info.ENTRY_TEXT[entry]) if entry in claude_session_info.ENTRY_TEXT else entry   # 不带「· WSL」：页面另配图标
     state, phase = row["state"], row["phase"]
     if state == sb.STATE_DUE:
         phase_text = t("sessions.state.due")
@@ -157,7 +159,7 @@ def row_dict(row: dict) -> dict:
         phase_text = t("sessions.state.closed")
     return {
         "key": sb.key_text((agent, sid)), "title": row["title"] or row["folder"] or sid[:8], "topic": row["topic"], "ticket": row["ticket"],
-        "side": "wsl" if agent == sb.WSL_AGENT else "win", "where": where, "folder": row["folder"], "cwd": row["cwd"],
+        "side": "wsl" if agent == sb.WSL_AGENT else "win", "where": where, "host": detail.host, "host_text": host_text, "folder": row["folder"], "cwd": row["cwd"],
         "branch": row["git_branch"], "prompt": row["last_prompt"], "reply": row["last_reply"],
         "seen": f"{dt.datetime.fromtimestamp(row['seen']):%Y-%m-%d %H:%M:%S}" if row["seen"] else "", "days": int(row["age_days"]),
         "phase": phase, "phase_text": phase_text, "live": row["live"], "state": state,

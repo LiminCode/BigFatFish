@@ -73,24 +73,31 @@ main{padding-top:16px;padding-bottom:56px}
 .tog:focus-visible{outline:2px solid var(--m-outline)}
 .main{flex:1;min-width:0}
 .l1{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
-.name{font-size:15.5px;font-weight:600;color:var(--m-title);overflow-wrap:anywhere}
+.name{font-size:17px;font-weight:600;color:var(--m-title);overflow-wrap:anywhere}
+/* 图标：线描，描边跟字色走 */
+.ic{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px}
+.ph,.src,.wsl,.chip.tab{display:inline-flex;align-items:center;gap:4px}
 .ph{color:var(--m-muted);font-size:12px;line-height:1.6;white-space:nowrap}
 .ph-waiting .ph,.ph-review .ph,.ph-stalled .ph,.st-due .ph{background:var(--warn);color:var(--on-fill);padding:0 7px}
 .ph-working .ph{background:var(--ok);color:var(--on-fill);padding:0 7px}
 .ph-resting .ph{color:var(--info)}
-.where{color:var(--m-muted);font-size:12px;white-space:nowrap}
+.src{color:var(--m-muted);font-size:12px;white-space:nowrap}
+.wsl{color:var(--m-text);font-size:11.5px;font-weight:600;letter-spacing:.03em;background:var(--m-page);padding:0 6px;line-height:1.6}
 .chip.tab{background:none;color:var(--info);padding:0}
 .st-done .name,.st-parked .name{font-weight:400;color:var(--m-text)}
 .st-done .name{color:var(--m-muted)}
 
-.l2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
-.l2 b{font-weight:600;margin-right:2px}
-.l2.ask{color:var(--m-muted);font-size:12.5px}
-.l2.reply{color:var(--m-text);font-size:13.5px}
-.l2.reply b{color:var(--claude)}
-.row.open .l2.ask{display:none}
-/* Claude 最后说的那段：收着时一行省略；展开时整段折行显示（详情里没有它这一项） */
-.row.open .l2.reply{white-space:normal;overflow-wrap:anywhere}
+/* 两块磁贴：上面是自己最后那句提问（淡），下面是 Claude 最后说的那段（正文色、大一号）。收着时各一行省略，
+   展开时提问挪进详情、Claude 那段整段折行（详情里没有它这一项） */
+.tile{display:flex;align-items:flex-start;gap:8px;margin-top:6px;padding:6px 10px;min-width:0}
+.tile .ic{width:15px;height:15px;margin-top:3px}
+.say{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.say b{font-weight:600;margin-right:2px}
+.tile.ask{background:var(--m-page);color:var(--m-muted);font-size:13.5px}
+.tile.reply{background:color-mix(in srgb,var(--claude) 9%,var(--m-page));color:var(--m-text);font-size:14.5px;border-left:3px solid var(--claude)}
+.tile.reply .ic,.tile.reply b{color:var(--claude)}
+.row.open .tile.ask{display:none}
+.row.open .tile.reply .say{white-space:normal;overflow-wrap:anywhere}
 
 /* 下一步：用户自己写的那句，淡蓝底的一块，最该一眼看到 */
 .l3{margin-top:6px;display:flex;align-items:center;gap:6px}
@@ -108,8 +115,10 @@ main{padding-top:16px;padding-bottom:56px}
 .acts,.parks{display:flex;gap:4px}
 /* 按钮平时藏着（一屏几十行的「打开 / 完成 / 搁置」是噪音），悬停、键盘落到这一行、展开时出来；「等你」那栏一直露着 */
 .acts{opacity:0;transition:opacity .12s}.row:hover .acts,.row:focus-within .acts,.row.open .acts,.sec-attention .acts{opacity:1}
-.more{margin:8px 0 2px;display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;font-size:12.5px}
-.more dt{color:var(--m-muted)}.more dd{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
-.more code{font:12px/1.5 "Cascadia Mono",Consolas,monospace;color:var(--m-text);overflow-wrap:anywhere;white-space:pre-wrap}
+.more{margin:10px 0 2px;display:grid;grid-template-columns:max-content 1fr;gap:5px 14px;font-size:13px}
+.more dt{color:var(--m-muted);display:flex;align-items:center;gap:6px;line-height:1.7;align-self:start;padding-top:1px}.more dd{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+/* 路径、分支、命令：等宽字、代码底色 */
+.more code{font:12.5px/1.5 "Cascadia Mono",Consolas,monospace;color:var(--m-text);background:var(--m-page);padding:1px 7px;overflow-wrap:anywhere;white-space:pre-wrap}
+.more .size{color:var(--m-muted);font-size:12px}
 @media (max-width:720px){.wrap{padding:0 14px}.row{flex-wrap:wrap}.side{flex-direction:row;align-items:center;width:100%;justify-content:space-between;padding-left:26px}.acts{opacity:1}}
 @media (prefers-reduced-motion:reduce){.row,.acts{transition:none}}
