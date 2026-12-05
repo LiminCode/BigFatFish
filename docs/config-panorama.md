@@ -193,7 +193,8 @@
 （一次一张卡、空格看答案、1 / 2 / 3 打分），动作 `POST /api/actions/review {op: grade | flush}`。机制见[个人助理](personal-assistant.md)「随手记的复习」。
 会话看板（`/report/sessions`，2026-12-04）是第四种：provider 带 `page = "sessions"` 和 `off_gui`（要读对话记录、起 `wsl.exe`，和时间轴页一样
 不在界面线程上做），外壳 `sessions.html`、模块 `sessions.js`，动作 `POST /api/actions/session_board`。它不从全景图的磁贴进，从右键菜单进。
-机制见[会话看板](session-board.md)。
+provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--app` 开成独立窗口（`app_window.py`），开不了退回默认浏览器；
+现在只有会话看板这样标。机制见[会话看板](session-board.md)。
 正面的按钮很小：动作的结果只换按钮里那格字（超长省略，全句在悬停提示上），开了页的 2.5 秒后换回原来的字（`repair.js`）。
 
 **时间轴在右栏里看**（2026-11-24，`timeline.js`）：动作字典带 `show: "panel"` 的按钮不发动作，而是在右栏占详情那张卡的位置，

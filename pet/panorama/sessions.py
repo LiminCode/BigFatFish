@@ -204,6 +204,7 @@ def provider(scanner: BoardScanner, context: Callable[[], dict], on_gui: Callabl
 
     build.off_gui = True            # type: ignore[attr-defined]
     build.page = PAGE               # type: ignore[attr-defined]
+    build.window = "app"            # type: ignore[attr-defined]   # 长时间挂着当看板：独立的应用窗口，不要标签栏、地址栏
     return build
 
 
