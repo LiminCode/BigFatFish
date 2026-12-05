@@ -19,6 +19,13 @@ export function sessionMatches(row, query, topic) {
   return [row.title, row.topic, row.prompt, row.reply, row.note, row.cwd, row.branch, row.workspace].join(' ').toLowerCase().indexOf(q) >= 0;
 }
 
+/* 主题的颜色：按名字算出 0..7 里的一个，同一个主题在行里和顶上那排片里总是同一个色（sessions.css 的 .tone-N） */
+export function topicTone(name) {
+  var text = String(name || ''), hash = 0;
+  for (var i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) % 2147483647;
+  return hash % 8;
+}
+
 /* 页面顶上那排主题片：没收掉的对话里出现两次以上的主题，多的在前，最多 limit 个 */
 export function topTopics(sections, limit) {
   var counts = {}, order = [];
@@ -49,8 +56,8 @@ function detailHtml(row, S) {
 /* 一行。view：{open, parking, editing, draft, park[], now}——这一行展开着没有、搁置的几个选项露没露出来、是不是正在写下一步 */
 export function rowHtml(row, S, view) {
   var cls = 'row' + (row.state ? ' st-' + row.state : '') + (row.phase ? ' ph-' + row.phase : '') + (view.open ? ' open' : '');
-  var chips = (row.topic ? '<button class="chip topic" data-op="topic" data-topic="' + esc(row.topic) + '">' + esc(row.topic) + '</button>' : '') +
-    (row.where ? '<span class="chip">' + esc(row.where) + '</span>' : '') +
+  var chips = (row.topic ? '<button class="chip topic tone-' + topicTone(row.topic) + '" data-op="topic" data-topic="' + esc(row.topic) + '">' + esc(row.topic) + '</button>' : '') +
+    (row.where ? '<span class="where">' + esc(row.where) + '</span>' : '') +
     (row.tab ? '<span class="chip tab">' + esc(S.sessions_tab_open || '') + '</span>' : '');
   var when = row.state === 'parked' || row.state === 'due' ? fill(S.sessions_until, {date: row.until}) : (ago(row.seen, S, view.now) || row.seen);
   var acts = '<button class="btn" data-op="jump">' + esc(S.sessions_open || '') + '</button>';
@@ -75,9 +82,9 @@ export function rowHtml(row, S, view) {
   }
   return '<div class="' + cls + '" data-key="' + esc(row.key) + '">' +
     '<button class="tog" data-op="toggle" aria-expanded="' + (view.open ? 'true' : 'false') + '">' + (view.open ? '▾' : '▸') + '</button>' +
-    '<div class="main"><div class="l1"><span class="dot"></span><span class="name">' + esc(row.title) + '</span>' +
+    '<div class="main"><div class="l1"><span class="name">' + esc(row.title) + '</span>' +
     '<span class="ph">' + esc(row.phase_text || '') + '</span>' + chips + '</div>' +
-    (row.prompt ? '<div class="l2">' + esc(row.prompt) + '</div>' : '') +
+    (row.prompt ? '<div class="l2 ask"><b>' + esc(S.sessions_prompt_label || '') + '</b>' + esc(row.prompt) + '</div>' : '') +
     (row.reply ? '<div class="l2 reply"><b>' + esc(S.sessions_reply_label || '') + '</b>' + esc(row.reply) + '</div>' : '') + note + (view.open ? detailHtml(row, S) : '') + '</div>' +
     '<div class="side"><span class="ago">' + esc(when) + '</span><div class="acts">' + acts + '</div>' + parks + '</div></div>';
 }
@@ -129,7 +136,7 @@ export function sectionHtml(section, rows, S, view) {
     el('empty').hidden = shown > 0;
     el('empty').textContent = filtering ? (S.sessions_no_match || '') : (S.sessions_empty || '');
     el('chips').innerHTML = topTopics(R.sections, 14).map(function (item) {
-      return '<button class="chip topic' + (item.topic === topic ? ' on' : '') + '" data-op="topic" data-topic="' + esc(item.topic) + '">' +
+      return '<button class="chip topic tone-' + topicTone(item.topic) + (item.topic === topic ? ' on' : '') + '" data-op="topic" data-topic="' + esc(item.topic) + '">' +
         esc(item.topic) + '<i>' + item.count + '</i></button>';
     }).join('') + (topic ? '<button class="chip clear" data-op="topic" data-topic="">' + esc(S.sessions_all || '') + '</button>' : '');
     if (editing) {
