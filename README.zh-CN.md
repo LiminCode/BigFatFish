@@ -33,7 +33,7 @@ python -m venv .venv
    肥鱼会在 `~/.claude/settings.json` 里登记几条 hook。
 3. 新开一个 Claude Code 对话并提问，桌面上就会出现它的那条小鱼。
 
-想让肥鱼自己的聊天和「看看屏幕」用 Claude：设置 → **AI 与对话**，服务商地址填 `https://api.anthropic.com`，
+想让肥鱼自己的聊天用 Claude：设置 → **AI 与对话**，服务商地址填 `https://api.anthropic.com`，
 填入 API Key，模型留空即用 `claude-sonnet-5`。
 
 界面语言在 **设置 → 常规 → 语言 / Language** 里切换（中文 / English）。
@@ -154,14 +154,14 @@ python -m venv .venv
 
 ### 和 Claude 聊天
 
-- **Claude 通道**：肥鱼的聊天和识屏可以直连 Anthropic Messages API（官方 SDK），与原来的 OpenAI 兼容通道并存；
-  流式回复和「看看屏幕」都支持，可调思考强度；「测试连接」不花输出额度。
+- **Claude 通道**：肥鱼的聊天可以直连 Anthropic Messages API（官方 SDK），与原来的 OpenAI 兼容通道并存；
+  流式回复，可调思考强度；「测试连接」不花输出额度。
 - 回复按 Markdown 渲染；输入框能粘贴、拖入图片和文件；每条消息带发送时间，模型知道你离开了多久。
 - **GitHub 连接器**（默认关）：在对话里只读地查仓库、提交、Issue 和 PR。
 
 ### 其它
 
-- **多屏**：鱼能拖到任何一块屏上，重启后回到原来那块；「看看屏幕」看鱼所在的那块。
+- **多屏**：鱼能拖到任何一块屏上，重启后回到原来那块。
 - **右键菜单里的入口**：VS Code 工作区（开着的和最近用过的）、Claude Desktop、Claude Code（WSL）、YouTube Music。
 - **Metro 风格的设置页**，带一个「保存」按钮（`Ctrl+S`）：写入并生效，不关窗口。
 - 气泡里的 **GIF / 动态 WebP** 会动；配图、台词、彩蛋弹窗洗牌式抽取，一轮之内不重复。
@@ -192,7 +192,6 @@ python -m venv .venv
   下一步，和最后一句提问的 12 位摘要，不存原文。
 - **配置全景**只读不写。它是给你自己看的，不脱敏：账号邮箱、机器名、记忆的名字都在上面。别把页面或它的离线快照
   （`%APPDATA%\big-fat-fish\panorama\panorama.html`）分享出去。
-- **识屏**会把截图发给你配置的 AI 服务商。
 - **工作简报、Slack 关注、工作笔记**在 WSL 里你自己的 Claude Code 账号下运行，只放行读取类工具。
 - **个人简报和记忆蒸馏**会用你的 API Key 把摘取的内容（知识库文件、你说过的句子）发给 Anthropic；原始候选库只存在本机，
   不进 git。

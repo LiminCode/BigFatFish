@@ -37,7 +37,7 @@ python -m venv .venv
    **Claude Code (WSL)**. The fish adds a few hooks to `~/.claude/settings.json`.
 3. Open a new Claude Code conversation and ask something. A fish for it appears on the desktop.
 
-To use Claude for the pet's own chat and "look at my screen": Settings → **AI and chat**, set the provider URL to
+To use Claude for the pet's own chat: Settings → **AI and chat**, set the provider URL to
 `https://api.anthropic.com` and paste an API key. Leave the model empty to use `claude-sonnet-5`.
 
 The interface follows **Settings → General → Language** (中文 / English).
@@ -184,17 +184,15 @@ the effort level and when each one runs.
 
 ### Chat with Claude
 
-- **Claude channel:** the pet's chat and screen reading can talk to the Anthropic Messages API directly (official
-  SDK), alongside the original OpenAI-compatible channel. Streaming and "look at my screen" both work. You can set
-  the effort level. "Test connection" doesn't spend output tokens.
+- **Claude channel:** the pet's chat can talk to the Anthropic Messages API directly (official SDK), alongside the
+  original OpenAI-compatible channel. Replies stream, and you can set the effort level. "Test connection" doesn't spend output tokens.
 - Replies are rendered as Markdown. You can paste or drop images and files into the input box. Each message carries
   its send time, so the model knows how long you were away.
 - **GitHub connector** (off by default): read-only questions about repositories, commits, issues and PRs.
 
 ### Everything else
 
-- **Multiple monitors:** drag a fish to any screen. It stays there after a restart, and "look at my screen" looks
-  at the screen the fish is on.
+- **Multiple monitors:** drag a fish to any screen. It stays there after a restart.
 - **Launchers** in the right-click menu: VS Code workspaces (open and recent), Claude Desktop, Claude Code (WSL),
   and YouTube Music.
 - **Metro-style settings** with a *Save* button (`Ctrl+S`) that applies changes without closing the window.
@@ -235,7 +233,6 @@ the effort level and when each one runs.
 - **The config panorama** only reads. It is meant for you and is not redacted: account emails, machine names and
   memory names appear on it. Don't share the page or its offline snapshot
   (`%APPDATA%\big-fat-fish\panorama\panorama.html`).
-- **Screen reading** sends screenshots to the AI provider you configured.
 - **The work briefing, Slack watch and work notes** run in your own Claude Code account inside WSL, with read-only
   tools only.
 - **The personal briefing and memory distill** send excerpts (knowledge-base files, or sentences you said) to
