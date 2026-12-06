@@ -677,3 +677,15 @@ def test_windows_wsl_and_the_desktop_app_wear_their_own_colours_and_marks(engine
     assert ".ic-wsl .bd{fill:var(--ubuntu)}" in css and ".ic-desktop{color:var(--claude)}" in css, "Claude 桌面版：Claude 的橙色星芒"
     for chip, colour in (("f-side-win", "--win"), ("f-side-wsl", "--ubuntu"), ("f-host-desktop", "--claude")):
         assert f".chip.{chip}.on{{background:var({colour});color:#fff}}" in css, f"选中的筛选片是各自的颜色：{chip}"
+
+
+def test_a_quiet_working_row_is_counted_under_waiting_in_the_filter_bar_like_the_section_it_sits_in(engine):
+    scanned = [_scanned(SID[0], 0.5, title="stuck on a dialog"), _scanned(SID[1], 0.5, title="busy")]
+    scanner = sessions.BoardScanner(local=list, wsl=lambda: scanned, tabs=dict)
+    live = {(WSL, SID[0]): {"phase": "working", "since": NOW - 0.6 * DAY}, (WSL, SID[1]): {"phase": "working", "since": NOW - 30}}
+    report = sessions.provider(scanner, _context(live=live), _on_gui, now=lambda: NOW)()
+    facets = _page(engine, [_payload(report), HANG])["dom"]["facets"]
+    assert "等你<i>1</i>" in _facet(facets, "phase", "wait"), "在「等你」那栏的行，筛选里也算等你"
+    assert "在干活<i>1</i>" in _facet(facets, "phase", "run"), "真在干活的那一个还是在干活"
+    narrowed = _page(engine, [_payload(report), HANG], "\nclick('facets', 'facet', '', {facet: 'phase', value: 'wait'});")["dom"]["board"]
+    assert "stuck on a dialog" in narrowed and "busy" not in narrowed
