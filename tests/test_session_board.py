@@ -273,6 +273,24 @@ def test_a_session_marked_working_but_silent_for_long_is_waiting_on_the_user():
     assert rows["idle"]["section"] == "stale" and rows["idle"]["stalled"] is False
 
 
+def test_the_board_knows_when_the_next_working_row_will_count_as_quiet():
+    # 一直挂着的看板靠它定闹钟：不然要等别的会话换阶段，那一行才从「在跑」换到「等你」。
+    soon, later, unseen, stuck = (("claude_wsl", f"0000000{i}-0000-4000-8000-000000000000") for i in range(4))
+    limit = sb.QUIET_WORKING_S
+    scanned = [_scanned(soon[1], (limit - 60) / DAY, title="soon"), _scanned(later[1], 120 / DAY, title="later"),
+               _scanned(stuck[1], (limit + 60) / DAY, title="stuck"), _scanned(SID_A, 5, title="closed")]
+    working = {"phase": "working", "since": NOW - 4 * 3600}
+    live = {soon: working, later: working, unseen: {**working, "title": "unseen"}, stuck: working}
+    rows = sb.build(scanned, now=NOW, live=live)["rows"]
+    wait = sb.next_quiet_check(rows, now=NOW)
+    assert 60 < wait <= 63, "最早越线的那一行还差 60 秒；多等一两秒，到点时它确实已经越线"
+    again = sb.build(scanned, now=NOW + wait, live={soon: working, later: working})["rows"]
+    assert {row["title"]: row["stalled"] for row in again}["soon"] is True
+    others = [row for row in rows if row["title"] in ("unseen", "stuck", "closed")]
+    assert len(others) == 3 and sb.next_quiet_check(others, now=NOW) == 0, "没扫到记录的、已经算没动静的、没开着的：都不用等"
+    assert sb.next_quiet_check([], now=NOW) == 0
+
+
 def test_a_decision_lapses_when_the_conversation_moves_again_and_a_parked_one_comes_due():
     a, b, c, d = (("claude_wsl", sid) for sid in (SID_A, SID_B, SID_C, "12345678-0000-4000-8000-000000000000"))
     scanned = [_scanned(SID_A, 10, prompt="a new question"), _scanned(SID_B, 10, prompt="same question"),

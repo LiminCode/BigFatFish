@@ -372,6 +372,8 @@ var click = function (where, op, key, extra) {
     return sel === '[data-key]' ? (key ? {dataset: {key: key}} : null) : {disabled: false, dataset: data}; }}});
 };
 var search = function (text) { document.getElementById('search').value = text; handlers['search:input'](); };
+var delays = [];
+setTimeout = function (fn, ms) { timers.push(fn); delays.push(ms); };
 """
 
 A, B, C, D = (f"{WSL}:{SID[i]}" for i in range(4))
@@ -395,7 +397,7 @@ def _payload(report: dict, revision: int = 1) -> str:
 def _page(engine, responses: list[str], steps: str = "", before: str = "") -> dict:
     setup = SESSIONS_DOM + "location.hash = '#tok-1';\nresponses = [" + ",".join(responses) + "];\n" + before
     return _evaluate(engine, FAKE_DOM + FAKE_BROWSER + setup + render.bundle(render.SESSIONS_MODULES) + steps +
-                     "\nreturn JSON.stringify({dom: dom(), confirms: confirms, stored: localStore, requests: requests.map(function (r) { return {path: r.path, "
+                     "\nreturn JSON.stringify({dom: dom(), confirms: confirms, delays: delays, stored: localStore, requests: requests.map(function (r) { return {path: r.path, "
                      "method: r.method, body: r.body ? JSON.parse(r.body) : undefined}; })});")
 
 
@@ -439,6 +441,30 @@ def test_buttons_post_the_triage_actions(engine):
     assert rescan["requests"][-1]["body"] == {"op": "rescan"} and rescan["dom"]["status"] == "正在办…"
     lost = _page(engine, [_payload(_report()), HANG], f"\nclick('board', 'keep', '{B}');")
     assert lost["dom"]["statusClass"] == "status bad" and lost["requests"][-1]["body"] == {"op": "keep", "keys": [B]}
+
+
+def _running_report(quiet_for: float = 300.0) -> dict:
+    """一张有一行「在跑」的表：那个对话的记录已经静了 ``quiet_for`` 秒。"""
+    rows = sb.build([_scanned(SID[4], quiet_for / DAY, title="long job"), _scanned(SID[2], 30, title="old chat")], now=NOW,
+                    live={(WSL, SID[4]): {"phase": "working", "since": NOW - 3600}})["rows"]
+    return sessions.page_data(rows, theme="dark", scan={"wsl": "ok"}, now=NOW)
+
+
+def test_an_open_board_asks_again_when_a_running_row_is_due_to_count_as_quiet(engine):
+    # 人不在的时候什么都不变：没有会话换阶段，页面也一直在前台。不自己要一份，停在弹窗上的那一行会一直留在「在跑」。
+    report = _running_report()
+    wait = report["recheck"]
+    assert wait == int(sb.QUIET_WORKING_S - 300) + 2 and _report()["recheck"] == 0
+    refreshed = '{"status": 200, "data": {"op": "refresh", "state": "refreshed"}}'
+    due = _page(engine, [_payload(report), HANG, refreshed], "\ntimers[timers.length - 1]();")
+    assert due["delays"] == [wait * 1000]
+    assert due["requests"][-1] == {"path": "/api/actions/session_board", "method": "POST", "body": {"op": "refresh"}}
+    assert due["dom"]["status"] == "", "自己要的那一份不在状态栏上说话"
+    hidden = _page(engine, [_payload(report), HANG, refreshed], "\ndocument.visibilityState = 'hidden'; timers[timers.length - 1]();")
+    assert len(hidden["requests"]) == 2, "藏着的标签页不要：回到前台时它本来就会要一份"
+    newer = _page(engine, [_payload(report), _payload(_running_report(600.0), revision=2), HANG, refreshed], "\ntimers[0]();")
+    assert newer["delays"] == [wait * 1000, (wait - 300) * 1000] and len(newer["requests"]) == 3, "来了新的一份：旧闹钟作废"
+    assert _page(engine, [_payload(_report()), HANG])["delays"] == [], "没有在跑的行就不定闹钟"
 
 
 def test_the_whole_stale_column_can_be_marked_done_after_a_confirm(engine):
