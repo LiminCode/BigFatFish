@@ -50,7 +50,7 @@ var FACETS = [
   {id: 'side', label: 'sessions_f_side', values: ['win', 'wsl'], of: function (row) { return row.side === 'wsl' ? 'wsl' : 'win'; }},
   {id: 'phase', label: 'sessions_f_phase', values: ['run', 'wait', 'rest', 'off'], of: function (row) {
     var p = row.phase;
-    return p === 'working' || p === 'stalled' ? 'run' : p === 'waiting' || p === 'review' ? 'wait' : p === 'resting' ? 'rest' : 'off';
+    return p === 'working' ? 'run' : p === 'waiting' || p === 'review' || p === 'stalled' ? 'wait' : p === 'resting' ? 'rest' : 'off';  /* stalled 在「等你」那栏，筛选里也算等你 */
   }},
   {id: 'tab', label: 'sessions_f_tab', values: ['open', 'closed'], of: function (row) { return row.tab ? 'open' : 'closed'; }},
 ];
