@@ -60,7 +60,9 @@ MODULES = ("util.js", "layout.js", "roads.js", "draw.js", "viewer.js", "memory.j
 #: 本机服务发的静态文件：名字 → 内容类型。**都不含用户数据**，所以不要令牌。
 ASSETS = {**{name: "text/css; charset=utf-8" for name in STYLES + REPORT_STYLES + NOTES_STYLES + REVIEW_STYLES + SESSIONS_STYLES},
           **{name: "text/javascript; charset=utf-8"
-             for name in MODULES + REPORT_MODULES + NOTES_MODULES + REVIEW_MODULES + SESSIONS_MODULES}}
+             for name in MODULES + REPORT_MODULES + NOTES_MODULES + REVIEW_MODULES + SESSIONS_MODULES},
+          # 会话看板开在 --app 窗口里，浏览器拿页面图标当任务栏图标（没有就是一个地球）
+          "sessions-icon.svg": "image/svg+xml"}
 # 模块里只许这两种写法，bundle() 才拼得起来：整行的具名 import，和顶层声明前的 export。
 _IMPORT_LINE = re.compile(r"^import \{\w+(?:, \w+)*\} from '\./[a-z]+\.js';\n", re.M)
 _EXPORT_PREFIX = re.compile(r"^export (?=(?:function|const) )", re.M)

@@ -548,6 +548,19 @@ def test_the_shell_and_assets_are_served_and_every_string_exists_in_both_languag
     assert data["title"] == "Session board" and data["sections"][0]["title"] == "Waiting on you" and data["park"][0]["label"] == "Tomorrow"
 
 
+def test_the_board_window_has_its_own_icon_for_the_taskbar():
+    """Chrome / Edge 的 --app 窗口拿页面的图标当任务栏图标；没有图标时是一个地球，认不出是哪扇窗。"""
+    from xml.etree import ElementTree
+
+    shell = render.report_shell("sessions")
+    assert '<link rel="icon" type="image/svg+xml" href="/sessions-icon.svg">' in shell
+    assert render.ASSETS["sessions-icon.svg"] == "image/svg+xml"
+    svg = ElementTree.fromstring(render.asset("sessions-icon.svg"))
+    assert svg.tag == "{http://www.w3.org/2000/svg}svg" and svg.get("viewBox") == "0 0 32 32"
+    assert "currentColor" not in render.asset("sessions-icon.svg").decode("utf-8"), "任务栏里没有字色，颜色要写死"
+    assert "sessions-icon.svg" not in render.report_shell("report"), "别的页面不带看板的图标"
+
+
 def test_hierarchy_and_colour_topics_wear_a_stable_tone_and_the_prompt_is_labelled(engine):
     report = _report()
     row = report["sections"][0]["rows"][0]
