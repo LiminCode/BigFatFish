@@ -34,11 +34,15 @@ from .. import claude_hooks, claude_session_history, claude_session_info, claude
 from .. import session_board as sb
 from ..i18n import t
 from .actions import ActionError
+from .render import report_window_title
 
 log = logging.getLogger(__name__)
 
 REPORT = "sessions"
 PAGE = "sessions"
+#: 应用窗口的图标（``page/`` 下的 SVG；页面的 favicon 也是它）
+ICON = "sessions-icon.svg"
+
 ACTION = "session_board"
 OPS = ("done", "park", "keep", "note", "jump", "rescan", "refresh")
 #: 一次动作最多带这么多行（「这一栏全部标完成」）
@@ -106,6 +110,11 @@ class BoardScanner:
     def row(self, key) -> dict | None:
         cached = self._cached
         return (cached or {}).get("index", {}).get(tuple(key))
+
+
+def window_title() -> str:
+    """看板窗口的标题（页面拿到数据后设的那句）：肥鱼按它找到应用窗口、换图标。"""
+    return report_window_title(t("sessions.title"))
 
 
 # ───────────────────────── 上下文（界面线程） ─────────────────────────
@@ -210,6 +219,9 @@ def provider(scanner: BoardScanner, context: Callable[[], dict], on_gui: Callabl
     build.off_gui = True            # type: ignore[attr-defined]
     build.page = PAGE               # type: ignore[attr-defined]
     build.window = "app"            # type: ignore[attr-defined]   # 长时间挂着当看板：独立的应用窗口，不要标签栏、地址栏
+    # 应用窗口的图标：浏览器给的是 16 px 放大的、糊的，肥鱼按窗口标题找到它、换上这张现画的（window_icon.py）
+    build.icon = ICON               # type: ignore[attr-defined]
+    build.window_title = window_title   # type: ignore[attr-defined]
     return build
 
 
