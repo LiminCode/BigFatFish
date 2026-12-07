@@ -102,8 +102,12 @@ class BoardScanner:
             except Exception:  # noqa: BLE001 - VS Code 的记录读坏了只是少一列
                 log.debug("会话看板：读 VS Code 的状态库失败", exc_info=True)
                 tabs = {}
-            self._cached = {"sessions": sessions, "tabs": tabs, "wsl": state, "asked": asked, "with_wsl": with_wsl,
-                            "index": {(row["agent"], row["session_id"]): row for row in sessions}}
+            # 同一个会话 ID 可能有两份记录（Claude 桌面版：worktree 目录里一份旧的、主目录里一份新的）。扫描新的在前，
+            # session_board.build 取第一份；索引也取第一份——「完成」记下的最后一句提问和表上算的要是同一份，不然记号当场作废
+            index: dict = {}
+            for row in sessions:
+                index.setdefault((row["agent"], row["session_id"]), row)
+            self._cached = {"sessions": sessions, "tabs": tabs, "wsl": state, "asked": asked, "with_wsl": with_wsl, "index": index}
             self._at, self._stale = self._clock(), False
             return self._cached
 

@@ -227,6 +227,29 @@ def test_done_park_and_keep_mark_many_rows_remember_the_last_prompt_and_send_the
     assert act({"op": "keep", "keys": [a, b]}) == {"op": "keep", "state": "done", "n": 2} and len(store) == 0 and log["after"] == 3
 
 
+def test_done_sticks_for_a_conversation_whose_transcript_sits_in_two_project_folders(tmp_path):
+    """同一个会话 ID 的记录在两个项目目录里都有（Claude 桌面版：worktree 目录里一份旧的，主目录里一份新的）。
+    扫描新的在前，表按第一份（新的）算「最后一句提问」；点「完成」时也必须按这一份记，不然一重做就当成「又被用了」，记号当场作废。"""
+    newer = _scanned(SID[0], 0.5, agent=WIN, cwd="C:\\code\\app", prompt="clean up merged worktrees", title="workflow")
+    older = _scanned(SID[0], 3, agent=WIN, cwd="C:\\code\\app\\.claude\\worktrees\\idle-age", prompt="an earlier question", title="workflow")
+    scanner = sessions.BoardScanner(local=lambda: [newer, older], wsl=list, tabs=dict)
+    store = sb.BoardDecisions(tmp_path / "board.json", clock=lambda: NOW)
+    settled = []
+
+    def settle(reopened, keep, asked):
+        settled.append(reopened)
+        store.clear(reopened)
+
+    build = sessions.provider(scanner, lambda: {**_context()(), "decisions": store.snapshot()}, _on_gui, now=lambda: NOW, settle=settle)
+    assert build()["counts"] == {"recent": 1}
+    act = sessions.board_action(lambda: store, scanner, jump=lambda *a: "", now=lambda: NOW)
+    assert act({"op": "done", "keys": [f"{WIN}:{SID[0]}"]})["n"] == 1
+    assert store.get((WIN, SID[0]))["sig"] == sb.digest("clean up merged worktrees"), "按表上那一份（新的）记"
+    data = build()
+    assert data["counts"] == {"done": 1} and settled == [], "记号算数：这一行进了「完成」，没有被当成又用过"
+    assert scanner.row((WIN, SID[0]))["last_prompt"] == "clean up merged worktrees"
+
+
 def test_note_jump_rescan_and_refresh(board):
     act, store, scanner, log = board
     a = f"{WSL}:{SID[0]}"
