@@ -91,6 +91,7 @@ class PanoramaService(QObject):
     finished = Signal(bool, str)
     _stage = Signal(int, str, str)           # worker 线程 → GUI 线程：(第几轮, "page" | "done" | "error", 路径或说明)
     _call = Signal(object)                   # 请求线程 → GUI 线程：一个 _GuiCall
+    _page_loaded = Signal(str)               # 请求线程 → GUI 线程：这份报告的页面刚载入 / 刷新（应用窗口要重新照看图标）
     GUI_TIMEOUT = 10.0                       # 请求线程等界面线程办一件事，最多等这么久
 
     def __init__(self, config, *, health: Callable[[], tuple[str, str]] | None = None,
@@ -99,7 +100,8 @@ class PanoramaService(QObject):
                  open_page: Callable[[str], object] | None = None, open_app: Callable[[str], bool] | None = None,
                  spawn: Callable | None = None,
                  server=None, apply: Callable[[], object] | None = None, audit=None,
-                 actions: dict | None = None, reports: dict | None = None, parent: QObject | None = None) -> None:
+                 actions: dict | None = None, reports: dict | None = None, icon_keeper: Callable | None = None,
+                 parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._config = config
         self._health = health or (lambda: ("unknown", ""))
@@ -130,6 +132,10 @@ class PanoramaService(QObject):
         self._show_page = True                  # 这一轮第一段发布后开不开浏览器（安静的一轮不开）
         self._stage.connect(self._on_stage)
         self._call.connect(self._run_call)      # 从别的线程 emit 时自动排队到本对象所在的界面线程
+        # 应用窗口的图标照看（window_icon.py）：报告名 → keeper，第一次要用时才建
+        self._make_icon_keeper = icon_keeper or self._default_icon_keeper
+        self._icon_keepers: dict = {}
+        self._page_loaded.connect(self._on_page_loaded)
         app = QApplication.instance()
         if app is not None:
             app.aboutToQuit.connect(self.stop)
@@ -169,6 +175,8 @@ class PanoramaService(QObject):
         """
         self._generation += 1
         self._busy = False
+        for keeper in self._icon_keepers.values():
+            keeper.release()                    # 肥鱼画的图标随进程没了：先把浏览器自己的还回去
         self._feed.close()
         for feed in self._report_feeds.values():
             feed.close()
@@ -434,6 +442,7 @@ class PanoramaService(QObject):
         if feed is None:
             raise ActionError(404, "unknown_report")
         if after is None:
+            self._page_loaded.emit(name)            # 页面刚载入 / 刷新：浏览器会把应用窗口的图标设回糊的那张
             if getattr(self._reports.get(name), "off_gui", False):
                 self._publish_off_gui(name)             # 每次打开 / 刷新都重做：它读的是 git 和文件，没有「生成结束」的信号可等
             elif feed.latest() is None:
@@ -471,6 +480,28 @@ class PanoramaService(QObject):
         feed.publish(lambda revision: render.report_payload(data, revision=revision, page=self.report_page(name)))
         return True
 
+    def _default_icon_keeper(self, svg: Path, title: Callable[[], str], watched: Callable[[], bool]):
+        from .window_icon import WindowIconKeeper
+
+        return WindowIconKeeper(svg, title, watched, parent=self)
+
+    def _icon_keeper(self, name: str):
+        """（界面线程）这份报告的应用窗口图标的照看者；provider 没标 ``window = "app"`` 和 ``icon`` 的返回 None。"""
+        provider = self._reports.get(name)
+        if getattr(provider, "window", "") != "app" or not getattr(provider, "icon", ""):
+            return None
+        keeper = self._icon_keepers.get(name)
+        if keeper is None:
+            keeper = self._icon_keepers[name] = self._make_icon_keeper(
+                render.PAGE_DIR / provider.icon, provider.window_title, lambda: self.report_watched(name))
+        return keeper
+
+    def _on_page_loaded(self, name: str) -> None:
+        """页面刚载入 / 刷新（打开、F5、肥鱼重启后页面自己接上）：没在照看就从快节奏照看起来；在照看了慢节奏会赶上。"""
+        keeper = self._icon_keeper(name)
+        if keeper is not None and not keeper.active:
+            keeper.watch()
+
     def report_watched(self, name: str) -> bool:
         """有没有页面正挂在这份报告上等更新（= 用户正开着那一页看）。"""
         feed = self._report_feeds.get(name)
@@ -492,6 +523,9 @@ class PanoramaService(QObject):
 
             url += "&note=" + quote(str(note), safe="")
         if getattr(self._reports[name], "window", "") == "app" and self._open_app(url):
+            keeper = self._icon_keeper(name)
+            if keeper is not None:
+                keeper.watch()
             return True
         self._open_page(url)
         return True

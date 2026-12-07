@@ -9,6 +9,7 @@
 | 文件 | 职责 |
 |---|---|
 | `pet/session_board.py` | 纯逻辑（零 Qt）：扫描输出的解析、本机扫描、`BoardDecisions`（决定的落盘）、`build`（归类）、`topic_of` / `project_of`（主题） |
+| `pet/panorama/window_icon.py` | 应用窗口的图标：按标题找到看板窗口、换上清楚的图标、让任务栏重建按钮（`WindowIconKeeper`） |
 | `pet/panorama/sessions.py` | 页面的服务端：`BoardScanner`（扫描 + 短缓存）、`provider`、`board_action`、`opener`（「打开」）、`BoardEntry`（菜单入口） |
 | `pet/panorama/page/sessions.html` / `.js` / `.css` | 页面外壳、脚本、样式；`render.py` 里登记为 `sessions` 这一种页面 |
 | `pet/claude_session_jump.py`（`storage_sessions`） | VS Code 各窗口的状态库里提到了哪些会话、是不是存着的标签页 |
@@ -116,7 +117,18 @@ flowchart LR
 - **任务栏图标**（2026-12-07）：`--app` 窗口拿页面的图标（favicon）当标题栏和任务栏图标，没有就是一个地球，认不出是哪扇窗。
   外壳里 `<link rel="icon">` 指向 `page/sessions-icon.svg`（`render.ASSETS` 里登记成 `image/svg+xml`，公开、不要令牌）：
   青色实色磁贴上三根高低不同的白柱，就是「分栏」。颜色写死在 SVG 里——任务栏里没有字色可继承。
-  Chrome 把同一个网址的应用窗口并成一个任务栏按钮，按钮用的是先开的那扇的图标：旧窗口没刷新时按钮仍是地球。
+  - **浏览器给的那张是糊的**：它总拿 16 px 的页面图标放大到系统图标尺寸（125% 时大图标 40 px）；换成 SVG、换成 16～256 px 一整套
+    PNG 都一样（实机读过窗口的 `WM_GETICON`）。所以肥鱼自己换：`pet/panorama/window_icon.py` 的 `WindowIconKeeper` 按窗口标题
+    （类名 `Chrome_WidgetWin_1` + `render.report_window_title`，即页面设的「会话看板 · 大肥鱼」）找到窗口，用 `WM_SETICON` 换上
+    按系统尺寸现画的同一个 SVG。
+  - **任务栏只在建按钮时读一次图标**，之后的 `WM_SETICON` 它不理。换完用 `ITaskbarList` 的 `DeleteTab` / `AddTab` 让它重建那个按钮：
+    窗口本身不动、不抢焦点（先试过隐藏再显示，会闪、会丢焦点），代价是按钮可能挪到任务栏末尾。只在真换了图标时做。
+  - **照看的节奏**：开窗（`open_report`）或页面载入 / 刷新 / 重连（`report(after=None)` 发 `_page_loaded`）时，20 秒内每 0.5 秒看一次，
+    赶上浏览器设完它那张的时刻；之后有页面挂在看板上（`report_watched`）就每 10 秒看一次，F5、换 DPI 把糊的设回去时换回来；
+    没人看就停。一次查看实测中位 0.26 ms（535 个顶层窗口）。
+  - **肥鱼退出时还回去**（`release`）：肥鱼画的图标归肥鱼进程，进程一退窗口会剩个空图标。被直接杀掉时来不及还，下次肥鱼起来、页面重连时再换上。
+  - Chrome 把同一个网址的应用窗口并成一个任务栏按钮（AppUserModelID `Chrome.127.0.0.1_/report/sessions`），按钮的图标跟着组里的别的窗口走：
+    组里有一扇不是看板标题的窗（比如加载失败的页），按钮可能仍是它的图标。
 - **一眼看的顺序**（2026-12-04）：栏的颜色 → 标题 → Claude 最后说的那段 → 自己的提问 → 主题 / 在哪 / 时间。
   - 栏头的数字是那一栏颜色的实色块（等你琥珀、在跑绿、最近 3 天蓝、这一周青、搁置紫、其余灰），行左边 4 px 的色条说阶段（等你琥珀、在跑绿、休息中蓝、没开着不画）。等你 / 在跑的阶段词是实色块。
   - 主题片按名字取八个色之一（`topicTone`，和工作简报的来源色同一套），顶上那排是实色白字，行里是同色淡底，不和标题抢。

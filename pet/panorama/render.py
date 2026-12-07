@@ -182,9 +182,14 @@ def bundle(names: tuple[str, ...] = MODULES) -> str:
 def report_payload(report: dict, *, revision: int = 0, page: str = "report") -> bytes:
     """报告页 / 笔记页向 ``/api/report/<名字>`` 要到的那份：provider 给的字典 + 编号 + 页面信息 + 那种页面自己的几句界面文字。"""
     data = {"revision": revision,
-            "page": {"lang": _language(), "title": L("ui.report_window_title", title=str(report.get("title") or ""))},
+            "page": {"lang": _language(), "title": report_window_title(str(report.get("title") or ""))},
             "report": report, "strings": {key: L(f"ui.{key}") for key in PAGE_STRING_KEYS.get(page, REPORT_KEYS)}}
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def report_window_title(title: str) -> str:
+    """报告页的窗口标题（页面拿到数据后设的 ``document.title``）：「<报告名> · 大肥鱼」。肥鱼按它找看板的应用窗口。"""
+    return L("ui.report_window_title", title=title)
 
 
 def report_shell(page: str = "report") -> str:
