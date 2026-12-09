@@ -58,10 +58,11 @@ HARDENING_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
     "Cross-Origin-Resource-Policy": "same-origin",
-    # 脚本、样式表、图片、连接一律只许同源。唯一放开的是「内联 style 属性」：页面脚本用它给磁贴定位、
-    # 传颜色变量。样式属性执行不了代码，而外部资源已被 default-src 挡住，所以它也带不走数据。
-    "Content-Security-Policy": ("default-src 'self'; style-src-attr 'unsafe-inline'; base-uri 'none'; "
-                                "form-action 'none'; frame-ancestors 'none'"),
+    # 脚本、样式表、图片、连接一律只许同源。放开的只有两处：「内联 style 属性」——页面脚本用它给磁贴定位、
+    # 传颜色变量；「data: 图片」——随手记粘贴的截图在页面里读成 data: 网址来显示缩略图、在画布上缩小。
+    # 两者都执行不了代码、也不发请求，外部资源仍被挡住，所以带不走数据。
+    "Content-Security-Policy": ("default-src 'self'; img-src 'self' data:; style-src-attr 'unsafe-inline'; "
+                                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
 }
 
 _SEGMENT = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"          # 路径参数：一段，不含 / % \，不能以点开头（所以不会是 ..）

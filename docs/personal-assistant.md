@@ -240,7 +240,7 @@ sequenceDiagram
   `SpriteMenuFacade.open_personal_briefing` → 同一个 `controller.open_window()`；没接个人助理（没装聊天模块）整项不出现。
 - **随手记在页面顶部的输入区**（2026-11-21 起是「记灵感」，11-24 换成随手记）：provider 给
   `composer{placeholder, label, hint, status, failed, images, action}`；`images`（按钮字、上限、超了怎么说）在，页面才收图——
-  粘贴（剪贴板里同时有文字时不拦）、拖进输入框、点「添加图片」，先排成一行缩略图（× 去掉）。Ctrl+Enter 或「记下」
+  粘贴（剪贴板里同时有文字时不拦）、拖进输入框、点「添加图片」，先排成一行缩略图（× 去掉）。缩略图和大图缩小都用 data: 网址，所以全景服务的内容策略带 `img-src 'self' data:`（少了它缩略图是破图、大截图读不完一直占名额）；读不出来的图说 `images.bad`、还名额。Ctrl+Enter 或「记下」
   `POST /api/actions/add_capture {report, text, images?}` → 界面线程上 `service.add_capture` → 回 `saved / empty / failed` 和一句状态
   （`capture_status`：已写进哪个文件、正在推 / 已推送到 GitHub（几点）/ 没推上去的原因）；回 `saved` 页面清空框和缩略图。
   之后服务的 `changed / synced` 让应用 `publish_report("personal_briefing")`，输入区下面那行随重画更新。推送失败时只在没人开着

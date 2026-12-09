@@ -338,12 +338,14 @@ def test_every_response_carries_the_hardening_headers_and_no_cors(server):
         assert "python" not in headers.get("server", "").lower()
 
 
-def test_content_policy_relaxes_inline_style_attributes_and_nothing_else():
-    """页面脚本靠内联 style 属性给磁贴定位；脚本、样式表、图片、连接仍然只许同源。"""
+def test_content_policy_relaxes_inline_style_attributes_and_data_images_and_nothing_else():
+    """页面脚本靠内联 style 属性给磁贴定位；随手记粘贴的截图在页面里读成 data: 网址来显示缩略图、缩小。
+    脚本、样式表、连接仍然只许同源，图片也不许外站。"""
     policy = srv.HARDENING_HEADERS["Content-Security-Policy"]
     directives = dict(part.strip().split(" ", 1) for part in policy.split(";"))
     assert directives["default-src"] == "'self'"
     assert directives["style-src-attr"] == "'unsafe-inline'"
+    assert directives["img-src"] == "'self' data:", "不放行 data: 的话，粘贴的截图缩略图是破图、大图缩不了"
     assert policy.count("unsafe") == 1 and "script-src" not in directives and "*" not in policy
 
 

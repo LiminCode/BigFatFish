@@ -156,7 +156,8 @@ def capture_composer(service) -> dict:
             "hint": t("personal.capture.hint"), "status": capture_status(service) if service is not None else "",
             "failed": service is not None and service.sync_state == "failed",
             "images": {"label": t("personal.capture.add_image"), "remove": t("personal.capture.remove_image"),
-                       "max": ci.MAX_IMAGES, "full": t("personal.capture.images_full", n=ci.MAX_IMAGES)},
+                       "max": ci.MAX_IMAGES, "full": t("personal.capture.images_full", n=ci.MAX_IMAGES),
+                       "bad": t("personal.capture.bad_image")},
             "action": {"name": CAPTURE_ACTION, "report": PERSONAL_BRIEFING}}
 
 

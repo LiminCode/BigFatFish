@@ -187,16 +187,18 @@ import {classify, passes, navTiles, filterChips, card} from './items.js';
     }).join('');
   }
   function say(text, bad) { var status = el('composer-status'); status.textContent = text || ''; status.className = 'cstatus' + (bad ? ' bad' : ''); }
-  /* 一个图片文件 → {type, data}：太大的先缩成 JPEG。读不出来的就算了（服务那头还会再查一遍） */
-  function readPicture(file, done) {
+  /* 一个图片文件 → {type, data}：太大的先缩成 JPEG。读不出来的交给 fail（说一声、还名额；服务那头还会再查一遍） */
+  function readPicture(file, done, fail) {
     var reader = new FileReader();
+    reader.onerror = fail;
     reader.onload = function () {
       var url = String(reader.result || ''), comma = url.indexOf(',');
-      if (comma < 0) return;
+      if (comma < 0) { fail(); return; }
       if (file.size <= SHRINK_BYTES || typeof document.createElement !== 'function') {
         done({type: file.type, data: url.slice(comma + 1)}); return;
       }
       var img = document.createElement('img');
+      img.onerror = fail;
       img.onload = function () {
         var scale = Math.min(1, SHRINK_EDGE / Math.max(img.naturalWidth, img.naturalHeight)), canvas = document.createElement('canvas');
         canvas.width = Math.round(img.naturalWidth * scale); canvas.height = Math.round(img.naturalHeight * scale);
@@ -214,7 +216,8 @@ import {classify, passes, navTiles, filterChips, card} from './items.js';
       if (!file || !/^image\/(png|jpeg|webp|gif)$/.test(file.type || '')) return;
       if (pictures.length + reading >= (pictureRules.max || 0)) { say(pictureRules.full, true); return; }
       reading += 1;                              /* 读图是异步的：还在读的也算进上限 */
-      readPicture(file, function (picture) { reading -= 1; pictures.push(picture); tray(); });
+      readPicture(file, function (picture) { reading -= 1; pictures.push(picture); tray(); },
+                  function () { reading -= 1; say(pictureRules.bad, true); });
     });
   }
   function filesOf(items) { var out = []; for (var i = 0; i < (items ? items.length : 0); i++) out.push(items[i]); return out; }
