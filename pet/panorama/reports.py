@@ -448,7 +448,9 @@ def trace_sections(trace: dict) -> list[dict]:
 
 
 def theme(config) -> str:
-    """页面的明暗：跟「外观」里的主题偏好（``system`` 按系统调色板定）。页面上不放切换按钮——那个偏好只在一处改。"""
+    """页面的明暗：跟「外观」里的主题偏好（``system`` 按系统调色板定）。页面上不放改这个偏好的按钮——它只在一处改。
+
+    会话看板另有一个只管它自己的深色 / 浅色钮（记在浏览器本机，见 ``page/sessions.js``）：没点过才用这里给的。"""
     from ..window_theme import resolve_dark, theme_preference
 
     return "dark" if resolve_dark(theme_preference(config)) else "light"

@@ -132,7 +132,8 @@ SESSIONS_KEYS = ("report_lost", "report_action_lost", "ago_now", "ago_minutes", 
                  "sessions_all_done", "sessions_confirm_all", "sessions_empty", "sessions_no_match", "sessions_tab_open",
                  "sessions_copy", "sessions_copied", "sessions_d_prompt", "sessions_d_cwd", "sessions_d_branch", "sessions_d_workspace",
                  "sessions_d_store", "sessions_d_resume", "sessions_act_done", "sessions_act_started", "sessions_act_missing",
-                 "sessions_act_saved", "sessions_act_failed")
+                 "sessions_act_saved", "sessions_act_failed", "sessions_next", "sessions_next_go", "sessions_next_tip",
+                 "sessions_theme_dark", "sessions_theme_light", "sessions_theme_tip")
 PAGE_STRING_KEYS = {"report": REPORT_KEYS, "notes": NOTES_KEYS, "review": REVIEW_KEYS, "sessions": SESSIONS_KEYS,
                     "reading": READING_KEYS}
 NODE_STATE_KEYS = ("live", "ok", "warn", "bad", "unknown", "off", "info")
