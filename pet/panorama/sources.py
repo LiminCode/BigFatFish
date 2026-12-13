@@ -817,13 +817,14 @@ def _root_paths(f: dict) -> dict:
     return {"data": (seen.get("data") or {}).get("path") or _parent(f.get("cfg_path", "")),
             "home": home, "claude_home": home + sep + ".claude" if home else "",
             "claude_home_wsl": wsl["home"] + "/.claude" if wsl.get("home") else "",
-            "keyring": t("stores.root.keyring"), "os": t("stores.root.os")}
+            "keyring": t("stores.root.keyring"), "os": t("stores.root.os"),
+            "reading": (seen.get("reading") or {}).get("path", "")}
 
 
 def _seen(f: dict) -> dict:
     """根 → {存储 id: 这台机器上此刻有多少}。没核对过的根不在里面（那些只按存储表列出，不说有没有）。"""
     surveyed = f.get("storage") or {}
-    seen = {root: surveyed[root].get("stores") or {} for root in ("data", "claude_home", "home") if root in surveyed}
+    seen = {root: surveyed[root].get("stores") or {} for root in ("data", "claude_home", "home", "reading") if root in surveyed}
     wsl_survey = (f.get("wsl") or {}).get("storage")
     if isinstance(wsl_survey, dict) and _wsl_ready(f):         # WSL 那边的探针自己数的（老结果没有这一段）
         seen["claude_home_wsl"] = wsl_survey.get("stores") or {}
@@ -940,6 +941,13 @@ def storage(g: Graph, f: dict) -> None:
             g.quest("unknown", L("quest.unregistered", owner=owner, n=total, names=_some(unknown)), node_id)
         if any((surveyed.get(root) or {}).get("truncated") for root in place.roots):
             g.quest("info", L("quest.truncated", owner=owner), place.owner)
+    # 朗读库（用户特意生成的音频）超过设置里的提醒线：只说一声、告诉他去哪清，没有替他删的动作（ADR 0025）
+    reading = surveyed.get("reading") or {}
+    used = ((reading.get("stores") or {}).get("reading_library") or {}).get("bytes", 0)
+    if reading.get("warn_bytes") and used > reading["warn_bytes"] and g.has("st_reading_free"):
+        g.mark("st_reading_free", state="warn")
+        g.quest("warn", L("quest.reading_full", size=_size(used), limit=reading.get("warn_gb", 0), path=reading.get("path", "")),
+                "st_reading_free")
     for store in ds.STORES:
         tile = places.OWN_TILE.get(store.id) or places.ALSO_ON.get(store.id)
         if tile:

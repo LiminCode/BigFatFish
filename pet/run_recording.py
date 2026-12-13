@@ -64,6 +64,24 @@ def review_outcome(result, manual: bool = False) -> tuple[bool, str, str, list[d
     return bool(manual), "ok" if result.ok else "failed", "" if result.ok else str(result.error or ""), effects
 
 
+READING = "reading"                       # = reading_service.JOB：长材料朗读的一次合成
+
+
+def reading_outcome(result, manual: bool = True) -> tuple[bool, str, str, list[dict]]:
+    """长材料朗读的 ``finished(ReadingResult, 手动?)``：念的是复习笔记还是收件箱文件、哪个模型、发出去多少字符（和按计费
+    口径算的字符数）、几段、多少字节、多少秒。**念的是哪一篇、文件叫什么、放在哪，一个字都不记。**
+    取消记成「这次跳过」（已经合成的那几段照实记在数里）；别的没成都是失败，报错只有状态和服务的错误码。"""
+    effect = {"kind": "speech", "source": str(result.source or ""), "model": str(result.model or ""),
+              "chars": int(result.chars or 0), "billed": int(result.billed or 0), "chunks": int(result.chunks or 0),
+              "bytes": int(result.bytes or 0), "seconds": float(result.seconds or 0.0)}
+    if result.ok:
+        return bool(manual), "ok", "", [effect]
+    if result.state == "stopped":
+        return bool(manual), "skipped", "", [effect]
+    code = int(getattr(result, "code", 0) or 0)
+    return bool(manual), "failed", f"{result.state} (MiniMax {code})" if code else str(result.state or "failed"), [effect]
+
+
 class Recorder:
     """一个功能的运行记录器。``started`` / ``finished`` 直接接到那个服务的同名信号上。
     ``after``：每落一行之后叫一声（时间轴页开着的话要重画）；它出错不影响任何事。"""

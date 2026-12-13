@@ -26,6 +26,12 @@
   ``settings_api.py``；这里只把结果和拒绝翻成响应。拒绝时除了代码还带着页面用得上的东西（哪几项不对、现在的值）。
   没给设置入口（``settings=None``）时这三个网址不存在。
 
+- ``GET /api/audio/<标识>``：长材料朗读的一段 mp3（``audio/mpeg``），要令牌。页面的 ``<audio>`` 带不了令牌头，所以页面是
+  ``fetch`` 回来再当 blob 播（见 ``page/player.js``）。标识是服务自己发的不透明的一段（``reading.item_id``），在
+  ``ReadingService`` 的表里查，查不到 404 ``unknown_audio``；路径参数本身只许字母、数字、``._-``，带斜杠、反斜杠、百分号的
+  连路由都对不上。文件超过 ``reading.AUDIO_MAX_BYTES`` 回 413 ``too_large``。没有 Range：一次给整个文件。
+  没给设置入口时这个网址也不存在。
+
 以后加接口（写文件、动作）就在 ``build_router`` 里多登记一条，或者拆成各自的登记函数在这里汇总。
 """
 from __future__ import annotations
@@ -98,6 +104,22 @@ def _add_action_routes(router: Router, port) -> None:
             return Response.error(503, "busy")
 
     router.add("POST", "/api/actions/{name}", run)
+
+
+AUDIO_TYPE = "audio/mpeg"
+
+
+def _add_audio_routes(router: Router, port) -> None:
+    """``port.read_audio(标识)``：它自己到界面线程上查表、在请求线程上读文件，拒绝时抛 ``ActionError``。"""
+    def audio(request: Request) -> Response:
+        try:
+            return Response(200, port.read_audio(request.params["id"]), AUDIO_TYPE)
+        except ActionError as exc:
+            return Response.error(exc.status, exc.code)
+        except Busy:
+            return Response.error(503, "busy")
+
+    router.add("GET", "/api/audio/{id}", audio)
 
 
 def _add_report_routes(router: Router, port, wait_seconds: float) -> None:
@@ -175,4 +197,5 @@ def build_router(feed: Feed, *, files=None, settings=None, wait_seconds: float =
         _add_settings_routes(router, settings)
         _add_action_routes(router, settings)
         _add_report_routes(router, settings, wait_seconds)
+        _add_audio_routes(router, settings)
     return router

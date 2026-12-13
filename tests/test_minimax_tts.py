@@ -57,7 +57,15 @@ def test_synthesize_posts_one_request_and_returns_the_decoded_audio(monkeypatch)
     assert payload["stream"] is False and payload["output_format"] == "hex"
     assert payload["voice_setting"] == {"voice_id": "Chinese (Mandarin)_Gentleman", "speed": 1.2, "vol": 1, "pitch": 0}
     assert payload["audio_setting"]["format"] == "mp3", "缓存和播放器都按 mp3 来"
+    assert payload["audio_setting"]["bitrate"] == 128000, "不说码率就是原来的 128 kbps"
     assert KEY not in json.dumps(payload), "密钥只在请求头里"
+
+
+def test_the_bitrate_can_be_lowered_for_long_material(monkeypatch):
+    payloads = []
+    monkeypatch.setattr(mm, "_post_json", lambda url, payload, api_key, timeout: payloads.append(payload) or _ok())
+    mm.synthesize("一章书", api_key=KEY, bitrate=64000)
+    assert payloads[0]["audio_setting"] == {"sample_rate": 32000, "bitrate": 64000, "format": "mp3", "channel": 1}
 
 
 def test_the_china_platform_is_a_different_host(monkeypatch):
@@ -133,14 +141,41 @@ def test_the_key_comes_from_the_keychain_account_and_nowhere_else(monkeypatch):
 
 def test_settings_default_to_the_free_source_and_survive_garbage():
     assert ts.normalize(None) == {"provider": "edge", "minimax_model": "speech-2.8-turbo",
-                                  "minimax_voice": "Chinese (Mandarin)_Warm_Bestie", "minimax_region": "global"}
+                                  "minimax_voice": "Chinese (Mandarin)_Warm_Bestie", "minimax_region": "global",
+                                  "reading_dir": "D:\\Reading", "reading_cache_mb": 300, "reading_warn_gb": 5}
     assert ts.normalize("junk") == ts.normalize(None)
     dirty = ts.normalize({"provider": "google", "minimax_model": "gpt", "minimax_voice": "  ", "minimax_region": 7})
     assert dirty == ts.normalize(None)
     kept = ts.normalize({"provider": "minimax", "minimax_model": "speech-2.8-hd",
                          "minimax_voice": " my-cloned-voice ", "minimax_region": "china", "api_key": KEY})
     assert kept == {"provider": "minimax", "minimax_model": "speech-2.8-hd", "minimax_voice": "my-cloned-voice",
-                    "minimax_region": "china"}, "不认识的键（尤其是密钥）不留"
+                    "minimax_region": "china", "reading_dir": "D:\\Reading", "reading_cache_mb": 300,
+                    "reading_warn_gb": 5}, "不认识的键（尤其是密钥）不留"
+
+
+def test_the_reading_settings_are_clamped_and_never_touch_the_disk(monkeypatch):
+    """朗读目录、缓存上限、提醒线：归一化是纯的（不看盘符在不在），数字夹在范围里，认不出的退回默认。"""
+    import os
+
+    def no_disk(*_args, **_kwargs):
+        raise AssertionError("normalize 不许碰磁盘")
+
+    raws = [{"reading_dir": "  Q:\\Audio Books  ", "reading_cache_mb": 800, "reading_warn_gb": 20},
+            {"reading_dir": "", "reading_cache_mb": 1, "reading_warn_gb": 0},
+            {"reading_cache_mb": 99999, "reading_warn_gb": 99999},
+            {"reading_dir": 7, "reading_cache_mb": "big", "reading_warn_gb": True},
+            {"reading_dir": "D:\\" + "x" * 500}]
+    with monkeypatch.context() as patched:          # 只在调用的那一刻换掉：pytest 自己收尾也要用这些函数
+        for name in ("stat", "listdir", "scandir"):
+            patched.setattr(os, name, no_disk)
+        patched.setattr(os.path, "isdir", no_disk)
+        patched.setattr(os.path, "exists", no_disk)
+        kept, low, high, junk, long = [ts.normalize(raw) for raw in raws]
+    assert (kept["reading_dir"], kept["reading_cache_mb"], kept["reading_warn_gb"]) == ("Q:\\Audio Books", 800, 20)
+    assert (low["reading_dir"], low["reading_cache_mb"], low["reading_warn_gb"]) == ("D:\\Reading", 50, 1)
+    assert (high["reading_cache_mb"], high["reading_warn_gb"]) == (5000, 500)
+    assert junk == ts.normalize(None)
+    assert len(long["reading_dir"]) == 260
 
 
 def test_the_setting_is_a_config_key_of_its_own_and_survives_save_and_reload(tmp_path):
@@ -160,7 +195,15 @@ def test_the_page_offers_the_source_as_a_dropdown():
     group = st.group("tts")
     assert group.config_key == "tts" and group.zone == "personal"
     by_id = {s.id: s for s in group.settings}
-    assert list(by_id) == ["provider", "minimax_voice", "minimax_model", "minimax_region"]
+    assert list(by_id) == ["provider", "minimax_voice", "minimax_model", "minimax_region",
+                           "reading_dir", "reading_cache_mb", "reading_warn_gb"]
+    assert by_id["reading_dir"].control == "text"
+    assert (by_id["reading_cache_mb"].control, by_id["reading_cache_mb"].bounds) == ("number", (50, 5000))
+    assert (by_id["reading_warn_gb"].control, by_id["reading_warn_gb"].bounds) == ("number", (1, 500))
+    final, errors = st.check_changes(group, {}, {"reading_dir": "E:\\Listen", "reading_cache_mb": 500})
+    assert errors == [] and final["reading_dir"] == "E:\\Listen" and final["reading_cache_mb"] == 500
+    assert st.check_changes(group, {}, {"reading_cache_mb": 10})[1] == [{"id": "reading_cache_mb", "code": "out_of_range"}]
+    assert st.check_changes(group, {}, {"reading_dir": "   "})[1] == [{"id": "reading_dir", "code": "rejected"}], "清空会被退回默认，所以不收"
     assert by_id["provider"].control == "choice" and by_id["provider"].choices == ("edge", "minimax")
     assert dict(by_id["provider"].labels) == {"edge": "settings.tts.provider.edge", "minimax": "settings.tts.provider.minimax"}
     assert by_id["minimax_voice"].control == "choice_or_text" and "Chinese (Mandarin)_Warm_Bestie" in by_id["minimax_voice"].choices
