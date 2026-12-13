@@ -291,6 +291,42 @@ def test_the_board_knows_when_the_next_working_row_will_count_as_quiet():
     assert sb.next_quiet_check([], now=NOW) == 0
 
 
+def test_rows_that_hold_a_claude_up_are_ranked_by_how_long_they_have_waited():
+    # 页面靠这个名次让「等你」的行流动、把等得最久的那一行标成「下一个」：谁算在等人、谁先谁后，只在这里定。
+    asked, approve, stuck, due, snoozed, busy, napping, closed = (("claude_wsl", f"0000000{i}-0000-4000-8000-000000000000") for i in range(8))
+    limit = sb.QUIET_WORKING_S
+    scanned = [_scanned(asked[1], 1, title="asked"), _scanned(approve[1], 1, title="approve"),
+               _scanned(stuck[1], (limit + 600) / DAY, title="stuck"), _scanned(due[1], 9, title="due"),
+               _scanned(snoozed[1], 9, title="snoozed"), _scanned(busy[1], 1, title="busy"), _scanned(napping[1], 2, title="napping"),
+               _scanned(closed[1], 2, title="closed")]
+    live = {asked: {"phase": "review", "since": NOW - 300}, approve: {"phase": "waiting", "since": NOW - 60},
+            stuck: {"phase": "working", "since": NOW - 3 * 3600}, snoozed: {"phase": "review", "since": NOW - 5 * 3600},
+            busy: {"phase": "working", "since": NOW - 5}, napping: {"phase": "resting", "since": NOW - 60}}
+    decisions = {due: {"state": "parked", "until": NOW - 6 * 3600, "note": "", "at": NOW - 5 * DAY, "sig": ""},
+                 snoozed: {"state": "parked", "until": NOW + DAY, "note": "", "at": NOW - DAY, "sig": ""}}
+    rows = sb.build(scanned, now=NOW, live=live, decisions=decisions)["rows"]
+    by_title = {row["title"]: row for row in rows}
+    assert {title: row["wait"] for title, row in by_title.items()} == {
+        "stuck": 1, "asked": 2, "approve": 3, "due": 0, "snoozed": 0, "busy": 0, "napping": 0, "closed": 0}
+    assert round(NOW - by_title["stuck"]["seen"]) == limit + 600, "没动静的：从记录不再有新行的那一刻算起"
+    assert by_title["asked"]["seen"] == NOW - 300 and by_title["approve"]["seen"] == NOW - 60, "等回复 / 等批准：从换到那个阶段算起"
+    assert by_title["due"]["section"] == "attention", "搁置到期的也在「等你」那一栏，但没有 Claude 停着等：不排名次"
+    assert by_title["snoozed"]["section"] == "parked", "用户说了过几天再看的：它在等也不排"
+    assert sb.waiting_order(rows) == [stuck, asked, approve] == sb.waiting_order(list(reversed(rows)))
+    assert sb.waiting_order([]) == [] and all(row["wait"] == 0 for row in sb.build(scanned, now=NOW)["rows"])
+
+
+def test_rows_that_started_waiting_at_the_same_moment_keep_one_order_whatever_the_scan_order():
+    one, two, three = ("claude_wsl", SID_B), ("claude", SID_B), ("claude", SID_A)
+    scanned = [_scanned(SID_B, 1), _scanned(SID_B, 1, agent="claude", cwd="C:\\code\\a"), _scanned(SID_A, 1, agent="claude", cwd="C:\\code\\a")]
+    live = {key: {"phase": "review", "since": NOW - 120} for key in (one, two, three)}
+    expected = [three, two, one]                    # 同一刻开始等：按通道、再按会话 ID
+    for order in (scanned, scanned[::-1], [scanned[1], scanned[2], scanned[0]]):
+        rows = sb.build(order, now=NOW, live=live)["rows"]
+        assert sb.waiting_order(rows) == expected
+        assert {(row["agent"], row["session_id"]): row["wait"] for row in rows} == {three: 1, two: 2, one: 3}
+
+
 def test_a_decision_lapses_when_the_conversation_moves_again_and_a_parked_one_comes_due():
     a, b, c, d = (("claude_wsl", sid) for sid in (SID_A, SID_B, SID_C, "12345678-0000-4000-8000-000000000000"))
     scanned = [_scanned(SID_A, 10, prompt="a new question"), _scanned(SID_B, 10, prompt="same question"),

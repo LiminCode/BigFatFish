@@ -1,0 +1,136 @@
+/* 朗读页的脚本（/report/reading）：取令牌 → 向 /api/report/reading 要数据 → 摆出来 → 带着编号去等更新
+   （任务开始、每合成完一段、结束，服务都发布一份新的）。
+
+   从上到下：要用户动手的说明（没有密钥、朗读目录或盘不在、还没有 inbox）、正在跑的任务（能取消）、播放器、
+   收件箱（每个文件多少字、大约多少钱、「朗读」）、朗读库（每个 mp3 多大、「播放」）、占用。
+   动作一律 POST /api/actions/reading：{op: start, source: inbox, id, confirmed?} / {op: cancel}。
+   估价超过两毛的那一行带着 confirm（一句带数字的话）：点「朗读」先 confirm()，点了「是」才发、并带上 confirmed。
+   播放走 player.js：带令牌把 /api/audio/<标识> 取成 blob 交给 <audio>。
+
+   **这一页没有删除按钮。** 朗读库是用户特意生成的，肥鱼只说占了多少、在哪；清理由用户自己到文件夹里做。
+   页面不自己改列表，等服务的新数据。标识是服务发的不透明的一段，页面只原样送回去。 */
+import {esc} from './util.js';
+import {takeToken, makeApi, follow, banner} from './client.js';
+import {makePlayer} from './player.js';
+
+/* 收件箱的几行。busy：有任务在跑（或页面已经断了），「朗读」都灰着 */
+export function inboxHtml(rows, S, busy) {
+  return (rows || []).map(function (row) {
+    var can = row.state === 'idle' || row.state === 'failed' || row.state === 'generating';
+    var button = can ? '<button class="btn" data-op="start" data-id="' + esc(row.id) + '"' + (busy || row.state === 'generating' ? ' disabled' : '') + '>' +
+      esc(row.state === 'generating' ? S.reading_starting || '' : S.reading_listen || '') + '</button>' : '';
+    return '<div class="row ' + esc(row.state) + '"><div class="what"><div class="name">' + esc(row.name) + '</div><div class="detail">' + esc(row.detail) +
+      '</div>' + (row.status ? '<div class="note' + (row.state === 'failed' ? ' bad' : '') + '">' + esc(row.status) + '</div>' : '') + '</div>' + button + '</div>';
+  }).join('');
+}
+
+/* 朗读库的几行。playing：播放器里现在是哪一段 */
+export function libraryHtml(rows, S, playing, dead) {
+  return (rows || []).map(function (row) {
+    var button = row.playable ? '<button class="btn ghost" data-op="play" data-id="' + esc(row.id) + '"' + (dead ? ' disabled' : '') + '>' + esc(S.reading_play || '') + '</button>' : '';
+    return '<div class="row' + (row.id === playing ? ' playing' : '') + '"><div class="what"><div class="name">' + esc(row.name) + '</div><div class="detail">' +
+      esc(row.detail) + '</div>' + (row.status ? '<div class="note">' + esc(row.status) + '</div>' : '') + '</div>' + button + '</div>';
+  }).join('');
+}
+
+(function () {
+  if (typeof document === 'undefined' || !document.getElementById('inbox')) return;
+  var taken = takeToken('report-token'), token = taken.token, api = makeApi(token);
+  var el = function (id) { return document.getElementById(id); };
+  var dead = false, S = {}, R = {}, sending = false, playingName = '', hadJob = false;
+  var player = makePlayer(api, el('player'), el('speeds'));
+
+  function gone() { dead = true; el('cancel').disabled = true; paint(); }   /* 令牌作废：重连也没用 */
+  function say(text, cls) { el('status').textContent = text || ''; el('status').className = 'status' + (cls ? ' ' + cls : ''); }
+  function find(rows, id) { return (rows || []).filter(function (row) { return row.id === id; })[0] || null; }
+
+  function paint() {
+    el('inbox').innerHTML = inboxHtml(R.inbox, S, dead || sending || !!R.job);
+    el('library').innerHTML = libraryHtml(R.library, S, player.loaded(), dead);
+  }
+
+  function show(data) {
+    R = data.report || {};
+    S = data.strings || {};
+    document.documentElement.lang = data.page.lang;
+    document.documentElement.dataset.theme = R.theme || 'dark';
+    document.title = data.page.title;
+    el('title').textContent = R.title || '';
+    var on = R.available !== false;
+    el('unavailable').hidden = on;
+    el('unavailable').textContent = on ? '' : (R.unavailable_text || '');
+    el('settings').hidden = !on;
+    el('settings').textContent = S.reading_settings || '';
+    el('settings').href = location.origin + '/#' + token + (R.settings_focus ? '&settings=' + encodeURIComponent(R.settings_focus) : '');
+    el('notices').innerHTML = (R.notices || []).map(function (n) { return '<p class="notice ' + esc(n.kind) + '">' + esc(n.text) + '</p>'; }).join('');
+    var job = R.job;
+    if (hadJob && !job) say('');           /* 任务结束了（念好、没成、取消）：「开始生成」「正在停」那句旧话不留，结果写在那一行上 */
+    hadJob = !!job;
+    el('job').hidden = !job;
+    el('job-text').textContent = job ? job.text : '';
+    el('cancel').textContent = job && job.stopping ? S.reading_stopping || '' : S.reading_cancel || '';
+    el('cancel').disabled = dead || !job || !!job.stopping;
+    el('lists').hidden = !on;
+    el('inbox-title').textContent = S.reading_inbox_title || '';
+    el('library-title').textContent = S.reading_library_title || '';
+    el('storage-title').textContent = S.reading_storage_title || '';
+    el('inbox-empty').hidden = !R.inbox_empty;
+    el('inbox-empty').textContent = R.inbox_empty || '';
+    el('library-empty').hidden = !R.library_empty;
+    el('library-empty').textContent = R.library_empty || '';
+    var storage = R.storage || {};
+    el('storage').innerHTML = (storage.warn ? '<p class="warn">' + esc(storage.warn) + '</p>' : '') +
+      '<p>' + esc(storage.library || '') + '</p><p>' + esc(storage.cache || '') + '</p>';
+    player.setLabel(S.reading_speed || '');
+    if (player.loaded() && !find(R.library, player.loaded())) { player.release(); el('now').hidden = true; }   /* 那个文件被用户拿走了 */
+    paint();
+  }
+
+  function start(id, confirmed) {
+    var row = find(R.inbox, id);
+    if (!row || dead || sending) return;
+    if (!confirmed && row.confirm && !confirm(row.confirm)) return;      /* 估价超过两毛：先把数字给人看，点「取消」什么都不发 */
+    sending = true; paint(); say('');
+    api.post('/api/actions/reading', {op: 'start', source: 'inbox', id: id, confirmed: !!(confirmed || row.confirm)}).then(function (r) {
+      var b = r.body || {}, state = r.status === 200 ? b.state : 'failed';
+      sending = false; paint();
+      if (state === 'needs_confirm') { if (confirm(b.confirm || '')) start(id, true); return; }
+      say(S['reading_' + state] || S.reading_failed || '', state === 'started' ? 'ok' : 'bad');
+    }).then(null, function () { sending = false; paint(); say(S.report_action_lost || '', 'bad'); });
+  }
+
+  function play(id) {
+    var row = find(R.library, id);
+    if (!row || dead) return;
+    say(S.reading_loading || '');
+    player.play(id).then(function (ok) {
+      if (!ok) return;
+      playingName = row.name;
+      el('now').hidden = false;
+      el('now-name').textContent = String(S.reading_now || '{name}').replace('{name}', playingName);
+      say(''); paint();
+    }, function (error) {
+      var status = error && error.status;
+      say(status === 413 ? S.reading_too_large : status === 404 ? S.reading_gone : S.reading_load_failed, 'bad');
+    });
+  }
+
+  function clicked(event) {
+    var b = event.target.closest ? event.target.closest('[data-op]') : null;
+    if (!b || b.disabled) return;
+    if (b.dataset.op === 'start') start(b.dataset.id, false);
+    else if (b.dataset.op === 'play') play(b.dataset.id);
+  }
+  el('inbox').addEventListener('click', clicked);
+  el('library').addEventListener('click', clicked);
+  el('cancel').addEventListener('click', function () {
+    if (dead) return;
+    el('cancel').disabled = true;
+    api.post('/api/actions/reading', {op: 'cancel'}).then(function (r) {
+      var state = r.status === 200 ? (r.body || {}).state : 'failed';
+      say(S['reading_' + state] || S.reading_failed || '', state === 'stopping' ? '' : 'bad');
+    }).then(null, function () { el('cancel').disabled = false; say(S.report_action_lost || '', 'bad'); });
+  });
+
+  follow(api, '/api/report/reading', {show: show, trouble: banner(el('lost'), gone)});
+})();

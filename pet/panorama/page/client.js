@@ -1,5 +1,5 @@
 /* 本机服务的每张页面共用的那一小段：从网址的 # 片段取令牌、带令牌的 fetch、跟着一份数据走（follow）和断线横幅（banner）。
-   boot.js（配置全景）和报告页、笔记页、复习页都用它。
+   boot.js（配置全景）和报告页、笔记页、复习页、朗读页都用它。
 
    令牌从网址的 # 片段里取（肥鱼打开浏览器时放在那里：片段不发给服务器、不进 Referer），马上从地址栏抹掉，之后只放在
    请求头里；同一个标签页刷新时从 sessionStorage 取回。片段里令牌后面可以跟 &key=value（配置全景用它翻到某一组设置），
@@ -44,6 +44,16 @@ export function makeApi(token) {
   }
   api.patch = send('PATCH');    /* 改设置 */
   api.post = send('POST');      /* 动作（待处理里的「修复」、报告页的「重新生成」） */
+  /* 取一段二进制（朗读的 mp3）：结果是 Blob。<audio src> 带不了令牌头，所以音频也走这里，取回来再当 blob: 网址播（player.js）。
+     服务拒了就 reject，error.status 是状态码（404 不在了 / 413 太大）。 */
+  api.blob = function (path) {
+    var headers = {};
+    headers[TOKEN_HEADER] = token;
+    return fetch(path, {headers: headers}).then(function (response) {
+      if (!response.ok) { var error = new Error('HTTP ' + response.status); error.status = response.status; throw error; }
+      return response.blob();
+    });
+  };
   return api;
 }
 

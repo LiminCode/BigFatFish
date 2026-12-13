@@ -489,6 +489,7 @@ GROUPS: tuple[Group, ...] = (
     # 语音合成来源（2026-12-13）：整条语音通道（报时、节日语音、台词朗读、「等你时念一句」）用哪个服务合成。
     # MiniMax 的音色是下拉 + 自填（自己克隆的音色）；密钥不在这张表里——它在系统钥匙串，页面只管选来源。
     # 音色 / 语速 / 音量那几项（voice_chime_*）还在设置窗口的「语音」里，等 M7 搬那一组时并过来。
+    # 后三项是长材料朗读（ADR 0025）：朗读目录只是一段文字（盘符在不在到用的时候才看），两个数字由 tts.normalize 夹在范围里。
     Group("tts", "voice", tts.CONFIG_KEY, "personal", tts.normalize, (
         Setting("provider", "choice", choices=tts.PROVIDERS,
                 labels=tuple((provider, f"settings.tts.provider.{provider}") for provider in tts.PROVIDERS)),
@@ -496,6 +497,9 @@ GROUPS: tuple[Group, ...] = (
         Setting("minimax_model", "choice", choices=minimax_tts.MODELS),
         Setting("minimax_region", "choice", choices=minimax_tts.REGIONS, disclosure="advanced",
                 labels=tuple((region, f"settings.tts.region.{region}") for region in minimax_tts.REGIONS)),
+        Setting("reading_dir", "text"),
+        Setting("reading_cache_mb", "number", bounds=tts.READING_CACHE_MB_RANGE, unit="settings.unit.mb"),
+        Setting("reading_warn_gb", "number", bounds=tts.READING_WARN_GB_RANGE, unit="settings.unit.gb"),
     ), title_key="settings.tts.section"),
     # 会话记忆蒸馏：一个配置键（memory_distill）分两组，和配置全景上的两块磁贴一一对应。
     # 个人侧这组还管抽取（总开关、扫不扫 WSL、保留几天、哪些目录算公司）：抽取在 Windows 这边跑，不靠 WSL。

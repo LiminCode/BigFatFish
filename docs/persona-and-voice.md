@@ -18,6 +18,7 @@
 | `pet/voice_chime_quotes.py` | 内置台词库 `CHINESE_QUOTES` / `ENGLISH_QUOTES` |
 | `pet/voice_chime_service.py` | 调度服务；`_TTSWorker`（**所有**语音合成的唯一入口）；音色校验、缓存、播放 |
 | `pet/edge_tts_endpoint.py` | 合成端点握手被拒时换端点 |
+| `pet/minimax_tts.py`、`pet/tts_settings.py` | MiniMax 的 HTTP 客户端（`synthesize`）；配置键 `tts`：语音来源，和[长材料朗读](reading.md)的三项 |
 | `pet/voice_chime_settings.py` | 设置页「语音报时」，含内置库编辑框 |
 | `pet/speech_bubble_text.py`、`pet/speech_bubble.py` | 配图尺寸规则：`natural_image_size`、`image_display_edge` |
 | `pet/overlay_shell.py` | 自言自语宿主：配图目录复查、解码缓存（`self_talk_image_cache_edge_for_limit`） |
@@ -136,7 +137,8 @@ legacy / whale_maid : 内置预设[key]                        → 调用方传�
 - **两边共用的只有语速**（`voice_chime_rate` 百分比 → MiniMax 的 `speed`，夹在 0.5～2）。音调只对 edge-tts 生效；MiniMax 的音色另选（内置几个普通话音色，或手填 voice_id）。
 - **选了 MiniMax 不要求装 edge-tts**：没装时只是没有退路，MiniMax 没成就直接报合成失败。
 - **常见错误码**：1008 余额不足、2049 / 1004 密钥无效、1002 限流、2054 / 20132 音色不存在。`-1` 没有密钥、`-2` 网络不通、`-3` 文字为空或超过一次的上限（这三个是肥鱼自己的）。
-- `minimax_tts.py` 不依赖 Qt，也不知道语音通道：以后把长材料读成音频直接用 `synthesize()`（单次不到一万字符），更长的走服务的异步接口（还没接）。
+- `minimax_tts.py` 不依赖 Qt，也不知道语音通道。它的第二个调用方是[长材料朗读](reading.md)（2026-12-13，[ADR 0025](adr/0025-long-form-reading.md)）：`reading.chunks` 把长文本切成每段不到一万字符，`ReadingService` 逐段调 `synthesize(bitrate=64000)`；服务的异步接口没接。
+- **长材料朗读不走这条语音通道**，也不看上面这个来源选择：它总是用 MiniMax（同一组设置里的音色 / 模型 / 平台，语速固定 1.0、倍速在页面上调），没有密钥就明说，不退回 edge-tts；音频不进 `voice_chime_cache`，有自己的两处存放。`synthesize` 的 `bitrate` 默认仍是 128000，报时这类短句不受影响。
 
 ### 气泡配图
 

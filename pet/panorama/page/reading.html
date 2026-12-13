@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="__LANG__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/reading.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <div class="tl">
+      <h1 id="title"></h1>
+    </div>
+    <div class="tr">
+      <span class="status" id="status"></span>
+      <a class="btn ghost" id="settings" hidden></a>
+    </div>
+  </div>
+</header>
+<div class="lost" id="lost" data-retry="__RETRY__" hidden>__LOST__</div>
+<main class="wrap">
+  <p class="empty" id="unavailable" hidden></p>
+  <div class="notices" id="notices"></div>
+  <section class="job" id="job" hidden>
+    <span class="job-text" id="job-text"></span>
+    <button class="btn ghost" id="cancel"></button>
+  </section>
+  <section class="now" id="now" hidden>
+    <div class="now-name" id="now-name"></div>
+    <audio id="player" controls preload="auto" hidden></audio>
+    <div class="speeds" id="speeds" hidden></div>
+  </section>
+  <section id="lists" hidden>
+    <h2 id="inbox-title"></h2>
+    <div class="rows" id="inbox"></div>
+    <p class="hint" id="inbox-empty" hidden></p>
+    <h2 id="library-title"></h2>
+    <div class="rows" id="library"></div>
+    <p class="hint" id="library-empty" hidden></p>
+    <h2 id="storage-title"></h2>
+    <div class="storage" id="storage"></div>
+  </section>
+</main>
+<script type="module" src="/reading.js"></script>
+</body>
+</html>

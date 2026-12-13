@@ -112,7 +112,7 @@ Token 与知识库同步 / GitHub 连接器共用（钥匙串 `connector/github`
 [ADR 0015](adr/0015-private-repos-are-home.md)）。它只有声明和几个纯函数，不 import Qt，不读写文件。
 
 - 一项 = 标识、归哪个账号（个人 / 公司 / 混在一起）、在哪个根下（数据目录、两个 Claude Code 家目录、两个知识库、
-  钥匙串、系统登记项）、路径模式、种类、谁写、**恢复来源**。
+  钥匙串、系统登记项、[长材料朗读](reading.md)的朗读目录）、路径模式、种类、谁写、**恢复来源**。
 - **表里只有标识和结构，给人看的话在字表里**（`pet/locale/zh.json` / `en.json`）：`stores.<键>.name` 短名字、
   `.holds` 里面是什么、`.why` 为什么是这个恢复来源，`stores.root.<根>` 这个根是哪里。键是 `text_key(store)`
   （两个 Claude Code 家目录共用一套话）。两张字表缺一句、或留着表里已经没有的存储，`tests/test_data_stores.py` 会红。
@@ -126,6 +126,9 @@ Token 与知识库同步 / GitHub 连接器共用（钥匙串 `connector/github`
 - `match(根, 相对路径)` 认一个真实文件属于哪一项（几项都匹配时取写得最具体的模式）；`unregistered()` 列出表不认得的。
   同一个目录里该留的和不该留的靠这个分开：`projects/<项目>/memory/*.md` 是记忆，同一个项目目录下其余的是会话原文。
 - 个人和公司的内容混在一个文件里的（蒸馏的提案、候选）标成 `mixed`：进任何仓库之前都得先分开。
+- **种类和恢复来源只回答「丢了从哪回来」，不决定谁可以删它。** 朗读的两处音频（`reading_cache`、`reading_library`）都是
+  `cache` + `rebuild`，容量规矩却相反：前一个肥鱼自己清，后一个永远不自动删（[ADR 0025](adr/0025-long-form-reading.md)）。
+  `reading` 这个根在数据目录之外，可能不在（移动硬盘）：探针只数朗读目录里直接放着的 mp3，不往里走。
 
 **加一种落盘数据**：在 `STORES` 里加一项，再在两张字表里各加三句话。守卫（`tests/test_data_stores.py`）扫 `pet/` 里所有像数据文件的文件名字面量
 （`.json` / `.jsonl` / `.log` / `.lock` / `.pending` / `.db` / `.md`），没有着落的会点名。守卫有两个已知的漏洞：

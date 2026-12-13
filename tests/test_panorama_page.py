@@ -821,10 +821,10 @@ def test_a_check_that_did_not_happen_can_be_tried_again(engine, reply, state, te
 def test_lists_are_compact_by_default_with_a_fold_per_item_a_count_and_a_filter_when_long(engine):
     i18n.set_language("zh")
     graph = sources.build(samples.facts())
-    long = _details(engine, graph, "st_fish_free", "undefined")           # 18 条：筛选框出现
-    assert long.count('<div class="item" data-row=') == 18 and long.count('<dl class="more" hidden>') == 18
-    assert long.count('<button class="fold" data-toggle=') == 18 and 'aria-expanded="false">▸</button>' in long
-    assert '<span class="lcount">18 条</span>' in long and 'class="lfilter" data-filter="st_fish_free"' in long
+    long = _details(engine, graph, "st_fish_free", "undefined")           # 19 条：筛选框出现
+    assert long.count('<div class="item" data-row=') == 19 and long.count('<dl class="more" hidden>') == 19
+    assert long.count('<button class="fold" data-toggle=') == 19 and 'aria-expanded="false">▸</button>' in long
+    assert '<span class="lcount">19 条</span>' in long and 'class="lfilter" data-filter="st_fish_free"' in long
     assert '<button class="peek" data-expand-all="1">全部展开</button>' in long
     short = _details(engine, graph, "st_cc_win_local", "undefined")       # 5 条：有折叠、没有筛选框
     assert '<span class="lcount">5 条</span>' in short and 'lfilter' not in short and 'data-expand-all' in short
@@ -869,25 +869,25 @@ def test_vault_tiles_open_the_timeline_straight_from_their_face(engine):
     data = json.dumps(render.page_data(graph), ensure_ascii=False)
     served = _evaluate(engine, FAKE_DOM + render.bundle(render.MODULES[:-1]) + f"\nvar size = start({data}, undefined, function () {{}});" + REPORT)
     faces = re.findall(r'<button class="face"[^>]*>', served["map"])
-    assert len(faces) == 9 and all('data-action="open_report"' in f and 'data-ask="0"' in f and "disabled" not in f for f in faces)
-    assert served["map"].count(">时间轴</span>") == 4 and served["map"].count(">查看</span>") == 5
+    assert len(faces) == 10 and all('data-action="open_report"' in f and 'data-ask="0"' in f and "disabled" not in f for f in faces)
+    assert served["map"].count(">时间轴</span>") == 4 and served["map"].count(">查看</span>") == 6
     tiles = {re.match(r'[^"]*" data-id="([^"]+)"', chunk).group(1): chunk for chunk in served["map"].split('<div class="tile ')[1:]}
     timeline = {"vault_personal", "vault_work", "vault_wsl", "f_vault_sync"}
     assert {tile for tile, body in tiles.items() if 'class="face"' in body and ">时间轴</span>" in body} == timeline
     assert all("has-face" in tiles[tile][:80] for tile in timeline)
     snapshot = re.findall(r'<button class="face"[^>]*>', _run(engine, graph)["map"])
-    assert len(snapshot) == 9 and all("disabled" in f for f in snapshot)
+    assert len(snapshot) == 10 and all("disabled" in f for f in snapshot)
 
 
 def test_feature_tiles_open_their_own_page_from_the_face(engine):
-    """工作简报 / 个人助理 / 工作笔记 / Slack 关注：正面「查看」开浏览器里那张页（不进右栏），图标是眼睛不是时钟。"""
+    """工作简报 / 个人助理 / 工作笔记 / Slack 关注 / 语音合成（朗读页）：正面「查看」开浏览器里那张页（不进右栏），图标是眼睛不是时钟。"""
     i18n.set_language("zh")
     data = json.dumps(render.page_data(sources.build(samples.facts())), ensure_ascii=False)
     served = _evaluate(engine, FAKE_DOM + render.bundle(render.MODULES[:-1]) + f"\nvar size = start({data}, undefined, function () {{}});" + REPORT)
     faces = re.findall(r'<button class="face".*?</button>', served["map"])
     pages = [f for f in faces if ">查看</span>" in f]
     assert sorted(re.search(r'&quot;report&quot;:&quot;(\w+)&quot;', f).group(1) for f in pages) == \
-        ["personal_briefing", "personal_briefing", "slack_watch", "work_briefing", "work_notes"]   # 个人助理和随手记开同一张页
+        ["personal_briefing", "personal_briefing", "reading", "slack_watch", "work_briefing", "work_notes"]   # 个人助理和随手记开同一张页
     assert all("data-show" not in f and 'data-words="open_page"' in f for f in pages)
     clock = next(f for f in faces if ">时间轴</span>" in f)
     assert all(re.search(r"<svg.*?</svg>", f).group(0) != re.search(r"<svg.*?</svg>", clock).group(0) for f in pages)

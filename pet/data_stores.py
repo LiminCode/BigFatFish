@@ -41,8 +41,9 @@ from dataclasses import dataclass
 ZONES = ("personal", "work", "mixed")
 #: 位置的根。``data`` 是肥鱼自己的数据目录（%APPDATA%/big-fat-fish）；``home`` 是用户的家目录（只登记其中和 AI
 #: 有关的文件）；``claude_home`` / ``claude_home_wsl`` 是个人的、WSL 里公司的 Claude Code 家目录（~/.claude）；
-#: ``kb_personal`` / ``kb_work`` 是两个知识库的本地克隆；``keyring`` 是系统钥匙串；``os`` 是操作系统里的登记项。
-ROOTS = ("data", "home", "claude_home", "claude_home_wsl", "kb_personal", "kb_work", "keyring", "os")
+#: ``kb_personal`` / ``kb_work`` 是两个知识库的本地克隆；``keyring`` 是系统钥匙串；``os`` 是操作系统里的登记项；
+#: ``reading`` 是长材料朗读的朗读目录（设置里的 ``tts.reading_dir``，默认 ``D:\\Reading``）：数据目录、仓库、知识库之外的一个普通文件夹。
+ROOTS = ("data", "home", "claude_home", "claude_home_wsl", "kb_personal", "kb_work", "keyring", "os", "reading")
 KINDS = ("settings", "content", "state", "cache", "log", "marker", "secret", "login")
 RESTORE_SOURCES = ("git", "rebuild", "disposable", "secret", "relogin", "uncovered")
 #: 可以进 ``git`` 的仓库：个人的进个人的，公司的进公司的（ADR 0003）。
@@ -233,6 +234,11 @@ STORES: tuple[Store, ...] = (
           ("chat.knowledge_base",), _REBUILD),
     Store("voice_cache", "personal", "data", ("voice_chime_cache/*", "self_talk_voice/*", "sounds_cache/*"), "cache",
           ("voice_chime_service", "self_talk_voice", "click_sound"), _REBUILD),
+    # 长材料朗读（ADR 0025）的两处音频，一样都能从原文重新合成（要再花一次钱），容量规矩却相反：
+    # reading_cache 是肥鱼自己生成的（复习笔记的音频），自己管——有上限、最旧的先删（reading.prune 只认这个目录）；
+    # reading_library（见下面「肥鱼数据目录之外」）是用户特意生成的，**从不自动删**，只在超过提醒线时说一声。
+    # ``cache`` 在这张表里的意思只是「丢了能重新生成」，不是「谁都可以清」：存储表不决定删什么。
+    Store("reading_cache", "personal", "data", ("reading_cache/*",), "cache", ("reading_service",), _REBUILD),
     Store("lyrics_cache", "personal", "data", ("lyrics_cache/*.json",), "cache", ("music_lyric",), _REBUILD),
     Store("probe_cache", "personal", "data", ("harness_probe_cache.json", "balance_cache.json"), "cache",
           ("harness_launcher", "app"), _REBUILD),
@@ -262,6 +268,8 @@ STORES: tuple[Store, ...] = (
     Store("api_keys", "personal", "keyring", ("provider/*", "connector/*"), "secret", ("chat.models",),
           Restore("secret", plan="M6")),
     Store("autostart", "personal", "os", ("Run/*",), "state", ("autostart",), _REBUILD),
+    # 朗读库：朗读目录里直接放着的 mp3（和写到一半的 .part）。同一个目录下的 inbox 是用户自己放进去的原文，不是肥鱼落盘的，不登记。
+    Store("reading_library", "personal", "reading", ("*.mp3", "*.mp3.part"), "cache", ("reading_service",), _REBUILD),
 )
 
 #: 源码里出现、长得像数据文件、但**不是**肥鱼落盘的数据：别家程序的文件、随包发的资源、文案键、临时目录里的东西。
