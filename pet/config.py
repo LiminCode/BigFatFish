@@ -25,6 +25,7 @@ from .notification_center import normalize as normalize_notifications
 from .personal_vault import normalize as normalize_personal
 from .slack_watch import normalize as normalize_slack_watch
 from .vault_sync import normalize as normalize_vault_sync
+from .tts_settings import normalize as normalize_tts
 from .capture_organize import normalize as normalize_capture
 from .work_briefing import normalize as normalize_work_briefing
 from .work_notes import normalize as normalize_work_notes
@@ -899,6 +900,8 @@ class Config:
             "personal": normalize_personal(None),
             # 知识库定时同步（每隔一阵、停笔后把个人知识库的克隆和远端对齐；默认关），见 pet/vault_sync.py
             "vault_sync": normalize_vault_sync(None),
+            # 语音从哪合成（edge-tts / MiniMax），见 pet/tts_settings.py；密钥不在这里，在系统钥匙串
+            "tts": normalize_tts(None),
             # 随手记的整理任务（个人 key 照知识库里的规矩把 0-Inbox 整理成笔记；默认开），见 pet/capture_organize.py
             "capture": normalize_capture(None),
             # 会话记忆蒸馏（把我在 Claude Code 里说过的决定 / 偏好抽进本地候选库，定期总结），见 pet/memory_distill.py
@@ -1197,6 +1200,7 @@ class Config:
             "work_notes",
             "personal",
             "vault_sync",
+            "tts",
             "capture",
             "memory_distill",
             "config_backup",
@@ -1592,6 +1596,7 @@ class Config:
         self.data["work_notes"] = normalize_work_notes(self.data.get("work_notes"))
         self.data["personal"] = normalize_personal(self.data.get("personal"))
         self.data["vault_sync"] = normalize_vault_sync(self.data.get("vault_sync"))
+        self.data["tts"] = normalize_tts(self.data.get("tts"))
         self.data["capture"] = normalize_capture(self.data.get("capture"))
         self.data["memory_distill"] = normalize_memory_distill(self.data.get("memory_distill"))
         self.data["config_backup"] = config_backup.normalize(self.data.get("config_backup"))
@@ -1776,6 +1781,7 @@ class Config:
             "work_notes",
             "personal",
             "vault_sync",
+            "tts",
             "capture",
             "memory_distill",
             "config_backup",

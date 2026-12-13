@@ -496,8 +496,13 @@ def edge_pitch_arg(pitch) -> str:
 
 
 def cache_key(text: str, cfg: dict) -> str:
-    """音频缓存文件名键：内容 + 音色 + 语速 + 音调的短哈希。"""
+    """音频缓存文件名键：内容 + 音色 + 语速 + 音调的短哈希。
+
+    来源不是 edge-tts 时（``cfg["provider"]``，见 pet/tts_settings.py）把来源和模型也算进去：同一句话两个来源
+    各存各的。edge-tts 的键不变，已有的缓存文件照旧命中。"""
     import hashlib
 
     raw = f"{text}|{cfg.get('voice')}|{edge_rate_arg(cfg.get('rate'))}|{edge_pitch_arg(cfg.get('pitch'))}"
+    if cfg.get("provider") not in (None, "", "edge"):
+        raw += f"|{cfg.get('provider')}|{cfg.get('model')}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]

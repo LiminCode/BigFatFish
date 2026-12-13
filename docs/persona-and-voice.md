@@ -124,6 +124,19 @@ legacy / whale_maid : 内置预设[key]                        → 调用方传�
    - 默认端点能用时什么都不做；切换是双向的，哪边通用哪边。两个都不通时如实报失败，不留空文件。
    - 切换是进程级的、**不落盘**：重启后第一次合成会再撞一次旧端点（约 1 秒）。
 
+### 语音来源：edge-tts 或 MiniMax
+
+配置键 `tts`（`pet/tts_settings.py`），在配置全景「语音合成来源」里选；为什么有第二个来源见 [ADR 0024](adr/0024-speech-has-a-paid-source-and-a-free-fallback.md)。
+
+- **来源是整条通道的属性。** `VoiceChimeService._synthesis_target()` 给每一句算出缓存文件和后端；选了 MiniMax 时`_TTSWorker` 先调 `minimax_tts.synthesize()`（一次 HTTPS 请求，音频以十六进制放在响应体里），成了就写进缓存文件。
+- **没成就退回 edge-tts**，写进 edge-tts 自己的缓存文件，MiniMax 的缓存位不留东西——问题解决后同一句话会重新合成，不会一直播退回时的那份。退回的原因经 `take_fallback_notice()` 带回 GUI 线程，用既有的「同一条只弹一次」气泡说出来。
+- **缓存键**：edge-tts 的键不变（内容 + 音色 + 语速 + 音调）；别的来源再加上来源名和模型，同一句话两个来源各存各的。
+- **密钥**在系统钥匙串的 `connector/minimax`；`python -m pet.minimax_tts set-key` 设置（输入不回显），`check` 看哪个平台认它。国际站（`api.minimax.io`）和国内站（`api.minimax.cn`）的密钥互不通用，从密钥的样子分不出是哪边的。
+- **两边共用的只有语速**（`voice_chime_rate` 百分比 → MiniMax 的 `speed`，夹在 0.5～2）。音调只对 edge-tts 生效；MiniMax 的音色另选（内置几个普通话音色，或手填 voice_id）。
+- **选了 MiniMax 不要求装 edge-tts**：没装时只是没有退路，MiniMax 没成就直接报合成失败。
+- **常见错误码**：1008 余额不足、2049 / 1004 密钥无效、1002 限流、2054 / 20132 音色不存在。`-1` 没有密钥、`-2` 网络不通、`-3` 文字为空或超过一次的上限（这三个是肥鱼自己的）。
+- `minimax_tts.py` 不依赖 Qt，也不知道语音通道：以后把长材料读成音频直接用 `synthesize()`（单次不到一万字符），更长的走服务的异步接口（还没接）。
+
 ### 气泡配图
 
 - 设置键 `self_talk_image_max_edge`（160–800，默认 420）与 `self_talk_image_scale`（百分比，100 = 原始大小）。
