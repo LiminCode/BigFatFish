@@ -338,15 +338,18 @@ def test_every_response_carries_the_hardening_headers_and_no_cors(server):
         assert "python" not in headers.get("server", "").lower()
 
 
-def test_content_policy_relaxes_inline_style_attributes_and_data_images_and_nothing_else():
-    """页面脚本靠内联 style 属性给磁贴定位；随手记粘贴的截图在页面里读成 data: 网址来显示缩略图、缩小。
-    脚本、样式表、连接仍然只许同源，图片也不许外站。"""
+def test_content_policy_relaxes_inline_style_attributes_data_images_and_blob_audio_and_nothing_else():
+    """页面脚本靠内联 style 属性给磁贴定位；随手记粘贴的截图在页面里读成 data: 网址来显示缩略图、缩小；
+    朗读的 mp3 要带令牌头才取得到，页面取回来当 blob: 网址交给 <audio>。脚本、样式表、连接仍然只许同源，图片和音频也不许外站。"""
     policy = srv.HARDENING_HEADERS["Content-Security-Policy"]
     directives = dict(part.strip().split(" ", 1) for part in policy.split(";"))
     assert directives["default-src"] == "'self'"
     assert directives["style-src-attr"] == "'unsafe-inline'"
     assert directives["img-src"] == "'self' data:", "不放行 data: 的话，粘贴的截图缩略图是破图、大图缩不了"
-    assert policy.count("unsafe") == 1 and "script-src" not in directives and "*" not in policy
+    assert directives["media-src"] == "'self' blob:", "不放行 blob: 的话，朗读页和复习卡上的播放器没有声音"
+    assert set(directives) == {"default-src", "img-src", "media-src", "style-src-attr", "base-uri", "form-action", "frame-ancestors"}
+    assert policy.count("unsafe") == 1 and policy.count("blob:") == 1 and policy.count("data:") == 1
+    assert "script-src" not in directives and "connect-src" not in directives and "*" not in policy and "http" not in policy
 
 
 def test_server_module_stays_stdlib_only():

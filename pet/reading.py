@@ -38,7 +38,7 @@ LIST_MAX = 500                          # 收件箱 / 朗读库一次最多列�
 #: 一段最多多少「计费字符」。服务一次收不到一万字符；不确定它按哪种算法数，所以两种都卡：计费字符 ≤ 这个数，
 #: 原始长度 ≤ ``minimax_tts.TEXT_LIMIT``。
 CHUNK_BILLED = 9_000
-#: 长材料用 64 kbps（单声道人声够用）：一分钟约 0.47 MB、一小时约 29 MB。报时那种短句仍是 128 kbps。
+#: 长材料用 64 kbps（单声道人声够用）：一分钟约 0.48 MB、一小时约 29 MB。报时那种短句仍是 128 kbps。
 BITRATE = 64_000
 #: 每百万计费字符的美元价（2026-12 的官方价）；不认识的模型按最贵的估
 USD_PER_MILLION = {"speech-2.8-turbo": 60.0, "speech-2.8-hd": 100.0}
@@ -319,6 +319,47 @@ def chunks(text: str, limit: int = CHUNK_BILLED) -> list[str]:
     return done
 
 
+# ───────────────────────── 一段 mp3 的文件头 ─────────────────────────
+
+#: MPEG 音频帧头里的码率表（Layer III，kbps）：MPEG-1 一张，MPEG-2 / 2.5 一张；采样率按版本位查
+_MP3_KBPS = {True: (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0),
+             False: (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0)}
+_MP3_HZ = {3: (44100, 48000, 32000), 2: (22050, 24000, 16000), 0: (11025, 12000, 8000)}
+_LENGTH_TAGS = (b"Xing", b"Info", b"VBRI")
+
+
+def _frame_length(header: bytes) -> int:
+    """一个 Layer III 帧有多少字节（看帧头的四个字节）；不像帧头就是 0。"""
+    if len(header) < 4 or header[0] != 0xFF or header[1] & 0xE0 != 0xE0:
+        return 0
+    version, layer, rate_index = (header[1] >> 3) & 3, (header[1] >> 1) & 3, (header[2] >> 2) & 3
+    if version == 1 or layer != 1 or rate_index == 3:
+        return 0
+    kbps = _MP3_KBPS[version == 3][header[2] >> 4]
+    if not kbps:
+        return 0
+    return (144 if version == 3 else 72) * kbps * 1000 // _MP3_HZ[version][rate_index] + ((header[2] >> 1) & 1)
+
+
+def clean_mp3(audio: bytes) -> bytes:
+    """一段合成结果接进长文件之前，去掉它自带的「我是一个完整文件」的那几样：开头的 ID3v2 标签、紧跟着的 Xing / Info / VBRI
+    帧（里面写着这一段自己有多少帧、拖动用的索引）、结尾的 ID3v1 标签。剩下的是一帧接一帧的声音。
+
+    不去掉的话，几段接起来播放器只认第一段的那份索引：总时长和拖动都对不上（2026-12-13 用 ffmpeg 做的样本在浏览器里实测：
+    22 秒的文件拖到 15 秒，播完时显示 31 秒）。认不出来的字节原样返回——宁可留着文件头，也不删错。"""
+    data = bytes(audio or b"")
+    if data[:3] == b"ID3" and len(data) > 10 and all(byte < 0x80 for byte in data[6:10]):
+        end = 10 + (data[6] << 21 | data[7] << 14 | data[8] << 7 | data[9]) + (10 if data[5] & 0x10 else 0)
+        if end < len(data):
+            data = data[end:]
+    length = _frame_length(data[:4])
+    if 0 < length < len(data) and any(tag in data[:48] for tag in _LENGTH_TAGS):
+        data = data[length:]
+    if len(data) > 128 and data[-128:-125] == b"TAG":
+        data = data[:-128]
+    return data
+
+
 # ───────────────────────── 一段段合成、落盘 ─────────────────────────
 
 def synthesize_to(text: str, out_path, *, synth: Callable[[str], bytes], should_stop: Callable[[], bool] = lambda: False,
@@ -326,7 +367,8 @@ def synthesize_to(text: str, out_path, *, synth: Callable[[str], bytes], should_
                   limit: int = CHUNK_BILLED) -> dict:
     """把 ``text`` 切段、逐段 ``synth``、接成一个 mp3。先写 ``<out_path>.part``，全部成了才改名；失败或被叫停什么都不留。
 
-    每段都是同样的采样率和码率，mp3 是一帧一帧的，所以几段的字节直接接起来就是一个能播的文件。撞上限流
+    每段都是同样的采样率和码率，mp3 是一帧一帧的，所以几段的声音帧接起来就是一个能播的文件；每段自带的文件头先去掉
+    （``clean_mp3``），不然播放器的总时长和拖动对不上。撞上限流
     （``RATE_LIMIT_CODE``）按 ``RATE_LIMIT_WAITS`` 等几次再试，别的错误不重试。``out_path`` 已经有文件就换个名字
     （``名字 (2).mp3``），绝不覆盖。返回 ``{path（实际写到哪）, chunks, chars, billed, bytes}``；被叫停抛 ``Stopped``。
     目录要先在：这里不建目录。会联网、会等，只该在后台线程里调。"""
@@ -339,7 +381,7 @@ def synthesize_to(text: str, out_path, *, synth: Callable[[str], bytes], should_
     try:
         with open(part_path, "wb") as handle:
             for index, chunk in enumerate(parts):
-                audio = _synth_with_retry(synth, chunk, should_stop, sleep)
+                audio = clean_mp3(_synth_with_retry(synth, chunk, should_stop, sleep))
                 handle.write(audio)
                 written += len(audio)
                 if on_progress is not None:
@@ -491,9 +533,15 @@ def _remove(path: Path) -> bool:
 
 
 def read_audio(path, *, max_bytes: int = AUDIO_MAX_BYTES) -> bytes:
-    """整个读进来给页面（页面把它当一段 blob 播）。超过 ``max_bytes`` 抛 ``TooLarge``，不读。"""
+    """整个读进来给页面（页面把它当一段 blob 播）。超过 ``max_bytes`` 抛 ``TooLarge``，不读。
+    清点时它是个普通文件；读的时候要是变成了链接（被人换掉了）就不跟过去，按文件不在算。"""
+    if Path(path).is_symlink():
+        raise FileNotFoundError(Path(path).name)
     with open(path, "rb") as handle:
-        if os.fstat(handle.fileno()).st_size > max_bytes:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise FileNotFoundError(Path(path).name)
+        if info.st_size > max_bytes:
             raise TooLarge(Path(path).name)
         return handle.read()
 

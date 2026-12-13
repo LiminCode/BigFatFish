@@ -213,6 +213,54 @@ def test_a_rate_limit_is_waited_out_a_few_times_then_given_up(tmp_path):
     assert len(other) == 1, "别的错误不重试"
 
 
+# ───────────────────────── 几段 mp3 接成一个：每段自己的文件头要去掉 ─────────────────────────
+
+def _frame(payload: bytes = b"") -> bytes:
+    """一个 MPEG-1 Layer III、64 kbps、32 kHz 的帧（288 字节）：帧头 + 内容。"""
+    return (bytes([0xFF, 0xFB, 0x58, 0xC0]) + payload).ljust(288, b"\x00")
+
+
+def _id3(size: int = 20) -> bytes:
+    return b"ID3\x04\x00\x00" + bytes([0, 0, 0, size]) + b"t" * size
+
+
+AUDIO = _frame(b"first audio frame") + _frame(b"second audio frame")
+INFO = _frame(b"\x00" * 17 + b"Info" + b"\x00" * 100)                             # 单声道：帧头后 17 字节边信息，然后是标记
+XING = _frame(b"\x00" * 17 + b"Xing" + b"\x00" * 100)
+
+
+@pytest.mark.parametrize("raw, cleaned", [
+    (AUDIO, AUDIO),
+    (_id3() + INFO + AUDIO, AUDIO),
+    (XING + AUDIO, AUDIO),
+    (_id3(90) + AUDIO, AUDIO),
+    (_id3() + INFO + AUDIO + b"TAG" + b"x" * 125, AUDIO),
+    (b"", b""), (b"<mp3:1>", b"<mp3:1>"), (b"ID3", b"ID3"),
+    (b"ID3\x04\x00\x00\x00\x00\x7f\x7f" + AUDIO, b"ID3\x04\x00\x00\x00\x00\x7f\x7f" + AUDIO),     # 标签说自己比文件还长：不动
+    (INFO, INFO),                                                                    # 只有那一帧：不能删成空的
+], ids=["plain", "id3+info", "xing", "id3-only", "id3+info+id3v1", "empty", "not-mp3", "short", "lying-tag", "lone-info"])
+def test_per_chunk_file_headers_are_stripped_and_anything_unrecognised_is_left_alone(raw, cleaned):
+    assert reading.clean_mp3(raw) == cleaned
+
+
+def test_a_real_mp3_loses_its_tag_and_its_length_frame_and_nothing_else():
+    """仓库里随手一个真的 mp3（开头是 ID3v2 标签 + 一个 Xing 帧）：去掉这两样，剩下的原封不动、从帧同步字开始。"""
+    from pathlib import Path
+
+    sample = Path(reading.__file__).resolve().parent.parent / "assets" / "sounds" / "duck" / "Ya1.mp3"
+    raw = sample.read_bytes()
+    out = reading.clean_mp3(raw)
+    assert raw[:3] == b"ID3" and b"Xing" in raw[:120], "样本变了：换一个带标签和 Xing 帧的"
+    assert out[0] == 0xFF and out[1] & 0xE0 == 0xE0 and b"Xing" not in out[:120] and b"ID3" != out[:3]
+    assert raw.endswith(out) and 0 < len(raw) - len(out) < 1500
+
+
+def test_chunks_are_joined_without_their_headers_so_the_player_sees_one_stream(tmp_path):
+    text = "\n".join(["甲" * 30 + "。", "乙" * 30 + "。"])
+    info = reading.synthesize_to(text, tmp_path / "a.mp3", synth=lambda chunk: _id3() + INFO + AUDIO, limit=70)
+    assert (tmp_path / "a.mp3").read_bytes() == AUDIO + AUDIO and info["bytes"] == len(AUDIO) * 2
+
+
 def test_an_existing_file_is_never_overwritten(tmp_path):
     (tmp_path / "book.mp3").write_bytes(b"old")
     (tmp_path / "book (2).mp3").write_bytes(b"older")
@@ -375,3 +423,11 @@ def test_audio_is_read_whole_up_to_the_cap(tmp_path):
         reading.read_audio(path, max_bytes=1999)
     with pytest.raises(OSError):
         reading.read_audio(tmp_path / "gone.mp3")
+    secret = tmp_path / "private.bin"
+    secret.write_bytes(b"private")
+    try:
+        os.symlink(secret, tmp_path / "swapped.mp3")
+    except OSError:
+        return                                                                    # 这台机器上建不了符号链接
+    with pytest.raises(OSError):
+        reading.read_audio(tmp_path / "swapped.mp3")                              # 清点之后被换成了链接：不跟过去

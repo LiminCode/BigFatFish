@@ -101,7 +101,7 @@ class PanoramaService(QObject):
                  spawn: Callable | None = None,
                  server=None, apply: Callable[[], object] | None = None, audit=None,
                  actions: dict | None = None, reports: dict | None = None, icon_keeper: Callable | None = None,
-                 parent: QObject | None = None) -> None:
+                 audio: Callable[[str], Path | None] | None = None, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._config = config
         self._health = health or (lambda: ("unknown", ""))
@@ -122,6 +122,7 @@ class PanoramaService(QObject):
         self._audit = audit                     # 审计记录；不给就用数据目录里那一份（第一次用到时才建）
         self.actions: dict = dict(actions or {})   # 页面上的动作：名字 → 处理器（见 actions.py），应用登记
         self._reports: dict = dict(reports or {})  # 报告页：名字 → provider（见 reports.py），应用登记
+        self._audio = audio                     # 朗读的音频：标识 → 文件（ReadingService.audio_path，界面线程上查）；None = 没接
         self._report_feeds = {name: Feed() for name in self._reports}   # 每份报告自己的发布台（页面挂在上面等更新）
         # 每份报告用哪种外壳 / 哪套界面文字：provider 函数的 page 属性（report = 简报那张页，notes = 笔记页）
         self._report_pages = {name: str(getattr(provider, "page", "") or "report") for name, provider in self._reports.items()}
@@ -358,6 +359,15 @@ class PanoramaService(QObject):
             raise ActionError(500, "action_failed") from None
         log.info("配置全景：动作 %s 完成（%s）", name, out.get("state", "ok") if isinstance(out, dict) else "ok")
         return out
+
+    def read_audio(self, audio_id: str) -> bytes:
+        """（请求线程）``GET /api/audio/<标识>``：标识拿到界面线程上查表（一次字典查找），文件在这条线程上整个读进来。
+        没接朗读、标识不认识、文件没了都是 404 ``unknown_audio``；文件超过 ``reading.AUDIO_MAX_BYTES`` 是 413 ``too_large``。"""
+        if self._audio is None:
+            raise ActionError(404, "unknown_audio")
+        from .reading_page import audio_reader
+
+        return audio_reader(self._audio, self.on_gui)(audio_id)
 
     def refresh(self, side: str) -> bool:
         """（界面线程）只重探一侧、不开浏览器，再发布一次。装完 hooks 之后用：那条断线要变回来，而 hooks 在不在是探针

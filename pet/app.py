@@ -2020,6 +2020,7 @@ class AppShell:
             self._start_personal()
             self._start_memory_distill()
             self._start_vault_sync()
+            self._start_reading()
         else:
             self._create_ui_with_character_fallback(character_id)
         # 批5.2a：进程级共享全屏 watcher 在主窗就绪后启动（自省任一窗是否需要，
@@ -3429,6 +3430,35 @@ class AppShell:
         elif result.state == "failed" and (manual or said != "failed"):
             self._overlay_shell.show_bubble(t("capture.bubble.failed"), 6000)
 
+    def _start_reading(self) -> None:
+        """长材料朗读（可选服务，2026-12-13，ADR 0025）：复习笔记和收件箱里的文件用 MiniMax 念成 mp3，在页面上听。
+        只在页面上点了才跑、一次一个，不定时。每个变化（开始、合成完一段、结束）：复习页在界面线程上重画，
+        朗读页要读收件箱里的文件，所以到后台线程上重做。不需要 WSL，也不靠个人助理。"""
+        if getattr(self, "_reading", None) is not None:
+            return
+        try:
+            from . import run_recording
+            from .reading_service import ReadingService
+
+            def refresh_reading_page(panorama) -> None:         # 后台线程上：朗读页的数据要读文件、读钥匙串
+                try:
+                    panorama.refresh_report("reading")
+                except Exception:  # noqa: BLE001 - 界面线程正忙之类：页面留着上一份，下一次变化再来
+                    logging.info("朗读页没能重画", exc_info=True)
+
+            def pages_changed() -> None:
+                if reading.source != "inbox":       # 念收件箱里的文件时复习页上什么都没变：不为每一段把笔记重读一遍
+                    self._publish_report("review")
+                panorama = getattr(self, "_panorama_service", None)
+                if panorama is not None and shiboken6.isValid(panorama):
+                    threading.Thread(target=refresh_reading_page, args=(panorama,), daemon=True, name="pet-reading-page").start()
+
+            reading = self._reading = ReadingService(self.config, parent=self.app)
+            reading.changed.connect(pages_changed)
+            self._record_runs(run_recording.READING, reading)
+        except Exception:  # noqa: BLE001 - 可选服务，缺失不阻断启动
+            logging.exception("长材料朗读接线失败")
+
     def _start_vault_sync(self) -> None:
         """知识库定时同步（可选服务，2026-11-22）：每分钟看一眼该不该跑，开关默认关。不需要 WSL、不调模型。
         跑完之后：时间轴页开着就重画（后台线程上）；配置全景开着就重探本机一侧；要用户出手的结果冒一句气泡。"""
@@ -3766,7 +3796,8 @@ class AppShell:
 
             outcome = {run_recording.SLACK_WATCH: run_recording.slack_outcome,
                        run_recording.CAPTURE_ORGANIZE: run_recording.organize_outcome,
-                       run_recording.CAPTURE_REVIEW: run_recording.review_outcome}.get(job, run_recording.briefing_outcome)
+                       run_recording.CAPTURE_REVIEW: run_recording.review_outcome,
+                       run_recording.READING: run_recording.reading_outcome}.get(job, run_recording.briefing_outcome)
 
             def timeline_changed() -> None:
                 panorama = getattr(self, "_panorama_service", None)
@@ -3798,6 +3829,7 @@ class AppShell:
             from .panorama import actions as panorama_actions
             from .panorama import activity as panorama_activity
             from .panorama import notes as panorama_notes
+            from .panorama import reading_page as panorama_reading
             from .panorama import reports as panorama_reports
             from .panorama import sessions as panorama_sessions
             from .panorama.service import PanoramaService
@@ -3810,6 +3842,11 @@ class AppShell:
             notes_service = lambda: getattr(getattr(self, "_work_notes", None), "service", None)  # noqa: E731
             slack_notes_service = lambda: getattr(getattr(self, "_slack_notes", None), "service", None)  # noqa: E731
             slack_watch_service = lambda: getattr(getattr(self, "_slack_watch", None), "service", None)  # noqa: E731
+            reading_service = lambda: getattr(self, "_reading", None)  # noqa: E731
+
+            def reading_audio(audio_id: str):           # 界面线程上：朗读服务的标识表里查一下，没接朗读就什么都没有
+                reading = reading_service()
+                return reading.audio_path(audio_id) if reading is not None else None
             # 页面上能核对 / 同步的克隆：名字 → 它此刻的目录（读配置，所以动作经 on_gui 来调）。现在只有个人知识库
             vault_repos = {"personal": lambda: personal_vault.normalize(self.config.get(personal_vault.CONFIG_KEY))["repo_dir"]}
             # 时间轴页：运行记录 + 个人知识库和工作知识库远端分支的提交。它要起 git，所以 provider 不在界面线程上做，只回来读目录和主题
@@ -3831,8 +3868,11 @@ class AppShell:
             #          「在 Obsidian 打开 AI-Base」在肥鱼里开 Obsidian（open_obsidian）。
             #          笔记页（notes.py）：工作笔记的列表 / 详情 / 记一条 / 完成 / 稍后 / 删除，动作走 note；
             #          Slack 关注页：检查状态条 + 「现在检查」（generate_report 的分发表里多一项）+ 存档列表（同一个 note 动作）。
+            #          朗读页（reading_page.py，ADR 0025）：收件箱、朗读库、占用；动作 reading 起 / 取消一次合成；复习卡上的「朗读」
+            #          走同一个动作。audio：GET /api/audio/<标识> 到朗读服务的表里查文件（界面线程上只查表，文件在请求线程上读）。
             service = self._panorama_service = PanoramaService(
                 self.config, health=self._panorama_health, apply=self._apply_external_config_change, parent=self.app,
+                audio=reading_audio,
                 actions={"repair_hooks": panorama_actions.repair_hooks(
                              lambda: getattr(getattr(self, "_shared", None), "agent_link", None),
                              lambda side: self._panorama_service.refresh(side)),
@@ -3854,6 +3894,7 @@ class AppShell:
                          panorama_reports.ORGANIZE_ACTION: panorama_reports.organize_captures(
                              lambda: getattr(self, "_capture_organizer", None)),
                          panorama_reports.REVIEW_ACTION: panorama_reports.review_action(lambda: getattr(self, "_review", None)),
+                         panorama_reading.ACTION: panorama_reading.action(reading_service),
                          panorama_reports.OBSIDIAN_ACTION: panorama_actions.generate_report(
                              {panorama_reports.PERSONAL_BRIEFING: panorama_reports.open_obsidian(personal)}),
                          panorama_notes.NOTE_ACTION: panorama_notes.note_action({panorama_notes.WORK_NOTES: notes_service,
@@ -3870,7 +3911,10 @@ class AppShell:
                          panorama_reports.WORK_BRIEFING: panorama_reports.work_briefing(briefing_service, self.config),
                          panorama_reports.PERSONAL_BRIEFING: panorama_reports.personal_briefing(
                              personal_service, self.config, review_of=lambda: getattr(self, "_review", None)),
-                         panorama_reports.REVIEW: panorama_reports.review_page(lambda: getattr(self, "_review", None), self.config),
+                         panorama_reports.REVIEW: panorama_reports.review_page(lambda: getattr(self, "_review", None), self.config,
+                                                                               reading_of=reading_service),
+                         panorama_reading.REPORT: panorama_reading.provider(
+                             reading_service, self.config, lambda work: self._panorama_service.on_gui(work)),
                          panorama_notes.WORK_NOTES: panorama_notes.work_notes(notes_service, self.config),
                          panorama_notes.SLACK_WATCH: panorama_notes.slack_watch(slack_notes_service, slack_watch_service, self.config),
                          # 会话看板：所有 Claude Code 对话一张表。要读对话记录、起 wsl.exe，所以和时间轴页一样不在界面线程上做
