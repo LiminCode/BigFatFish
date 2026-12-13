@@ -350,7 +350,8 @@ sequenceDiagram
 已搬过来的组（2026-11-19）：工作简报、Slack 关注、工作笔记、个人助理、会话记忆蒸馏（两组），以及 `agent_link` 一个配置键分成的五组——
 本机联动 `link_win`、WSL 联动 `link_wsl`（公司带）、会话小鱼 `session_fish`、最近的对话 `session_history`、
 会话提示音 `link_sounds`（2026-11-21 从设置窗口「互动 · Agent 联动音效」搬来：总开关、四个时刻各自的开关和声音、音量、冷却；
-设置窗口原处留 `settings_moved.moved_row`；播放点 `AgentLinkManager._emit_sound` 每次读配置的当前值，存了就生效）。
+设置窗口原处留 `settings_moved.moved_row`；播放点 `AgentLinkManager._emit_sound` 每次读配置的当前值，存了就生效；
+2026-12-13 同组加了「等你时念一句」的开关和秒数，不挂在提示音总开关下，机制见[会话小鱼](session-fish.md)）。
 搬一组，设置窗口里那一组的控件和保存代码同时删掉，原处留一行说明和一个按钮（ADR 0014：任何时刻一项设置只有一个编辑入口）。
 
 `agent_link` 前四组在设置窗口里本来就没有控件（提示音效那一组有，2026-11-21 搬的时候删了控件和保存代码），删的是**右键菜单里的选值子菜单**：

@@ -1314,12 +1314,13 @@ class AppShell:
         )
 
     def _chime_wanted(self) -> bool:
-        # 报时自身开启，或节日语音 / 点击自言自语朗读需要这条音频通道（三者共用
+        # 报时自身开启，或节日语音 / 点击自言自语朗读 / 会话「等你」的口头提醒需要这条音频通道（四者共用
         # 一套合成与播放，因此"通道是否存在"取决于其中之一是否需要）。
         return (
             bool(self.config.get("voice_chime_enabled", False))
             or self._festival_speak_wanted()
             or self._self_talk_speak_wanted()
+            or self.waiting_callout_settings()[0]
         )
 
     def _ensure_chime_service(self):
@@ -1407,6 +1408,70 @@ class AppShell:
             logging.exception("点击自言自语语音播报失败")
             return False
         return True
+
+    # ------------------------------------------------------------ 会话「等你」的口头提醒（pet/waiting_callout.py）
+    def waiting_callout_settings(self) -> tuple[bool, float]:
+        """``(开没开, 等多少秒)``：``agent_link.waiting_callout_enabled / _seconds``，每次检查现读，存了就生效。"""
+        link = self.config.get("agent_link", {})
+        if not isinstance(link, dict):
+            return False, 30.0
+        try:
+            seconds = float(link.get("waiting_callout_seconds", 30.0))
+        except (TypeError, ValueError):
+            seconds = 30.0
+        return bool(link.get("waiting_callout_enabled", False)), seconds
+
+    def speak_waiting_callout(self, text: str = "") -> bool:
+        """把「哪个对话在等你」这一句送进报时服务的音频通道（只出声，不出气泡）。
+
+        通道可能是为这一句才懒创建的：没在运行就先 ``apply_config()`` 读一次用户选的音色 / 语速 / 音量
+        （与 ``speak_self_talk`` 同理）。返回 False = 文本为空或通道不可用。"""
+        stripped = str(text or "").strip()
+        if not stripped:
+            return False
+        try:
+            channel = self.ensure_audio_channel()
+            if channel is None:
+                return False
+            if not channel.is_running():
+                channel.apply_config()
+            return bool(channel.speak(stripped, log_tag="会话等你"))
+        except Exception:
+            logging.exception("会话等你：语音播报失败")
+            return False
+
+    def _waiting_callout_muted(self) -> bool:
+        """这会儿不该开口：肥鱼被隐藏了（与提示音同一条规矩），或者系统在勿扰 / 全屏（多半在开会、演示）。"""
+        shell = getattr(self, "_overlay_shell", None)
+        try:
+            if shell is not None and not shell.isVisible():
+                return True
+            from .platform_win import _fs_user_busy_state, quiet_hours_profile
+
+            return bool(_fs_user_busy_state()[0] or quiet_hours_profile())
+        except Exception:
+            logging.exception("会话等你：读勿扰 / 全屏状态失败，按不闭嘴处理")
+            return False
+
+    def _wire_waiting_callout(self) -> None:
+        """把口头提醒接到会话登记表上（overlay 拓扑才有登记表；没有就不建，绝不阻断启动）。"""
+        self.waiting_callout = None
+        registry = self._claude_session_registry()
+        changed = getattr(registry, "sessions_changed", None)
+        if changed is None or not callable(getattr(registry, "sessions", None)):
+            return
+        from .waiting_callout import WaitingCallout, is_away
+
+        self.waiting_callout = WaitingCallout(
+            sessions=registry.sessions, settings=self.waiting_callout_settings, speak=self.speak_waiting_callout,
+            away=is_away, muted=self._waiting_callout_muted)
+        changed.connect(self.waiting_callout.sync)
+
+    def _sync_waiting_callout(self) -> None:
+        """设置落盘后：开关 / 秒数可能变了，重新决定定时器转不转。"""
+        callout = getattr(self, "waiting_callout", None)
+        if callout is not None:
+            callout.sync()
 
     def precache_self_talk_voice(self, reason: str = "") -> bool:
         """把还没有本地音频的点击台词（含点击动画绑定台词）交给后台补齐。
@@ -1518,6 +1583,7 @@ class AppShell:
         self._sync_todo_service()
         self._sync_chime_service()
         self._sync_festival_service()
+        self._sync_waiting_callout()
         # 外部配置变更也可能改了 agent_link（页面上的联动开关、自定义联动 Agent、右键菜单开关落盘后同样收敛到
         # 这里）。legacy 拓扑里各窗 refresh_pet_settings 链会调 manager.apply_config；overlay 拓扑没有 PetWindow
         #（instance.win 是 None），那条链走不到——2026-11-20 起在这里直接应用共享的联动管理器一次
@@ -1940,6 +2006,7 @@ class AppShell:
                 sessions_changed.connect(self._on_claude_sessions_changed)
             self._wire_session_history()
             self._wire_session_board()
+            self._wire_waiting_callout()
             self._start_message_log()
             # 点击自言自语的朗读走同一条音频通道（AppShell 持有，进程内唯一）；
             # overlay 拓扑没有 PetWindow 可注入（app.py:481 的 legacy 落点是
