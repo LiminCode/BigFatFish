@@ -45,7 +45,7 @@ PAGE = "sessions"
 ICON = "sessions-icon.svg"
 
 ACTION = "session_board"
-OPS = ("done", "park", "keep", "note", "jump", "rescan", "refresh")
+OPS = ("done", "park", "keep", "note", "fav", "jump", "rescan", "refresh")
 #: 一次动作最多带这么多行（「这一栏全部标完成」）
 MAX_KEYS = 500
 #: 扫描的结果留多久：阶段变了、点了按钮都会重做这一页，不能每次都去翻一遍对话记录
@@ -179,6 +179,7 @@ def row_dict(row: dict) -> dict:
         "seen": f"{dt.datetime.fromtimestamp(row['seen']):%Y-%m-%d %H:%M:%S}" if row["seen"] else "", "days": int(row["age_days"]),
         "phase": phase, "phase_text": phase_text, "live": row["live"], "wait": row["wait"], "state": state,
         "until": f"{dt.datetime.fromtimestamp(row['until']):%m-%d}" if row["until"] else "", "note": row["note"],
+        "fav": bool(row.get("fav")),
         "workspace": row["workspace"], "tab": "open" if row["tab_open"] else "", "store": row["path"], "size": _size_text(row["size"]),
         "resume": f"claude --resume {sid}",
     }
@@ -314,6 +315,7 @@ def board_action(decisions_of: Callable[[], sb.BoardDecisions | None], scanner: 
     - ``done`` / ``park``（``days`` 只认 ``session_board.PARK_CHOICES``）/ ``keep``：对 ``keys`` 里每一行。完成 / 搁置时记下那个对话
       此刻最后一句提问的摘要（之后它换了 = 对话又被用了，决定作废），并让它的小鱼离场（``dismiss``）。回 ``{state: done, n}``；
     - ``note``：给 ``key`` 那一行写一句下一步（空 = 删掉）。回 ``saved``；
+    - ``fav``：收藏 / 取消收藏 ``key`` 那一行（``on`` 必须是真假值）。回 ``saved``。不赶走它的小鱼、不记提问摘要：收藏不是决定；
     - ``jump``：打开 ``key`` 那个对话。回 ``started`` / ``missing``；
     - ``rescan``：重新扫对话记录、重做这一页。回 ``started``；``refresh``：只重做这一页（扫描的缓存还新就不重扫）。回 ``refreshed``。
 
@@ -337,10 +339,15 @@ def board_action(decisions_of: Callable[[], sb.BoardDecisions | None], scanner: 
             if op == "rescan":
                 scanner.invalidate()
             out["state"] = "started" if op == "rescan" else "refreshed"
-        elif op in ("note", "jump"):
+        elif op in ("note", "fav", "jump"):
             if len(keys) != 1:
                 raise ActionError(400, "bad_key")
-            if op == "note":
+            if op == "fav":
+                if not isinstance(body.get("on"), bool):
+                    raise ActionError(400, "bad_on")
+                decisions.set_fav(keys[0], body["on"])
+                out["state"] = "saved"
+            elif op == "note":
                 text = body.get("text") if isinstance(body.get("text"), str) else ""
                 decisions.set_note(keys[0], text)
                 out["state"] = "saved"

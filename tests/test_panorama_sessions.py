@@ -264,6 +264,58 @@ def test_note_jump_rescan_and_refresh(board):
     assert log["after"] == 3
 
 
+def test_the_favourite_action_sets_and_clears_the_mark_and_redoes_the_page(board):
+    act, store, _scanner, log = board
+    a = f"{WSL}:{SID[0]}"
+    assert act({"op": "fav", "key": a, "on": True}) == {"op": "fav", "state": "saved"}
+    assert store.get((WSL, SID[0]))["fav"] is True and log["after"] == 1 and log["dismissed"] == [], "收藏不赶走它的小鱼"
+    assert act({"op": "fav", "key": a, "on": False}) == {"op": "fav", "state": "saved"} and len(store) == 0 and log["after"] == 2
+    for body, code in (({"op": "fav", "key": a}, "bad_on"), ({"op": "fav", "key": a, "on": 1}, "bad_on"),
+                       ({"op": "fav", "keys": [a, a], "on": True}, "bad_key"), ({"op": "fav", "on": True}, "bad_key")):
+        with pytest.raises(actions.ActionError) as err:
+            act(body)
+        assert err.value.code == code and err.value.status == 400
+    assert len(store) == 0 and log["after"] == 2
+
+
+def test_the_page_data_has_a_favourites_section_and_says_which_rows_are_starred():
+    scanned = [_scanned(SID[0], 0.5, title="waiting and starred"), _scanned(SID[1], 20, title="old and starred"), _scanned(SID[2], 1, title="plain")]
+    live = {(WSL, SID[0]): {"phase": "review", "since": NOW - 60}}
+    star = {"state": "", "until": 0.0, "note": "", "at": NOW, "sig": "", "fav": True}
+    rows = sb.build(scanned, now=NOW, live=live, decisions={(WSL, SID[0]): dict(star), (WSL, SID[1]): dict(star)})["rows"]
+    data = sessions.page_data(rows, theme="dark", scan={"wsl": "ok"}, now=NOW)
+    assert [(section["id"], section["title"]) for section in data["sections"]] == [("attention", "等你"), ("fav", "收藏"), ("recent", "最近 3 天")]
+    assert data["sections"][1]["hint"].startswith("你收藏的对话") and data["counts"] == {"attention": 1, "fav": 1, "recent": 1}
+    assert [(row["title"], row["fav"]) for section in data["sections"] for row in section["rows"]] == [
+        ("waiting and starred", True), ("old and starred", True), ("plain", False)]
+
+
+def test_a_row_has_a_favourite_button_and_a_starred_row_wears_a_star(engine):
+    report = _report()
+    plain = report["sections"][0]["rows"][0]
+    assert plain["fav"] is False
+    strings = json.loads(render.report_payload(report, page="sessions"))["strings"]
+    script = (render.bundle(render.SESSIONS_MODULES).split("(function () {\n  if (typeof document")[0] +
+              f"\nvar S = {json.dumps(strings)}, row = {json.dumps(plain)};"
+              "\nvar starred = JSON.parse(JSON.stringify(row)); starred.fav = true;"
+              "\nvar finished = JSON.parse(JSON.stringify(starred)); finished.state = 'done';"
+              "\nreturn JSON.stringify({plain: rowHtml(row, S, {now: 0}), starred: rowHtml(starred, S, {now: 0}), finished: rowHtml(finished, S, {now: 0})});")
+    out = _evaluate(engine, script)
+    assert '<button class="btn ghost" data-op="fav">收藏</button>' in out["plain"] and 'class="star"' not in out["plain"] and " fav" not in out["plain"].split(">")[0]
+    assert '<button class="btn ghost" data-op="fav">取消收藏</button>' in out["starred"]
+    assert out["starred"].count('<span class="star" title="已收藏">★</span>') == 1, "收藏的行在标题前有一颗星：它去了别的栏也认得出"
+    assert out["starred"].index('class="star"') < out["starred"].index('class="name"') and " fav" in out["starred"].split(">")[0]
+    assert 'data-op="fav">取消收藏</button>' in out["finished"], "标了完成的行也能取消收藏"
+
+    saved = '{"status": 200, "data": {"op": "fav", "state": "saved"}}'
+    clicked = _page(engine, [_payload(report), HANG, saved], f"\nclick('board', 'fav', '{plain['key']}');")
+    assert clicked["requests"][-1] == {"path": "/api/actions/session_board", "method": "POST", "body": {"op": "fav", "key": plain["key"], "on": True}}
+    assert clicked["dom"]["status"] == "记下了" and clicked["dom"]["statusClass"] == "status ok"
+    i18n.set_language("en")
+    english = json.loads(render.report_payload(_report(), page="sessions"))["strings"]
+    assert (english["sessions_fav"], english["sessions_unfav"], english["sessions_fav_mark"]) == ("Favourite", "Unfavourite", "Favourite")
+
+
 def test_bad_requests_are_refused_before_anything_changes(board, tmp_path):
     act, store, _scanner, log = board
     a = f"{WSL}:{SID[0]}"

@@ -6,7 +6,7 @@
    点过的算数，只管这一张页面。
    「等你」那一栏里有 Claude 停着等人的行（row.wait > 0）整片颜色在呼吸，其中等得最久的一行是「下一个」（nextKey）；在干活的行边框上有光在走。
    效果全在 sessions.css 里，这里只给行加类名和几个空元素。顶上的「下一个 ↓」点了才滚过去——重画、来新数据都不替人滚屏。
-   改东西一律 POST /api/actions/session_board {op, keys | key, days?, text?}：done / park / keep / note / jump / rescan。
+   改东西一律 POST /api/actions/session_board {op, keys | key, days?, text?, on?}：done / park / keep / note / fav / jump / rescan。
    页面不自己改表，等服务的新数据。 */
 import {esc, ago, ICONS} from './util.js';
 import {takeToken, makeApi, follow, banner} from './client.js';
@@ -200,7 +200,7 @@ function detailHtml(row, S) {
 export function rowHtml(row, S, view) {
   var waits = row.wait > 0, runs = !waits && row.phase === 'working' && !row.state;
   var cls = 'row' + (row.state ? ' st-' + row.state : '') + (row.phase ? ' ph-' + row.phase : '') + (waits ? ' flow' : '') + (runs ? ' run' : '') +
-    (view.next ? ' next' : '') + (view.open ? ' open' : '');
+    (view.next ? ' next' : '') + (row.fav ? ' fav' : '') + (view.open ? ' open' : '');
   var fx = (waits ? ['edge', 'fill'] : runs ? ['top', 'right', 'bottom'] : []).map(function (name) {
     return '<i class="fx fx-' + name + '" aria-hidden="true"></i>';
   }).join('');
@@ -219,6 +219,8 @@ export function rowHtml(row, S, view) {
     if (row.state === 'due') acts += '<button class="btn ghost" data-op="keep">' + esc(S.sessions_keep || '') + '</button>';
   }
   if (!row.note && !view.editing) acts += '<button class="btn ghost" data-op="note-edit">' + esc(S.sessions_note_add || '') + '</button>';
+  /* 收藏：哪一栏的行都能点（收藏的行在等你 / 在跑 / 完成时不在「收藏」那一栏，靠标题前的星认） */
+  acts += '<button class="btn ghost" data-op="fav">' + esc((row.fav ? S.sessions_unfav : S.sessions_fav) || '') + '</button>';
   var parks = view.parking ? '<div class="parks">' + (view.park || []).map(function (choice) {
     return '<button class="btn ghost sm" data-op="park" data-days="' + esc(choice.days) + '">' + esc(choice.label) + '</button>';
   }).join('') + '</div>' : '';
@@ -234,6 +236,7 @@ export function rowHtml(row, S, view) {
     fx +
     '<button class="tog" data-op="toggle" aria-expanded="' + (view.open ? 'true' : 'false') + '">' + (view.open ? '▾' : '▸') + '</button>' +
     '<div class="main"><div class="l1">' + (view.next ? '<span class="nx">' + esc(S.sessions_next || '') + '</span>' : '') +
+    (row.fav ? '<span class="star" title="' + esc(S.sessions_fav_mark || '') + '">★</span>' : '') +
     '<span class="name">' + esc(row.title) + '</span>' +
     '<span class="ph">' + phaseIcon + esc(row.phase_text || '') + '</span>' + chips + '</div>' +
     (row.prompt ? '<div class="tile ask">' + icon('user') + '<div class="say"><b>' + esc(S.sessions_prompt_label || '') + '</b>' + esc(row.prompt) + '</div></div>' : '') +
@@ -418,6 +421,7 @@ export function sectionHtml(section, rows, S, view) {
     else if (op === 'park') { parking = ''; paint(); act({op: 'park', keys: [key], days: +b.dataset.days}); }
     else if (op === 'done' || op === 'keep') act({op: op, keys: [key]});
     else if (op === 'jump') act({op: 'jump', key: key});
+    else if (op === 'fav') { var starred = rowByKey(key); act({op: 'fav', key: key, on: !(starred && starred.fav)}); }
     else if (op === 'note-edit') { var row = rowByKey(key); editing = key; draft = row ? row.note || '' : ''; draftFresh = true; paint(); }
     else if (op === 'note-cancel') stopEditing();
     else if (op === 'note-save') saveNote();

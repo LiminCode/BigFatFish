@@ -183,6 +183,50 @@ def test_decisions_survive_a_restart_and_keep_the_note_when_the_state_is_cleared
     assert json.loads(raw) == {"version": 1, "sessions": []}
 
 
+def test_a_favourite_mark_is_kept_through_done_park_keep_and_notes_and_leaves_no_empty_entry(tmp_path):
+    path = tmp_path / sb.BOARD_FILE
+    store = sb.BoardDecisions(path, clock=lambda: NOW)
+    a, b = ("claude_wsl", SID_A), ("claude", SID_B)
+    assert store.set_fav(a, True) is True and store.set_fav(a, True) is False, "已经收藏了：没有变化"
+    assert store.get(a) == {"state": "", "until": 0.0, "note": "", "at": NOW, "sig": "", "fav": True}
+    assert store.set_fav(("", ""), True) is False and store.set_fav(b, False) is False, "没收藏过的取消收藏：不留一条空的"
+    assert store.mark(a, sb.STATE_DONE, sig="abc") is True and store.get(a)["fav"] is True, "标完成不丢收藏"
+    assert store.clear([a]) == 1 and store.get(a) == {"state": "", "until": 0.0, "note": "", "at": NOW, "sig": "", "fav": True}, \
+        "放回「继续」：决定去掉，收藏留着"
+    assert store.set_note(a, "ask for review") is True and store.set_note(a, "") is True and store.get(a)["fav"] is True, "删掉下一步不丢收藏"
+    assert store.mark(b, sb.STATE_PARKED, until=NOW + DAY) is True and "fav" not in store.get(b), "没收藏的行，记下来的样子和以前一样"
+
+    again = sb.BoardDecisions(path)
+    again.load()
+    assert again.get(a)["fav"] is True and "fav" not in again.get(b), "重启后还在"
+    assert again.set_fav(a, False) is True and again.get(a) == {}, "取消收藏、又没有别的记号：整条去掉"
+    assert again.set_fav(b, True) is True and again.set_fav(b, False) is True and again.get(b)["state"] == "parked", "还有别的记号：只去掉收藏"
+    assert again.set_fav(a, True) is True and again.prune([], agents=["claude", "claude_wsl"]) == 1 and set(again.snapshot()) == {a}, \
+        "扫不到了的对话：决定忘掉，收藏留着（它掉出了扫描的范围，再被用到时还是收藏）"
+
+
+def test_a_favourite_has_its_own_section_below_working_but_its_status_comes_first():
+    assert sb.SECTIONS.index("working") < sb.SECTIONS.index("fav") < sb.SECTIONS.index("recent")
+    where = lambda **kw: sb.section_of(**{"state": "", "phase": "", "age_days": 1.0, "fav": True, **kw})  # noqa: E731
+    assert where() == "fav" and where(phase="resting") == "fav" and where(age_days=200.0) == "fav", "多久没动都留在收藏栏"
+    assert where(phase="waiting") == "attention" and where(phase="review") == "attention" and where(stalled=True, phase="working") == "attention"
+    assert where(phase="working") == "working" and where(state=sb.STATE_DUE) == "attention", "在等你、在跑：去那两栏"
+    assert where(state=sb.STATE_DONE) == "done" and where(state=sb.STATE_PARKED) == "parked", "标了完成 / 搁置：听后说的那个"
+    assert sb.section_of(state="", phase="", age_days=1.0) == "recent", "没收藏的照旧"
+
+    sids = [f"0000000{i}-0000-4000-8000-000000000000" for i in range(4)]
+    scanned = [_scanned(sids[0], 0.1, title="starred and waiting"), _scanned(sids[1], 30, title="starred and old"),
+               _scanned(sids[2], 2, title="starred and idle"), _scanned(sids[3], 1, title="plain")]
+    live = {("claude_wsl", sids[0]): {"phase": "review", "since": NOW - 30}}
+    star = {"state": "", "until": 0.0, "note": "", "at": NOW, "sig": "", "fav": True}
+    decisions = {("claude_wsl", sid): dict(star) for sid in sids[:3]}
+    out = sb.build(scanned, now=NOW, live=live, decisions=decisions)
+    assert [(row["title"], row["section"], row["fav"]) for row in out["rows"]] == [
+        ("starred and waiting", "attention", True), ("starred and idle", "fav", True), ("starred and old", "fav", True),
+        ("plain", "recent", False)], "收藏栏里新的在前；在等你的那个带着收藏记号去了「等你」"
+    assert out["reopened"] == [] and out["rows"][0]["wait"] == 1, "只有收藏、没有决定：不算「决定作废」；照样算在等"
+
+
 def test_pruning_never_touches_a_side_that_did_not_answer(tmp_path):
     store = sb.BoardDecisions(tmp_path / sb.BOARD_FILE)
     local, wsl, gone = ("claude", SID_A), ("claude_wsl", SID_B), ("claude", SID_C)

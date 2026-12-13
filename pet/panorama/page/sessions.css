@@ -5,10 +5,10 @@
    阶段色：等你 = 琥珀，在跑 = 绿，休息中 = 蓝，其余不上色。有 Claude 停着等人的行整片颜色在呼吸，等得最久的那一行（「下一个」）用 --next（紫）；在跑的行边框上有淡绿的光在走（--run）。VS Code 这个来源用它自己的蓝和标（最常用，要一眼认出）；
    Windows / WSL / Claude 桌面版的图标也是各自的标和颜色（Win11 的蓝、Ubuntu 的橙、Claude 的橙），只是图标上色、底不上色。主题片按名字取八个偏淡的实色之一（和工作简报的来源色同一套）。 */
 :root{color-scheme:dark;--bad:#ff6b61;--ok:#3cb371;--warn:#ffa94d;--info:#6cb4ff;--teal:#4fb3a9;--plum:#a08ce0;--claude:#e08a64;--on-fill:#17171c;--vscode:#007acc;--win:#2b8fe6;--ubuntu:#e95420;
-  --glass:0 8px 24px rgba(0,0,0,.30);--next:var(--plum);--run:#8fe0b0;
+  --glass:0 8px 24px rgba(0,0,0,.30);--next:var(--plum);--run:#8fe0b0;--star:#f2cf4a;
   --tone0:#c4603a;--tone1:#3b7dc4;--tone2:#7a62b8;--tone3:#b85c7a;--tone4:#2f8f86;--tone5:#b8832e;--tone6:#5a8a3c;--tone7:#5468b8}
 :root[data-theme="light"]{color-scheme:light;--bad:#d93025;--ok:#2e8b57;--warn:#c2630a;--info:#0a6fd6;--teal:#2a8a80;--plum:#7560b8;--claude:#c15f3c;--on-fill:#fff;--vscode:#007acc;--win:#0078d4;--ubuntu:#e95420;
-  --glass:0 8px 22px rgba(0,0,0,.10);--run:#5cc08a;
+  --glass:0 8px 22px rgba(0,0,0,.10);--run:#5cc08a;--star:#b08a00;
   --tone0:#d6764f;--tone1:#4a8ed6;--tone2:#8a74c8;--tone3:#c8708c;--tone4:#3aa398;--tone5:#cf9a3a;--tone6:#6b9c4a;--tone7:#6a7ed0}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--m-page);color:var(--m-text);font:14px/1.55 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}
@@ -70,7 +70,7 @@ main{padding-top:16px;padding-bottom:56px}
 
 /* 栏：每栏一个颜色，栏头的数字是那个颜色的实色块 */
 .sec{margin:0 0 26px;--sc:var(--m-muted)}
-.sec-attention{--sc:var(--warn)}.sec-working{--sc:var(--ok)}.sec-recent{--sc:var(--info)}.sec-week{--sc:var(--teal)}
+.sec-attention{--sc:var(--warn)}.sec-working{--sc:var(--ok)}.sec-fav{--sc:var(--star)}.sec-recent{--sc:var(--info)}.sec-week{--sc:var(--teal)}
 .sec-stale{--sc:var(--m-muted)}.sec-parked{--sc:var(--plum)}.sec-done{--sc:var(--m-disabled)}
 .sec h2{display:flex;align-items:center;gap:10px;margin:0 0 4px;font-size:17px;font-weight:600;color:var(--m-title)}
 .sec h2 .fold{background:none;border:0;padding:4px 0;cursor:pointer;font-weight:600;color:var(--sc)}
@@ -111,6 +111,8 @@ main{padding-top:16px;padding-bottom:56px}
   animation:breath-edge 2s ease-in-out var(--sync,0s) infinite}
 .next .fx-fill{background:color-mix(in srgb,var(--next) 20%,transparent);
   animation:breath-fill 2s ease-in-out var(--sync,0s) infinite}
+/* 收藏的行标题前的星：它在等你 / 在跑 / 完成那几栏时靠这个认 */
+.star{color:var(--star);font-size:15px;line-height:1}
 .nx{background:var(--next);color:var(--on-fill);font-size:12px;font-weight:600;line-height:1.6;padding:0 7px;white-space:nowrap}
 /* 边亮得早、暗得晚，整片晚一步跟上：看上去是从边往中间漫 */
 @keyframes breath-edge{0%,100%{opacity:.3}40%{opacity:1}}
