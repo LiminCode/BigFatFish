@@ -28,6 +28,8 @@ PLACES: tuple[Place, ...] = (
     Place("fish", ("data", "keyring", "os"), "win", 1, "pet", "fish", heading="fish_data"),    # 肥鱼那一列放满了功能，借 Google 列的下半段
     Place("cc_win", ("claude_home", "home"), "win", 0, "cc_win", "claude_win"),                # Claude 的数据就在 Claude 那一列
     Place("cc_wsl", ("claude_home_wsl",), "wsl", 0, "cc_wsl", "claude_wsl", wsl=True),
+    # 长材料朗读的朗读目录（数据目录之外的一个文件夹，ADR 0025）：接在肥鱼那几块存储磁贴下面，自己一个小标题
+    Place("reading", ("reading",), "win", 1, "pet", "reading", heading="reading"),
 )
 
 #: 图上本来就有一块磁贴代表它的存储（两个知识库的克隆）：不再进分组磁贴，只在那块磁贴上补一句「丢了从哪恢复」。

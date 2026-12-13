@@ -4,7 +4,9 @@
 - ``survey``：把一个目录走一遍，每个文件归到存储表的哪一项（各有多少个、多大、最近什么时候动过），
   表不认得的文件报名字；
 - ``named``：不能整个走一遍的地方（用户的家目录），只看表里点了名的那几个文件；
-- ``backup_state``：配置备份开没开、推去哪、上次什么时候、上次成没成。
+- ``backup_state``：配置备份开没开、推去哪、上次什么时候、上次成没成；
+- ``reading``：朗读目录（长材料朗读，ADR 0025）里的朗读库有几个文件、多大。那是用户的文件夹，所以不整个走一遍：
+  只数直接放在里面的 mp3，别的文件一概不看、不报名字。
 
 全部只读，**只看文件名、大小和修改时间，不打开任何文件**（配置备份的簿记除外，那是肥鱼自己的状态文件）。
 会碰磁盘，只能在后台线程里调。
@@ -16,6 +18,8 @@ from pathlib import Path
 
 from .. import config_backup
 from .. import data_stores as ds
+from .. import reading as reading_files
+from .. import tts_settings
 from . import store_walk
 
 UNKNOWN_LIMIT = store_walk.WALK_UNKNOWN_LIMIT       # 不认得的文件最多报这么多个名字（总数照实报）
@@ -81,8 +85,23 @@ def backup_state(cfg: dict, config_dir: str | Path, kb_repo: str = "") -> dict:
             "backed_up_at": _stamp(state.backed_up_at), "error": state.error if failed else "", "paused": bool(state.rebuilt_at)}
 
 
+def reading(cfg: dict) -> dict:
+    """朗读目录此刻的样子，形状和 ``survey`` 的结果一样（所以图那一半不用另写一套），多三项：``state``（``ok`` /
+    ``no_drive`` 盘不在 / ``missing`` 没有这个文件夹）、``warn_gb`` 和 ``warn_bytes``（设置里的提醒线）。
+    只数朗读库（``reading.library_files``：直接放在目录里的 mp3），不进 inbox。"""
+    settings = tts_settings.normalize(cfg.get(tts_settings.CONFIG_KEY))
+    root, state = reading_files.locate(settings["reading_dir"])
+    out = {**_empty(root), "exists": state == "ok", "state": state, "warn_gb": settings["reading_warn_gb"],
+           "warn_bytes": settings["reading_warn_gb"] << 30}
+    tally: dict = {}
+    for entry in reading_files.library_files(root) if state == "ok" else []:
+        out["files"] += 1
+        _count(tally, "reading_library", entry.size, entry.mtime)
+    return _finish(out, tally, [])
+
+
 def collect(cfg: dict, *, config_dir: str | Path, home: str | Path, kb_repo: str = "") -> dict:
     """Windows 这一侧的全部存储事实。WSL 里那个家目录由那边的探针自己数（见 ``probes.wsl_source``）。"""
     home = Path(home)
     return {"data": survey("data", config_dir), "claude_home": survey("claude_home", home / ".claude"),
-            "home": named("home", home), "config_backup": backup_state(cfg, config_dir, kb_repo)}
+            "home": named("home", home), "config_backup": backup_state(cfg, config_dir, kb_repo), "reading": reading(cfg)}

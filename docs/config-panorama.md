@@ -14,7 +14,7 @@
 |---|---|
 | `pet/panorama/claude_home_probe.py` | 探针：只读探一个 Claude Code 家目录（账号、模型、hooks、`CLAUDE.md` 受管块、项目记忆、插件、MCP）。**只用标准库** |
 | `pet/panorama/probes.py` | 探针：模型服务（`secret_tail`）、知识库克隆（`repo_info`）、`windows_side`、`wsl_side` |
-| `pet/panorama/storage_probe.py` | 存储探针：把数据目录和个人 Claude Code 家目录走一遍，每个文件归到[存储表](config-and-data.md)的哪一项；配置备份此刻的状态。只看文件名、大小、修改时间 |
+| `pet/panorama/storage_probe.py` | 存储探针：把数据目录和个人 Claude Code 家目录走一遍，每个文件归到[存储表](config-and-data.md)的哪一项；配置备份此刻的状态；朗读目录里的朗读库有多大（`reading`，不往里走）。只看文件名、大小、修改时间 |
 | `pet/panorama/store_walk.py` | 走目录、按存储表数文件的那段代码（`survey_tree`）。**只用标准库、不 import 肥鱼的模块**：这台机器上和 WSL 里跑的是同一段 |
 | `pet/panorama/wsl_file_agent.py` | 在 WSL 里替页面列文件、读文件的那一小段（`agent_main`）。**只用标准库**，由 `files.Reader` 喂给发行版里的 `python3 -` |
 | `pet/panorama/features.py` | 肥鱼的 AI 功能表 `FEATURES`，一行一项：走哪条线、生效的设置、写到哪 |
@@ -22,15 +22,16 @@
 | `pet/panorama/places.py` | 存储画在图上哪里：`PLACES`（一个地方 = 几个根 + 分区 + 列 + 谁往这里写）、`OWN_TILE`、`ALSO_ON` |
 | `pet/panorama/model.py` | 图模型 `Graph`：账号带 `ZONES`、层 `TIERS`、分区、列、节点、连线、待处理；状态取值校验。没有坐标 |
 | `pet/panorama/sources.py` | 来源：若干 `@source` 纯函数，把事实翻译成节点 / 连线 / 待处理；`build(facts)` |
-| `pet/panorama/page/` | 页面代码，两种交付方式共用：`shell.html`（外壳）、`app.css`，和一组原生模块——`util.js`（转义、图标、颜色）、`layout.js`（版面）、`roads.js`（走线）、`draw.js`（画）、`viewer.js`（文件查看面板）、`memory.js`（记忆一览面板）、`form.js`（设置表单）、`settings.js`（设置面板：开、关、跨重画存活）、`repair.js`（待处理里的「修复」）、`timeline.js`（右栏里的时间轴）、`interact.js`（追踪、详情、搜索、筛选）、`app.js`（`start(G)` 把四步串起来）、`client.js`（取令牌、带令牌的 fetch，两张页共用）、`boot.js`（入口：数据从哪来、等新数据、连接断了）；报告页自己的 `report.html` / `report.css` / `report.js`；`activity.css`（时间轴的样式，两张页共用） |
+| `pet/panorama/page/` | 页面代码，两种交付方式共用：`shell.html`（外壳）、`app.css`，和一组原生模块——`util.js`（转义、图标、颜色）、`layout.js`（版面）、`roads.js`（走线）、`draw.js`（画）、`viewer.js`（文件查看面板）、`memory.js`（记忆一览面板）、`form.js`（设置表单）、`settings.js`（设置面板：开、关、跨重画存活）、`repair.js`（待处理里的「修复」）、`timeline.js`（右栏里的时间轴）、`interact.js`（追踪、详情、搜索、筛选）、`app.js`（`start(G)` 把四步串起来）、`client.js`（取令牌、带令牌的 fetch、`api.blob` 取音频，各张页共用）、`player.js`（朗读的播放器：blob → `<audio>`、倍速，复习页和朗读页共用）、`boot.js`（入口：数据从哪来、等新数据、连接断了）；报告页自己的 `report.html` / `report.css` / `report.js`；`activity.css`（时间轴的样式，两张页共用） |
 | `pet/panorama/render.py` | 把图变成页面要的那份数据（`page_data` / `payload`）；`shell()` / `asset()` 给本机服务；`render()` / `write()` 出离线快照 |
 | `pet/panorama/service.py` | `PanoramaService`：应用里的后台两段采集与发布；持有本机服务 |
 | `pet/panorama/server.py` | 本机回环服务 `PanoramaServer` + 路由表 `Router`：生命周期、守门检查、分发。**只用标准库、不碰 Qt** |
 | `pet/panorama/feed.py` | 发布台 `Feed`：存最近一次发布的数据和它的编号，让「等新数据」的请求等到有为止。**只用标准库** |
-| `pet/panorama/routes.py` | `build_router`：登记有哪些网址（外壳、静态文件、`/api/ping`、`/api/graph` 及它的「等更新的」用法、`/api/files`、`/api/file`、`/api/settings/<组>`、`/api/audit`、`/api/actions/<动作>`、`/report/<名字>` + `/api/report/<名字>`） |
+| `pet/panorama/routes.py` | `build_router`：登记有哪些网址（外壳、静态文件、`/api/ping`、`/api/graph` 及它的「等更新的」用法、`/api/files`、`/api/file`、`/api/settings/<组>`、`/api/audit`、`/api/actions/<动作>`、`/report/<名字>` + `/api/report/<名字>`、`/api/audio/<标识>`） |
 | `pet/panorama/actions.py` | 页面动作的处理器：`repair_hooks`（装 hooks）、`generate_report`（报告页的「重新生成」） |
 | `pet/panorama/reports.py` | 报告页的数据：`work_briefing` / `personal_briefing(service_of, config)` 把各自服务的最近一份翻成页面要摆的字典；`split_sections`、`trace_sections` / `personal_details`、`generate_briefing`、`capture_composer` / `add_capture`（个人简报页顶部的随手记，可带图）、`organize_captures`（随手记磁贴的「现在整理」）、`open_obsidian` |
 | `pet/panorama/notes.py` | 笔记页的数据与动作：`work_notes(service_of, config)` / `slack_watch(notes_of, watch_of, config)` 把 `WorkNotesService`（和 Slack 关注的检查状态）翻成页面字典（provider 带 `page = "notes"`）；`note_action` 把页面的 `add / done / snooze / delete / resummarize / open_link / obsidian / folder / push` 分发到服务；`check_slack` 是 Slack 页「现在检查」的分发项 |
+| `pet/panorama/reading_page.py` | [长材料朗读](reading.md)在页面这一侧：朗读页的数据（`provider`，`off_gui`、`page = "reading"`）、复习卡上的「朗读」（`listen_card`）、动作 `reading`、取音频（`audio_reader`） |
 | `pet/panorama/markdown.py` | 简报那一小块 Markdown → HTML（零依赖，只认简报会写出来的子集；★ / bug 记号变成类名） |
 | `pet/panorama/settings_api.py` | 读、改一组设置的那段逻辑（`read` / `write`）：先重读、对版本、校验、落盘、记审计。不碰 Qt，拿活的 `Config` 干活 |
 | `pet/panorama/files.py` | 文件查看的那道门：`VIEWABLE` 名单、`Reader.listing` / `Reader.read`。**只用标准库、不碰 Qt** |
@@ -141,6 +142,11 @@
 - 探针**不打开任何文件**（配置备份的簿记除外）；不跟符号链接和目录联接进去；一个目录最多数 50,000 个文件，
   数不完会说（`quest.truncated`）。用户的家目录不走，只看表里点了名的文件（`storage_probe.named`）。
 
+- **朗读目录**（存储表的根 `reading`，[长材料朗读](reading.md)）是肥鱼那一列里单独一块磁贴（`st_reading_free`，小标题「朗读目录」）：
+  探针（`storage_probe.reading`）只数直接放在里面的 mp3，不进 `inbox`、不报别的文件。朗读库超过设置里的提醒线
+  （`tts.reading_warn_gb`）时磁贴变琥珀、多一条待处理——**只有一句话，没有动作**：朗读库是用户特意生成的，清理由他自己到文件夹里做。
+  肥鱼自己管的那份（`reading_cache`）在数据目录「丢了不要紧」那块磁贴里。
+
 **存储表里加了一个新的根**：在 `places.PLACES` 里说它画在哪，否则 `tests/test_panorama_storage.py` 会红。
 
 ### 知识库克隆：不核对不许绿（2026-11-22）
@@ -193,6 +199,8 @@
 （一次一张卡、空格看答案、1 / 2 / 3 打分），动作 `POST /api/actions/review {op: grade | flush}`。机制见[个人助理](personal-assistant.md)「随手记的复习」。
 会话看板（`/report/sessions`，2026-12-04）是第四种：provider 带 `page = "sessions"` 和 `off_gui`（要读对话记录、起 `wsl.exe`，和时间轴页一样
 不在界面线程上做），外壳 `sessions.html`、模块 `sessions.js`，动作 `POST /api/actions/session_board`。它不从全景图的磁贴进，从右键菜单进。
+朗读页（`/report/reading`，2026-12-13）是第五种：provider 带 `page = "reading"` 和 `off_gui`（要读收件箱里的文件、读钥匙串），外壳 `reading.html`、
+模块 `reading.js` + `player.js`，动作 `POST /api/actions/reading {op: start | cancel}`；从「语音合成来源」磁贴的「查看」进。机制见[长材料朗读](reading.md)。
 provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--app` 开成独立窗口（`app_window.py`），开不了退回默认浏览器；
 现在只有会话看板这样标。机制见[会话看板](session-board.md)。
 正面的按钮很小：动作的结果只换按钮里那格字（超长省略，全句在悬停提示上），开了页的 2.5 秒后换回原来的字（`repair.js`）。
@@ -620,9 +628,13 @@ flowchart LR
   不给 `session` 时（测试、命令行）每次随机端口、新令牌（`secrets.token_urlsafe(32)`）。
 - 令牌放在页面网址的 `#` 片段里交给页面（`page_url()`）：片段不发给服务器、不进 Referer。页面读到后应立刻从地址栏抹掉，之后只放在请求头里。
 - **「来自本机」不能当豁免**：服务只绑回环，所有请求本来就来自本机，包括浏览器里任何网页发的；按来源 IP 放行等于拆掉全部守门。
-- **不发任何 `Access-Control-*` 头**；响应带只许同源的内容策略（因此页面不能有内联脚本；唯一放开的是内联 `style`
-  属性，页面脚本靠它给磁贴定位——样式属性执行不了代码，外部资源又被挡着，带不走数据）、
+- **不发任何 `Access-Control-*` 头**；响应带只许同源的内容策略（因此页面不能有内联脚本；放开的只有三处：内联 `style`
+  属性，页面脚本靠它给磁贴定位；`data:` 图片，随手记粘贴的截图缩略图；`blob:` 音频，朗读的 mp3 带令牌取回来再交给
+  `<audio>`——三者都执行不了代码，外部资源又被挡着，带不走数据。`tests/test_panorama_server.py` 钉着整条策略）、
   `Cross-Origin-Resource-Policy: same-origin`（别的源连 no-cors 的不透明响应也拿不到）、`no-store`、`nosniff`、禁止被嵌入。
+- **二进制响应只有一种**：`GET /api/audio/<标识>`（`audio/mpeg`，朗读的 mp3）。和别的数据接口同一串检查、同样要令牌头；
+  标识在 `ReadingService` 的表里查（界面线程上一次字典查找），文件在请求线程上整个读进来，最多 64 MiB，没有 Range。
+  `<audio src>` 带不了令牌头，所以页面是 `fetch` → blob（见[长材料朗读](reading.md)）；**不要为了流式播放把令牌放进网址或 cookie**。
 - **路由表不映射文件系统**：路径只按登记的模板整条匹配；路径参数是一段、不含 `/ % \`、不以点开头。
   公开路由（`Router.static`）只放不含用户数据的外壳、脚本、样式，数据一律走要令牌的接口。
 - **不空闲自停**，跟着肥鱼起停（2026-11-27 之前是 15 分钟没请求就停，标签页放久了就断，见 ADR 0022）。
@@ -662,6 +674,10 @@ flowchart LR
   （假的「向服务要东西」同步返回）：问了哪两个网址、内容被转义、受管块的行带标记、读不到时说什么。
 - `tests/test_panorama_storage.py`：探针读临时目录里的真文件（归类、不认得的只报名字、封顶、缺目录）；图那一半喂虚构事实
   （三块磁贴怎么分、每一项恰好列一次、配置备份五种状态各自的磁贴和线、没登记的文件、WSL 一侧没核对时怎么画）。
+- `tests/test_panorama_reading.py`：朗读页的数据、复习卡上的「朗读」、动作，以及 `GET /api/audio/<标识>` 走真实的本机服务
+  （要令牌、不认网址里的令牌、没发过的和像路径的标识一律拿不到、太大回 413）。页面脚本在 `tests/test_panorama_reading_page.py`
+  和 `tests/test_panorama_review_page.py` 里跑：假环境里补了 `URL.createObjectURL` / `revokeObjectURL`、`<audio>` 的 `play` / `pause`、
+  `confirm()` 和回 `blob()` 的假 `fetch`，看播放器拿到的是不是取回来的那段字节、blob 网址有没有还。**合成一律是假函数，测试不调 MiniMax、不读钥匙串。**
 - `tests/test_panorama_server.py` 用真实的回环套接字测服务：`http.client` 能随意改 Host / Origin，正好冒充浏览器里的坏页面。
   上表每一行至少一条用例；会话文件（同端口同令牌、端口被占换端口、坏文件换新）各有一条。往路由表加接口不用重测守门，
   但**改 `_check` 的顺序或条件必须先改这里的拒绝矩阵**。
@@ -758,6 +774,7 @@ Claude Code 升级后先核对 `claude_home_probe.py` 读的这些：
 | 生成页面时报 `uses an import/export form the bundler does not handle` | 模块里用了拼不了的写法（默认导出、改名、`import *`、跨行）；改回整行具名导入 |
 | 磁贴全挤在左上角 | 内联 `style` 属性被挡了：内容策略里的 `style-src-attr 'unsafe-inline'` 被改掉了 |
 | 随手记粘贴的截图是破图 | `data:` 图片被挡了：内容策略里的 `img-src 'self' data:` 被改掉了 |
+| 复习卡 / 朗读页上有播放器却没声音，控制台说拒绝加载 `blob:` 媒体 | `blob:` 音频被挡了：内容策略里的 `media-src 'self' blob:` 被改掉了 |
 | 页面顶上红条「正在重连」 | 肥鱼退出了或正在重启；它回来后页面自己接上。一直不消失：上次的端口被别的程序占了（肥鱼换了端口），从肥鱼里再点一次「配置全景」 |
 | 页面顶上红条「接不上了」 | 令牌对不上（`panorama-session.json` 被删或坏了，肥鱼换了新令牌）；从肥鱼里再点一次「配置全景」 |
 | 点了之后打开的是 `file://` 的页面 | 本机服务没起来，退回了离线快照；看日志里「本机服务起不来」后面的异常 |
