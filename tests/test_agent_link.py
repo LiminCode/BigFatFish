@@ -537,6 +537,7 @@ class TestAgentLinkManager:
             "sound_error_enabled": True,
             "waiting_callout_enabled": False,
             "waiting_callout_seconds": 30.0,
+            "waiting_next_enabled": False,
         }
 
         mgr = AgentLinkManager(None, cfg)

@@ -107,6 +107,27 @@ def test_clearing_spawned_pets_also_dismisses_session_pets(shell):
     assert shell.is_session_pet(session) is False
 
 
+def test_a_bubble_can_carry_a_one_shot_click_action_that_expires_with_it(shell, monkeypatch):
+    """「下一个在等的对话」的气泡：点它是跳过去，不是开快速对话；只管这一条气泡，过了它的时间就作废。"""
+    opened, clicked = [], []
+    monkeypatch.setattr(shell, "open_quick_chat", lambda sprite=None: opened.append(sprite) or True)
+
+    shell._arm_bubble_click(lambda: clicked.append("jump"), 3000)
+    shell._on_bubble_clicked(shell.sprite)
+    assert clicked == ["jump"] and opened == []
+    shell._on_bubble_clicked(shell.sprite)
+    assert clicked == ["jump"] and opened == [shell.sprite], "用过一次就没了，之后的气泡照旧开快速对话"
+
+    shell._arm_bubble_click(lambda: clicked.append("late"), -1000)        # 那条气泡早就收了
+    shell._on_bubble_clicked(shell.sprite)
+    assert clicked == ["jump"] and len(opened) == 2
+
+    shell._arm_bubble_click(lambda: clicked.append("stale"), 3000)
+    shell._arm_bubble_click(None, 3000)                                    # 后来的普通气泡把它顶掉
+    shell._on_bubble_clicked(shell.sprite)
+    assert clicked == ["jump"] and len(opened) == 3
+
+
 def test_caption_setter_updates_the_sprite(shell):
     sprite = shell.spawn_session_pet()
     shell.set_session_pet_caption(sprite, "dsh-pet · 工作中")

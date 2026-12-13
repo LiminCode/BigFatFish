@@ -1321,6 +1321,7 @@ class AppShell:
             or self._festival_speak_wanted()
             or self._self_talk_speak_wanted()
             or self.waiting_callout_settings()[0]
+            or self.waiting_next_enabled()
         )
 
     def _ensure_chime_service(self):
@@ -1440,6 +1441,61 @@ class AppShell:
             logging.exception("会话等你：语音播报失败")
             return False
 
+    def waiting_next_enabled(self) -> bool:
+        """「发出指令后提示下一个在等的对话」开没开（``agent_link.waiting_next_enabled``）。"""
+        link = self.config.get("agent_link", {})
+        return bool(link.get("waiting_next_enabled", False)) if isinstance(link, dict) else False
+
+    def prepare_waiting_sentence(self, sentence: str = "") -> bool:
+        """把一句「某某，等你回复」先合成进语音缓存（不出声），到用时才能立即念出来。"""
+        try:
+            channel = self.ensure_audio_channel()
+            if channel is None:
+                return False
+            if not channel.is_running():
+                channel.apply_config()
+            return bool(channel.prepare(sentence, log_tag="会话等你·预先合成"))
+        except Exception:
+            logging.exception("会话等你：预先合成失败")
+            return False
+
+    def push_next_waiting(self, row: dict, waited: float, sentence: str = "") -> bool:
+        """人刚发出一条指令，而 ``row`` 这个对话已经等了 ``waited`` 秒：冒一个气泡说下一个是它，点气泡跳过去。
+
+        ``sentence`` 是要念的那句；只有它的音频已经备好才念（立即出声），没备好、要闭嘴或为空就只有气泡。
+        返回有没有出声。"""
+        shell = getattr(self, "_overlay_shell", None)
+        if shell is None:
+            return False
+        from .waiting_callout import display_name
+
+        key = (str(row.get("agent") or ""), str(row.get("sessionId") or ""))
+        minutes = int(max(0.0, float(waited)) // 60)
+        name = display_name(row)
+        text = t("session.next.waited", name=name, n=minutes) if minutes >= 1 else t("session.next.just_now", name=name)
+
+        def jump() -> None:
+            actions = getattr(shell, "session_actions", None)
+            if actions is not None:
+                actions.jump_key(key)
+
+        try:
+            shell.show_bubble(text, 8000, on_click=jump)
+        except Exception:
+            logging.exception("会话等你：下一个的气泡没冒出来")
+        if not sentence or self._waiting_callout_muted():
+            return False
+        try:
+            channel = self.ensure_audio_channel()
+            if channel is None:
+                return False
+            if not channel.is_running():
+                channel.apply_config()
+            return bool(channel.speak_if_ready(sentence, log_tag="下一个在等的对话"))
+        except Exception:
+            logging.exception("会话等你：下一个的语音没念出来")
+            return False
+
     def _waiting_callout_muted(self) -> bool:
         """这会儿不该开口：肥鱼被隐藏了（与提示音同一条规矩），或者系统在勿扰 / 全屏（多半在开会、演示）。"""
         shell = getattr(self, "_overlay_shell", None)
@@ -1464,7 +1520,8 @@ class AppShell:
 
         self.waiting_callout = WaitingCallout(
             sessions=registry.sessions, settings=self.waiting_callout_settings, speak=self.speak_waiting_callout,
-            away=is_away, muted=self._waiting_callout_muted)
+            away=is_away, muted=self._waiting_callout_muted, prepare=self.prepare_waiting_sentence,
+            nudge=self.push_next_waiting, nudge_enabled=self.waiting_next_enabled)
         changed.connect(self.waiting_callout.sync)
 
     def _sync_waiting_callout(self) -> None:

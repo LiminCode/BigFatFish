@@ -273,6 +273,8 @@ def _default_agent_link_data() -> dict:
         # 用语音通道念一句对话名。对话名会发给语音合成服务，所以默认关。
         "waiting_callout_enabled": False,
         "waiting_callout_seconds": 30.0,
+        # 下一个：人刚给一个对话发了指令、而别的对话在等时，冒一个能点的气泡说下一个是谁（那句话备好了就同时念）
+        "waiting_next_enabled": False,
     }
 
 
@@ -374,6 +376,7 @@ def _clean_agent_link_data(raw: Any) -> dict:
         "sound_done_enabled",
         "sound_error_enabled",
         "waiting_callout_enabled",
+        "waiting_next_enabled",
     ):
         if key in raw:
             result[key] = bool(raw[key])
