@@ -34,9 +34,23 @@ class _World:
         self.speak_ok = speak_ok
         self.spoken: list[str] = []
         self.away_limits: list[float] = []
+        self.next_on = False
+        self.prepare_ok = True
+        self.prepared: list[str] = []
+        self.nudge_spoke = False
+        self.nudges: list[tuple[str, int, str]] = []
         self.callout = wc.WaitingCallout(
             sessions=lambda: list(self.sessions), settings=lambda: (self.enabled, self.seconds),
-            speak=self._speak, away=self._away, muted=lambda: self.muted, clock=lambda: self.now)
+            speak=self._speak, away=self._away, muted=lambda: self.muted, clock=lambda: self.now,
+            prepare=self._prepare, nudge=self._nudge, nudge_enabled=lambda: self.next_on)
+
+    def _prepare(self, text):
+        self.prepared.append(text)
+        return self.prepare_ok
+
+    def _nudge(self, row, waited, sentence):
+        self.nudges.append((row["sessionId"], round(waited), sentence))
+        return self.nudge_spoke
 
     def _speak(self, text):
         self.spoken.append(text)
@@ -184,6 +198,118 @@ def test_a_failed_speak_is_not_retried_every_tick():
     assert world.spoken == ["改登录，等你回复"] and not world.callout.is_armed()
 
 
+# ---------------------------------------------------------------- 预先合成：到用时立即出声
+
+def test_a_new_wait_has_its_sentence_prepared_once_so_it_can_be_spoken_instantly():
+    world = _World()
+    world.set(_s(title="改登录"))
+    assert world.prepared == ["改登录，等你回复"]
+    world.set(_s(title="改登录"))                 # 清单又变了一次，句子没变：不重复合成
+    world.after(5)
+    assert world.prepared == ["改登录，等你回复"]
+
+    world.set(_s(title="改登录页面"))             # 标题晚到 / 改了：新句子再备一次
+    assert world.prepared == ["改登录，等你回复", "改登录页面，等你回复"]
+
+
+def test_a_busy_voice_channel_is_asked_again_at_the_next_check():
+    world = _World()
+    world.prepare_ok = False
+    world.set(_s())
+    world.after(5)
+    assert world.prepared == ["改登录，等你回复"] * 2
+    world.prepare_ok = True
+    world.after(5)
+    world.after(5)
+    assert world.prepared == ["改登录，等你回复"] * 3, "备好了就不再问"
+
+
+def test_nothing_is_prepared_while_both_features_are_off():
+    world = _World(enabled=False)
+    world.set(_s())
+    assert world.prepared == []
+    world.next_on = True                          # 只开「下一个」也要备：它出声靠的就是这份
+    world.callout.sync()
+    assert world.prepared == ["改登录，等你回复"]
+
+
+# ---------------------------------------------------------------- 下一个：你刚发出指令，别的对话在等
+
+def _nudging_world():
+    """C 在休息；甲先答完，乙晚 60 秒答完。时钟停在乙答完之后 30 秒。"""
+    world = _World()
+    world.next_on = True
+    world.set(_s("C", phase="resting", title="丙"))
+    world.now += 10
+    world.set(_s("C", phase="resting", title="丙"), _s("A", title="甲"))
+    world.now += 60
+    world.set(_s("C", phase="resting", title="丙"), _s("A", title="甲"), _s("B", title="乙"))
+    world.now += 30
+    return world
+
+
+def _prompt_in_c(world):
+    world.set(_s("C", phase="working", title="丙"), _s("A", title="甲"), _s("B", title="乙"))
+
+
+def test_sending_a_prompt_while_others_wait_points_at_the_one_waiting_longest():
+    world = _nudging_world()
+    _prompt_in_c(world)
+    assert world.nudges == [("A", 90, "甲，等你回复")], "等得最久的那个，连同它等了多少秒和要念的那句"
+
+
+def test_each_wait_is_pointed_at_once_and_the_next_prompt_moves_on_to_the_next_one():
+    world = _nudging_world()
+    _prompt_in_c(world)
+    world.set(_s("C", title="丙"), _s("A", title="甲"), _s("B", title="乙"))      # 丙答完了，现在三个都在等
+    world.now += 20
+    world.set(_s("C", phase="working", title="丙"), _s("A", title="甲"), _s("B", title="乙"))   # 你又回了丙
+    assert [sid for sid, _waited, _text in world.nudges] == ["A", "B"]
+
+    world.set(_s("C", title="丙"), _s("A", title="甲"), _s("B", title="乙"))
+    world.set(_s("C", phase="working", title="丙"), _s("A", title="甲"), _s("B", title="乙"))
+    assert len(world.nudges) == 2, "都提过了：不再重复"
+
+
+def test_a_nudge_that_was_spoken_counts_as_the_one_callout_for_that_wait():
+    world = _nudging_world()
+    world.nudge_spoke = True
+    _prompt_in_c(world)
+    world.after(600)
+    assert world.spoken == ["乙，等你回复"], "甲已经念过了（发指令那一刻），之后只剩乙"
+
+
+def test_a_nudge_that_was_only_a_bubble_leaves_the_callout_in_place():
+    world = _nudging_world()
+    _prompt_in_c(world)
+    world.after(600)
+    assert world.spoken == ["2 个对话在等你"]
+
+
+def test_approving_a_tool_or_starting_up_is_not_a_prompt():
+    world = _World()
+    world.next_on = True
+    world.set(_s("C", phase="working", title="丙"), _s("A", title="甲"))        # 肥鱼刚启动：丙本来就在干活
+    assert world.nudges == []
+
+    world.set(_s("C", phase="waiting", title="丙"), _s("A", title="甲"))        # 丙停下来等批准
+    world.set(_s("C", phase="working", title="丙"), _s("A", title="甲"))        # 你批准了：不算发指令
+    assert world.nudges == []
+
+
+def test_nobody_else_waiting_or_the_feature_off_means_no_nudge():
+    world = _World()
+    world.next_on = True
+    world.set(_s("C", phase="resting", title="丙"))
+    world.set(_s("C", phase="working", title="丙"))
+    assert world.nudges == []
+
+    off = _nudging_world()
+    off.next_on = False
+    _prompt_in_c(off)
+    assert off.nudges == []
+
+
 # ---------------------------------------------------------------- 念什么
 
 def test_an_untitled_session_is_named_by_its_folder_then_generically_never_by_its_id():
@@ -237,6 +363,8 @@ def test_the_two_settings_default_to_off_and_thirty_seconds_and_are_cleaned_on_r
 
     old = _clean_agent_link_data({"sound_enabled": True})           # 这个功能之前存下的配置
     assert old["waiting_callout_enabled"] is False and old["waiting_callout_seconds"] == 30.0
+    assert clean["waiting_next_enabled"] is False and old["waiting_next_enabled"] is False
+    assert _clean_agent_link_data({"waiting_next_enabled": "yes"})["waiting_next_enabled"] is True
     assert old["sound_enabled"] is True
 
     dirty = _clean_agent_link_data({"waiting_callout_enabled": 1, "waiting_callout_seconds": "9999"})
@@ -350,3 +478,60 @@ def test_without_a_session_registry_there_is_no_callout(tmp_path, monkeypatch):
     shell._wire_waiting_callout()
     assert shell.waiting_callout is None
     shell._sync_waiting_callout()             # 旧拓扑：没有它也不能炸
+
+
+# ---------------------------------------------------------------- AppShell：「下一个」的气泡、跳转和立即出声
+
+class _FakeOverlay:
+    def __init__(self):
+        self.bubbles: list[tuple[str, int, object]] = []
+        self.jumped: list[tuple[str, str]] = []
+        self.session_actions = self
+
+    def isVisible(self):
+        return True
+
+    def show_bubble(self, text, duration_ms=3200, **kwargs):
+        self.bubbles.append((text, duration_ms, kwargs.get("on_click")))
+
+    def jump_key(self, key):
+        self.jumped.append(key)
+        return True
+
+
+def test_the_shell_points_at_the_next_session_with_a_bubble_that_jumps_and_speaks_only_if_ready(tmp_path, monkeypatch):
+    shell, cfg = _shell(tmp_path)
+    overlay = _FakeOverlay()
+    shell._overlay_shell = overlay
+    ready = {"ok": False}
+    asked = []
+
+    class Channel:
+        def is_running(self):
+            return True
+
+        def apply_config(self):
+            pass
+
+        def speak_if_ready(self, text, *, log_tag=""):
+            asked.append(text)
+            return ready["ok"]
+
+    monkeypatch.setattr(shell, "ensure_audio_channel", lambda: Channel())
+    monkeypatch.setattr(shell, "_waiting_callout_muted", lambda: False)      # 不读这台机器真实的勿扰 / 全屏状态
+    row = _s("A", title="改登录", agent="claude_wsl")
+
+    assert shell.waiting_next_enabled() is False
+    _enable(cfg, waiting_next_enabled=True)
+    assert shell.waiting_next_enabled() is True and shell._chime_wanted() is True
+
+    assert shell.push_next_waiting(row, 385.0, "改登录，等你回复") is False, "那句话还没备好：只出气泡，不出声"
+    ((text, duration_ms, on_click),) = overlay.bubbles
+    assert text == "下一个：改登录，等了 6 分钟" and duration_ms >= 5000 and callable(on_click)
+    on_click()
+    assert overlay.jumped == [("claude_wsl", "A")], "点气泡 = 跳到那个对话"
+
+    ready["ok"] = True
+    assert shell.push_next_waiting(row, 20.0, "改登录，等你回复") is True
+    assert overlay.bubbles[-1][0] == "下一个：改登录，刚答完"
+    assert asked == ["改登录，等你回复"] * 2

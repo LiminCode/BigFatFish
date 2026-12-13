@@ -468,6 +468,58 @@ class VoiceChimeService:
         self._fire(stripped, datetime.now(), None, show_bubble=False, role="speak")
         return True
 
+    def prepare(self, text: str, *, log_tag: str = "预先合成") -> bool:
+        """把一句话合成进缓存，**不出声**——给之后要「立即出声」的调用方（见 ``speak_if_ready``）。
+
+        返回 True = 这句话已经在缓存里，或者这就开始合成了；False = 这次没接（文本为空、没有可用的来源、
+        正在合成别的）。不排队：没接的由调用方过一会儿再问。合成失败只记日志，不冒泡。"""
+        stripped = (text or "").strip()
+        if not stripped or not self._can_synthesize():
+            return False
+        if self._ready_path(stripped) is not None:
+            return True
+        if self._busy:
+            return False
+        out_path, voice, backend = self._synthesis_target(stripped)
+        self._busy = True
+        self._busy_since = time.monotonic()
+        self._synthesis_role = "prepare"
+        self._stopped = False
+        if self._bridge is None:
+            self._bridge = _AudioBridge()
+            self._bridge.signals.synthesized.connect(self._on_synthesized)
+        worker = _TTSWorker(
+            stripped,
+            voice,
+            edge_rate_arg(self._cfg["rate"]),
+            edge_pitch_arg(self._cfg["pitch"]),
+            out_path,
+            self._bridge.on_synthesized,
+            **({"backend": backend} if backend else {}),
+        )
+        logger.info("%s：%s", log_tag, out_path.name)
+        worker.start()
+        return True
+
+    def speak_if_ready(self, text: str, *, log_tag: str = "即时播报") -> bool:
+        """这句话的音频已经在缓存里、通道又空着，就**立刻**播（纯语音，不含气泡）并返回 True；
+        否则什么都不做、返回 False——不现合成（一句要一秒多，来不及），也不排队。"""
+        stripped = (text or "").strip()
+        path = self._ready_path(stripped) if stripped else None
+        if path is None or self._player_busy():
+            return False
+        logger.info("%s：播放已备好的音频 %s", log_tag, path.name)
+        return bool(self._play_only(str(path)))
+
+    def _ready_path(self, sentence: str) -> Path | None:
+        """这句话现在能直接播的那个缓存文件；没有返回 None。选了付费来源时，退回 edge-tts 留下的那份也算。"""
+        out_path, _voice, backend = self._synthesis_target(sentence)
+        if _cache_hit(out_path):
+            return out_path
+        if backend and _cache_hit(Path(backend["fallback_path"])):
+            return Path(backend["fallback_path"])
+        return None
+
     def play_file(self, path: str, *, log_tag: str = "本地语音") -> bool:
         """直接播放一个**本地音频文件**（预缓存台词走这条路：零延迟、不联网）。
 
@@ -703,6 +755,13 @@ class VoiceChimeService:
         if fallback and not error:
             # 付费来源这次没用上、退回 edge-tts 念的：说一声为什么（同一个原因每个进程只弹一次）
             self._announce_voice_substitution(t("voice.tts.fell_back", reason=fallback))
+        if role == "prepare":
+            # 预先合成（prepare）：成了就在缓存里等着被用，不成到用时不出声——两头都不打扰人
+            if error:
+                logger.warning("预先合成失败（到用时不出声）：%s", error[:120])
+            else:
+                logger.info("预先合成完成：%s", Path(path).name)
+            return
         if error:
             if error == EDGE_TTS_MISSING:
                 # 运行期才发现 edge-tts 缺失（顶层只做 find_spec 探测）：清掉可能

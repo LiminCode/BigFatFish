@@ -70,6 +70,7 @@ import threading
 import time
 import weakref
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QTimer, Qt
@@ -1800,11 +1801,13 @@ class OverlayShell(QObject):
     def show_bubble(self, text: str, duration_ms: int = 3200,
                     subtitle: str | None = None, *, sticky: bool = False,
                     buttons: list | None = None, title_first: bool = False,
-                    width_locked: bool = False, origin: dict | None = None, **_ignored) -> None:
+                    width_locked: bool = False, origin: dict | None = None,
+                    on_click: Callable[[], None] | None = None, **_ignored) -> None:
         """向主 sprite 头顶冒泡（window.py:3850-3886 的 sprite 等价语义）。
 
         ``origin``（``{"agent", "session_id", "name"}``）只给消息记录用：说明这条来自哪个
-        Claude Code 会话；不传就记成大肥鱼自己的消息。
+        Claude Code 会话；不传就记成大肥鱼自己的消息。``on_click``：点这条气泡的主体时做什么（一次性，
+        气泡收了就作废）；不传 = 照旧开快速对话。只对普通气泡有效，提醒 / 带按钮的气泡不吃它。
         """
         self._note_message(text, subtitle, "bubble", origin)
         if not self.isVisible() or self._bubble_blocked():
@@ -1828,6 +1831,20 @@ class OverlayShell(QObject):
                                subtitle=str(subtitle or ""),
                                title_first=title_first,
                                width_locked=width_locked)
+        self._arm_bubble_click(on_click, duration_ms)
+
+    def _arm_bubble_click(self, action: Callable[[], None] | None, duration_ms: int) -> None:
+        """给刚冒出来的这条气泡挂一个点击动作（``None`` = 没有：顺手把上一条留下的顶掉）。"""
+        self._bubble_click = (action, time.monotonic() + duration_ms / 1000.0 + 0.5) if action is not None else None
+
+    def _take_bubble_click(self) -> Callable[[], None] | None:
+        """取走挂着的点击动作（一次性）；气泡已经过了它的展示时间就当没有。"""
+        armed = getattr(self, "_bubble_click", None)
+        self._bubble_click = None
+        if armed is None:
+            return None
+        action, deadline = armed
+        return action if time.monotonic() <= deadline else None
 
     def _show_bubble_text(self, text: str, duration_ms: int, **kwargs) -> bool:
         follower = getattr(self, "_bubble_follower", None)
@@ -2496,6 +2513,10 @@ class OverlayShell(QObject):
     def _on_bubble_clicked(self, sprite) -> None:
         """气泡主体点击 → 快速对话（``window.py:3419`` 语义：提醒/交互气泡 no-op）。"""
         if self._sticky_bubble_active or self._alert_current is not None:
+            return
+        action = self._take_bubble_click()
+        if action is not None:
+            action()                # 这条气泡自己带着动作（「下一个在等的对话」→ 跳过去）
             return
         self.open_quick_chat(sprite)
 

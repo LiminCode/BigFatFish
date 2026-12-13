@@ -380,7 +380,7 @@ _AGENT_LINK_GROUPS = {"link_win": ("claude", "cursor", "opencode", "custom_agent
                       "link_sounds": ("sound_enabled", "sound_start_enabled", "sound_start_path", "sound_attention_enabled",
                                       "sound_attention_path", "sound_done_enabled", "sound_done_path", "sound_error_enabled",
                                       "sound_error_path", "sound_volume", "sound_cooldown_seconds",
-                                      "waiting_callout_enabled", "waiting_callout_seconds")}
+                                      "waiting_callout_enabled", "waiting_callout_seconds", "waiting_next_enabled")}
 
 
 def test_agent_link_is_five_groups_on_one_config_key():
@@ -468,7 +468,7 @@ def test_link_sounds_is_the_fifth_agent_link_group_with_a_switch_a_sound_and_a_p
     by_id = {s.id: s for s in group.settings}
     assert list(by_id) == ["sound_enabled", "sound_start_enabled", "sound_start_path", "sound_attention_enabled", "sound_attention_path",
                            "sound_done_enabled", "sound_done_path", "sound_error_enabled", "sound_error_path", "sound_volume",
-                           "sound_cooldown_seconds", "waiting_callout_enabled", "waiting_callout_seconds"]
+                           "sound_cooldown_seconds", "waiting_callout_enabled", "waiting_callout_seconds", "waiting_next_enabled"]
     builtin = tuple(f"builtin:{sound_id}" for sound_id, _file in BUILTIN_AGENT_SOUNDS)
     for moment in ("start", "attention", "done", "error"):
         assert by_id[f"sound_{moment}_enabled"].control == "toggle" and by_id[f"sound_{moment}_enabled"].depends_on == "sound_enabled"
