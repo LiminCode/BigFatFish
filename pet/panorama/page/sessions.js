@@ -2,7 +2,8 @@
    （会话换了阶段、点了按钮，服务都会发布新的一份，页面原地重画）。
 
    页面自己只管看法：搜索词、主题片、顶上那排筛选、哪一栏折着、哪一行展开着、正在给哪一行写「下一步」。这些不发给服务，重画后还在；
-   筛选还记在本机（localStorage），重开页面照旧。
+   筛选还记在本机（localStorage），重开页面照旧。看板自己的深色 / 浅色也记在那里（顶上的钮）：没点过就跟服务给的（肥鱼「外观」里的主题），
+   点过的算数，只管这一张页面。
    「等你」那一栏里有 Claude 停着等人的行（row.wait > 0）整片颜色在呼吸，其中等得最久的一行是「下一个」（nextKey）；在干活的行边框上有光在走。
    效果全在 sessions.css 里，这里只给行加类名和几个空元素。顶上的「下一个 ↓」点了才滚过去——重画、来新数据都不替人滚屏。
    改东西一律 POST /api/actions/session_board {op, keys | key, days?, text?}：done / park / keep / note / jump / rescan。
@@ -261,22 +262,36 @@ export function sectionHtml(section, rows, S, view) {
   var el = function (id) { return document.getElementById(id); };
   var dead = false, S = {}, R = {}, alarm = 0;
   var query = '', topic = '', folded = {done: true, parked: true}, open = {}, parking = '', editing = '', draft = '', draftFresh = false;
-  var PICKED_KEY = 'sessions-facets', picked = readPicked(local());
+  var PICKED_KEY = 'sessions-facets', picked = readPicked(local(PICKED_KEY));
+  var THEME_KEY = 'sessions-theme', themePick = readTheme(local(THEME_KEY));   /* 这张看板自己选的明暗；空 = 跟肥鱼的主题 */
   var nextUp = '';               /* 此刻标着「下一个」的那一行的键（筛出来的里面等得最久的）；没有就是空 */
   var FLOW_BEAT_MS = 12000;      /* sessions.css 里几个动画的周期（4s、2s）都整除它 */
 
-  function local(write) {        /* 本机记着的筛选；存不了（隐私模式、没有 localStorage）就只在这一页里 */
+  function local(key, write) {   /* 本机记着的筛选和明暗；存不了（隐私模式、没有 localStorage）就只在这一页里 */
     try {
       if (typeof localStorage === 'undefined') return '';
-      if (write !== undefined) localStorage.setItem(PICKED_KEY, write);
-      return localStorage.getItem(PICKED_KEY) || '';
+      if (write !== undefined) localStorage.setItem(key, write);
+      return localStorage.getItem(key) || '';
     } catch (e) { return ''; }
+  }
+  function readTheme(text) { return text === 'dark' || text === 'light' ? text : ''; }
+  /* 上色：自己选过的优先，否则用服务给的。钮上写的是点了会换成什么 */
+  function applyTheme() {
+    var theme = themePick || R.theme || 'dark';
+    document.documentElement.dataset.theme = theme;
+    el('theme').textContent = (theme === 'dark' ? S.sessions_theme_light : S.sessions_theme_dark) || '';
+    el('theme').title = S.sessions_theme_tip || '';
+  }
+  function switchTheme() {
+    themePick = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    local(THEME_KEY, themePick);
+    applyTheme();
   }
   function pick(id, value) {
     var on = picked[id] = picked[id] || {};
     if (on[value]) delete on[value]; else on[value] = true;
     if (!Object.keys(on).length) delete picked[id];
-    local(writePicked(picked));
+    local(PICKED_KEY, writePicked(picked));
     paint();
   }
 
@@ -327,7 +342,7 @@ export function sectionHtml(section, rows, S, view) {
     R = data.report || {};
     S = data.strings || {};
     document.documentElement.lang = data.page.lang;
-    document.documentElement.dataset.theme = R.theme || 'dark';
+    applyTheme();
     document.title = data.page.title;
     el('title').textContent = R.title || '';
     var counts = R.counts || {}, parts = [fill(S.sessions_total, {n: R.total || 0})];
@@ -397,7 +412,7 @@ export function sectionHtml(section, rows, S, view) {
     if (op === 'fold') { folded[b.dataset.section] = !folded[b.dataset.section]; paint(); }
     else if (op === 'toggle') { open[key] = !open[key]; paint(); }
     else if (op === 'facet') pick(b.dataset.facet, b.dataset.value);
-    else if (op === 'facet-clear') { picked = {}; local(writePicked(picked)); paint(); }
+    else if (op === 'facet-clear') { picked = {}; local(PICKED_KEY, writePicked(picked)); paint(); }
     else if (op === 'topic') { topic = topic === b.dataset.topic ? '' : b.dataset.topic; paint(); }
     else if (op === 'park-menu') { parking = parking === key ? '' : key; paint(); }
     else if (op === 'park') { parking = ''; paint(); act({op: 'park', keys: [key], days: +b.dataset.days}); }
@@ -423,6 +438,8 @@ export function sectionHtml(section, rows, S, view) {
   el('search').addEventListener('input', function () { query = el('search').value || ''; paint(); });
   el('rescan').addEventListener('click', function () { act({op: 'rescan'}); });
   el('next').addEventListener('click', goNext);
+  el('theme').addEventListener('click', switchTheme);
+  if (themePick) applyTheme();   /* 数据还没到就先按记着的上色：不先闪一下别的颜色 */
   document.addEventListener('keydown', function (event) {
     if (!editing || !event.target || event.target.id !== 'note-in') return;
     if (event.key === 'Enter') { event.preventDefault(); saveNote(); }

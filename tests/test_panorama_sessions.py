@@ -381,7 +381,7 @@ var handlers = {}, confirms = [], confirmAnswer = true;
 var confirm = function (text) { confirms.push(text); return confirmAnswer; };
 var localStore = {};
 var localStorage = {getItem: function (k) { return k in localStore ? localStore[k] : null; }, setItem: function (k, v) { localStore[k] = String(v); }};
-['board', 'chips', 'facets', 'search', 'rescan', 'next'].forEach(function (id) {
+['board', 'chips', 'facets', 'search', 'rescan', 'next', 'theme'].forEach(function (id) {
   document.getElementById(id).addEventListener = function (type, fn) { handlers[id + ':' + type] = fn; };
 });
 // 假的「在画出来的行里找」：按 board 里的标记给出每一行，记下谁被滚到眼前、谁拿到了焦点（moved）
@@ -399,7 +399,8 @@ var dom = function () { var el = document.getElementById; return {title: el('tit
   next: {hidden: el('next').hidden, text: el('next').textContent, tip: el('next').title},
   board: el('board').innerHTML, chips: el('chips').innerHTML, facets: el('facets').innerHTML, empty: el('empty').textContent, emptyHidden: el('empty').hidden,
   status: el('status').textContent, statusClass: el('status').className, foot: el('foot').textContent,
-  search: el('search').placeholder, rescan: el('rescan').textContent, lost: el('lost').hidden}; };
+  search: el('search').placeholder, rescan: el('rescan').textContent, lost: el('lost').hidden,
+  theme: document.documentElement.dataset.theme, themeBtn: {text: el('theme').textContent, tip: el('theme').title}}; };
 var click = function (where, op, key, extra) {
   var data = {op: op}, k;
   for (k in (extra || {})) data[k] = extra[k];
@@ -913,6 +914,37 @@ def test_the_effects_only_move_compositor_properties_shift_no_layout_and_stand_s
     assert "inset 0 0 0 2px var(--next)" in _css_block(outside, ".next .fx-edge{"), "「下一个」的框是静态样式：动画停了它还在"
     assert "var(--warn)" in _css_block(outside, ".row.flow{") and "var(--next)" in _css_block(outside, ".row.flow.next{"), \
         "停下来以后两种还分得开：底色和色条是静态样式，不在动画里"
+
+
+def test_the_board_has_its_own_light_dark_switch_that_sticks_on_this_machine(engine):
+    tip = "只换这张看板的明暗，记在这台机器上；肥鱼别的窗口不变"
+    follows = _page(engine, [_payload(_report()), HANG])
+    assert follows["dom"]["theme"] == "dark" and "sessions-theme" not in follows["stored"], "没点过：跟肥鱼「外观」里的主题"
+    assert follows["dom"]["themeBtn"] == {"text": "浅色", "tip": tip}, "钮上写的是点了会换成什么"
+    bright = _page(engine, [_payload(dict(_report(), theme="light")), HANG])["dom"]
+    assert bright["theme"] == "light" and bright["themeBtn"]["text"] == "深色"
+
+    clicked = _page(engine, [_payload(_report()), HANG], "\nhandlers['theme:click']();")
+    assert clicked["dom"]["theme"] == "light" and clicked["dom"]["themeBtn"]["text"] == "深色"
+    assert clicked["stored"]["sessions-theme"] == "light" and len(clicked["requests"]) == 2, "记在本机，不发请求：这不是肥鱼的设置"
+    back = _page(engine, [_payload(_report()), HANG], "\nhandlers['theme:click'](); handlers['theme:click']();")
+    assert back["dom"]["theme"] == "dark" and back["stored"]["sessions-theme"] == "dark"
+
+    kept = _page(engine, [_payload(dict(_report(), theme="light")), HANG], before="localStore['sessions-theme'] = 'dark';")
+    assert kept["dom"]["theme"] == "dark" and kept["dom"]["themeBtn"]["text"] == "浅色", "点过的算数：重开页面、来新数据都不被肥鱼的主题盖回去"
+    early = _page(engine, [HANG], before="localStore['sessions-theme'] = 'light';")
+    assert early["dom"]["theme"] == "light", "数据还没到就先按记着的上色：不先闪一下别的颜色"
+    odd = _page(engine, [_payload(_report()), HANG], before="localStore['sessions-theme'] = 'blue';")
+    assert odd["dom"]["theme"] == "dark", "记着的不是深色 / 浅色：当没记过"
+
+
+def test_the_shell_has_the_theme_switch_and_its_words_exist_in_both_languages():
+    assert re.search(r'<button class="[^"]*btn[^"]*" id="theme"></button>', render.report_shell("sessions"))
+    for key in ("sessions_theme_dark", "sessions_theme_light", "sessions_theme_tip"):
+        assert key in render.SESSIONS_KEYS
+    i18n.set_language("en")
+    english = json.loads(render.report_payload(_report(), page="sessions"))["strings"]
+    assert english["sessions_theme_dark"] == "Dark" and english["sessions_theme_light"] == "Light" and english["sessions_theme_tip"].startswith("Only this board")
 
 
 def test_the_shell_has_the_next_control_and_its_words_exist_in_both_languages():
