@@ -799,6 +799,7 @@ def test_waiting_cards_flow_and_only_the_longest_waiting_one_is_next(engine):
     assert [key for key, names in classes.items() if "flow" in names] == [APPROVE, ASKED, STUCK], "等批准、等回复、没动静的都在流动；栏里照旧新的在前"
     assert "flow" not in classes[DUE] and "st-due" in classes[DUE], "搁置到期的没有 Claude 停着等：只有原来的色条"
     assert "flow" not in classes[BUSY] and "flow" not in classes[OLD]
+    assert [key for key, names in classes.items() if "run" in names] == [BUSY], "在跑的行有自己的效果；没动静的那行算等你，不算在跑"
     assert [key for key, names in classes.items() if "next" in names] == [STUCK], "「下一个」只有一行：等得最久的"
     assert out["board"].count('<span class="nx">下一个</span>') == 1 and out["board"].count('class="nx"') == 1
     assert out["board"].index('<span class="nx">') < out["board"].index("stuck on a dialog"), "记号在那一行的标题前面"
@@ -810,7 +811,7 @@ def test_waiting_cards_flow_and_only_the_longest_waiting_one_is_next(engine):
     none_shown = _page(engine, [_payload(_waiting_report()), HANG], "\nsearch('old chat');")["dom"]
     assert none_shown["next"]["hidden"] is True and 'class="nx"' not in none_shown["board"], "筛出来的里面没有在等的：顶上那个钮收起来"
     quiet = _page(engine, [_payload(_running_report()), HANG])["dom"]
-    assert quiet["next"]["hidden"] is True and " flow" not in quiet["board"] and 'class="nx"' not in quiet["board"], "没有人在等：什么都不流"
+    assert quiet["next"]["hidden"] is True and " flow" not in quiet["board"] and 'class="nx"' not in quiet["board"], "没有人在等：没有哪一行在呼吸"
 
 
 def test_a_row_only_wears_the_next_mark_when_the_page_says_so(engine):
@@ -821,15 +822,22 @@ def test_a_row_only_wears_the_next_mark_when_the_page_says_so(engine):
     script = (render.bundle(render.SESSIONS_MODULES).split("(function () {\n  if (typeof document")[0] +
               f"\nvar S = {json.dumps(strings)}, row = {json.dumps(row)}, sections = {json.dumps(report['sections'])};"
               "\nvar calm = JSON.parse(JSON.stringify(row)); calm.wait = 0;"
+              "\nvar busy = JSON.parse(JSON.stringify(calm)); busy.phase = 'working';"
+              "\nvar shelved = JSON.parse(JSON.stringify(busy)); shelved.state = 'parked';"
               "\nreturn JSON.stringify({next: rowHtml(row, S, {now: 0, next: true}), flow: rowHtml(row, S, {now: 0}), calm: rowHtml(calm, S, {now: 0}),"
+              " busy: rowHtml(busy, S, {now: 0}), shelved: rowHtml(shelved, S, {now: 0}),"
               " first: nextKey(sections), filtered: nextKey(sections, function (r) { return r.side === 'win'; }),"
               " nobody: nextKey(sections, function () { return false; }), empty: nextKey([]), missing: nextKey(undefined)});")
     out = _evaluate(engine, script)
     assert 'class="row ph-stalled flow next"' in out["next"] and '<span class="nx">下一个</span>' in out["next"]
     assert 'class="row ph-stalled flow"' in out["flow"] and 'class="nx"' not in out["flow"], "流动看这一行自己，「下一个」看页面给的"
-    layers = '<i class="fx fx-line" aria-hidden="true"></i><i class="fx fx-sheen" aria-hidden="true"></i>'
-    assert out["flow"].count(layers) == 1 and out["next"].count(layers) == 1 and out["flow"].count('class="fx ') == 2, "流动的两层是行里两个空元素"
-    assert 'class="row ph-stalled"' in out["calm"] and 'class="fx' not in out["calm"], "不流动的行不多带元素"
+    layers = '<i class="fx fx-edge" aria-hidden="true"></i><i class="fx fx-fill" aria-hidden="true"></i>'
+    assert out["flow"].count(layers) == 1 and out["next"].count(layers) == 1 and out["flow"].count('class="fx ') == 2, "呼吸的两层是行里两个空元素"
+    assert 'class="row ph-stalled"' in out["calm"] and 'class="fx' not in out["calm"], "没有效果的行不多带元素"
+    edges = "".join(f'<i class="fx fx-{side}" aria-hidden="true"></i>' for side in ("top", "right", "bottom"))
+    assert 'class="row ph-working run"' in out["busy"] and out["busy"].count(edges) == 1 and out["busy"].count('class="fx ') == 3, \
+        "在跑的行：上、右、下三条边各一个空元素（左边是原来的色条）"
+    assert " run" not in out["shelved"] and 'class="fx' not in out["shelved"], "搁置了的不亮：用户说过现在不管它"
     assert out["first"] == STUCK and out["filtered"] == APPROVE and out["nobody"] == "" and out["empty"] == "" and out["missing"] == ""
     i18n.set_language("en")
     english = json.loads(render.report_payload(_waiting_report(), page="sessions"))["strings"]
@@ -864,40 +872,45 @@ def _css_block(css: str, opener: str) -> str:
     return css[start:at - 1]
 
 
-def test_the_flow_only_moves_compositor_properties_shifts_no_layout_and_stands_still_for_reduced_motion():
+def test_the_effects_only_move_compositor_properties_shift_no_layout_and_stand_still_for_reduced_motion():
     with open(os.path.join(os.path.dirname(sessions.__file__), "page", "sessions.css"), encoding="utf-8") as handle:
         css = handle.read()
     frames = {name: _css_block(css, f"@keyframes {name}{{") for name in re.findall(r"@keyframes ([\w-]+)\{", css)}
-    assert len(frames) >= 2, "流动和「下一个」各有自己的动画"
+    assert len(frames) >= 3, "呼吸的两层和边框上的流动各有自己的动画"
     for name, body in frames.items():
         assert set(re.findall(r"([a-z-]+):", body)) <= {"transform", "opacity"}, f"{name} 只动合成器上的属性：不重排、不重画"
     used = set(re.findall(r"animation:([\w-]+) ", css))
     assert used == set(frames), "每个动画都有人用，用到的都有定义"
     running = re.findall(r"animation:([\w-]+ [^;}]*)", css)
-    assert len(running) == 4 and all(" infinite" in value for value in running), "一直在流，不是闪一下就停"
+    assert len(running) == 7 and all(" infinite" in value for value in running), "一直在动，不是闪一下就停"
     assert all(" var(--sync,0s)" in value for value in running), \
         "每个动画都从「这一拍走到哪了」接着走（写在简写里：单写 animation-delay 会被后面的简写盖回 0）"
-    paced = [(float(seconds), int(steps)) for seconds, steps in re.findall(r"animation:[\w-]+ ([\d.]+)s steps\((\d+)\) ", css)]
-    assert len(paced) == 4 and {round(steps / seconds) for seconds, steps in paced} <= {30, 15}, \
-        "每个动画一秒最多换 30 次画面、而且踩在同一个拍子上：屏幕每秒刷一百多次时，合成器不用每次都重画（实测显卡进程的占用少一半多）"
+    assert not any("steps(" in value for value in running), "连续地动：限成每秒 30 步，在真屏幕上看得出一格一格"
+    periods = [float(seconds) for seconds in re.findall(r"animation:[\w-]+ ([\d.]+)s ", css)]
+    assert len(periods) == 7 and all((12 / seconds).is_integer() for seconds in periods), "周期都整除 12 秒（sessions.js 的 FLOW_BEAT_MS）：重画接得上拍"
     flow, both = _css_block(css, ".row.flow{"), _css_block(css, ".fx{")
-    assert "position:absolute" in both and "pointer-events:none" in both, "流动的是盖在行上的两个空元素：不占位置、不挡点击"
+    assert "position:absolute" in both and "pointer-events:none" in both, "效果是盖在行上的空元素：不占位置、不挡点击"
     assert not re.search(r"::(?:before|after)[^{}]*\{[^}]*animation:[\w-]+ ", css), \
         "动画不放在伪元素上：Chrome 会为它每秒在主线程重算十几次样式（实测），真元素不会"
-    for rule in (flow, _css_block(css, ".row.flow.next{")):
+    for rule in (flow, _css_block(css, ".row.flow.next{"), _css_block(css, ".row.flow,.row.run{")):
         assert not re.search(r"(?:^|;)(?:padding|margin|border(?:-\w+)?-width|border|width|height|font[\w-]*):", rule), "不改行的尺寸：不挪版面"
     assert "var(--warn)" in flow and "var(--next)" in _css_block(css, ".row.flow.next{"), "两种颜色：等你是琥珀，「下一个」是另一个色"
     assert ".nx{" in css and ".next-go{" in css
-    speeds = dict(re.findall(r"((?:\.next )?\.fx-sheen)\{[^}]*animation:[\w-]+ ([\d.]+)s", css))
-    assert float(speeds[".next .fx-sheen"]) < float(speeds[".fx-sheen"]), "「下一个」的节奏更快"
+    speeds = dict(re.findall(r"((?:\.next )?\.fx-edge)\{[^}]*animation:[\w-]+ ([\d.]+)s", css))
+    assert float(speeds[".next .fx-edge"]) < float(speeds[".fx-edge"]), "「下一个」的节奏更快"
+
+    lines = _css_block(css, ".fx-top,.fx-bottom{"), _css_block(css, ".fx-right{")
+    assert "height:2px" in lines[0] and "width:2px" in lines[1] and all("var(--run)" in line for line in lines), \
+        "在跑的行只在边框上流动：三条 2 px 的淡绿线，行的底色不变"
+    assert css.count(".row.run") == 1 and "background" not in _css_block(css, ".row.flow,.row.run{"), "在跑的行没有自己的底色"
 
     still = _css_block(css, "@media (prefers-reduced-motion:reduce){")
     outside = css.replace(still, "")
     moving = {selector.strip() for selectors in re.findall(r"([^{}/]+)\{[^{}]*animation:[\w-]+ ", outside) for selector in selectors.split(",")}
     stopped = {selector.strip() for selector in re.search(r"([^{}]+)\{animation:none\}", still).group(1).split(",")}
-    assert len(moving) == 4 and moving <= stopped, \
-        "不要动效的人：每条带动画的规则都按原样的选择器点名停掉（只写 .row.flow 的话，更具体的 .row.flow.next 还在动）"
-    assert "border:2px solid var(--next)" in _css_block(outside, ".next .fx-line{"), "「下一个」的框是静态样式：动画停了它还在"
+    assert len(moving) == 7 and moving <= stopped, \
+        "不要动效的人：每条带动画的规则都按原样的选择器点名停掉（只写 .fx-edge 的话，更具体的 .next .fx-edge 还在动）"
+    assert "inset 0 0 0 2px var(--next)" in _css_block(outside, ".next .fx-edge{"), "「下一个」的框是静态样式：动画停了它还在"
     assert "var(--warn)" in _css_block(outside, ".row.flow{") and "var(--next)" in _css_block(outside, ".row.flow.next{"), \
         "停下来以后两种还分得开：底色和色条是静态样式，不在动画里"
 
