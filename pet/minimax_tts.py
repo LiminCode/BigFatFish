@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """MiniMax 语音合成（T2A v2）的 HTTP 客户端：一句话进，一段 mp3 出。
 
-不依赖 Qt，也不知道语音通道的存在：语音通道（``voice_chime_service._TTSWorker``）只是它的第一个调用方。
-以后要把长材料（一章书、一篇笔记）读成音频，直接用这里的 ``synthesize``（单次不到一万字符）；再长的走
-服务的异步接口（``/v1/t2a_async_v2``，还没接）。接口形状读自官方文档（2026-12）：
+不依赖 Qt，也不知道语音通道的存在：语音通道（``voice_chime_service._TTSWorker``）是它的第一个调用方，
+长材料朗读（``pet/reading.py`` 切段、``reading_service`` 逐段调这里的 ``synthesize``，单次不到一万字符）是第二个。
+服务的异步接口（``/v1/t2a_async_v2``）没接：切段之后同步接口就够用。接口形状读自官方文档（2026-12）：
 
 - ``POST https://<主机>/v1/t2a_v2``，``Authorization: Bearer <密钥>``，不再要 GroupId；
 - 成败看响应体里的 ``base_resp.status_code``（0 = 成功），HTTP 状态码几乎总是 200；
@@ -44,6 +44,8 @@ DEFAULT_VOICE = VOICES[0]
 #: 同步接口一次收不到一万字符
 TEXT_LIMIT = 9_999
 TIMEOUT_S = 30.0
+#: 默认码率（报时、台词这类短句）。长材料朗读传 64000：单声道人声够用，文件小一半（一分钟约 0.47 MB）
+DEFAULT_BITRATE = 128_000
 
 #: 不是服务给的错误码（服务的码都是正数）
 NO_KEY = -1
@@ -125,8 +127,10 @@ def _checked(data: dict) -> dict:
 
 
 def synthesize(text: str, *, api_key: str, model: str = DEFAULT_MODEL, voice_id: str = DEFAULT_VOICE,
-               speed: float = 1.0, region: str = DEFAULT_REGION, timeout: float = TIMEOUT_S) -> bytes:
-    """把 ``text`` 合成一段 mp3 并返回字节。没成就抛 ``MiniMaxError``。会联网，只该在后台线程里调。"""
+               speed: float = 1.0, region: str = DEFAULT_REGION, timeout: float = TIMEOUT_S,
+               bitrate: int = DEFAULT_BITRATE) -> bytes:
+    """把 ``text`` 合成一段 mp3 并返回字节。没成就抛 ``MiniMaxError``。会联网，只该在后台线程里调。
+    ``bitrate``：mp3 的码率（bps），服务认 32000 / 64000 / 128000 / 256000。"""
     text = str(text or "").strip()
     if not api_key:
         raise MiniMaxError(NO_KEY, "钥匙串里没有密钥（python -m pet.minimax_tts set-key）")
@@ -137,7 +141,7 @@ def synthesize(text: str, *, api_key: str, model: str = DEFAULT_MODEL, voice_id:
     payload = {
         "model": model, "text": text, "stream": False, "language_boost": "auto", "output_format": "hex",
         "voice_setting": {"voice_id": voice_id, "speed": speed, "vol": 1, "pitch": 0},
-        "audio_setting": {"sample_rate": 32000, "bitrate": 128000, "format": "mp3", "channel": 1},
+        "audio_setting": {"sample_rate": 32000, "bitrate": int(bitrate), "format": "mp3", "channel": 1},
     }
     data = _checked(_post_json(_url(region, "/v1/t2a_v2"), payload, api_key, timeout))
     body = data.get("data") if isinstance(data.get("data"), dict) else {}

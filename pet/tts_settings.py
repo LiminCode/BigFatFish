@@ -6,7 +6,11 @@
 整点报时、节日语音、点击台词朗读、会话「等你」的那一句共用一条语音通道，所以这个选择对它们全体生效。
 音色、语速、音量仍是语音报时那几项设置；MiniMax 的音色另选（两边的音色名互不相通）。
 
-不依赖 Qt：配置全景的设置表要在没有 Qt 的进程里导入它。
+同一个键下还有长材料朗读（``pet/reading.py``，ADR 0025）的三项：朗读目录、朗读缓存的上限、朗读库多大时提醒。
+朗读**总是**用 MiniMax（音色 / 模型 / 平台就是上面那三项），不管 ``provider`` 选的是谁——那个选择只管肥鱼自己出声。
+
+不依赖 Qt：配置全景的设置表要在没有 Qt 的进程里导入它。归一化是纯的：朗读目录只当一段文字收下，盘符在不在、
+文件夹有没有，到用的时候才看（``reading.locate``）。
 """
 
 from __future__ import annotations
@@ -19,6 +23,24 @@ CONFIG_KEY = "tts"
 PROVIDERS = ("edge", "minimax")
 DEFAULT_PROVIDER = "edge"
 _VOICE_MAX = 128
+#: 朗读库放哪：用户特意生成的音频，仓库和知识库之外的一个普通文件夹（收件箱是它下面的 inbox）
+DEFAULT_READING_DIR = "D:\\Reading"
+_DIR_MAX = 260
+#: 朗读缓存（复习笔记的音频，肥鱼自己管）最多占多少 MB：超了从最旧的删起
+READING_CACHE_MB_RANGE = (50, 5000)
+DEFAULT_READING_CACHE_MB = 300
+#: 朗读库超过多少 GB 就在页面和全景上提醒（只提醒，永远不替用户删）
+READING_WARN_GB_RANGE = (1, 500)
+DEFAULT_READING_WARN_GB = 5
+
+
+def _whole(value: Any, default: int, bounds: tuple[int, int]) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    try:
+        return max(bounds[0], min(bounds[1], int(value)))
+    except (OverflowError, ValueError):                 # inf / nan
+        return default
 
 
 def normalize(raw: Any) -> dict:
@@ -29,9 +51,14 @@ def normalize(raw: Any) -> dict:
     region = raw.get("minimax_region")
     voice = raw.get("minimax_voice")
     voice = voice.strip()[:_VOICE_MAX] if isinstance(voice, str) else ""
+    folder = raw.get("reading_dir")
+    folder = folder.strip()[:_DIR_MAX].strip() if isinstance(folder, str) else ""
     return {
         "provider": provider if provider in PROVIDERS else DEFAULT_PROVIDER,
         "minimax_model": model if model in minimax_tts.MODELS else minimax_tts.DEFAULT_MODEL,
         "minimax_voice": voice or minimax_tts.DEFAULT_VOICE,
         "minimax_region": region if region in minimax_tts.REGIONS else minimax_tts.DEFAULT_REGION,
+        "reading_dir": folder or DEFAULT_READING_DIR,
+        "reading_cache_mb": _whole(raw.get("reading_cache_mb"), DEFAULT_READING_CACHE_MB, READING_CACHE_MB_RANGE),
+        "reading_warn_gb": _whole(raw.get("reading_warn_gb"), DEFAULT_READING_WARN_GB, READING_WARN_GB_RANGE),
     }
