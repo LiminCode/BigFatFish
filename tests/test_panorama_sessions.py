@@ -381,10 +381,22 @@ var handlers = {}, confirms = [], confirmAnswer = true;
 var confirm = function (text) { confirms.push(text); return confirmAnswer; };
 var localStore = {};
 var localStorage = {getItem: function (k) { return k in localStore ? localStore[k] : null; }, setItem: function (k, v) { localStore[k] = String(v); }};
-['board', 'chips', 'facets', 'search', 'rescan'].forEach(function (id) {
+['board', 'chips', 'facets', 'search', 'rescan', 'next'].forEach(function (id) {
   document.getElementById(id).addEventListener = function (type, fn) { handlers[id + ':' + type] = fn; };
 });
+// 假的「在画出来的行里找」：按 board 里的标记给出每一行，记下谁被滚到眼前、谁拿到了焦点（moved）
+var moved = [];
+document.getElementById('board').querySelectorAll = function (selector) {
+  var html = document.getElementById('board').innerHTML, found = [], pattern = /data-key="([^"]+)"/g, hit;
+  if (selector !== '[data-key]') return found;
+  while ((hit = pattern.exec(html))) (function (key) {
+    found.push({dataset: {key: key}, scrollIntoView: function (how) { moved.push({scroll: key, block: how && how.block}); },
+      querySelector: function (inner) { return {focus: function () { moved.push({focus: key, on: inner}); }}; }});
+  })(hit[1]);
+  return found;
+};
 var dom = function () { var el = document.getElementById; return {title: el('title').textContent, counts: el('counts').textContent,
+  next: {hidden: el('next').hidden, text: el('next').textContent, tip: el('next').title},
   board: el('board').innerHTML, chips: el('chips').innerHTML, facets: el('facets').innerHTML, empty: el('empty').textContent, emptyHidden: el('empty').hidden,
   status: el('status').textContent, statusClass: el('status').className, foot: el('foot').textContent,
   search: el('search').placeholder, rescan: el('rescan').textContent, lost: el('lost').hidden}; };
@@ -420,7 +432,7 @@ def _payload(report: dict, revision: int = 1) -> str:
 def _page(engine, responses: list[str], steps: str = "", before: str = "") -> dict:
     setup = SESSIONS_DOM + "location.hash = '#tok-1';\nresponses = [" + ",".join(responses) + "];\n" + before
     return _evaluate(engine, FAKE_DOM + FAKE_BROWSER + setup + render.bundle(render.SESSIONS_MODULES) + steps +
-                     "\nreturn JSON.stringify({dom: dom(), confirms: confirms, delays: delays, stored: localStore, requests: requests.map(function (r) { return {path: r.path, "
+                     "\nreturn JSON.stringify({dom: dom(), confirms: confirms, delays: delays, stored: localStore, moved: moved, requests: requests.map(function (r) { return {path: r.path, "
                      "method: r.method, body: r.body ? JSON.parse(r.body) : undefined}; })});")
 
 
@@ -751,3 +763,148 @@ def test_a_quiet_working_row_is_counted_under_waiting_in_the_filter_bar_like_the
     assert "在干活<i>1</i>" in _facet(facets, "phase", "run"), "真在干活的那一个还是在干活"
     narrowed = _page(engine, [_payload(report), HANG], "\nclick('facets', 'facet', '', {facet: 'phase', value: 'wait'});")["dom"]["board"]
     assert "stuck on a dialog" in narrowed and "busy" not in narrowed
+
+
+# ───────────────────────── 等你的行在流动、等得最久的是「下一个」 ─────────────────────────
+
+STUCK, ASKED, APPROVE, DUE, BUSY, OLD = f"{WSL}:{SID[0]}", f"{WSL}:{SID[1]}", f"{WIN}:{SID[2]}", f"{WSL}:{SID[3]}", f"{WSL}:{SID[4]}", f"{WSL}:{SID[5]}"
+
+
+def _waiting_report() -> dict:
+    """「等你」那一栏四行：没动静的（等得最久）、等回复的、等批准的（刚开始等）、搁置到期的；另有一行在跑、一行早就没动。"""
+    scanned = [_scanned(SID[0], (sb.QUIET_WORKING_S + 600) / DAY, title="stuck on a dialog"), _scanned(SID[1], 1, title="asked a question"),
+               _scanned(SID[2], 1, agent=WIN, cwd="C:\\code\\beta", entry="cli", title="wants approval"),
+               _scanned(SID[3], 9, title="snooze came due"), _scanned(SID[4], 1, title="busy"), _scanned(SID[5], 30, title="old chat")]
+    live = {(WSL, SID[0]): {"phase": "working", "since": NOW - 3 * 3600}, (WSL, SID[1]): {"phase": "review", "since": NOW - 300},
+            (WIN, SID[2]): {"phase": "waiting", "since": NOW - 60}, (WSL, SID[4]): {"phase": "working", "since": NOW - 5}}
+    decisions = {(WSL, SID[3]): {"state": "parked", "until": NOW - 3600, "note": "", "at": NOW - 5 * DAY, "sig": ""}}
+    rows = sb.build(scanned, now=NOW, live=live, decisions=decisions)["rows"]
+    return sessions.page_data(rows, theme="dark", scan={"wsl": "ok"}, now=NOW)
+
+
+def _row_classes(board: str) -> dict:
+    return {key: classes.split() for classes, key in re.findall(r'<div class="(row[^"]*)" data-key="([^"]+)"', board)}
+
+
+def test_the_page_data_says_which_rows_hold_a_claude_up_and_in_what_order():
+    report = _waiting_report()
+    assert [section["id"] for section in report["sections"]] == ["attention", "working", "stale"]
+    ranks = {row["key"]: row["wait"] for section in report["sections"] for row in section["rows"]}
+    assert ranks == {STUCK: 1, ASKED: 2, APPROVE: 3, DUE: 0, BUSY: 0, OLD: 0}, "名次是服务排的：1 = 等得最久，0 = 没有 Claude 停着等"
+
+
+def test_waiting_cards_flow_and_only_the_longest_waiting_one_is_next(engine):
+    out = _page(engine, [_payload(_waiting_report()), HANG])["dom"]
+    classes = _row_classes(out["board"])
+    assert [key for key, names in classes.items() if "flow" in names] == [APPROVE, ASKED, STUCK], "等批准、等回复、没动静的都在流动；栏里照旧新的在前"
+    assert "flow" not in classes[DUE] and "st-due" in classes[DUE], "搁置到期的没有 Claude 停着等：只有原来的色条"
+    assert "flow" not in classes[BUSY] and "flow" not in classes[OLD]
+    assert [key for key, names in classes.items() if "next" in names] == [STUCK], "「下一个」只有一行：等得最久的"
+    assert out["board"].count('<span class="nx">下一个</span>') == 1 and out["board"].count('class="nx"') == 1
+    assert out["board"].index('<span class="nx">') < out["board"].index("stuck on a dialog"), "记号在那一行的标题前面"
+    assert out["next"] == {"hidden": False, "text": "下一个 ↓", "tip": "等你最久的那个对话：点一下滚到它那一行"}
+
+    narrowed = _page(engine, [_payload(_waiting_report()), HANG], "\nsearch('approval');")["dom"]
+    assert [key for key, names in _row_classes(narrowed["board"]).items() if "next" in names] == [APPROVE], "筛掉了等得最久的：轮到筛出来的里面排最前的"
+    assert narrowed["next"]["hidden"] is False
+    none_shown = _page(engine, [_payload(_waiting_report()), HANG], "\nsearch('old chat');")["dom"]
+    assert none_shown["next"]["hidden"] is True and 'class="nx"' not in none_shown["board"], "筛出来的里面没有在等的：顶上那个钮收起来"
+    quiet = _page(engine, [_payload(_running_report()), HANG])["dom"]
+    assert quiet["next"]["hidden"] is True and " flow" not in quiet["board"] and 'class="nx"' not in quiet["board"], "没有人在等：什么都不流"
+
+
+def test_a_row_only_wears_the_next_mark_when_the_page_says_so(engine):
+    report = _waiting_report()
+    row = next(row for row in report["sections"][0]["rows"] if row["key"] == STUCK)
+    assert row["wait"] == 1 and row["phase"] == "stalled"
+    strings = json.loads(render.report_payload(report, page="sessions"))["strings"]
+    script = (render.bundle(render.SESSIONS_MODULES).split("(function () {\n  if (typeof document")[0] +
+              f"\nvar S = {json.dumps(strings)}, row = {json.dumps(row)}, sections = {json.dumps(report['sections'])};"
+              "\nvar calm = JSON.parse(JSON.stringify(row)); calm.wait = 0;"
+              "\nreturn JSON.stringify({next: rowHtml(row, S, {now: 0, next: true}), flow: rowHtml(row, S, {now: 0}), calm: rowHtml(calm, S, {now: 0}),"
+              " first: nextKey(sections), filtered: nextKey(sections, function (r) { return r.side === 'win'; }),"
+              " nobody: nextKey(sections, function () { return false; }), empty: nextKey([]), missing: nextKey(undefined)});")
+    out = _evaluate(engine, script)
+    assert 'class="row ph-stalled flow next"' in out["next"] and '<span class="nx">下一个</span>' in out["next"]
+    assert 'class="row ph-stalled flow"' in out["flow"] and 'class="nx"' not in out["flow"], "流动看这一行自己，「下一个」看页面给的"
+    layers = '<i class="fx fx-line" aria-hidden="true"></i><i class="fx fx-sheen" aria-hidden="true"></i>'
+    assert out["flow"].count(layers) == 1 and out["next"].count(layers) == 1 and out["flow"].count('class="fx ') == 2, "流动的两层是行里两个空元素"
+    assert 'class="row ph-stalled"' in out["calm"] and 'class="fx' not in out["calm"], "不流动的行不多带元素"
+    assert out["first"] == STUCK and out["filtered"] == APPROVE and out["nobody"] == "" and out["empty"] == "" and out["missing"] == ""
+    i18n.set_language("en")
+    english = json.loads(render.report_payload(_waiting_report(), page="sessions"))["strings"]
+    assert english["sessions_next"] == "Next" and english["sessions_next_go"] == "Next ↓" and english["sessions_next_tip"].startswith("The conversation")
+
+
+def test_the_next_control_scrolls_to_the_card_and_focuses_its_open_button_only_when_clicked(engine):
+    jump = '[data-op="jump"]'
+    refreshed = _page(engine, [_payload(_waiting_report()), _payload(_waiting_report(), revision=2), HANG], "\nsearch('a'); search('');")
+    assert len(refreshed["requests"]) == 3 and refreshed["moved"] == [], "来了新数据、换了筛选都重画，但不替人滚屏、不抢焦点"
+    clicked = _page(engine, [_payload(_waiting_report()), HANG], "\nhandlers['next:click']();")
+    assert clicked["moved"] == [{"scroll": STUCK, "block": "center"}, {"focus": STUCK, "on": jump}], "点了才滚过去，焦点落在那一行的「打开」上"
+    assert len(clicked["requests"]) == 2, "只是带路：不发请求"
+    folded = _page(engine, [_payload(_waiting_report()), HANG], "\nclick('board', 'fold', '', {section: 'attention'});"
+                   "\nvar gone = document.getElementById('board').innerHTML.indexOf('stuck on a dialog') < 0;"
+                   "\nif (gone) handlers['next:click']();")
+    assert "stuck on a dialog" in folded["dom"]["board"] and "▾ 等你" in folded["dom"]["board"], "那一栏折着：先打开"
+    assert folded["moved"] == [{"scroll": STUCK, "block": "center"}, {"focus": STUCK, "on": jump}]
+    narrowed = _page(engine, [_payload(_waiting_report()), HANG], "\nsearch('approval'); handlers['next:click']();")
+    assert narrowed["moved"][0] == {"scroll": APPROVE, "block": "center"}, "带去的是页面上标着「下一个」的那一行"
+    nobody = _page(engine, [_payload(_running_report()), HANG], "\nhandlers['next:click']();")
+    assert nobody["moved"] == []
+
+
+def _css_block(css: str, opener: str) -> str:
+    """``opener``（以 ``{`` 结尾）开头的那一块里的内容，按括号配对取。"""
+    start = css.index(opener) + len(opener)
+    depth, at = 1, start
+    while depth:
+        depth += {"{": 1, "}": -1}.get(css[at], 0)
+        at += 1
+    return css[start:at - 1]
+
+
+def test_the_flow_only_moves_compositor_properties_shifts_no_layout_and_stands_still_for_reduced_motion():
+    with open(os.path.join(os.path.dirname(sessions.__file__), "page", "sessions.css"), encoding="utf-8") as handle:
+        css = handle.read()
+    frames = {name: _css_block(css, f"@keyframes {name}{{") for name in re.findall(r"@keyframes ([\w-]+)\{", css)}
+    assert len(frames) >= 2, "流动和「下一个」各有自己的动画"
+    for name, body in frames.items():
+        assert set(re.findall(r"([a-z-]+):", body)) <= {"transform", "opacity"}, f"{name} 只动合成器上的属性：不重排、不重画"
+    used = set(re.findall(r"animation:([\w-]+) ", css))
+    assert used == set(frames), "每个动画都有人用，用到的都有定义"
+    running = re.findall(r"animation:([\w-]+ [^;}]*)", css)
+    assert len(running) == 4 and all(" infinite" in value for value in running), "一直在流，不是闪一下就停"
+    assert all(" var(--sync,0s)" in value for value in running), \
+        "每个动画都从「这一拍走到哪了」接着走（写在简写里：单写 animation-delay 会被后面的简写盖回 0）"
+    paced = [(float(seconds), int(steps)) for seconds, steps in re.findall(r"animation:[\w-]+ ([\d.]+)s steps\((\d+)\) ", css)]
+    assert len(paced) == 4 and {round(steps / seconds) for seconds, steps in paced} <= {30, 15}, \
+        "每个动画一秒最多换 30 次画面、而且踩在同一个拍子上：屏幕每秒刷一百多次时，合成器不用每次都重画（实测显卡进程的占用少一半多）"
+    flow, both = _css_block(css, ".row.flow{"), _css_block(css, ".fx{")
+    assert "position:absolute" in both and "pointer-events:none" in both, "流动的是盖在行上的两个空元素：不占位置、不挡点击"
+    assert not re.search(r"::(?:before|after)[^{}]*\{[^}]*animation:[\w-]+ ", css), \
+        "动画不放在伪元素上：Chrome 会为它每秒在主线程重算十几次样式（实测），真元素不会"
+    for rule in (flow, _css_block(css, ".row.flow.next{")):
+        assert not re.search(r"(?:^|;)(?:padding|margin|border(?:-\w+)?-width|border|width|height|font[\w-]*):", rule), "不改行的尺寸：不挪版面"
+    assert "var(--warn)" in flow and "var(--next)" in _css_block(css, ".row.flow.next{"), "两种颜色：等你是琥珀，「下一个」是另一个色"
+    assert ".nx{" in css and ".next-go{" in css
+    speeds = dict(re.findall(r"((?:\.next )?\.fx-sheen)\{[^}]*animation:[\w-]+ ([\d.]+)s", css))
+    assert float(speeds[".next .fx-sheen"]) < float(speeds[".fx-sheen"]), "「下一个」的节奏更快"
+
+    still = _css_block(css, "@media (prefers-reduced-motion:reduce){")
+    outside = css.replace(still, "")
+    moving = {selector.strip() for selectors in re.findall(r"([^{}/]+)\{[^{}]*animation:[\w-]+ ", outside) for selector in selectors.split(",")}
+    stopped = {selector.strip() for selector in re.search(r"([^{}]+)\{animation:none\}", still).group(1).split(",")}
+    assert len(moving) == 4 and moving <= stopped, \
+        "不要动效的人：每条带动画的规则都按原样的选择器点名停掉（只写 .row.flow 的话，更具体的 .row.flow.next 还在动）"
+    assert "border:2px solid var(--next)" in _css_block(outside, ".next .fx-line{"), "「下一个」的框是静态样式：动画停了它还在"
+    assert "var(--warn)" in _css_block(outside, ".row.flow{") and "var(--next)" in _css_block(outside, ".row.flow.next{"), \
+        "停下来以后两种还分得开：底色和色条是静态样式，不在动画里"
+
+
+def test_the_shell_has_the_next_control_and_its_words_exist_in_both_languages():
+    shell = render.report_shell("sessions")
+    assert re.search(r'<button class="[^"]*next-go[^"]*" id="next" hidden></button>', shell), "顶上那个钮：没数据时藏着"
+    for key in ("sessions_next", "sessions_next_go", "sessions_next_tip"):
+        assert key in render.SESSIONS_KEYS
+        assert all(str(i18n.table(language).get(f"panorama.ui.{key}") or "").strip() for language in ("zh", "en"))

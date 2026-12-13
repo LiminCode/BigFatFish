@@ -14,6 +14,7 @@
 - ``sections[]``：``{id, title, hint, rows[]}``，顺序即 ``session_board.SECTIONS``，空的不给；
 - 每行：``key``（``通道:会话ID``）、``title``、``topic``、``ticket``、``side``（``wsl`` / ``win``）、``where``（来源 + 「· WSL」）、``host`` / ``host_text``（来源的图标种类和名字，不带 WSL）、``folder``、``cwd``、``branch``、
   ``prompt``（最后一句提问，截过）、``reply``（Claude 在主对话里最后说的那段，去掉 Markdown 记号、截过）、``seen``（``YYYY-MM-DD HH:MM:SS``，页面自己算多久前）、``days``、``phase`` / ``phase_text``（标着在干活却很久没动静的是 ``stalled``）、``live``、
+  ``wait``（有一个 Claude 停着等人的行的名次，1 = 等得最久；0 = 不算。页面让 ``wait > 0`` 的行流动、把筛出来的里面名次最前的标成「下一个」）、
   ``state``（``done`` / ``parked`` / ``due`` / 空）、``until``（``MM-DD``）、``note``、``workspace``、``tab``、``store``（记录文件在哪）、``size``、``resume``。
 
 动作 ``POST /api/actions/session_board {op, keys?, key?, days?, text?}``（界面线程上跑）：``done`` / ``park`` / ``keep``（多选）、
@@ -176,7 +177,7 @@ def row_dict(row: dict) -> dict:
         "side": "wsl" if agent == sb.WSL_AGENT else "win", "where": where, "host": detail.host, "host_text": host_text, "folder": row["folder"], "cwd": row["cwd"],
         "branch": row["git_branch"], "prompt": row["last_prompt"], "reply": row["last_reply"],
         "seen": f"{dt.datetime.fromtimestamp(row['seen']):%Y-%m-%d %H:%M:%S}" if row["seen"] else "", "days": int(row["age_days"]),
-        "phase": phase, "phase_text": phase_text, "live": row["live"], "state": state,
+        "phase": phase, "phase_text": phase_text, "live": row["live"], "wait": row["wait"], "state": state,
         "until": f"{dt.datetime.fromtimestamp(row['until']):%m-%d}" if row["until"] else "", "note": row["note"],
         "workspace": row["workspace"], "tab": "open" if row["tab_open"] else "", "store": row["path"], "size": _size_text(row["size"]),
         "resume": f"claude --resume {sid}",

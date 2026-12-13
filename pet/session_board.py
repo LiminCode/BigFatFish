@@ -14,6 +14,7 @@
   ``session-board.json``。只存会话 ID、通道、时间、那句话和「当时最后一句提问」的摘要（不是原文）。
 - 归类（``build``）：扫到的对话 + 此刻活着的会话 + 决定 → 每行落在哪一栏。完成 / 搁置在对话**又动了**
   （在干活、等批准，或最后一句提问换了）时自动作废——和会话小鱼「关闭这只」同一个道理。
+  「等你」那一栏里真有一个 Claude 停着等人的行另排一个名次（``waiting_order``）：页面让它们流动，把等得最久的标成「下一个」。
 - 主题（``topic_of``）：标题或分支里像工单号的那一段 → 所在工作区 → 文件夹名；看板按它把同一件事的对话归到一起。
 
 阻塞调用（读文件、起 wsl.exe）都由调用方放到后台线程。
@@ -490,6 +491,27 @@ def next_quiet_check(rows: Iterable[dict], *, now: float) -> int:
     return int(min(due)) + 2 if due else 0
 
 
+#: 这两个阶段是一个 Claude 停下来等人：等批准、回合结束等回复。标着在干活却没动静的（``stalled``）也算，见 ``holds_a_claude_up``
+_BLOCKED_PHASES = ("waiting", "review")
+
+
+def holds_a_claude_up(row: dict) -> bool:
+    """这一行是不是有一个 Claude 停着、等人动手才能往下走：在「等你」那一栏，且是等批准 / 等回复 / 在干活却没动静。
+
+    搁置到期的不算：它也在「等你」那一栏，但那是用户给自己定的提醒，没有谁停着等。用户搁置了、标了完成的也不算
+    （它们不在这一栏）——他已经说过「现在不管」。"""
+    return row["section"] == "attention" and (bool(row["stalled"]) or row["phase"] in _BLOCKED_PHASES)
+
+
+def waiting_order(rows: Iterable[dict]) -> list[Key]:
+    """停着等人的那些行（``holds_a_claude_up``）的键，**等得最久的在前**：先等的先办。
+
+    从哪一刻起算等：行里的 ``seen``——等批准 / 等回复的是换到那个阶段的时刻（和最后一条带时间的记录取较大者），
+    没动静的是记录不再有新行的那一刻。同一刻开始等的按通道、再按会话 ID 排，所以结果不随扫描的顺序变。"""
+    waiting = sorted((float(row["seen"]), row["agent"], row["session_id"]) for row in rows if holds_a_claude_up(row))
+    return [(agent, session_id) for _seen, agent, session_id in waiting]
+
+
 def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, decisions: dict | None = None,
           tabs: dict | None = None, workspaces: dict | None = None) -> dict:
     """扫到的对话 + 活着的会话 + 决定 → 看板的行。
@@ -500,6 +522,7 @@ def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, deci
 
     返回 ``{"rows": [...], "reopened": [键…]}``：行按栏的顺序、栏内新的在前（搁置的按到期时间）；``reopened`` 是决定
     作废了的那些，调用方回 GUI 线程把它们从决定里清掉。活着却没扫到的会话（刚开、还没有记录）也有一行。
+    每行的 ``wait`` 是它在 ``waiting_order`` 里的名次（1 = 等得最久），没有 Claude 停着等的是 0。
     """
     live, decisions, tabs, workspaces = live or {}, decisions or {}, tabs or {}, workspaces or {}
     rows, reopened, seen_keys = [], [], set()
@@ -531,7 +554,7 @@ def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, deci
             "path": str(item.get("path") or ""), "distro": str(item.get("distro") or ""), "phase": phase, "live": bool(phase), "stalled": stalled,
             "state": state, "until": float(decision.get("until") or 0.0) if state in (STATE_PARKED, STATE_DUE) else 0.0,
             "note": str(decision.get("note") or ""), "workspace": workspace, "tab_open": bool(tab.get("open")),
-            "section": section_of(state=state, phase=phase, age_days=age_days, stalled=stalled),
+            "section": section_of(state=state, phase=phase, age_days=age_days, stalled=stalled), "wait": 0,
         })
 
     for item in scanned:
@@ -545,4 +568,7 @@ def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, deci
             add(key, {"seen": float(info.get("since") or now)})
     order = {name: index for index, name in enumerate(SECTIONS)}
     rows.sort(key=lambda row: (order[row["section"]], row["until"] if row["section"] == "parked" else -row["seen"]))
+    rank = {key: index for index, key in enumerate(waiting_order(rows), start=1)}
+    for row in rows:
+        row["wait"] = rank.get((row["agent"], row["session_id"]), 0)
     return {"rows": rows, "reopened": reopened}

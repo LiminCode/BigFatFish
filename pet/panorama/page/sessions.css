@@ -2,10 +2,10 @@
    Metro：方角、实色块、白字不描边、悬停提亮加玻璃阴影。一眼看的顺序：
    栏的颜色（栏头色块 + 行左边的色条）→ 标题 → Claude 最后说的那段 → 自己最后那句提问（淡）→ 其余（主题片、在哪、时间，更淡）。
    深色主题的阶段色是亮色，压在上面的字用深色（--on-fill），浅色主题用白字。
-   阶段色：等你 = 琥珀，在跑 = 绿，休息中 = 蓝，其余不上色。VS Code 这个来源用它自己的蓝和标（最常用，要一眼认出）；
+   阶段色：等你 = 琥珀，在跑 = 绿，休息中 = 蓝，其余不上色。有 Claude 停着等人的行颜色在流动，等得最久的那一行（「下一个」）用 --next（紫）。VS Code 这个来源用它自己的蓝和标（最常用，要一眼认出）；
    Windows / WSL / Claude 桌面版的图标也是各自的标和颜色（Win11 的蓝、Ubuntu 的橙、Claude 的橙），只是图标上色、底不上色。主题片按名字取八个偏淡的实色之一（和工作简报的来源色同一套）。 */
 :root{color-scheme:dark;--bad:#ff6b61;--ok:#3cb371;--warn:#ffa94d;--info:#6cb4ff;--teal:#4fb3a9;--plum:#a08ce0;--claude:#e08a64;--on-fill:#17171c;--vscode:#007acc;--win:#2b8fe6;--ubuntu:#e95420;
-  --glass:0 8px 24px rgba(0,0,0,.30);
+  --glass:0 8px 24px rgba(0,0,0,.30);--next:var(--plum);
   --tone0:#c4603a;--tone1:#3b7dc4;--tone2:#7a62b8;--tone3:#b85c7a;--tone4:#2f8f86;--tone5:#b8832e;--tone6:#5a8a3c;--tone7:#5468b8}
 :root[data-theme="light"]{color-scheme:light;--bad:#d93025;--ok:#2e8b57;--warn:#c2630a;--info:#0a6fd6;--teal:#2a8a80;--plum:#7560b8;--claude:#c15f3c;--on-fill:#fff;--vscode:#007acc;--win:#0078d4;--ubuntu:#e95420;
   --glass:0 8px 22px rgba(0,0,0,.10);
@@ -37,6 +37,8 @@ button{font:inherit;color:inherit}
 .btn:disabled{background:var(--m-tile);color:var(--m-disabled);cursor:default;filter:none}
 .btn.ghost{background:var(--m-tile);color:var(--m-text)}.row .btn.ghost{background:var(--m-page)}.btn.ghost:hover{background:var(--m-tile-hover);filter:none}
 .btn.sm{padding:3px 9px;font-size:12px}
+/* 顶上的「下一个 ↓」：和「下一个」那一行同一个色，点了滚到它那里 */
+.next-go{background:var(--next);color:var(--on-fill);font-weight:600;padding:3px 10px;font-size:12.5px;align-self:center}
 
 /* 主题片：顶上那排是实色白字；行里同一个色、淡底色字，不和标题抢眼 */
 .chip{display:inline-flex;align-items:center;gap:6px;background:var(--m-tile);color:var(--m-muted);border:0;padding:1px 8px;font-size:12px;line-height:1.6;white-space:nowrap}
@@ -84,6 +86,33 @@ main{padding-top:16px;padding-bottom:56px}
 .ph-waiting,.ph-review,.ph-stalled,.st-due{border-left-color:var(--warn)}
 .ph-working{border-left-color:var(--ok)}
 .ph-resting{border-left-color:var(--info)}
+/* 等你：有一个 Claude 停着等人的行（.flow）颜色一直在流——底边一道琥珀色的光向右走，一片淡淡的光从左扫到右。
+   其中等得最久的那一行（.next，「下一个」）换一个色、换一种节奏：一圈框一明一暗，光扫得更快，标题前有个记号（.nx）。
+   流动的是行里两个空元素（.fx-line / .fx-sheen，sessions.js 只给 .flow 的行放），绝对定位——不占位置、不挡点击，出界的部分由行裁掉。
+   不用 ::before / ::after：Chrome 给伪元素上的动画每秒在主线程重算十几次样式（实测 12.6 次 / 秒），真元素是 0 次。
+   只动 transform / opacity（合成器上跑：不重排、不重画）。重画换了新元素时靠 --sync（负的延迟，sessions.js 重画时写）
+   接着上一拍走，不跳回开头；延迟写在 animation 简写里——单写 animation-delay 会被后面规则的简写盖回 0。
+   节奏用 steps()：每秒 30 步（框的明暗 15 步），几个动画同一刻起步、踩在同一个拍子上。屏幕每秒刷一百多次时，
+   画面没变的那些帧合成器不重画——实测显卡进程的占用从一个核的 10% 降到 4% 上下（docs/session-board.md 有数字）。
+   底色、色条、框都是静态样式：停掉动效（文件末尾的 prefers-reduced-motion）后两种照样分得开。 */
+.row.flow{overflow:hidden;overflow:clip;background:color-mix(in srgb,var(--warn) 7%,var(--m-tile))}
+.row.flow:hover{background:color-mix(in srgb,var(--warn) 7%,var(--m-tile-hover))}
+.fx{position:absolute;pointer-events:none}
+/* 底边的线：两段首尾相接的渐变，宽是行的两倍，向右挪半个自己正好接上 */
+.fx-line{left:-100%;bottom:0;width:200%;height:2px;
+  background:linear-gradient(90deg,transparent,var(--warn) 25%,transparent 50%,var(--warn) 75%,transparent);animation:flow-line 6s steps(180) var(--sync,0s) infinite}
+.fx-sheen{left:0;top:0;bottom:0;width:40%;
+  background:linear-gradient(100deg,transparent,color-mix(in srgb,var(--warn) 20%,transparent) 50%,transparent);animation:flow-sheen 6s steps(180) var(--sync,0s) infinite}
+.row.flow.next{border-left-color:var(--next);background:color-mix(in srgb,var(--next) 12%,var(--m-tile))}
+.row.flow.next:hover{background:color-mix(in srgb,var(--next) 12%,var(--m-tile-hover))}
+.next .fx-line{left:0;top:0;right:0;bottom:0;width:auto;height:auto;background:none;border:2px solid var(--next);
+  animation:next-pulse 1.2s steps(18) var(--sync,0s) infinite alternate}
+.next .fx-sheen{width:28%;
+  background:linear-gradient(100deg,transparent,color-mix(in srgb,var(--next) 38%,transparent) 50%,transparent);animation:flow-sheen 2.4s steps(72) var(--sync,0s) infinite}
+.nx{background:var(--next);color:var(--on-fill);font-size:12px;font-weight:600;line-height:1.6;padding:0 7px;white-space:nowrap}
+@keyframes flow-line{from{transform:translateX(0)}to{transform:translateX(50%)}}
+@keyframes flow-sheen{from{transform:translateX(-100%)}to{transform:translateX(360%)}}
+@keyframes next-pulse{from{opacity:1}to{opacity:.3}}
 .tog{background:none;border:0;cursor:pointer;color:var(--m-muted);padding:2px 4px;font-size:12px;line-height:1.9}
 .tog:focus-visible{outline:2px solid var(--m-outline)}
 .main{flex:1;min-width:0}
@@ -141,4 +170,9 @@ main{padding-top:16px;padding-bottom:56px}
 .more code{font:12.5px/1.5 "Cascadia Mono",Consolas,monospace;color:var(--m-text);background:var(--m-page);padding:1px 7px;overflow-wrap:anywhere;white-space:pre-wrap}
 .more .size{color:var(--m-muted);font-size:12px}
 @media (max-width:720px){.top{position:static}.wrap{padding:0 14px}.row{flex-wrap:wrap}.side{flex-direction:row;align-items:center;width:100%;justify-content:space-between;padding-left:26px}.acts{opacity:1}}
-@media (prefers-reduced-motion:reduce){.row,.acts{transition:none}}
+/* 不要动效：流动和明暗都停。等你的行剩淡琥珀底 + 底边一道琥珀实线，「下一个」剩紫底 + 紫框 + 记号。
+   带动画的规则要按原样的选择器一条条点名：只写 .fx-line 的话，更具体的 .next .fx-line 还在动 */
+@media (prefers-reduced-motion:reduce){.row,.acts{transition:none}
+  .fx-line,.fx-sheen,.next .fx-line,.next .fx-sheen{animation:none}
+  .fx-sheen{display:none}
+  .fx-line{left:0;width:100%;background:var(--warn)}}
