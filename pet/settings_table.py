@@ -349,7 +349,7 @@ _AGENT_LINK_GROUPS = {
     "session_history": ("session_history", "session_history_rows", "session_history_days", "session_history_max"),
     "link_sounds": ("sound_enabled", "sound_start_enabled", "sound_start_path", "sound_attention_enabled", "sound_attention_path",
                     "sound_done_enabled", "sound_done_path", "sound_error_enabled", "sound_error_path", "sound_volume",
-                    "sound_cooldown_seconds"),
+                    "sound_cooldown_seconds", "waiting_callout_enabled", "waiting_callout_seconds"),
 }
 _AGENT_LINK_ELSEWHERE = {
     "dsh": "DSH 联动的菜单项 2026-10-14 下线；从页面打开只会起一个没有桥接插件的监视器，所以不给开（要不要整个删掉另议）",
@@ -559,6 +559,13 @@ GROUPS: tuple[Group, ...] = (
                 hint="settings.link_sounds.volume_hint"),
         Setting("sound_cooldown_seconds", "number", bounds=(0.0, 30.0), unit="settings.unit.seconds", disclosure="advanced",
                 depends_on="sound_enabled", text="settings.dlg.cooldown", hint="settings.dlg.keeps_sounds_from_firing_too"),
+        # 等你时念一句（2026-12-13，pet/waiting_callout.py）：不挂在提示音总开关下——提示音是「响一声」，这个是「人没回来才开口」，
+        # 两个可以各开各的。秒数 5~600 照抄 _clean_agent_link_data 的夹值；每 5 秒一次的检查读配置的当前值，存了就生效。
+        Setting("waiting_callout_enabled", "toggle", text="settings.link_sounds.waiting_callout_enabled",
+                hint="settings.link_sounds.waiting_callout_enabled_hint"),
+        Setting("waiting_callout_seconds", "number", bounds=(5.0, 600.0), unit="settings.unit.seconds",
+                depends_on="waiting_callout_enabled", text="settings.link_sounds.waiting_callout_seconds",
+                hint="settings.link_sounds.waiting_callout_seconds_hint"),
     ), "panorama.feature.link_sounds"),
     # 灵动岛「最近的对话」：保留几天、最多几条这两项以前只能手改 config.json，这次一起露出来。
     _agent_link_group("session_history", "personal", (

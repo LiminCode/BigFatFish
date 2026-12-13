@@ -186,6 +186,38 @@ def test_a_finished_turn_waits_for_the_user_until_they_have_looked(shell, contro
     assert fish.caption == "又改了 · 休息中", "看过之后不会自己变回等你回复"
 
 
+def test_a_finished_turn_is_called_out_when_nobody_comes_back(shell, controller):
+    """「等你回复 / 等你批准」之后人没回来 → 念一句；去看过（落回休息）就不念。接的是登记表的 sessions_changed。"""
+    from pet.waiting_callout import WaitingCallout
+
+    now, spoken = [100.0], []
+    callout = WaitingCallout(sessions=controller.sessions, settings=lambda: (True, 30.0),
+                             speak=lambda text: spoken.append(text) or True, away=lambda limit: True,
+                             clock=lambda: now[0])
+    controller.sessions_changed.connect(callout.sync)
+
+    controller.on_session_update("claude_wsl", _update(project="api"))
+    assert not callout.is_armed(), "在干活：没什么可念的"
+    controller.on_session_update("claude_wsl", _update(phase="resting", title="Fix login loop", project="api"))
+    assert callout.is_armed()
+    now[0] += 30
+    callout.check()
+    assert spoken == ["Fix login loop，等你回复"], "标签上的「(WSL)」后缀不念"
+
+    controller.on_session_update("claude_wsl", _update(phase="working", title="Fix login loop", project="api"))
+    controller.on_session_update("claude_wsl", _update(phase="waiting", title="Fix login loop", project="api"))
+    now[0] += 30
+    callout.check()
+    assert spoken[-1] == "Fix login loop，等你批准"
+
+    controller.on_session_update("claude_wsl", _update(phase="resting", title="Fix login loop", project="api"))
+    assert callout.is_armed()
+    assert controller.acknowledge(("claude_wsl", "A")) is True       # 用户点了「跳到对话」
+    now[0] += 30
+    callout.check()
+    assert len(spoken) == 2 and not callout.is_armed()
+
+
 def test_the_next_prompt_clears_the_reminder_and_the_next_finish_raises_it_again(shell, controller):
     controller.on_session_update("claude", _update(project="p"))
     (fish,) = _session_pets(shell)
