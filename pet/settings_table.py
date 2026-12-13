@@ -45,7 +45,9 @@ from . import memory_distill as md
 from .click_sound import BUILTIN_AGENT_SOUNDS      # 导入时不碰 Qt（QtMultimedia 在它里面是惰性的）
 from . import session_card_themes as sct
 from . import personal_vault as pv
+from . import minimax_tts
 from . import slack_watch as sw
+from . import tts_settings as tts
 from . import vault_sync as vs
 from . import work_briefing as wb
 from . import work_notes as wn
@@ -371,6 +373,10 @@ def _sound_event(event: str, title: str, hint: str) -> tuple[Setting, Setting]:
                     text=f"settings.link_sounds.sound_{event}_path", hint="settings.link_sounds.path_hint"))
 
 
+#: MiniMax 内置音色在下拉里显示的名字：``Chinese (Mandarin)_Warm_Bestie`` → ``settings.tts.voice.warm_bestie``
+_MINIMAX_VOICE_LABELS = tuple((voice, "settings.tts.voice." + voice.split("_", 1)[1].lower()) for voice in minimax_tts.VOICES)
+
+
 #: 会话小鱼上限的硬顶，抄自 ``config.SESSION_PETS_MAX_CAP``（不能导入 ``pet.config``：它经 speech_bubble_text 带进 Qt，
 #: 而本模块要在没有 Qt 的进程里能用）。两边对不上时 ``tests/test_settings_table.py`` 会红。
 _SESSION_PETS_MAX_CAP = 40
@@ -480,6 +486,17 @@ GROUPS: tuple[Group, ...] = (
         Setting("interval_minutes", "number", bounds=vs.INTERVAL_RANGE, unit="settings.unit.minutes", depends_on="enabled"),
         Setting("idle_minutes", "number", bounds=vs.IDLE_RANGE, unit="settings.unit.minutes", depends_on="enabled"),
     ), title_key="settings.vault_sync.section"),
+    # 语音合成来源（2026-12-13）：整条语音通道（报时、节日语音、台词朗读、「等你时念一句」）用哪个服务合成。
+    # MiniMax 的音色是下拉 + 自填（自己克隆的音色）；密钥不在这张表里——它在系统钥匙串，页面只管选来源。
+    # 音色 / 语速 / 音量那几项（voice_chime_*）还在设置窗口的「语音」里，等 M7 搬那一组时并过来。
+    Group("tts", "voice", tts.CONFIG_KEY, "personal", tts.normalize, (
+        Setting("provider", "choice", choices=tts.PROVIDERS,
+                labels=tuple((provider, f"settings.tts.provider.{provider}") for provider in tts.PROVIDERS)),
+        Setting("minimax_voice", "choice_or_text", choices=minimax_tts.VOICES, labels=_MINIMAX_VOICE_LABELS),
+        Setting("minimax_model", "choice", choices=minimax_tts.MODELS),
+        Setting("minimax_region", "choice", choices=minimax_tts.REGIONS, disclosure="advanced",
+                labels=tuple((region, f"settings.tts.region.{region}") for region in minimax_tts.REGIONS)),
+    ), title_key="settings.tts.section"),
     # 会话记忆蒸馏：一个配置键（memory_distill）分两组，和配置全景上的两块磁贴一一对应。
     # 个人侧这组还管抽取（总开关、扫不扫 WSL、保留几天、哪些目录算公司）：抽取在 Windows 这边跑，不靠 WSL。
     # 个人侧的模型存空串 = 跟 AI 对话一致；公司侧的模型名拼进 shell 命令（claude -p --model），过 normalize 的白名单。

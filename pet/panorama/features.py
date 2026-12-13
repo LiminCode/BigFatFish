@@ -21,6 +21,7 @@ from .. import capture_organize as co
 from .. import memory_distill as md
 from .. import personal_vault as pv
 from .. import slack_watch
+from .. import tts_settings
 from .. import vault_sync
 from .. import work_briefing as wb
 from .. import work_notes
@@ -73,6 +74,12 @@ REVIEW_ACTION = {"name": "open_report", "words": "review_open", "ask": False, "b
 def _vault_sync(cfg):
     s = vault_sync.normalize(cfg.get(vault_sync.CONFIG_KEY))
     return _settings(s["enabled"], every_minutes=s["interval_minutes"])
+
+
+def _tts(cfg):
+    """语音合成来源：一直「开着」（语音通道总要有个来源）；「模型」一栏写实际在用的——MiniMax 的模型名或 edge-tts。"""
+    s = tts_settings.normalize(cfg.get(tts_settings.CONFIG_KEY))
+    return _settings(True, s["minimax_model"] if s["provider"] == "minimax" else "edge-tts")
 
 
 def _briefing(cfg):
@@ -163,6 +170,8 @@ FEATURES: tuple[Feature, ...] = (
     Feature("vault_sync", "link", "repo", "vault_sync", _vault_sync, note="vault_sync",
             writes=(("vault_personal", "github", _always),), jobs=(vault_sync.JOB, vault_sync.CHECK_JOB), late="interval",
             report="activity"),
+    # 语音合成来源：整条语音通道用哪个服务出声（edge-tts / MiniMax）。不调大模型，所以走 link 这条路
+    Feature("tts", "link", "bell", tts_settings.CONFIG_KEY, _tts, note="tts"),
     Feature("link_wsl", "link", "link", "agent_link.claude_wsl", _link("claude_wsl", sys.platform == "win32"),
             settings_group="link_wsl", writes=(("set_wsl", "config", _always),), note="link_wsl"),
     # 设置已经搬到配置全景（settings_table 里登记了这个键）：磁贴上是「设置」按钮，不再指向设置窗口的哪一页

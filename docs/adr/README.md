@@ -71,3 +71,4 @@ PR 满足下面**任意一条**才新增一份 ADR：
 | [0021](0021-captures-land-one-file-each.md) | 随手记一条一个文件；整理的规矩只有一份，在私有库里 |
 | [0022](0022-panorama-service-stays-up.md) | 配置全景的本机服务跟着肥鱼起停，端口和令牌跨重启保留；页面断了自己重连 |
 | [0023](0023-the-board-lists-conversations-not-processes.md) | 会话看板按对话记录列，不按进程列；清点的记号只存在肥鱼这边，对话又被用了就自己作废 |
+| [0024](0024-speech-has-a-paid-source-and-a-free-fallback.md) | 语音合成可以选付费来源（MiniMax），免费的 edge-tts 留作退路；密钥只在系统钥匙串里 |
