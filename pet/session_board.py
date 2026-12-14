@@ -62,7 +62,7 @@ _DAY_S = 86400.0
 
 STATE_DONE, STATE_PARKED, STATE_DUE = "done", "parked", "due"
 #: 栏的顺序 = 页面从上到下：要人管的在前，收掉的在后
-SECTIONS = ("attention", "working", "recent", "week", "stale", "parked", "done")
+SECTIONS = ("attention", "working", "fav", "recent", "week", "stale", "parked", "done")
 
 _STEM_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F-]{20,}$")
 _KEY_RE = re.compile(r"^(claude|claude_wsl):([0-9A-Za-z][0-9A-Za-z-]{7,63})$")
@@ -298,10 +298,12 @@ def scan_local(home: Path | None = None, *, days: int = SCAN_DAYS, limit: int = 
 
 # ---------------------------------------------------------------- 决定
 class BoardDecisions:
-    """``{(通道, 会话ID): {"state", "until", "note", "at", "sig"}}``，变了就写盘。不是线程安全的：只在 GUI 线程上用。
+    """``{(通道, 会话ID): {"state", "until", "note", "at", "sig"[, "fav"]}}``，变了就写盘。不是线程安全的：只在 GUI 线程上用。
 
-    ``state``：``done`` / ``parked`` / 空（只有一句「下一步」）。``until``：搁置到哪一刻（Unix 秒）。
+    ``state``：``done`` / ``parked`` / 空（只有一句「下一步」或只有收藏）。``until``：搁置到哪一刻（Unix 秒）。
     ``sig``：做决定时那个对话最后一句提问的摘要——之后摘要变了就是它又被用了，决定作废（见 ``build``）。
+    ``fav``：用户收藏了这个对话。只在收藏时有这一项（``True``），没收藏的行记下来的样子和以前一样。它不是决定：
+    对话又被用了、标完成 / 搁置、放回「继续」、删掉下一步都不动它，只有 ``set_fav(key, False)`` 去掉。
     """
 
     def __init__(self, path: Path | str | None = None, *, clock: Callable[[], float] = time.time) -> None:
@@ -328,6 +330,8 @@ class BoardDecisions:
         entry = self._entries.get(key, {})
         fresh = {"state": state, "until": float(until) if state == STATE_PARKED else 0.0, "note": str(entry.get("note") or ""),
                  "at": float(self._clock()), "sig": str(sig or "")}
+        if entry.get("fav"):
+            fresh["fav"] = True
         if {name: entry.get(name) for name in ("state", "until", "sig")} == {name: fresh[name] for name in ("state", "until", "sig")}:
             return False
         self._entries[key] = fresh
@@ -335,15 +339,18 @@ class BoardDecisions:
         return True
 
     def clear(self, keys: Iterable) -> int:
-        """把这些对话放回「继续」：决定去掉，写过的「下一步」留着。返回改了几条。"""
+        """把这些对话放回「继续」：决定去掉，写过的「下一步」和收藏留着。返回改了几条。"""
         changed = 0
         for key in (tuple(key) for key in keys):
             entry = self._entries.get(key)
             if entry is None or not entry.get("state"):
                 continue
             changed += 1
-            if entry.get("note"):
-                self._entries[key] = {"state": "", "until": 0.0, "note": entry["note"], "at": float(self._clock()), "sig": ""}
+            if entry.get("note") or entry.get("fav"):
+                kept = {"state": "", "until": 0.0, "note": str(entry.get("note") or ""), "at": float(self._clock()), "sig": ""}
+                if entry.get("fav"):
+                    kept["fav"] = True
+                self._entries[key] = kept
             else:
                 del self._entries[key]
         if changed:
@@ -363,16 +370,37 @@ class BoardDecisions:
         if entry.get("note", "") == note:
             return False
         entry["note"] = note
-        if not note and not entry.get("state"):
+        if not note and not entry.get("state") and not entry.get("fav"):
             del self._entries[key]
         self.save()
         return True
 
+    def set_fav(self, key, on: bool) -> bool:
+        """收藏 / 取消收藏。返回有没有变化。取消后这一条要是什么都不剩（没有决定、没有下一步）就整条去掉。"""
+        key = tuple(key)
+        if len(key) != 2 or not all(key):
+            return False
+        entry = self._entries.get(key)
+        if bool(entry and entry.get("fav")) == bool(on):
+            return False
+        if on:
+            if entry is None:
+                entry = self._entries[key] = {"state": "", "until": 0.0, "note": "", "at": float(self._clock()), "sig": ""}
+            entry["fav"] = True
+        else:
+            entry.pop("fav", None)
+            if not entry.get("state") and not entry.get("note"):
+                del self._entries[key]
+        self.save()
+        return True
+
     def prune(self, keep: Iterable, agents: Iterable[str]) -> int:
-        """只留还扫得到的对话的决定。``agents``：这一次**问到了**的通道——没问到的那一侧（WSL 没回话）一条都不动。"""
+        """只留还扫得到的对话的决定。``agents``：这一次**问到了**的通道——没问到的那一侧（WSL 没回话）一条都不动。
+        收藏的不清：扫描只看最近 ``SCAN_DAYS`` 天、最多 ``SCAN_LIMIT`` 份，收藏的对话掉出这个范围时表上没有它，
+        但记号留着——它再被用到、重新扫得到时还是收藏。"""
         wanted = {tuple(key) for key in keep}
         asked = set(agents)
-        stale = [key for key in self._entries if key[0] in asked and key not in wanted]
+        stale = [key for key, entry in self._entries.items() if key[0] in asked and key not in wanted and not entry.get("fav")]
         for key in stale:
             del self._entries[key]
         if stale:
@@ -395,7 +423,8 @@ class BoardDecisions:
             key = parse_key(f"{row.get('agent')}:{row.get('session_id')}")
             state = row.get("state") if row.get("state") in (STATE_DONE, STATE_PARKED) else ""
             note = _clean(row.get("note"), NOTE_MAX)
-            if key is None or not (state or note):
+            fav = row.get("fav") is True
+            if key is None or not (state or note or fav):
                 continue
             try:
                 until, at = float(row.get("until") or 0.0), float(row.get("at") or 0.0)
@@ -403,6 +432,8 @@ class BoardDecisions:
                 until, at = 0.0, 0.0
             self._entries[key] = {"state": state, "until": until if state == STATE_PARKED else 0.0, "note": note, "at": at,
                                   "sig": str(row.get("sig") or "")[:40]}
+            if fav:
+                self._entries[key]["fav"] = True
 
     def save(self) -> bool:
         if self._path is None:
@@ -467,8 +498,11 @@ def effective_state(decision: dict, *, phase: str, sig: str, now: float) -> str:
     return state
 
 
-def section_of(*, state: str, phase: str, age_days: float, stalled: bool = False) -> str:
-    """一行落在哪一栏（``SECTIONS`` 里的一个）。``stalled``：标着在干活、记录却很久没动（见 ``QUIET_WORKING_S``）。"""
+def section_of(*, state: str, phase: str, age_days: float, stalled: bool = False, fav: bool = False) -> str:
+    """一行落在哪一栏（``SECTIONS`` 里的一个）。``stalled``：标着在干活、记录却很久没动（见 ``QUIET_WORKING_S``）。
+
+    ``fav``：用户收藏了它。状态在先：标了完成 / 搁置的、在等你的、在跑的照旧去那几栏（行上带着星）；
+    其余的不管多久没动都在「收藏」那一栏，不落进「最近 3 天 / 这一周 / 超过 7 天」。"""
     if state == STATE_DONE:
         return "done"
     if state == STATE_PARKED:
@@ -477,6 +511,8 @@ def section_of(*, state: str, phase: str, age_days: float, stalled: bool = False
         return "attention"
     if phase == "working":
         return "working"
+    if fav:
+        return "fav"
     if age_days < RECENT_DAYS:
         return "recent"
     return "week" if age_days < STALE_DAYS else "stale"
@@ -554,7 +590,8 @@ def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, deci
             "path": str(item.get("path") or ""), "distro": str(item.get("distro") or ""), "phase": phase, "live": bool(phase), "stalled": stalled,
             "state": state, "until": float(decision.get("until") or 0.0) if state in (STATE_PARKED, STATE_DUE) else 0.0,
             "note": str(decision.get("note") or ""), "workspace": workspace, "tab_open": bool(tab.get("open")),
-            "section": section_of(state=state, phase=phase, age_days=age_days, stalled=stalled), "wait": 0,
+            "fav": bool(decision.get("fav")),
+            "section": section_of(state=state, phase=phase, age_days=age_days, stalled=stalled, fav=bool(decision.get("fav"))), "wait": 0,
         })
 
     for item in scanned:
