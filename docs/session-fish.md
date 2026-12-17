@@ -91,7 +91,8 @@ stateDiagram-v2
 - 「等你回复」（`review`）是**呈现层派生**的：收敛器只知道回合结束（`resting`），`_presented_phase` 把刚从 `working / waiting` 转入 `resting` 的会话记进 `_unseen`。
   `sessions()` 里的阶段是显示阶段，灵动岛计数也分得出。收敛器不变。
 - 什么算看过：点「跳到对话」（三个入口都经 `jump_key` → `acknowledge`，点击那一刻就算，不等跳转结果），或那个会话又开始干活。点开详情卡不算（卡上看不到回答）。
-- 肥鱼启动时就已经停着的会话是「休息中」，不是「等你回复」；`_unseen` 只在内存。`review → resting` 不重置阶段起点 `since`（「已 N 分钟」从回合结束算）。
+- 肥鱼启动时就已经停着的会话是「休息中」，不是「等你回复」；`_unseen` 只在内存。（会话看板 2026-12-17 起不靠它：
+  看板按对话记录算等你回复，见[会话看板](session-board.md)的「等你回复按记录判断」；小鱼这一层没改，两边可能不一致。）`review → resting` 不重置阶段起点 `since`（「已 N 分钟」从回合结束算）。
 - 阶段没变不重启动画；干活途中转入等批准只换标签。各阶段的动画段名在 `WORK_CLIPS / REVIEW_CLIPS / REST_CLIPS / FROZEN_CLIPS`，素材库里没有就退回随机行为（冻结则停在休息姿势并暂停播放，放进「冻结」素材即生效）。
 - `retitle` / `acknowledge` 把登记表里的内容回放进 `on_session_update`，其中可能带着 `review`；`_presented_phase` 先把它还原成 `resting` 再判定，两种来源走同一条路。
 

@@ -109,7 +109,10 @@ def _plain(value, limit: int) -> str:
 #: ``@@file <改动时间> <字节数> <路径>``，头部里 cwd / entrypoint / gitBranch 各自**最靠前**的一次，``@@tail``，
 #: 尾部里 customTitle / aiTitle / lastPrompt / gitBranch 各自**最靠后**的一次（截到 900 字符），和 timestamp **最大**的
 #: 一次（最后一条带时间的记录；取最大不取最靠后，是因为一条记录里时间后面还可能跟着工具结果里的旧时间）。
-#: 最后是 Claude 在主对话里最后一段文字，写成 ``"lastReply":"…"``（子代理、出错提示、补位的那条不算；见 ``last_reply``）。
+#: 然后是 Claude 在主对话里最后一段文字，写成 ``"lastReply":"…"``（子代理、出错提示、补位的那条不算；见 ``last_reply``）。
+#: 最后两行 ``"replyLine":"N"`` / ``"userLine":"M"``：尾部里 Claude 最后一次在主对话里说话、用户最后一次在主对话里说话各在第几行
+#: （没有是 0）。规矩和本机那边的 ``speaker_lines`` 一字不差——改一边必须改另一边，``NOT_A_REPLY`` / ``NOT_A_PROMPT`` 的每一项
+#: 这里都要有（测试守着）。awk 只拿整行做匹配、不碰字段：一行几百 KB 也不会撞上「字段太多」。
 WSL_SCAN_SCRIPT = r'''
 echo "@@distro ${WSL_DISTRO_NAME:-}"
 d="$HOME/.claude/projects"
@@ -129,6 +132,11 @@ find "$d" -mindepth 2 -maxdepth 2 -name '*.jsonl' -mtime "-${1:-90}" -printf '%T
       | grep -vF -e '"isSidechain":true' -e '"isApiErrorMessage":true' -e '"model":"<synthetic>"' \
       | grep -o '"type":"text","text":"\(\\.\|[^"\\]\)*"' | tail -n 1 | cut -c1-900 \
       | sed 's/^"type":"text","text":/"lastReply":/'
+    tail -c ''' + str(TAIL_BYTES) + r''' "$p" 2>/dev/null | awk '
+      !/^[{]/ || /"isSidechain":true/ {next}
+      /"type":"assistant"/ {if (!/"isApiErrorMessage":true/ && !/"model":"<synthetic>"/ && /"type":"text","text":"[^"]/) a=NR; next}
+      /"type":"user"/ && !/"isMeta":true/ && !/"type":"tool_result"/ && !/"isCompactSummary":true/ && !/<command-name>/ && !/<local-command-/ {u=NR}
+      END {printf "\"replyLine\":\"%d\"\n\"userLine\":\"%d\"\n", a, u}'
 done
 :
 '''
@@ -184,11 +192,15 @@ def _row(agent: str, session_id: str, head: dict, tail: dict, *, seen: float, si
     if not _STEM_RE.match(session_id):
         return None
     seen = activity_time(tail.get("timestamp", ""), seen)
+    try:
+        awaiting = int(tail.get("replyLine") or 0) > int(tail.get("userLine") or 0)
+    except (TypeError, ValueError):
+        awaiting = False
     return {"agent": agent, "session_id": session_id, "cwd": cwd, "entrypoint": str(head.get("entrypoint") or ""),
             "git_branch": str(tail.get("gitBranch") or head.get("gitBranch") or ""),
             "title": _clean(tail.get("customTitle") or tail.get("aiTitle"), 120),
             "last_prompt": _clean(tail.get("lastPrompt"), PROMPT_MAX), "last_reply": _plain(tail.get("lastReply"), REPLY_MAX),
-            "seen": float(seen), "size": int(size),
+            "seen": float(seen), "size": int(size), "awaiting": awaiting,
             "path": str(path), "distro": distro}
 
 
@@ -256,11 +268,38 @@ def last_reply(text: str) -> str:
     return ""
 
 
+#: 「主对话里谁最后说话」认的字样，本机（``speaker_lines``）和发行版里的 awk（``WSL_SCAN_SCRIPT``）是同一套。
+#: 记录是紧凑的 JSON：结构里的引号不带反斜杠，正文里的引号是转义过的，所以这些字样只在结构里匹配得到——
+#: 提问或回答的正文里写了 ``"type":"assistant"`` 也不会被认错。
+NOT_A_REPLY = ('"isApiErrorMessage":true', '"model":"<synthetic>"')          # Claude 的记录里：出错提示、Claude Code 补位的那条
+NOT_A_PROMPT = ('"isMeta":true', '"type":"tool_result"', '"isCompactSummary":true',   # user 类型的记录里：簿记、工具结果、压缩摘要、
+                '<command-name>', '<local-command-')                                    # 斜杠命令和它的输出——都不是用户在回话
+_SPOKEN_TEXT_RE = re.compile(r'"type":"text","text":"[^"]')
+
+
+def speaker_lines(text: str) -> tuple[int, int]:
+    """一段记录尾部里，Claude 最后一次在主对话里说话（有文字的那种）、用户最后一次在主对话里说话，各在第几行（没有是 0）。
+
+    前一个比后一个大 = Claude 答完了、用户还没回。子代理的记录（``isSidechain``）两边都不算。只按 ``\n`` 分行、整行做匹配，
+    和发行版里那段 awk 一个做法。用户打断（``[Request interrupted by user]``）算用户说话：最后动手的是他。"""
+    reply = user = 0
+    for number, line in enumerate(text.split("\n"), start=1):
+        if not line.startswith("{") or '"isSidechain":true' in line:
+            continue
+        if '"type":"assistant"' in line:
+            if not any(mark in line for mark in NOT_A_REPLY) and _SPOKEN_TEXT_RE.search(line):
+                reply = number
+        elif '"type":"user"' in line and not any(mark in line for mark in NOT_A_PROMPT):
+            user = number
+    return reply, user
+
+
 def _tail_fields(text: str) -> dict:
     parsed = claude_session_info.parse_transcript_tail(text)
+    reply, user = speaker_lines(text)
     return {"customTitle": parsed.get("title", ""), "lastPrompt": parsed.get("last_prompt", ""),
             "gitBranch": parsed.get("git_branch", ""), "cwd": parsed.get("cwd", ""), "timestamp": last_stamp(text),
-            "lastReply": last_reply(text)}
+            "lastReply": last_reply(text), "replyLine": str(reply), "userLine": str(user)}
 
 
 def scan_local(home: Path | None = None, *, days: int = SCAN_DAYS, limit: int = SCAN_LIMIT, now: float | None = None) -> list[dict]:
@@ -559,6 +598,7 @@ def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, deci
     返回 ``{"rows": [...], "reopened": [键…]}``：行按栏的顺序、栏内新的在前（搁置的按到期时间）；``reopened`` 是决定
     作废了的那些，调用方回 GUI 线程把它们从决定里清掉。活着却没扫到的会话（刚开、还没有记录）也有一行。
     每行的 ``wait`` 是它在 ``waiting_order`` 里的名次（1 = 等得最久），没有 Claude 停着等的是 0。
+    扫到的行里 ``awaiting``（记录里最后说话的是 Claude）为真、又是开着且休息中的，阶段按「等你回复」算（``review``）。
     """
     live, decisions, tabs, workspaces = live or {}, decisions or {}, tabs or {}, workspaces or {}
     rows, reopened, seen_keys = [], [], set()
@@ -574,6 +614,10 @@ def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, deci
         seen = float(item.get("seen") or 0.0)
         if phase in _TURN_PHASES and info.get("since"):
             seen = max(seen, float(info["since"]))   # 休息中的起点可能只是肥鱼认领它的时刻（一启动就认领），不算活动
+        if phase == "resting" and item.get("awaiting"):
+            # 开着、回合结束了、记录里最后说话的是 Claude：用户还没回，算「等你回复」。小鱼那一层的「没看过」只在内存里，
+            # 肥鱼重启、对话隔天被重新认领就丢了；记录不会丢。起点就是上面的 seen（最后那条记录的时刻），不拿认领的时刻
+            phase = "review"
         tab = tabs.get(key[1]) or {}
         workspace = str(workspaces.get(key) or tab.get("label") or "")
         title = str(info.get("title") or item.get("title") or "")
