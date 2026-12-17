@@ -127,6 +127,84 @@ def test_the_last_reply_is_claudes_last_words_on_the_main_thread(tmp_path):
     assert sb.scan_local(tmp_path / "nothing-said", now=NOW) == []
 
 
+def _ask(text, **over):
+    """用户在主对话里说的一句。"""
+    return {"type": "user", "isSidechain": False, "message": {"role": "user", "content": text}, **over}
+
+
+_TOOL_USE = {"type": "assistant", "isSidechain": False, "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Bash"}]}}
+_TOOL_RESULT = {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": [{"type": "text", "text": "tool output"}]}]}}
+
+
+def _awaiting(tmp_path, records) -> bool:
+    path = tmp_path / ".claude" / "projects" / "C--code-alpha" / f"{SID_A}.jsonl"
+    _transcript(path, cwd="C:\\code\\alpha", mtime=NOW - 60)
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write("\n".join(json.dumps(line, separators=(",", ":"), ensure_ascii=False) for line in records) + "\n")
+    os.utime(path, (NOW - 60, NOW - 60))
+    return sb.scan_local(tmp_path, now=NOW)[0]["awaiting"]
+
+
+def test_a_record_says_whether_claude_spoke_last_on_the_main_thread(tmp_path):
+    turn = [_ask("fix the parser"), _TOOL_USE, _TOOL_RESULT, _say("Fixed. Shall I push?")]
+    assert _awaiting(tmp_path / "a", turn) is True, "Claude 答完了、用户还没回"
+    assert _awaiting(tmp_path / "b", turn + [_ask("yes, push")]) is False, "用户已经回了"
+    assert _awaiting(tmp_path / "c", turn + [_ask("yes"), _TOOL_USE, _TOOL_RESULT]) is False, "回了、Claude 还没说话"
+    assert _awaiting(tmp_path / "d", [_ask("hello")]) is False and _awaiting(tmp_path / "e", []) is False, "Claude 还没说过话"
+    after = [_TOOL_USE, _TOOL_RESULT,                                         # 工具结果是 user 类型的记录，但不是用户在说话
+             _say("a subagent talking", isSidechain=True), _ask("a subagent's prompt", isSidechain=True),
+             _ask("<local-command-caveat>Caveat</local-command-caveat>", isMeta=True),
+             _ask("<command-name>/context</command-name>"), _ask("<local-command-stdout>ok</local-command-stdout>"),
+             _ask("This session is being continued", isCompactSummary=True),
+             {"type": "last-prompt", "lastPrompt": "fix the parser"}, {"type": "ai-title", "aiTitle": "T"}]
+    assert _awaiting(tmp_path / "f", turn + after) is True, "子代理、工具结果、斜杠命令、簿记行都不算用户回了"
+    assert _awaiting(tmp_path / "g", turn + [_ask("[Request interrupted by user]")]) is False, "用户打断过：最后动手的是他"
+    errors = [_say("API Error: overloaded", isApiErrorMessage=True),
+              _say("No response requested.", message={"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "x"}]})]
+    assert _awaiting(tmp_path / "h", [_ask("go")] + errors) is False, "出错提示和补位的那条不算 Claude 答了"
+    assert _awaiting(tmp_path / "i", turn + [_ask('quote "type":"assistant" and "type":"text","text":"x" in a prompt')]) is False, \
+        "提问里出现这些字样：记录里它们是转义过的，不会被认成结构"
+
+
+def test_the_wsl_scan_reports_the_same_two_line_numbers_and_applies_the_same_rules():
+    waiting = _wsl_block(SID_A, NOW, title="T") + '\n"replyLine":"41"\n"userLine":"37"'
+    replied = _wsl_block(SID_B, NOW, title="T") + '\n"replyLine":"41"\n"userLine":"44"'
+    silent = _wsl_block(SID_C, NOW, title="T") + '\n"replyLine":"0"\n"userLine":"3"'
+    rows = sb.parse_wsl_scan("@@distro d\n" + "\n".join([waiting, replied, silent, _wsl_block(SID_A[:-1] + "0", NOW), ]))
+    assert [row["awaiting"] for row in rows] == [True, False, False, False], "没有这两行（旧脚本、坏掉的块）当不在等"
+    script = sb.WSL_SCAN_SCRIPT
+    assert 'replyLine' in script and 'userLine' in script
+    for mark in sb.NOT_A_PROMPT + sb.NOT_A_REPLY + ('"isSidechain":true',):
+        assert mark in script, f"两边认的是同一套规矩：{mark} 在发行版里的脚本里也有"
+
+
+def test_an_open_resting_conversation_whose_record_ends_with_claude_is_waiting_for_a_reply():
+    sids = [f"0000000{i}-0000-4000-8000-000000000000" for i in range(6)]
+    key = lambda i: ("claude_wsl", sids[i])  # noqa: E731
+    scanned = [dict(_scanned(sids[0], 12, title="open, answered long ago"), awaiting=True),
+               dict(_scanned(sids[1], 0.5, title="open, answered recently"), awaiting=True),
+               dict(_scanned(sids[2], 1, title="open, the user spoke last"), awaiting=False),
+               dict(_scanned(sids[3], 1, title="closed, answered"), awaiting=True),
+               dict(_scanned(sids[4], 2, title="open, answered, marked done", prompt="q"), awaiting=True),
+               dict(_scanned(sids[5], 2, title="open, answered, parked"), awaiting=True)]
+    live = {key(i): {"phase": "resting", "since": NOW - 5} for i in (0, 1, 2, 4, 5)}
+    decisions = {key(4): {"state": "done", "until": 0.0, "note": "", "at": NOW, "sig": sb.digest("q")},
+                 key(5): {"state": "parked", "until": NOW + DAY, "note": "", "at": NOW, "sig": ""}}
+    out = sb.build(scanned, now=NOW, live=live, decisions=decisions)
+    rows = {row["title"]: row for row in out["rows"]}
+    old, fresh = rows["open, answered long ago"], rows["open, answered recently"]
+    assert (old["phase"], old["section"], old["wait"]) == ("review", "attention", 1), "等得最久的是「下一个」：按记录里最后活动的时刻算"
+    assert (fresh["phase"], fresh["section"], fresh["wait"]) == ("review", "attention", 2)
+    assert round(old["age_days"]) == 12, "起点是最后那条记录的时刻，不是肥鱼认领它的时刻"
+    assert (rows["open, the user spoke last"]["phase"], rows["open, the user spoke last"]["section"]) == ("resting", "recent")
+    assert (rows["closed, answered"]["phase"], rows["closed, answered"]["section"]) == ("", "recent"), "没开着的不算：只看开着的对话"
+    assert rows["open, answered, marked done"]["section"] == "done" and rows["open, answered, parked"]["section"] == "parked", \
+        "标了完成 / 搁置的不回来：他说过现在不管"
+    assert out["reopened"] == [], "按记录算出来的等你回复不让决定作废"
+    seen = sb.build(scanned[:1], now=NOW, live={key(0): {"phase": "review", "since": NOW - 30}})["rows"][0]
+    assert seen["phase"] == "review" and round(seen["age_days"], 3) == round(30 / DAY, 3), "小鱼那一层自己报的等你回复照旧：起点是回合结束的时刻"
+
+
 def test_the_wsl_scan_reads_the_last_reply_too():
     block = _wsl_block(SID_A, NOW, title="T") + '\n"lastReply":"**Done**: tests \\"green\\"\\nnext: merge"'
     assert sb.parse_wsl_scan("@@distro d\n" + block)[0]["last_reply"] == 'Done: tests "green" next: merge'
