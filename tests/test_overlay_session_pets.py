@@ -224,6 +224,7 @@ def test_a_resting_conversation_adopted_with_claude_having_spoken_last_is_waitin
     rows = {row["sessionId"]: row for row in controller.sessions()}
     assert rows["A"]["phase"] == "review" and rows["A"]["quiet"] is True and rows["A"]["since"] == 5000.0
     assert controller.since(("claude", "A")) == 5000.0, "起点是最后那条记录的时刻，不是认领的时刻"
+    assert all(row["adopted"] is True for row in rows.values()), "认领进来的行带着记号：念一句那边据此分得清「一出现就在干活」是不是你刚发的指令"
     assert rows["B"]["phase"] == "resting" and rows["C"]["phase"] == "resting" and "quiet" not in rows["B"], "记录没这么说的照旧休息中"
     captions = sorted(fish.caption for fish in _session_pets(shell))
     assert captions == ["a · 等你回复", "b · 休息中", "c · 休息中"]
@@ -233,7 +234,8 @@ def test_a_resting_conversation_adopted_with_claude_having_spoken_last_is_waitin
     controller.on_session_update("claude", _update("A", phase="resting", title="T", project="a"))
     assert {row["sessionId"]: row["phase"] for row in controller.sessions()}["A"] == "review", "之后的更新不把它冲回休息中"
     controller.on_session_update("claude", _update("A", phase="working", title="T", project="a"))
-    assert "quiet" not in {row["sessionId"]: row for row in controller.sessions()}["A"]
+    row = {row["sessionId"]: row for row in controller.sessions()}["A"]
+    assert "quiet" not in row and "adopted" not in row, "通道喂过一次之后就是普通的行"
 
 
 def test_restored_conversations_are_not_called_out_but_are_next_up_candidates(shell, controller):

@@ -98,6 +98,9 @@ class SessionPetController(QObject):
         # 「等你回复」里不用再念的那些：按记录恢复出来的（不是刚答完）、用户去看过的。标签照旧，只是清单里带 ``quiet``，
         # 「等你时念一句」跳过它；它照样是「下一个」的候选，满员时和休息中的一样给干活的让位。
         self._quiet: set[tuple[str, str]] = set()
+        # 是认领进来的、通道还没喂过它的会话：清单里带 ``adopted``。「下一个」据此分得清一个会话第一次出现就在干活，
+        # 是用户刚给它发了第一句，还是肥鱼启动后把本来就在跑的认领了进来。
+        self._adopted: set[tuple[str, str]] = set()
         # 该有鱼、却因为满员没拿到或被挤掉的活会话：有位置时先补它们（``_seat_fishless_live``）。
         # 只记这两种——第一次见到就在休息的、用户手动退掉的都不在这里，不会被补回来。
         self._unseated: set[tuple[str, str]] = set()
@@ -250,9 +253,10 @@ class SessionPetController(QObject):
         """在用的会话：``{"agent", "sessionId", "phase", "title", "project"}``，按出场先后。
 
         「等你回复」里不用再念的（``_quiet``）多带两项：``quiet: True`` 和 ``since``（从哪一刻起等：恢复出来的是
-        最后那条记录的时刻）。别的行不带，样子和以前一样。"""
+        最后那条记录的时刻）。认领进来、通道还没喂过的多带 ``adopted: True``。别的行不带，样子和以前一样。"""
         return [{"agent": key[0], **info,
-                 **({"quiet": True, "since": self.since(key)} if key in self._quiet and info.get("phase") == "review" else {})}
+                 **({"quiet": True, "since": self.since(key)} if key in self._quiet and info.get("phase") == "review" else {}),
+                 **({"adopted": True} if key in self._adopted else {})}
                 for key, info in self._sessions.items()]
 
     def attach(self, manager) -> None:
@@ -498,6 +502,7 @@ class SessionPetController(QObject):
             self._extras.pop(key, None)
             self._unseen.discard(key)
             self._quiet.discard(key)
+            self._adopted.discard(key)
             self.session_gone.emit(key)
         else:
             previous_info = self._sessions.get(key)
@@ -507,6 +512,10 @@ class SessionPetController(QObject):
             except (TypeError, ValueError):
                 awaited = 0.0
             was_quiet = key in self._quiet
+            if not update.get("adopted"):
+                self._adopted.discard(key)
+            elif previous_info is None:
+                self._adopted.add(key)
             phase = self._presented_phase(key, phase, previous_phase, awaited)
             info = {"sessionId": key[1], "phase": phase,
                     "title": str(update.get("title") or ""), "project": str(update.get("project") or "")}

@@ -1467,12 +1467,10 @@ class AppShell:
         shell = getattr(self, "_overlay_shell", None)
         if shell is None:
             return False
-        from .waiting_callout import display_name
+        from .waiting_callout import display_name, waited_text
 
         key = (str(row.get("agent") or ""), str(row.get("sessionId") or ""))
-        minutes = int(max(0.0, float(waited)) // 60)
-        name = display_name(row)
-        text = t("session.next.waited", name=name, n=minutes) if minutes >= 1 else t("session.next.just_now", name=name)
+        text = waited_text(display_name(row), waited)
 
         def jump() -> None:
             actions = getattr(shell, "session_actions", None)

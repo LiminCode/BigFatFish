@@ -149,6 +149,33 @@ def test_a_quiet_wait_is_never_called_out_and_starts_when_its_row_says():
     assert later.spoken == [] and not later.callout.is_armed()
 
 
+def test_a_session_adopted_while_already_working_is_not_an_instruction():
+    """肥鱼启动后，开着的对话是一批批认领进来的；其中正在干活的那个不是「你刚发了指令」。
+    2026-12-18 实测：恢复出十个等你回复之后，认领到一个在干活的 WSL 对话，当场冒了一个多余的「下一个」。"""
+    world = _World()
+    world.next_on = True
+    world.set({**_s("A"), "quiet": True, "since": world.now - 9000})
+    world.set({**_s("A"), "quiet": True, "since": world.now - 9000}, {**_s("C", phase="working"), "adopted": True})
+    assert world.nudges == [], "认领来的、一出现就在干活：不算"
+    world.set({**_s("A"), "quiet": True, "since": world.now - 9000}, _s("C", phase="review"))
+    world.set({**_s("A"), "quiet": True, "since": world.now - 9000}, _s("C", phase="working"))
+    assert [item[0] for item in world.nudges] == ["A"], "它答完之后你又给它发了指令：算"
+    fresh = _World()
+    fresh.next_on = True
+    fresh.set(_s("A"))
+    fresh.set(_s("A"), _s("N", phase="working"))
+    assert [item[0] for item in fresh.nudges] == ["A"], "不是认领来的新对话第一次出现就在干活：是你刚开了它、发了第一句"
+
+
+def test_the_bubble_says_how_long_in_minutes_hours_or_days():
+    assert wc.waited_text("改登录", 20) == "下一个：改登录，刚答完"
+    assert wc.waited_text("改登录", 6 * 60 + 5) == "下一个：改登录，等了 6 分钟"
+    assert wc.waited_text("改登录", 119 * 60) == "下一个：改登录，等了 119 分钟"
+    assert wc.waited_text("改登录", 5 * 3600 + 100) == "下一个：改登录，等了 5 小时"
+    assert wc.waited_text("改登录", 47 * 3600) == "下一个：改登录，等了 47 小时"
+    assert wc.waited_text("改登录", 1292986) == "下一个：改登录，等了 14 天", "恢复出来的等待可以是两周前的：不写成两万多分钟"
+
+
 def test_several_waiting_sessions_become_one_sentence():
     """同时到点的合成一句，不排着队一个个念；之后新来的仍然单独念。"""
     world = _World()

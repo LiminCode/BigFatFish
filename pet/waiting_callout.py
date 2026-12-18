@@ -80,6 +80,18 @@ def display_name(row: dict) -> str:
     return str(row.get("title") or row.get("project") or "").strip()[:NAME_MAX] or t("session.callout.unnamed")
 
 
+def waited_text(name: str, waited: float) -> str:
+    """「下一个」气泡上的那句话：下一个是谁、等了多久。按对话记录恢复出来的等待可以是几天前的，所以分钟之上还有小时和天。"""
+    seconds = max(0.0, float(waited))
+    if seconds < 60:
+        return t("session.next.just_now", name=name)
+    if seconds < 2 * 3600:
+        return t("session.next.waited", name=name, n=int(seconds // 60))
+    if seconds < 2 * 86400:
+        return t("session.next.waited_hours", name=name, n=int(seconds // 3600))
+    return t("session.next.waited_days", name=name, n=int(seconds // 86400))
+
+
 @dataclass
 class _Wait:
     phase: str
@@ -134,14 +146,18 @@ class WaitingCallout(QObject):
     def sync(self) -> None:
         """会话清单变了（或设置变了）：对一遍谁在等、谁刚被发了指令，决定定时器转不转。"""
         now = self._clock()
-        phases, rows = {}, {}
+        phases, rows, adopted = {}, {}, set()
         for row in self._sessions():
             key = (str(row.get("agent") or ""), str(row.get("sessionId") or ""))
             phases[key] = str(row.get("phase") or "")
             if phases[key] in self.PHASES:
                 rows[key] = row
+            if row.get("adopted"):
+                adopted.add(key)
+        # 认领来的会话第一次出现就在干活，不是人刚发了指令：肥鱼启动后开着的对话是一批批认领进来的
         prompted = [key for key, phase in phases.items()
-                    if phase == "working" and self._phases.get(key) in _PROMPTED_FROM] if self._primed else []
+                    if phase == "working" and self._phases.get(key) in _PROMPTED_FROM
+                    and not (key in adopted and key not in self._phases)] if self._primed else []
         for key in [k for k, wait in self._waits.items() if k not in rows or rows[k]["phase"] != wait.phase]:
             del self._waits[key]
         for key, row in rows.items():
