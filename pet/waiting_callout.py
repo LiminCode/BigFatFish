@@ -8,7 +8,8 @@
 机制（全在 GUI 线程；不读对话内容、不起线程、不碰磁盘）：
 
 - ``sync()`` 接会话登记表的 ``sessions_changed``。阶段是「等你批准 / 等你回复」的会话各记一次等待，从第一次看见
-  算起；阶段一变（回复了、去看过了、会话没了）这次等待就作废，下一次答完重新算。
+  算起；阶段一变（回复了、会话没了）这次等待就作废，下一次答完重新算。清单里带 ``quiet`` 的等待（按对话记录恢复出来的、
+  用户去看过的）**不念**，但照样是「下一个」的候选；恢复出来的从清单给的时刻算起，所以它排在等得最久的位置上。
 - **念一句**：只有存在「还没念过的等待」时才转一个 5 秒的定时器。``check()`` 里对到点的那些：先问要不要闭嘴
   （肥鱼隐藏 / 系统勿扰，此时留着不丢），再问人在不在（``is_away``），人不在才念。每次等待只念一次；
   同时到点的合成一句（「3 个对话在等你」）。
@@ -84,6 +85,7 @@ class _Wait:
     phase: str
     since: float
     said: bool = False          # 念过了（念一句，或者「下一个」出了声）
+    quiet: bool = False         # 不用念的：按对话记录恢复出来的（不是刚答完）、用户去看过的。照样是「下一个」的候选
     nudged: bool = False        # 作为「下一个」提过了
     prepared: str = ""          # 已经交给语音通道备好的那句话
     prepare_tries: int = 0
@@ -143,8 +145,18 @@ class WaitingCallout(QObject):
         for key in [k for k, wait in self._waits.items() if k not in rows or rows[k]["phase"] != wait.phase]:
             del self._waits[key]
         for key, row in rows.items():
+            quiet = bool(row.get("quiet"))
             if key not in self._waits:
-                self._waits[key] = _Wait(str(row["phase"]), now)
+                # 安静的等待从清单给的时刻算起（恢复出来的：最后那条记录的时刻），别的从第一次看见算起
+                since = now
+                if quiet:
+                    try:
+                        since = float(row.get("since") or now)
+                    except (TypeError, ValueError):
+                        since = now
+                self._waits[key] = _Wait(str(row["phase"]), since, quiet=quiet)
+            elif quiet:
+                self._waits[key].quiet = True       # 等到一半用户去看了一眼
         self._rows, self._phases, self._primed = rows, phases, True
         self._prepare_pending()
         if prompted:
@@ -159,7 +171,7 @@ class WaitingCallout(QObject):
             self._arm()
             return
         now = self._clock()
-        due = [key for key, wait in self._waits.items() if not wait.said and now - wait.since >= seconds]
+        due = [key for key, wait in self._waits.items() if not wait.said and not wait.quiet and now - wait.since >= seconds]
         if not due or self._muted() or not self._away(seconds):
             self._arm()
             return
@@ -177,7 +189,8 @@ class WaitingCallout(QObject):
     # ------------------------------------------------------------ 内部
     def _arm(self) -> None:
         enabled, _seconds = self._settings()
-        wanted = (bool(enabled) and any(not wait.said for wait in self._waits.values())) or self._needs_prepare()
+        wanted = ((bool(enabled) and any(not wait.said and not wait.quiet for wait in self._waits.values()))
+                  or self._needs_prepare())
         if wanted and not self._timer.isActive():
             self._timer.start()
         elif not wanted and self._timer.isActive():

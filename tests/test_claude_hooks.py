@@ -682,7 +682,14 @@ def test_tracker_adopts_a_registry_session_once_and_marks_the_update():
     assert len(updates) == 1 and updates[0]["sessionId"] == "S1" and updates[0]["phase"] == "resting"
     assert updates[0]["adopted"] == "1" and updates[0]["project"] == "Pet" and updates[0]["cwd"] == r"C:\Users\me\Pet"
     assert updates[0]["host_session"] == "local_abc123def456"
-    assert tracker.session_ids() == ["S1"]
+    assert tracker.session_ids() == ["S1"] and "awaited_at" not in updates[0]
+    # 记录里最后说话的是 Claude（认领的那一方查的）：只在认领这一条更新里带上时刻，之后的更新不带
+    assert tracker.adopt("S3", phase="resting", project="Pet", awaited=1234.5)
+    assert tracker.adopt("S4", phase="working", project="Pet", awaited=1234.5), "在干活的认领进来：记录怎么说都不算在等"
+    adopted = {u["sessionId"]: u for u in tracker.take_session_updates()}
+    assert adopted["S3"]["awaited_at"] == 1234.5 and "awaited_at" not in adopted["S4"]
+    assert tracker.note_registry("S3", host_session="local_abc123def456")
+    assert "awaited_at" not in tracker.take_session_updates()[0]
     # 认领后它自己来事件：照常走 hook 那条路，不会重复出场
     tracker.feed({"event": "UserPromptSubmit", "sessionId": "S1"})
     assert [u["phase"] for u in tracker.take_session_updates()] == ["working"]

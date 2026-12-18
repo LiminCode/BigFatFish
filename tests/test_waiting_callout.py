@@ -133,6 +133,22 @@ def test_looking_at_the_session_or_closing_it_cancels_it():
     assert world.spoken == [] and not world.callout.is_armed()
 
 
+def test_a_quiet_wait_is_never_called_out_and_starts_when_its_row_says():
+    """清单里带 ``quiet`` 的等待（按记录恢复出来的、用户去看过的）不念；恢复出来的从行里给的时刻算起。"""
+    world = _World()
+    world.set({**_s("A"), "quiet": True, "since": world.now - 5000}, _s("B", title="查日志"))
+    world.after(30)
+    assert world.spoken == ["查日志，等你回复"], "只念不安静的那个"
+    assert world.callout._waits[("claude", "A")].since == world.now - 30 - 5000
+
+    later = _World()
+    later.set(_s("A"))
+    later.after(10)
+    later.set({**_s("A"), "quiet": True, "since": later.now - 10})        # 等到一半，用户去看了一眼
+    later.after(60)
+    assert later.spoken == [] and not later.callout.is_armed()
+
+
 def test_several_waiting_sessions_become_one_sentence():
     """同时到点的合成一句，不排着队一个个念；之后新来的仍然单独念。"""
     world = _World()

@@ -205,6 +205,37 @@ def test_an_open_resting_conversation_whose_record_ends_with_claude_is_waiting_f
     assert seen["phase"] == "review" and round(seen["age_days"], 3) == round(30 / DAY, 3), "小鱼那一层自己报的等你回复照旧：起点是回合结束的时刻"
 
 
+def test_one_record_can_be_asked_whether_it_is_waiting_for_a_reply_and_since_when(tmp_path):
+    """认领一个开着的对话时问的：最后说话的是 Claude → 最后那条记录的时刻；不是、读不了 → 0。"""
+    path = tmp_path / ".claude" / "projects" / "C--code-alpha" / f"{SID_A}.jsonl"
+    _transcript(path, cwd="C:\\code\\alpha", mtime=NOW - 60)
+    stamped = dict(_say("Fixed. Shall I push?"), timestamp=_iso(NOW - 4000))
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(_ask("fix it"), separators=(",", ":")) + "\n" + json.dumps(stamped, separators=(",", ":")) + "\n")
+    os.utime(path, (NOW - 60, NOW - 60))
+    assert sb.awaiting_since_local(path) == NOW - 4000, "不是文件的修改时间"
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(_ask("yes"), separators=(",", ":")) + "\n")
+    assert sb.awaiting_since_local(path) == 0.0, "用户回了"
+    assert sb.awaiting_since_local(tmp_path / "nowhere.jsonl") == 0.0 and sb.awaiting_since_local("") == 0.0
+
+
+def test_wsl_records_are_asked_in_one_call_and_only_by_well_formed_ids():
+    calls = []
+
+    def runner(argv):
+        calls.append(argv)
+        waiting = _wsl_block(SID_A, NOW - 60) + f'\n"timestamp":"{_iso(NOW - 4000)}"\n"replyLine":"9"\n"userLine":"4"'
+        replied = _wsl_block(SID_B, NOW - 60) + '\n"replyLine":"9"\n"userLine":"12"'
+        return 0, "@@distro d\n" + waiting + "\n" + replied
+
+    assert sb.awaiting_since_wsl([SID_A, SID_B, "../../etc", "x; rm -rf"], runner=runner) == {SID_A: NOW - 4000, SID_B: 0.0}
+    assert len(calls) == 1 and calls[0][-2:] == [SID_A, SID_B], "一次 wsl.exe 问完；不像会话 ID 的不往里传"
+    assert "replyLine" in calls[0][3] and "userLine" in calls[0][3], "用的是同一段规矩"
+    assert sb.awaiting_since_wsl([], runner=runner) == {} and len(calls) == 1, "没有要问的就不起 wsl.exe"
+    assert sb.awaiting_since_wsl([SID_A], runner=lambda argv: (1, "")) == {}, "没问到：当都不在等"
+
+
 def test_the_wsl_scan_reads_the_last_reply_too():
     block = _wsl_block(SID_A, NOW, title="T") + '\n"lastReply":"**Done**: tests \\"green\\"\\nnext: merge"'
     assert sb.parse_wsl_scan("@@distro d\n" + block)[0]["last_reply"] == 'Done: tests "green" next: merge'

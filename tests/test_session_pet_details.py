@@ -491,8 +491,8 @@ def test_jump_reports_its_outcome_on_the_card(shell):
     assert seen == ["A"]
 
 
-def test_jumping_to_a_finished_session_marks_it_as_seen(shell):
-    """回合结束后是「等你回复」；点了「跳到对话」就算看过，落回「休息中」。"""
+def test_jumping_to_a_finished_session_does_not_count_as_replying(shell):
+    """回合结束后是「等你回复」；点了「跳到对话」只是去看了一眼，回话之前它还是「等你回复」。"""
     fish = _session(shell)
     _session(shell, phase="resting")
     actions = shell.session_actions
@@ -505,12 +505,12 @@ def test_jumping_to_a_finished_session_marks_it_as_seen(shell):
 
     card.jump_btn.click()
 
-    assert fish.caption == "修登录 · 休息中"
-    assert card.status_label.text() == "休息中", "开着的卡片跟着换"
+    assert fish.caption == "修登录 · 等你回复"
+    assert card.status_label.text() == "等你回复", "看过不等于回了"
     assert _pump(lambda: card.result_label.text() == "已跳到 VS Code 里的这个对话")
 
 
-def test_the_menu_jump_also_marks_the_session_as_seen(shell):
+def test_the_menu_jump_quiets_the_session_but_it_still_waits_for_a_reply(shell):
     fish = _session(shell)
     _session(shell, phase="resting")
     actions = shell.session_actions
@@ -520,7 +520,8 @@ def test_the_menu_jump_also_marks_the_session_as_seen(shell):
 
     assert actions.jump(fish) is True
 
-    assert fish.caption == "修登录 · 休息中"
+    assert fish.caption == "修登录 · 等你回复", "看过不等于回了"
+    assert shell.session_pets.sessions()[0]["quiet"] is True, "但不用再念它"
     assert _pump(lambda: bool(done))
 
 
@@ -689,6 +690,38 @@ def test_monitor_adopts_live_registry_sessions_on_its_first_poll(tmp_path, monke
         assert sorted(mon._sessions.session_ids()) == ["busy1", "idle1"]
         mon._poll()
         assert len([p for p in raw if p["sessionId"] == "idle1"]) == 1, "再轮询不重复认领"
+    finally:
+        mon.stop()
+
+
+def test_monitor_asks_the_record_once_when_it_adopts_a_resting_session(tmp_path, monkeypatch):
+    """认领一个休息中的会话时问一次它的记录：最后说话的是 Claude 的，认领的那条更新带上时刻（``awaited_at``）。
+    在干活的不问；已经出场的不再问。读记录的函数是替身——真的读法在 ``test_session_board`` 里测。"""
+    from pet import session_board
+    from pet.agent_link import ClaudeCodeMonitor
+    from tests.test_claude_link import _monitor
+
+    monkeypatch.setattr(ClaudeCodeMonitor, "_LIVENESS_PERIOD_S", 0.0)
+    monkeypatch.setattr(ClaudeCodeMonitor, "_ADOPT_PERIOD_S", 0.0)
+    monkeypatch.setattr(si, "local_liveness", lambda ids: {sid: True for sid in ids})
+    item = lambda phase, path: {"phase": phase, "title": "", "project": "Pet", "cwd": r"C:\w\Pet", "transcript": path,  # noqa: E731
+                                "entrypoint": "cli", "host_session": ""}
+    monkeypatch.setattr(si, "local_registry_sessions", lambda: {
+        "answered": item("resting", "T:/answered.jsonl"), "chatting": item("resting", "T:/chatting.jsonl"),
+        "busy": item("working", "T:/busy.jsonl")})
+    asked = []
+    monkeypatch.setattr(session_board, "awaiting_since_local", lambda path: asked.append(path) or (4321.0 if "answered" in path else 0.0))
+    mon, _got = _monitor(tmp_path)
+    mon.adopt_from_registry = True
+    raw: list = []
+    mon.session_update.connect(lambda _k, p: raw.append(dict(p)))
+    try:
+        mon._poll()
+        adopted = {p["sessionId"]: p for p in raw if p.get("adopted") == "1"}
+        assert adopted["answered"]["awaited_at"] == 4321.0 and "awaited_at" not in adopted["chatting"] and "awaited_at" not in adopted["busy"]
+        assert sorted(asked) == ["T:/answered.jsonl", "T:/chatting.jsonl"], "只问休息中的"
+        mon._poll()
+        assert len(asked) == 2, "已经出场的不再问"
     finally:
         mon.stop()
 
