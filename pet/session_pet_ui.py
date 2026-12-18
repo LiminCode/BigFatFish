@@ -1082,7 +1082,7 @@ class SessionPetActions(QObject):
         if detail.phase == "frozen":
             return self.resume_key(key)          # 进程不在了：没有窗口可切，只能把对话重新开起来
         if self._controller.acknowledge(key):
-            # 去看了：「等你回复」落回「休息中」，开着的卡片跟着换（下面的线程用的
+            # 去看了：它还是「等你回复」（看过不等于回了），只是不再念它；开着的卡片刷新一下（下面的线程用的
             # 还是上面那份 detail——跳转只要会话 ID / 路径，与阶段无关）
             self._refresh_card(key)
         self._say(key, t("menu.session.switching_over"))

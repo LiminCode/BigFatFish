@@ -112,6 +112,8 @@
   "session.callout.unnamed": "有个对话",
   "voice.tts.fell_back": "{reason}。这一句先用 Edge 朗读念了。",
   "session.next.waited": "下一个：{name}，等了 {n} 分钟",
+  "session.next.waited_hours": "下一个：{name}，等了 {n} 小时",
+  "session.next.waited_days": "下一个：{name}，等了 {n} 天",
   "session.next.just_now": "下一个：{name}，刚答完",
   "session.phase.working": "工作中",
   "session.phase.waiting": "等你批准",

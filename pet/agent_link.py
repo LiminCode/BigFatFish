@@ -2421,15 +2421,34 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
             log.debug("读取 Claude Code 运行清单失败", exc_info=True)
             return
         known = set(self._sessions.session_ids())
+        awaited = self._awaited_since(found, [sid for sid, item in found.items()
+                                              if sid not in known and item.get("phase") == "resting"])
         for sid, item in found.items():
             facts = {key: item.get(key, "") for key in ("cwd", "transcript", "entrypoint", "host_session")}
             if sid in known:
                 self._sessions.note_registry(sid, **facts)
             elif self._sessions.adopt(sid, phase=item["phase"], title=item.get("title", ""),
-                                      project=item.get("project", ""), **facts):
+                                      project=item.get("project", ""), awaited=awaited.get(sid, 0.0), **facts):
                 log.info("从运行清单认领 Claude Code 会话 agent=%s session=%s phase=%s",
                          self.agent_key, sid[:8], item["phase"])
         self._flush_session_updates()
+
+    def _awaited_since(self, found: dict, sids: list[str]) -> dict[str, float]:
+        """刚要认领的那几个休息中的会话里，哪些的记录最后说话的是 Claude（用户还没回）、从哪一刻起
+        （``session_board.awaiting_since_local`` / ``_wsl``）。
+
+        小鱼那一层的「等你回复」只在内存里：肥鱼重启、对话隔天被重新认领，都只能按休息中认。记录还在，认领这一刻问它一次；
+        之后阶段跟着 hook 走，不再问。本机读记录尾部，WSL 起一次 wsl.exe 问完这一批。在监视线程上跑；问不出来当没有。"""
+        if not sids:
+            return {}
+        from . import session_board
+        try:
+            if self.agent_key == "claude_wsl":
+                return session_board.awaiting_since_wsl(sids)
+            return {sid: session_board.awaiting_since_local(found[sid].get("transcript") or "") for sid in sids}
+        except Exception:
+            log.debug("认领时读对话记录失败", exc_info=True)
+            return {}
 
     def _trim_events_file(self) -> None:
         """事件文件超限且已读到末尾时清空（tailer 把截断识别为新文件，从头读起）。

@@ -116,6 +116,8 @@
   "session.callout.unnamed": "A conversation",
   "voice.tts.fell_back": "{reason}. Edge read-aloud spoke this sentence instead.",
   "session.next.waited": "Next: {name}, waiting {n} min",
+  "session.next.waited_hours": "Next: {name}, waiting {n} h",
+  "session.next.waited_days": "Next: {name}, waiting {n} d",
   "session.next.just_now": "Next: {name}, just finished",
   "session.phase.working": "Working",
   "session.phase.waiting": "Needs OK",

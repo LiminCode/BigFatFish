@@ -1467,12 +1467,10 @@ class AppShell:
         shell = getattr(self, "_overlay_shell", None)
         if shell is None:
             return False
-        from .waiting_callout import display_name
+        from .waiting_callout import display_name, waited_text
 
         key = (str(row.get("agent") or ""), str(row.get("sessionId") or ""))
-        minutes = int(max(0.0, float(waited)) // 60)
-        name = display_name(row)
-        text = t("session.next.waited", name=name, n=minutes) if minutes >= 1 else t("session.next.just_now", name=name)
+        text = waited_text(display_name(row), waited)
 
         def jump() -> None:
             actions = getattr(shell, "session_actions", None)
@@ -3119,9 +3117,8 @@ class AppShell:
     def _session_board_dismiss(self, key) -> None:
         """看板上标了完成 / 搁置：那个会话的小鱼离场（它再干活时照常回来，和「关闭这只」同一个决定）。"""
         pets = self._claude_session_registry()
-        sprite = pets.sprite_of(tuple(key)) if pets is not None else None
-        if sprite is not None:
-            pets.dismiss(sprite)
+        if pets is not None:
+            pets.dismiss_key(tuple(key))        # 按键：没有鱼的会话也记，它不再算等你回复、重启后也不恢复
 
     def _refresh_session_board(self, *, force: bool = False) -> None:
         """看板的内容变了：在后台线程里重做那一页（它要读对话记录、起 wsl.exe，不能在界面线程上做）。

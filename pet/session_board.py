@@ -113,6 +113,12 @@ def _plain(value, limit: int) -> str:
 #: 最后两行 ``"replyLine":"N"`` / ``"userLine":"M"``：尾部里 Claude 最后一次在主对话里说话、用户最后一次在主对话里说话各在第几行
 #: （没有是 0）。规矩和本机那边的 ``speaker_lines`` 一字不差——改一边必须改另一边，``NOT_A_REPLY`` / ``NOT_A_PROMPT`` 的每一项
 #: 这里都要有（测试守着）。awk 只拿整行做匹配、不碰字段：一行几百 KB 也不会撞上「字段太多」。
+_SPEAKER_AWK = r'''awk '
+      !/^[{]/ || /"isSidechain":true/ {next}
+      /"type":"assistant"/ {if (!/"isApiErrorMessage":true/ && !/"model":"<synthetic>"/ && /"type":"text","text":"[^"]/) a=NR; next}
+      /"type":"user"/ && !/"isMeta":true/ && !/"type":"tool_result"/ && !/"isCompactSummary":true/ && !/<command-name>/ && !/<local-command-/ {u=NR}
+      END {printf "\"replyLine\":\"%d\"\n\"userLine\":\"%d\"\n", a, u}' '''
+
 WSL_SCAN_SCRIPT = r'''
 echo "@@distro ${WSL_DISTRO_NAME:-}"
 d="$HOME/.claude/projects"
@@ -132,11 +138,22 @@ find "$d" -mindepth 2 -maxdepth 2 -name '*.jsonl' -mtime "-${1:-90}" -printf '%T
       | grep -vF -e '"isSidechain":true' -e '"isApiErrorMessage":true' -e '"model":"<synthetic>"' \
       | grep -o '"type":"text","text":"\(\\.\|[^"\\]\)*"' | tail -n 1 | cut -c1-900 \
       | sed 's/^"type":"text","text":/"lastReply":/'
-    tail -c ''' + str(TAIL_BYTES) + r''' "$p" 2>/dev/null | awk '
-      !/^[{]/ || /"isSidechain":true/ {next}
-      /"type":"assistant"/ {if (!/"isApiErrorMessage":true/ && !/"model":"<synthetic>"/ && /"type":"text","text":"[^"]/) a=NR; next}
-      /"type":"user"/ && !/"isMeta":true/ && !/"type":"tool_result"/ && !/"isCompactSummary":true/ && !/<command-name>/ && !/<local-command-/ {u=NR}
-      END {printf "\"replyLine\":\"%d\"\n\"userLine\":\"%d\"\n", a, u}'
+    tail -c ''' + str(TAIL_BYTES) + r''' "$p" 2>/dev/null | ''' + _SPEAKER_AWK + r'''
+done
+:
+'''
+
+#: 只问几份记录「是不是在等回复、从哪一刻起」（认领开着的对话时用，见 ``awaiting_since_wsl``）。``$@`` = 会话 ID。
+#: 输出和 ``WSL_SCAN_SCRIPT`` 同一个形状（``@@file`` / ``@@tail`` / 字段行），所以用同一个解析。
+WSL_AWAIT_SCRIPT = r'''
+echo "@@distro ${WSL_DISTRO_NAME:-}"
+for s in "$@"; do
+    p=$(ls "$HOME"/.claude/projects/*/"$s".jsonl 2>/dev/null | head -n 1)
+    [ -n "$p" ] || continue
+    echo "@@file $(stat -c '%Y %s' "$p" 2>/dev/null) $p"
+    echo "@@tail"
+    tail -c ''' + str(TAIL_BYTES) + r''' "$p" 2>/dev/null | grep -o '"timestamp":"20[0-9T:.-]*Z"' | sort | tail -n 1
+    tail -c ''' + str(TAIL_BYTES) + r''' "$p" 2>/dev/null | ''' + _SPEAKER_AWK + r'''
 done
 :
 '''
@@ -292,6 +309,34 @@ def speaker_lines(text: str) -> tuple[int, int]:
         elif '"type":"user"' in line and not any(mark in line for mark in NOT_A_PROMPT):
             user = number
     return reply, user
+
+
+def awaiting_since_local(path: Path | str) -> float:
+    """本机一份记录是不是在等用户回话：最后说话的是 Claude → 最后那条记录的时刻（Unix 秒）；不是、读不了 → 0。
+
+    认领一个开着的、休息中的对话时问的（小鱼那一层的「等你回复」只在内存里，重启就没了，记录还在）。读尾部 256 KB。"""
+    if not path:
+        return 0.0
+    try:
+        modified = os.stat(path).st_mtime
+    except OSError:
+        return 0.0
+    text = claude_session_info.read_tail(path, TAIL_BYTES)
+    reply, user = speaker_lines(text)
+    return float(activity_time(last_stamp(text), modified)) if reply > user else 0.0
+
+
+def awaiting_since_wsl(session_ids: Iterable[str], *, runner=claude_hooks.run_wsl) -> dict[str, float]:
+    """WSL 里几份记录各自是不是在等用户回话（口径同 ``awaiting_since_local``）：``{会话ID: 时刻或 0}``，一次 wsl.exe 问完。
+
+    不像会话 ID 的不往里传；没有要问的不起 wsl.exe；没问到返回空（调用方当都不在等）。找不到记录的会话不在结果里。"""
+    wanted = [sid for sid in dict.fromkeys(str(item) for item in session_ids) if _STEM_RE.match(sid)]
+    if not wanted:
+        return {}
+    code, out = runner(["-e", "sh", "-c", WSL_AWAIT_SCRIPT, "sh", *wanted])
+    if code != 0 and "@@distro" not in out:
+        return {}
+    return {row["session_id"]: (float(row["seen"]) if row["awaiting"] else 0.0) for row in parse_wsl_scan(out)}
 
 
 def _tail_fields(text: str) -> dict:

@@ -555,12 +555,15 @@ class ClaudeSessionTracker:
     #: 能从运行清单认领进来的阶段（``claude_session_info.REGISTRY_PHASES`` 的值域）
     _ADOPT_PHASES = ("working", "waiting", "resting")
 
-    def adopt(self, sid: str, *, phase: str, title: str = "", project: str = "", **extras: str) -> bool:
+    def adopt(self, sid: str, *, phase: str, title: str = "", project: str = "", awaited: float = 0.0, **extras: str) -> bool:
         """从运行清单认领一个还没出场的会话。
 
         肥鱼重启后，空闲的会话一声不响——光靠 hook 事件它们永远不出场。更新里带 ``adopted="1"``：
         呈现层据此允许它以「休息中」出场。只管呈现，不进 ``_busy``：Agent 级状态仍只由事件决定。
-        已出场的会话返回 False。"""
+        已出场的会话返回 False。
+
+        ``awaited``：认领的那一方查过记录，最后说话的是 Claude、用户还没回——最后那条记录的时刻（Unix 秒，0 = 不是）。
+        只有休息中的才带进这一条更新（``awaited_at``），呈现层据此把它认成「等你回复」；不进 ``_extras``，之后的更新不带。"""
         sid = str(sid or "")
         if not sid or sid in self._sessions or phase not in self._ADOPT_PHASES:
             return False
@@ -568,7 +571,10 @@ class ClaudeSessionTracker:
         while len(self._sessions) > self._MAX_SESSIONS:
             self._session_gone(next(iter(self._sessions)))
         self._extras[sid] = {key: str(value)[:self._PATH_MAX] for key, value in extras.items() if value}
-        self._updates.append({"sessionId": sid, **self._sessions[sid], **self._extras[sid], "adopted": "1"})
+        update = {"sessionId": sid, **self._sessions[sid], **self._extras[sid], "adopted": "1"}
+        if phase == "resting" and float(awaited or 0.0) > 0:
+            update["awaited_at"] = float(awaited)
+        self._updates.append(update)
         self.mark_registry(sid)
         return True
 

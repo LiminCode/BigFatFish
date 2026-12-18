@@ -24,6 +24,13 @@ from .session_fish_decisions import SessionFishDecisions
 log = logging.getLogger(__name__)
 
 
+def _record_awaited(key: tuple[str, str], item: dict) -> float:
+    """按清单认领的本机会话：它的记录里最后说话的是不是 Claude、从哪一刻起（没有记录路径 = 不知道 = 0）。"""
+    from . import session_board
+
+    return session_board.awaiting_since_local(str((item or {}).get("transcript") or ""))
+
+
 class SessionPetController(QObject):
     """``(agent_key, sessionId)`` → 一只会话小鱼：标签 + 保持动画 + 生灭。"""
 
@@ -52,7 +59,8 @@ class SessionPetController(QObject):
     def __init__(self, shell, *, enabled: Callable[[], bool], parent: QObject | None = None,
                  decisions: SessionFishDecisions | None = None, keep_days: Callable[[], int] = lambda: 3,
                  clock: Callable[[], float] = time.time,
-                 registry: Callable[[], dict] | None = None) -> None:
+                 registry: Callable[[], dict] | None = None,
+                 awaited: Callable[[tuple, dict], float] | None = None) -> None:
         super().__init__(parent)
         self._shell = shell
         self._enabled = enabled
@@ -62,6 +70,9 @@ class SessionPetController(QObject):
         # 的形状）。冻结 = 进程不在了：清单说它还开着就不能冻结——联动通道关着（没人喂更新）时由这里
         # 按清单把它认领成活的（用户 2026-11-14：重启后正在用的对话显示「冻结」）。None = 不核对。
         self._registry = registry
+        # 按清单认领一个休息中的会话时问一次它的记录：最后说话的是 Claude → 最后那条记录的时刻，不是 → 0
+        # （``session_board.awaiting_since_local``）。只在第一次认领时问：一次读记录尾部，本机实测约 1 ms。
+        self.awaited = awaited if awaited is not None else _record_awaited
         self._self_adopted: dict[tuple[str, str], dict] = {}     # 按清单认领的会话 → 上一次给的更新
         self._syncing = False
         # 用户的「关闭这只」决定（落盘、跨重启；会话再活跃就作废）
@@ -81,8 +92,15 @@ class SessionPetController(QObject):
         # 详情用的附加信息：完整工作目录、transcript 路径、最近调用的工具、当前阶段
         # 的起始时刻。不进 _sessions——那张表的内容变化会触发灵动岛刷新。
         self._extras: dict[tuple[str, str], dict] = {}
-        # 回合结束了、用户还没去看的会话：显示成「等你回复」而不是「休息中」
+        # 回合结束了、用户还没回话的会话：显示成「等你回复」而不是「休息中」。到它的下一次提问为止——
+        # 用户去看过不算回了（2026-12-17 定的）。只在内存里；重启 / 重新认领时由认领的那一方按对话记录补回来（``awaited_at``）。
         self._unseen: set[tuple[str, str]] = set()
+        # 「等你回复」里不用再念的那些：按记录恢复出来的（不是刚答完）、用户去看过的。标签照旧，只是清单里带 ``quiet``，
+        # 「等你时念一句」跳过它；它照样是「下一个」的候选，满员时和休息中的一样给干活的让位。
+        self._quiet: set[tuple[str, str]] = set()
+        # 是认领进来的、通道还没喂过它的会话：清单里带 ``adopted``。「下一个」据此分得清一个会话第一次出现就在干活，
+        # 是用户刚给它发了第一句，还是肥鱼启动后把本来就在跑的认领了进来。
+        self._adopted: set[tuple[str, str]] = set()
         # 该有鱼、却因为满员没拿到或被挤掉的活会话：有位置时先补它们（``_seat_fishless_live``）。
         # 只记这两种——第一次见到就在休息的、用户手动退掉的都不在这里，不会被补回来。
         self._unseated: set[tuple[str, str]] = set()
@@ -147,29 +165,39 @@ class SessionPetController(QObject):
         return (self.LINEUP_RANK.get(phase, self.LINEUP_RANK["resting"]), float(self.since(key) or 0.0))
 
     def acknowledge(self, key: tuple[str, str]) -> bool:
-        """用户去看过这个会话了（点了「跳到对话」）：「等你回复」落回「休息中」。
+        """用户去看过这个会话了（点了「跳到对话」）：它还是「等你回复」——看过不等于回了——但不用再念它。
 
-        返回是否真的改了——本来就不在等回复（在干活、已经看过、不认识）返回 False。"""
-        info = self._sessions.get(key)
-        if info is None or key not in self._unseen:
+        返回是否真的改了——本来就不在等回复、已经看过、不认识返回 False。"""
+        if key not in self._sessions or key not in self._unseen or key in self._quiet:
             return False
-        self._unseen.discard(key)
-        log.info("会话已看过，落回休息 agent=%s session=%s", key[0], key[1][:8])
-        self.on_session_update(key[0], {**info, **self._extras.get(key, {})})
+        self._quiet.add(key)
+        log.info("会话已看过，不再念 agent=%s session=%s", key[0], key[1][:8])
+        self.sessions_changed.emit()
         return True
 
     def dismiss(self, sprite) -> bool:
         """用户关掉这只：小鱼离场，决定落盘；到这个会话再活跃（提问 / 等批准）为止不再为它生小鱼。"""
         key = self.key_of(sprite)
-        if key is None:
-            return False
+        return self.dismiss_key(key) if key is not None else False
+
+    def dismiss_key(self, key: tuple[str, str]) -> bool:
+        """同 ``dismiss``，按会话的键：没有鱼的会话（超上限、还没出场）也记下决定——会话看板的「完成 / 搁置」走这里。
+
+        关掉 = 用户说过现在不管它：它也不再算「等你回复」（落回休息中，不是「下一个」的候选），之后重新认领时
+        也不按对话记录恢复（``_presented_phase``）。它再活跃时决定作废，下一次答完照常重新等。已经关着的返回 False。"""
+        key = (str(key[0]), str(key[1]))
         info = self.describe(key) or {}
-        self._decisions.dismiss(key, title=claude_hooks.session_label(key[0], info))
+        if not self._decisions.dismiss(key, title=claude_hooks.session_label(key[0], info) if info else ""):
+            return False
         log.info("用户关掉会话小鱼 agent=%s session=%s", key[0], key[1][:8])
         if key in self._frozen:
             self._retire_frozen(key)
         else:
             self._retire(key)
+        if key in self._unseen and key in self._sessions:
+            self._unseen.discard(key)
+            self._quiet.discard(key)
+            self._apply_update(key[0], {**self._sessions[key], **self._extras.get(key, {})})   # 回放：这回算出来是休息中
         return True
 
     def retitle(self, key: tuple[str, str], title: str) -> bool:
@@ -233,8 +261,14 @@ class SessionPetController(QObject):
         return [extras["model"] for extras in self._extras.values() if extras.get("model")]
 
     def sessions(self) -> list[dict]:
-        """在用的会话：``{"agent", "sessionId", "phase", "title", "project"}``，按出场先后。"""
-        return [{"agent": key[0], **info} for key, info in self._sessions.items()]
+        """在用的会话：``{"agent", "sessionId", "phase", "title", "project"}``，按出场先后。
+
+        「等你回复」里不用再念的（``_quiet``）多带两项：``quiet: True`` 和 ``since``（从哪一刻起等：恢复出来的是
+        最后那条记录的时刻）。认领进来、通道还没喂过的多带 ``adopted: True``。别的行不带，样子和以前一样。"""
+        return [{"agent": key[0], **info,
+                 **({"quiet": True, "since": self.since(key)} if key in self._quiet and info.get("phase") == "review" else {}),
+                 **({"adopted": True} if key in self._adopted else {})}
+                for key, info in self._sessions.items()]
 
     def attach(self, manager) -> None:
         """订阅联动管理器里两个 Claude Code 通道的逐会话更新。"""
@@ -313,10 +347,12 @@ class SessionPetController(QObject):
                 previous = self._self_adopted.get(key)
                 if previous == update:
                     continue                     # 清单没变
+                self._self_adopted[key] = update
                 if previous is None:
                     log.info("从运行清单认领会话小鱼 agent=%s session=%s phase=%s",
                              key[0], key[1][:8], update["phase"])
-                self._self_adopted[key] = update
+                    if update["phase"] == "resting" and key not in self._sessions:
+                        update = {**update, "awaited_at": self._ask_record(key, item)}   # 不存进 _self_adopted：只问这一次
                 self._apply_update(key[0], update)
                 record = getattr(self._history, "on_session_update", None)
                 if callable(record):
@@ -403,13 +439,16 @@ class SessionPetController(QObject):
         """活的会话要出场、上限满了：最旧的那只冻结鱼让位；没有冻结鱼、而进来的会话在干活
         （工作中 / 等批准）时，休息最久的那只「休息中」活鱼让位（会话照记，再干活时同样挤回来）。
 
-        「等你回复」和在干活的鱼不让；认领来的休息中会话只挤冻结鱼——否则每轮认领互相挤来挤去。"""
+        刚答完、还没看过的「等你回复」和在干活的鱼不让；不用再念的「等你回复」（``_quiet``：恢复出来的、看过的）
+        和休息中的一样让——按记录恢复之后开着的对话大多是等你回复，都不让的话干活的又没有鱼了。
+        认领来的休息中会话只挤冻结鱼——否则每轮认领互相挤来挤去。"""
         if self._frozen:
             self._retire_frozen(next(reversed(self._frozen)))
             return True
         if phase not in ("working", "waiting"):
             return False
-        resting = [key for key in self._pets if (self._sessions.get(key) or {}).get("phase") == "resting"]
+        resting = [key for key in self._pets if (self._sessions.get(key) or {}).get("phase") == "resting"
+                   or ((self._sessions.get(key) or {}).get("phase") == "review" and key in self._quiet)]
         if not resting:
             return False
         victim = min(resting, key=lambda key: float(self.since(key) or 0.0))
@@ -425,20 +464,34 @@ class SessionPetController(QObject):
             self._shell.remove_session_pet(sprite)
             log.info("会话小鱼离场 agent=%s session=%s", key[0], key[1][:8])
 
-    def _presented_phase(self, key: tuple[str, str], phase: str, previous: str) -> str:
-        """收敛器报的阶段 → 显示的阶段：回合结束后、用户去看之前是 ``review``。
+    def _ask_record(self, key: tuple[str, str], item: dict) -> float:
+        try:
+            return float(self.awaited(key, item) or 0.0)
+        except Exception:  # noqa: BLE001 - 读不了记录只是认成休息中
+            log.debug("会话小鱼：认领时读对话记录失败", exc_info=True)
+            return 0.0
 
-        收敛器只知道「回合结束了」（``resting``）；「用户看过没有」是这一层的事。
-        刚从干活 / 等批准转入休息的会话记为没看过，到 ``acknowledge`` 或它的下一次
-        提问为止。肥鱼启动时就已经停着的会话不算——没人知道它是不是早被看过了。"""
-        if phase == "review":       # 把自己登记表里的内容回放进来（retitle / acknowledge）
+    def _presented_phase(self, key: tuple[str, str], phase: str, previous: str, awaited: float = 0.0) -> str:
+        """收敛器报的阶段 → 显示的阶段：回合结束后、用户回话之前是 ``review``。
+
+        收敛器只知道「回合结束了」（``resting``）；「用户回了没有」是这一层的事。
+        刚从干活 / 等批准转入休息的会话记为在等回复，到它的下一次提问为止（``acknowledge`` 不结束它，只让它安静）。
+        ``awaited``：这是一次认领、认领的那一方查过记录说最后说话的是 Claude（> 0）——肥鱼启动时就已经停着的会话
+        靠它认成在等回复；它是恢复出来的，不是刚答完，所以一进来就是安静的。用户关掉的（``dismiss_key``）不恢复。"""
+        if phase == "review":       # 把自己登记表里的内容回放进来（retitle）
             phase = "resting"
         if phase != "resting":
             self._unseen.discard(key)
+            self._quiet.discard(key)
             return phase
         if previous in ("working", "waiting"):
             self._unseen.add(key)
-            log.info("会话回合结束，等用户来看 agent=%s session=%s", key[0], key[1][:8])
+            self._quiet.discard(key)
+            log.info("会话回合结束，等用户回话 agent=%s session=%s", key[0], key[1][:8])
+        elif not previous and awaited > 0 and not self._decisions.is_dismissed(key):
+            self._unseen.add(key)
+            self._quiet.add(key)
+            log.info("认领的会话记录里最后说话的是 Claude，等用户回话 agent=%s session=%s", key[0], key[1][:8])
         return "review" if key in self._unseen else "resting"
 
     @Slot(str, object)
@@ -459,22 +512,33 @@ class SessionPetController(QObject):
             changed = self._sessions.pop(key, None) is not None
             self._extras.pop(key, None)
             self._unseen.discard(key)
+            self._quiet.discard(key)
+            self._adopted.discard(key)
             self.session_gone.emit(key)
         else:
             previous_info = self._sessions.get(key)
             previous_phase = previous_info["phase"] if previous_info is not None else ""
-            phase = self._presented_phase(key, phase, previous_phase)
+            try:
+                awaited = float(update.get("awaited_at") or 0.0) if update.get("adopted") else 0.0
+            except (TypeError, ValueError):
+                awaited = 0.0
+            was_quiet = key in self._quiet
+            if not update.get("adopted"):
+                self._adopted.discard(key)
+            elif previous_info is None:
+                self._adopted.add(key)
+            phase = self._presented_phase(key, phase, previous_phase, awaited)
             info = {"sessionId": key[1], "phase": phase,
                     "title": str(update.get("title") or ""), "project": str(update.get("project") or "")}
-            changed = previous_info != info
+            changed = previous_info != info or was_quiet != (key in self._quiet)
             self._sessions[key] = info
             extras = self._extras.setdefault(key, {})
             for name in ("cwd", "transcript", "tool", "model", "entrypoint", "host_session"):
                 if update.get(name):
                     extras[name] = str(update[name])
-            seen_now = previous_phase == "review" and phase == "resting"
-            if previous_phase != phase and not seen_now:
-                extras["since"] = self._clock()
+            if previous_phase != phase:
+                # 恢复出来的等你回复：起点是最后那条记录的时刻，不是认领它的这一刻
+                extras["since"] = awaited if phase == "review" and not previous_phase and awaited > 0 else self._clock()
             if phase in ("working", "waiting") and self._decisions.revive(key):
                 log.info("会话又活跃了，关闭决定作废 agent=%s session=%s", key[0], key[1][:8])
         if changed:
