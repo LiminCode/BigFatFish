@@ -238,6 +238,31 @@ def test_a_resting_conversation_adopted_with_claude_having_spoken_last_is_waitin
     assert "quiet" not in row and "adopted" not in row, "通道喂过一次之后就是普通的行"
 
 
+def test_a_conversation_the_user_closed_or_marked_done_stops_waiting_and_is_not_restored(shell, monkeypatch):
+    """「关闭这只」、看板上的「完成 / 搁置」（走的是同一个决定）= 用户说过现在不管它：它不再算等你回复，
+    重启后也不按记录恢复出来当「下一个」的候选；它再活跃时决定作废，照常重新等。没有鱼的会话也能这样关。"""
+    monkeypatch.setattr(SessionPetController, "WORK_CLIPS", ("act1",))
+    monkeypatch.setattr(SessionPetController, "REST_CLIPS", ("idle1",))
+    monkeypatch.setattr(SessionPetController, "REVIEW_CLIPS", ("click1",))
+    decisions = SessionFishDecisions(None)
+    ctl = SessionPetController(shell, enabled=lambda: True, decisions=decisions)
+    key = ("claude", "A")
+    ctl.on_session_update("claude", _update("A", project="p"))
+    ctl.on_session_update("claude", _update("A", phase="resting", project="p"))
+    assert ctl.sessions()[0]["phase"] == "review" and len(_session_pets(shell)) == 1
+    assert ctl.dismiss_key(key) is True
+    assert ctl.sessions()[0]["phase"] == "resting" and _session_pets(shell) == [] and decisions.is_dismissed(key)
+    assert ctl.dismiss_key(key) is False, "已经关着了"
+
+    assert ctl.dismiss_key(("claude", "C")) is True, "还没出场（或没有鱼）的会话也记下决定"
+    ctl.on_session_update("claude", {**_update("C", phase="resting", project="c"), "adopted": "1", "awaited_at": 5000.0})
+    assert {row["sessionId"]: row["phase"] for row in ctl.sessions()}["C"] == "resting", "关着的不按记录恢复"
+
+    ctl.on_session_update("claude", _update("A", project="p"))                       # 又给它发了指令：决定作废
+    ctl.on_session_update("claude", _update("A", phase="resting", project="p"))
+    assert {row["sessionId"]: row["phase"] for row in ctl.sessions()}["A"] == "review" and not decisions.is_dismissed(key)
+
+
 def test_restored_conversations_are_not_called_out_but_are_next_up_candidates(shell, controller):
     from pet.waiting_callout import WaitingCallout
 

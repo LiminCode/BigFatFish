@@ -178,15 +178,26 @@ class SessionPetController(QObject):
     def dismiss(self, sprite) -> bool:
         """用户关掉这只：小鱼离场，决定落盘；到这个会话再活跃（提问 / 等批准）为止不再为它生小鱼。"""
         key = self.key_of(sprite)
-        if key is None:
-            return False
+        return self.dismiss_key(key) if key is not None else False
+
+    def dismiss_key(self, key: tuple[str, str]) -> bool:
+        """同 ``dismiss``，按会话的键：没有鱼的会话（超上限、还没出场）也记下决定——会话看板的「完成 / 搁置」走这里。
+
+        关掉 = 用户说过现在不管它：它也不再算「等你回复」（落回休息中，不是「下一个」的候选），之后重新认领时
+        也不按对话记录恢复（``_presented_phase``）。它再活跃时决定作废，下一次答完照常重新等。已经关着的返回 False。"""
+        key = (str(key[0]), str(key[1]))
         info = self.describe(key) or {}
-        self._decisions.dismiss(key, title=claude_hooks.session_label(key[0], info))
+        if not self._decisions.dismiss(key, title=claude_hooks.session_label(key[0], info) if info else ""):
+            return False
         log.info("用户关掉会话小鱼 agent=%s session=%s", key[0], key[1][:8])
         if key in self._frozen:
             self._retire_frozen(key)
         else:
             self._retire(key)
+        if key in self._unseen and key in self._sessions:
+            self._unseen.discard(key)
+            self._quiet.discard(key)
+            self._apply_update(key[0], {**self._sessions[key], **self._extras.get(key, {})})   # 回放：这回算出来是休息中
         return True
 
     def retitle(self, key: tuple[str, str], title: str) -> bool:
@@ -466,7 +477,7 @@ class SessionPetController(QObject):
         收敛器只知道「回合结束了」（``resting``）；「用户回了没有」是这一层的事。
         刚从干活 / 等批准转入休息的会话记为在等回复，到它的下一次提问为止（``acknowledge`` 不结束它，只让它安静）。
         ``awaited``：这是一次认领、认领的那一方查过记录说最后说话的是 Claude（> 0）——肥鱼启动时就已经停着的会话
-        靠它认成在等回复；它是恢复出来的，不是刚答完，所以一进来就是安静的。"""
+        靠它认成在等回复；它是恢复出来的，不是刚答完，所以一进来就是安静的。用户关掉的（``dismiss_key``）不恢复。"""
         if phase == "review":       # 把自己登记表里的内容回放进来（retitle）
             phase = "resting"
         if phase != "resting":
@@ -477,7 +488,7 @@ class SessionPetController(QObject):
             self._unseen.add(key)
             self._quiet.discard(key)
             log.info("会话回合结束，等用户回话 agent=%s session=%s", key[0], key[1][:8])
-        elif not previous and awaited > 0:
+        elif not previous and awaited > 0 and not self._decisions.is_dismissed(key):
             self._unseen.add(key)
             self._quiet.add(key)
             log.info("认领的会话记录里最后说话的是 Claude，等用户回话 agent=%s session=%s", key[0], key[1][:8])

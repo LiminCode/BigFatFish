@@ -43,8 +43,8 @@ class _Pets(QObject):
     def sprite_of(self, key):
         return self.sprite if tuple(key) == KEY else None
 
-    def dismiss(self, sprite):
-        self.dismissed.append(sprite)
+    def dismiss_key(self, key):
+        self.dismissed.append(tuple(key))
 
 
 class _Service:
@@ -94,11 +94,12 @@ def test_the_context_carries_live_sessions_decisions_and_the_wsl_switch(tmp_path
     assert shell._session_board_decisions() is shell._session_board_decisions(), "整个进程一份"
 
 
-def test_marking_a_row_done_sends_its_fish_away(tmp_path):
+def test_marking_a_row_done_closes_the_conversation_for_the_fish_layer_by_key(tmp_path):
+    """按键，不是按鱼：超上限、没有鱼的会话标了完成，小鱼那一层也要知道（它不再算等你回复、重启后不恢复）。"""
     shell, pets = _shell(tmp_path)
     shell._session_board_dismiss(KEY)
-    shell._session_board_dismiss(("claude", "no-such-session"))
-    assert pets.dismissed == [pets.sprite]
+    shell._session_board_dismiss(("claude", "no-fish-for-this-one"))
+    assert pets.dismissed == [KEY, ("claude", "no-fish-for-this-one")]
 
 
 def test_an_open_board_is_redone_off_the_gui_thread_when_sessions_change(tmp_path):
