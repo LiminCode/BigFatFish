@@ -5,10 +5,10 @@
    阶段色：等你 = 琥珀，在跑 = 绿，休息中 = 蓝，其余不上色。有 Claude 停着等人的行整片颜色在呼吸，等得最久的那一行（「下一个」）用 --next（紫）；在跑的行边框上有淡绿的光在走（--run）。VS Code 这个来源用它自己的蓝和标（最常用，要一眼认出）；
    Windows / WSL / Claude 桌面版的图标也是各自的标和颜色（Win11 的蓝、Ubuntu 的橙、Claude 的橙），只是图标上色、底不上色。主题片按名字取八个偏淡的实色之一（和工作简报的来源色同一套）。 */
 :root{color-scheme:dark;--bad:#ff6b61;--ok:#3cb371;--warn:#ffa94d;--info:#6cb4ff;--teal:#4fb3a9;--plum:#a08ce0;--claude:#e08a64;--on-fill:#17171c;--vscode:#007acc;--win:#2b8fe6;--ubuntu:#e95420;
-  --glass:0 8px 24px rgba(0,0,0,.30);--next:var(--plum);--run:#8fe0b0;--star:#f2cf4a;
+  --glass:0 8px 24px rgba(0,0,0,.30);--next:var(--plum);--run:#8fe0b0;--star:#f2cf4a;--star-hi:#fff4b8;
   --tone0:#c4603a;--tone1:#3b7dc4;--tone2:#7a62b8;--tone3:#b85c7a;--tone4:#2f8f86;--tone5:#b8832e;--tone6:#5a8a3c;--tone7:#5468b8}
 :root[data-theme="light"]{color-scheme:light;--bad:#d93025;--ok:#2e8b57;--warn:#c2630a;--info:#0a6fd6;--teal:#2a8a80;--plum:#7560b8;--claude:#c15f3c;--on-fill:#fff;--vscode:#007acc;--win:#0078d4;--ubuntu:#e95420;
-  --glass:0 8px 22px rgba(0,0,0,.10);--run:#5cc08a;--star:#b08a00;
+  --glass:0 8px 22px rgba(0,0,0,.10);--run:#5cc08a;--star:#8f6b00;--star-hi:#c79400;
   --tone0:#d6764f;--tone1:#4a8ed6;--tone2:#8a74c8;--tone3:#c8708c;--tone4:#3aa398;--tone5:#cf9a3a;--tone6:#6b9c4a;--tone7:#6a7ed0}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--m-page);color:var(--m-text);font:14px/1.55 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}
@@ -111,8 +111,15 @@ main{padding-top:16px;padding-bottom:56px}
   animation:breath-edge 2s ease-in-out var(--sync,0s) infinite}
 .next .fx-fill{background:color-mix(in srgb,var(--next) 20%,transparent);
   animation:breath-fill 2s ease-in-out var(--sync,0s) infinite}
-/* 收藏的行标题前的星：它在等你 / 在跑 / 完成那几栏时靠这个认 */
-.star{color:var(--star);font-size:15px;line-height:1}
+/* 收藏的行标题前的星：它在等你 / 在跑 / 完成那几栏时靠这个认。比标题的字大一号，外面一圈静态的光，自己一明一暗地转一点
+   （行内元素要成块才吃 transform；只动 transform / opacity，和上面那些效果一个规矩，2 秒一下）。
+   收藏的对话标题是金色的渐变字（中间一段高光）；标了完成 / 搁置的不上色——那两栏的标题本来就是淡的。 */
+.star{display:inline-block;color:var(--star);font-size:22px;line-height:1;
+  text-shadow:0 0 6px color-mix(in srgb,var(--star) 75%,transparent),0 0 14px color-mix(in srgb,var(--star) 45%,transparent);
+  animation:star-twinkle 2s ease-in-out var(--sync,0s) infinite}
+@keyframes star-twinkle{0%,100%{transform:scale(.9) rotate(-8deg);opacity:.75}50%{transform:scale(1.2) rotate(8deg);opacity:1}}
+.row.fav:not(.st-done):not(.st-parked) .name{background:linear-gradient(100deg,var(--star),var(--star-hi) 50%,var(--star));
+  -webkit-background-clip:text;background-clip:text;color:transparent}
 .nx{background:var(--next);color:var(--on-fill);font-size:12px;font-weight:600;line-height:1.6;padding:0 7px;white-space:nowrap}
 /* 边亮得早、暗得晚，整片晚一步跟上：看上去是从边往中间漫 */
 @keyframes breath-edge{0%,100%{opacity:.3}40%{opacity:1}}
@@ -185,5 +192,5 @@ main{padding-top:16px;padding-bottom:56px}
 /* 不要动效：呼吸和流动都停。等你的行剩淡琥珀底 + 边上一圈琥珀的光，「下一个」剩紫底 + 紫框 + 记号，在跑的行只剩左边的绿色条。
    带动画的规则要按原样的选择器一条条点名：只写 .fx-edge 的话，更具体的 .next .fx-edge 还在动 */
 @media (prefers-reduced-motion:reduce){.row,.acts{transition:none}
-  .fx-edge,.fx-fill,.next .fx-edge,.next .fx-fill,.fx-top,.fx-bottom,.fx-right{animation:none}
+  .fx-edge,.fx-fill,.next .fx-edge,.next .fx-fill,.fx-top,.fx-bottom,.fx-right,.star{animation:none}
   .fx-top,.fx-bottom,.fx-right{display:none}}
