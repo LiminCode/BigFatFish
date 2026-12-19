@@ -935,12 +935,12 @@ def test_the_effects_only_move_compositor_properties_shift_no_layout_and_stand_s
     used = set(re.findall(r"animation:([\w-]+) ", css))
     assert used == set(frames), "每个动画都有人用，用到的都有定义"
     running = re.findall(r"animation:([\w-]+ [^;}]*)", css)
-    assert len(running) == 7 and all(" infinite" in value for value in running), "一直在动，不是闪一下就停"
+    assert len(running) == 8 and all(" infinite" in value for value in running), "一直在动，不是闪一下就停"
     assert all(" var(--sync,0s)" in value for value in running), \
         "每个动画都从「这一拍走到哪了」接着走（写在简写里：单写 animation-delay 会被后面的简写盖回 0）"
     assert not any("steps(" in value for value in running), "连续地动：限成每秒 30 步，在真屏幕上看得出一格一格"
     periods = [float(seconds) for seconds in re.findall(r"animation:[\w-]+ ([\d.]+)s ", css)]
-    assert len(periods) == 7 and all((12 / seconds).is_integer() for seconds in periods), "周期都整除 12 秒（sessions.js 的 FLOW_BEAT_MS）：重画接得上拍"
+    assert len(periods) == 8 and all((12 / seconds).is_integer() for seconds in periods), "周期都整除 12 秒（sessions.js 的 FLOW_BEAT_MS）：重画接得上拍"
     flow, both = _css_block(css, ".row.flow{"), _css_block(css, ".fx{")
     assert "position:absolute" in both and "pointer-events:none" in both, "效果是盖在行上的空元素：不占位置、不挡点击"
     assert not re.search(r"::(?:before|after)[^{}]*\{[^}]*animation:[\w-]+ ", css), \
@@ -957,11 +957,22 @@ def test_the_effects_only_move_compositor_properties_shift_no_layout_and_stand_s
         "在跑的行只在边框上流动：三条 2 px 的淡绿线，行的底色不变"
     assert css.count(".row.run") == 1 and "background" not in _css_block(css, ".row.flow,.row.run{"), "在跑的行没有自己的底色"
 
+    star, title = _css_block(css, "\n.star{"), _css_block(css.replace("\r\n", "\n"), "\n.name{")
+    assert int(re.search(r"font-size:(\d+)px", star).group(1)) > int(re.search(r"font-size:(\d+)px", title).group(1)) >= 17, \
+        "收藏的星比标题的字还大：原来 15 px，夹在标题前看不见"
+    assert "animation:star-twinkle " in star and "display:inline-block" in star and "text-shadow:" in star, \
+        "星在闪（行内元素要成块才转得动、放得大），外面一圈光是静态的：动画停了也还亮着"
+    gold = _css_block(css, ".row.fav:not(.st-done):not(.st-parked) .name{")
+    assert "background-clip:text" in gold and "var(--star)" in gold and "var(--star-hi)" in gold and "color:transparent" in gold, \
+        "收藏的对话标题是金色的渐变字；标了完成 / 搁置的不上色（那两栏的标题本来就是淡的）"
+    assert css.count("--star-hi:") == 2, "深色、浅色各有一份高光色"
+
     still = _css_block(css, "@media (prefers-reduced-motion:reduce){")
     outside = css.replace(still, "")
     moving = {selector.strip() for selectors in re.findall(r"([^{}/]+)\{[^{}]*animation:[\w-]+ ", outside) for selector in selectors.split(",")}
     stopped = {selector.strip() for selector in re.search(r"([^{}]+)\{animation:none\}", still).group(1).split(",")}
-    assert len(moving) == 7 and moving <= stopped, \
+    assert ".star" in moving, "收藏的星也在动：同样要能停"
+    assert len(moving) == 8 and moving <= stopped, \
         "不要动效的人：每条带动画的规则都按原样的选择器点名停掉（只写 .fx-edge 的话，更具体的 .next .fx-edge 还在动）"
     assert "inset 0 0 0 2px var(--next)" in _css_block(outside, ".next .fx-edge{"), "「下一个」的框是静态样式：动画停了它还在"
     assert "var(--warn)" in _css_block(outside, ".row.flow{") and "var(--next)" in _css_block(outside, ".row.flow.next{"), \
