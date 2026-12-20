@@ -138,7 +138,9 @@ def test_the_page_draws_the_headers_and_nothing_overlaps(engine, wsl):
 def test_the_sections_do_not_make_the_map_wider_or_the_local_row_taller(engine):
     """页面按总宽缩放整张图：分节不能多占一列。文件磁贴矮一档，换来的高度差不多够放列头。"""
     before = {"width": 1964, "height": 1052}                 # 分节之前（#124）样例数据那张图的大小
-    out = _run(engine, sources.build(samples.facts()))
+    facts = samples.facts()
+    del facts["voice"]                                       # 「公用」那条带是后加的账号带，会占一列；这里量的是分节
+    out = _run(engine, sources.build(facts))
     assert out["width"] == before["width"] and out["height"] <= before["height"] + 36, "最多高出一行列头"
     widths = {region["id"]: len({n["col"] for n in sources.build(_everything())["nodes"] if n["region"] == region["id"]})
               for region in sources.build(_everything())["regions"]}

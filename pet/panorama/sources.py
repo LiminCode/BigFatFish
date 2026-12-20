@@ -376,7 +376,9 @@ def voice_services(g: Graph, f: dict) -> None:
     else:
         state = "unknown" if not last else "live" if last.get("ok") else "bad"
     key_line = L("key.tail", tail=key.get("tail", "")) if key.get("present") else L("key.none")
-    g.node("voice_minimax", "cloud_personal", 2, "provider", L("voice.minimax"), s.get("minimax_model", ""), state, "big",
+    # 给所有 AI 用的接口不挂在哪个账号下面：单独一条「公用」带
+    g.region("cloud_shared", "shared", "cloud", L("region.cloud_shared"), L("region.cloud_shared_sub"), "cloud")
+    g.node("voice_minimax", "cloud_shared", 0, "speech", L("voice.minimax"), s.get("minimax_model", ""), state, "big",
            icon="bell", lines=[host, key_line], badge=L("in_use") if in_use == "minimax" else "",
            facts=[[L("fact.key"), L("key.where", ref=minimax_tts.SECRET_REF, tail=key.get("tail", "")) if key.get("present")
                    else L("key.missing")],
@@ -385,7 +387,7 @@ def voice_services(g: Graph, f: dict) -> None:
            actions=[dict(CHECK_VOICE)], source=_src(f["cfg_path"], "tts"))
     edge = health.get("edge")
     edge_state = "unknown" if not edge else "live" if edge.get("ok") else "bad"
-    g.node("voice_edge", "cloud_personal", 2, "provider", L("voice.edge"), L("voice.free"), edge_state, "big", icon="bell",
+    g.node("voice_edge", "cloud_shared", 0, "speech", L("voice.edge"), L("voice.free"), edge_state, "big", icon="bell",
            lines=[s.get("edge_voice", ""), L("voice.no_key_needed")], badge=L("in_use") if in_use == "edge" else "",
            facts=[[L("voice.fact.voice"), s.get("edge_voice", "")], [L("voice.fact.last"), _voice_result("edge", edge)],
                   [L("fact.note"), L("voice.note_edge")]],

@@ -128,7 +128,8 @@ def test_page_script_lays_out_every_tile_and_routes_every_line(engine, wsl):
     assert markup.count('<g class="edge ') == len(graph["edges"])
     assert "NaN" not in markup and "undefined" not in markup and "Infinity" not in markup
     assert out["width"] > 600 and out["height"] > 300
-    assert markup.count('class="band"') == len({r["zone"] for r in graph["regions"]})     # 没装 WSL 就只有个人那一条带
+    assert markup.count('class="band"') == len({r["zone"] for r in graph["regions"]})     # 没装 WSL 就少公司那一条带
+    assert markup.count('class="bridge"') == (0 if wsl == "absent" else 1)             # 「公用」带挨着个人时不画桥
     assert out["pending"] is (wsl != "pending")                                           # 还在探测时提示条露出来
     assert out["meta"] == render.summary(graph)
 
