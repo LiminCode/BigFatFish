@@ -61,7 +61,8 @@ class ReadingResult:
     source: str = ""                    # review / inbox / paste
     model: str = ""
     chars: int = 0
-    billed: int = 0
+    billed: int = 0                     # 事前按规则估的计费字符
+    actual: int = 0                     # 服务回的计费字符之和；有一段没回就是 0（不拿半截数冒充）
     chunks: int = 0
     bytes: int = 0
     seconds: float = 0.0
@@ -99,7 +100,7 @@ class ReadingService(QObject):
         self._clock = clock or time.monotonic
         self._generation = 0
         self._job: dict | None = None               # 正在跑的那个：{source, key, name, done, total, stopping}
-        self._last: dict | None = None              # 上一个跑完的：{source, key, state, code}，贴的字再带 {chunks, path}
+        self._last: dict | None = None              # 上一个跑完的：{source, key, state, code}，贴的字再带 {chunks, path, model, billed, actual}
         self.picked = 0                             # 页面上「选择…」挑过几次目录：页面看它变了才换输入框里的字
         self._stop = threading.Event()
         self._source = ""
@@ -277,6 +278,8 @@ class ReadingService(QObject):
             settings = {**settings, "minimax_model": model}
         self._stop, self._source = stop, source
         self._job = {"source": source, "key": key, "name": name, "done": 0, "total": 0, "stopping": False}
+        if source == "paste":                           # 页面的进度条从第一段起就要知道一共几段
+            self._job["total"] = len(reading.chunks(text))
         synth, key_of, clock = self._synth, self._key, self._clock
         cache_dir, cap = self.cache_dir(), settings["reading_cache_mb"] * self.CACHE_UNIT
         self.started.emit(True)
@@ -317,8 +320,8 @@ class ReadingService(QObject):
             return
         job, self._job = self._job, None
         self._last = {"source": job["source"], "key": job["key"], "state": result.state, "code": result.code}
-        if job["source"] == "paste":                    # 页面要写明合成了几段、存到哪了
-            self._last.update(chunks=result.chunks, path="")
+        if job["source"] == "paste":                    # 页面要写明合成了几段、花了多少、存到哪了
+            self._last.update(chunks=result.chunks, path="", model=result.model, billed=result.billed, actual=result.actual)
         if result.ok and out is not None:
             if job["source"] == "paste":
                 result.path = self._last["path"] = str(out)
@@ -327,8 +330,9 @@ class ReadingService(QObject):
                 self._library_audio[result.audio] = Path(out)
             else:
                 result.audio = self._adopt_cached(Path(out).stem)
-        log.info("朗读%s（%s）：%d 段 · %d 字符（计费 %d）· %d 字节 · %.0f 秒%s",
-                 "完成" if result.ok else "没成", result.source, result.chunks, result.chars, result.billed, result.bytes,
+        log.info("朗读%s（%s）：%d 段 · %d 字符（预计计费 %d，服务报 %d）· %d 字节 · %.0f 秒%s",
+                 "完成" if result.ok else "没成", result.source, result.chunks, result.chars, result.billed, result.actual,
+                 result.bytes,
                  result.seconds, "" if result.ok else f" · {result.state} {result.code or ''}".rstrip())
         self.finished.emit(result, True)
         self.changed.emit()
@@ -339,6 +343,7 @@ def _work(source: str, name: str, text: str | None, target: Path | None, setting
     """（后台线程）一个任务从头到尾。不碰 Qt、不抛：结果都折进 ``ReadingResult``。"""
     result = ReadingResult(source=source, model=str(settings["minimax_model"]))
     started, out = clock(), None
+    reported: list[int] = []
 
     def one(chunk: str) -> bytes:
         audio = synth(chunk, api_key=api_key, model=settings["minimax_model"], voice_id=settings["minimax_voice"],
@@ -346,6 +351,10 @@ def _work(source: str, name: str, text: str | None, target: Path | None, setting
         result.chunks += 1
         result.chars += len(chunk)
         result.billed += reading.billed_chars(chunk)
+        usage = getattr(audio, "billed", 0)
+        if usage:
+            reported.append(usage)
+        result.actual = sum(reported) if len(reported) == result.chunks else 0
         return audio
 
     try:

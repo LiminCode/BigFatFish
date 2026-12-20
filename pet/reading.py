@@ -75,6 +75,8 @@ class Entry:
 
 _WIDE = r"\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\U00020000-\U0003fffd"
 _WIDE_RUN = re.compile(f"[{_WIDE}]+")
+#: 计费时算两个字符的：汉字（官方规则写明），以及官方没提的假名、谚文（宁可估多）。全角标点、全角字母数字按一个算。
+_DOUBLE_RUN = re.compile(r"[\u1100-\u115f\u2e80-\u2fff\u3005-\u3007\u3040-\ua4cf\uac00-\ud7a3\uf900-\ufaff\U00020000-\U0003fffd]+")
 _FRONT = re.compile(r"\A\ufeff?---[ \t]*\n.*?\n(?:---|\.\.\.)[ \t]*(?:\n|\Z)", re.S)
 _COMMENT = re.compile(r"<!--.*?-->", re.S)
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -224,9 +226,10 @@ def speakable(markdown) -> str:
 # ───────────────────────── 计费字数和估价 ─────────────────────────
 
 def billed_chars(text: str) -> int:
-    """服务按字符计费，一个汉字算两个。这里把所有全角字符（汉字、假名、谚文、全角标点）都按两个算：宁可估多。"""
+    """服务按字符计费。官方规则（2026-12）：一个汉字算两个，字母、数字、标点、空格、换行算一个。这只是事前估计，
+    合成完以服务回的 ``usage_characters`` 为准（``minimax_tts.Audio.billed``）。"""
     text = str(text or "")
-    return len(text) + sum(len(run) for run in _WIDE_RUN.findall(text))
+    return len(text) + sum(len(run) for run in _DOUBLE_RUN.findall(text))
 
 
 def estimate_usd(text: str, model: str) -> float:

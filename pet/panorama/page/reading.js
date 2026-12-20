@@ -79,11 +79,24 @@ export function libraryHtml(rows, S, playing, dead) {
     el('paste-result').textContent = P.result || '';
     el('paste-result').className = 'result' + (P.bad ? ' bad' : '');
     el('paste-open').hidden = !P.can_open;
+    el('paste-bill').textContent = P.bill || '';
+    el('paste-bill').hidden = !P.bill;
+    showProgress(P.progress);
     /* 页面每合成完一段就重画一次：只有服务那边的值真的变了才盖掉用户正在改的 */
     if (P.folder !== serverFolder || P.picked !== picked) { el('paste-folder').value = P.folder || ''; serverFolder = P.folder; picked = P.picked; }
     if (P.model !== serverModel) { model = P.model; serverModel = P.model; }
     paintModels();
     if (!el('paste-stats').textContent) measure();
+  }
+
+  /* 多段时的进度条：一段都还没好的时候没有数值，浏览器画成来回走的样子 */
+  function showProgress(progress) {
+    el('paste-progress').hidden = !progress;
+    if (!progress) return;
+    var bar = el('paste-bar');
+    if (progress.done > 0 && progress.total > 0) { bar.max = progress.total; bar.value = progress.done; }
+    else bar.removeAttribute('value');
+    el('paste-progress-text').textContent = progress.text || '';
   }
 
   function measure() {
@@ -106,6 +119,7 @@ export function libraryHtml(rows, S, playing, dead) {
       el('paste-result').textContent = state === 'started' ? '' : (b.message || S.reading_failed || '');
       el('paste-result').className = 'result bad';
       el('paste-open').hidden = true;
+      if (state === 'started') el('paste-bill').hidden = true;
       if (state === 'started') say(S.reading_started || '', 'ok');
     }).then(null, function () { sending = false; paint(); say(S.report_action_lost || '', 'bad'); });
   }

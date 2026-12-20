@@ -60,6 +60,10 @@ h2{margin:30px 0 10px;font-size:13px;font-weight:600;letter-spacing:.06em;color:
 .stats{margin:0;color:var(--m-muted);font-size:12.5px}
 .result{flex:1 1 240px;color:var(--m-muted);font-size:13px;overflow-wrap:anywhere}.result.bad{color:var(--bad)}
 
+.progress{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--m-muted)}
+.progress progress{flex:1 1 auto;height:10px;accent-color:var(--m-accent)}
+.bill{margin:0;background:var(--m-page);box-shadow:inset 3px 0 0 var(--m-accent);padding:8px 12px;font-size:13.5px}
+
 /* 占用：朗读库多大（用户自己清）、朗读缓存多大和上限（肥鱼自己清）；超过提醒线的那句在最上面 */
 .storage{background:var(--m-tile);padding:12px 16px;font-size:13.5px;color:var(--m-muted)}
 .storage p{margin:0 0 4px;overflow-wrap:anywhere}.storage p:last-child{margin:0}

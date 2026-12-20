@@ -74,6 +74,8 @@ def reading_outcome(result, manual: bool = True) -> tuple[bool, str, str, list[d
     effect = {"kind": "speech", "source": str(result.source or ""), "model": str(result.model or ""),
               "chars": int(result.chars or 0), "billed": int(result.billed or 0), "chunks": int(result.chunks or 0),
               "bytes": int(result.bytes or 0), "seconds": float(result.seconds or 0.0)}
+    if getattr(result, "actual", 0):                # 服务回的计费字符；没回就只有上面那个估计数
+        effect["actual"] = int(result.actual)
     if result.ok:
         return bool(manual), "ok", "", [effect]
     if result.state == "stopped":
