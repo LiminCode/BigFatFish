@@ -219,7 +219,20 @@
 朗读页（`/report/reading`，2026-12-13）是第五种：provider 带 `page = "reading"` 和 `off_gui`（要读收件箱里的文件、读钥匙串），外壳 `reading.html`、
 模块 `reading.js` + `player.js`，动作 `POST /api/actions/reading {op: start | cancel}`；从「语音」磁贴的「查看」进。机制见[长材料朗读](reading.md)。
 provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--app` 开成独立窗口（`app_window.py`），开不了退回默认浏览器；
-现在只有会话看板这样标。机制见[会话看板](session-board.md)。
+会话看板和工作简报这样标（2026-12-20 加了工作简报；个人简报、笔记页、复习页、朗读页照旧开标签页）。机制见[会话看板](session-board.md)。
+
+**三扇应用窗口，各有自己的图标**（2026-12-20）：会话看板（青）、全景图自己那一页（蓝，三块连着线的磁贴）、工作简报（橙，一段标题加三行字）。
+图标是 `page/` 下写死颜色的 SVG（`sessions-icon.svg` / `panorama-icon.svg` / `briefing-icon.svg`，`render.ASSETS` 里登记、公开、不要令牌），
+任务栏上靠底色分开。
+- **全景图那一页不是报告**，没有 provider：`service._open_main` 把本机服务的网址交给 `--app`，开不了退回默认浏览器；离线快照是一个文件，
+  只交给默认浏览器（快照里也没有图标那一行——`/panorama-icon.svg` 在文件那儿不存在）。图标照看者的键是 `MAIN_PAGE`（空串），
+  按 `render.window_title()` 找窗，有页面挂在 `/api/graph` 上等更新就算有人看着；页面载入 / 刷新由路由的 `loaded` 回调报上来
+  （不带编号要现成那份的那一下），和报告页的 `_page_loaded` 走同一条信号。
+- **报告外壳是几份报告共用的**（`report.html`：工作简报和个人简报），图标不能写死在文件里：`render.report_shell(page, icon=…)`
+  按 provider 的 `icon` 写进 `<head>`，只认 `ASSETS` 里登记的；外壳自己带了图标的（看板）不写第二遍。
+- **换图标、重建任务栏按钮、退出时还回去**都是看板那一套（`window_icon.py`），一扇窗一个照看者；一次查看实测中位 0.25～0.27 ms（542 个顶层窗口）。
+- **只换了 `open_page` 的调用方没有应用窗口**：`PanoramaService(open_page=…)` 不给 `open_app` 时，应用窗口那条路是关的（直接走 `open_page`）。
+  测试都只换 `open_page`；不这样，全景图一开，测试机上就真起一个 Chrome。应用自己两个都不给，走真的。
 正面的按钮很小：动作的结果只换按钮里那格字（超长省略，全句在悬停提示上），开了页的 2.5 秒后换回原来的字（`repair.js`）。
 
 **时间轴在右栏里看**（2026-11-24，`timeline.js`）：动作字典带 `show: "panel"` 的按钮不发动作，而是在右栏占详情那张卡的位置，
