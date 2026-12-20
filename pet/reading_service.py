@@ -33,7 +33,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 
-from . import minimax_tts, reading
+from . import minimax_tts, reading, tts_health
 from . import tts_settings
 from .i18n import t
 
@@ -323,12 +323,15 @@ def _work(source: str, name: str, text: str | None, target: Path | None, setting
             return result, None
         info = reading.synthesize_to(text, target, synth=one, should_stop=stop.is_set, on_progress=on_progress, sleep=stop.wait)
         out, result.bytes, result.ok, result.state = info["path"], info["bytes"], True, "ok"
+        tts_health.record(tts_health.MINIMAX, True)
     except reading.Stopped:
         result.state = "stopped"
     except reading.TooLarge:
         result.state = "too_large"
     except minimax_tts.MiniMaxError as exc:
         result.state, result.code = ("no_key", 0) if exc.code == minimax_tts.NO_KEY else ("failed", exc.code)
+        if exc.code not in (minimax_tts.NO_KEY, minimax_tts.BAD_INPUT):     # 这两种不是服务的问题
+            tts_health.record(tts_health.MINIMAX, False, code=exc.code, detail=exc.message)
     except FileNotFoundError:
         result.state = "missing"
     except Exception as exc:  # noqa: BLE001 - 线程不许带病退出。日志里只记异常的种类：它的文字里可能带着文件名

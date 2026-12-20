@@ -79,7 +79,9 @@ def _vault_sync(cfg):
 def _tts(cfg):
     """语音合成来源：一直「开着」（语音通道总要有个来源）；「模型」一栏写实际在用的——MiniMax 的模型名或 edge-tts。"""
     s = tts_settings.normalize(cfg.get(tts_settings.CONFIG_KEY))
-    return _settings(True, s["minimax_model"] if s["provider"] == "minimax" else "edge-tts")
+    row = _settings(True, s["minimax_model"] if s["provider"] == "minimax" else "edge-tts")
+    row["tts"] = s                  # 语音那两块来源磁贴要知道选的是谁、哪个平台和音色（改设置后跟着功能这一段一起重读）
+    return row
 
 
 def _briefing(cfg):
