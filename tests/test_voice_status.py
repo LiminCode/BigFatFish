@@ -75,6 +75,9 @@ def test_each_voice_source_is_a_tile_that_only_turns_live_after_it_worked(clean)
     graph = sources.build(_facts(present=True))
     assert _node(graph, "voice_minimax")["state"] == "unknown", "有密钥但没试过：不许绿"
     assert _node(graph, "voice_edge")["state"] == "unknown"
+    column = {n["id"] for n in graph["nodes"] if n["region"] == "cloud_personal" and n["col"] == sources.SPEECH_COLUMN}
+    assert column == {"voice_minimax", "voice_edge"}, "个人账号带里单独一列，不和哪一家的账号或模型服务混着"
+    assert {_node(graph, node_id)["kind"] for node_id in column} == {"speech"}
     assert _node(graph, "f_tts")["sub"] == "edge-tts", "功能磁贴写在用哪个来源，不套联动那句话"
     assert any("ABCD" in line for line in _node(graph, "voice_minimax")["lines"])
     assert {(edge["from"], edge["to"]) for edge in graph["edges"]} >= {("f_tts", "voice_minimax"), ("f_tts", "voice_edge")}

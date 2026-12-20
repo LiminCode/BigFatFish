@@ -226,6 +226,7 @@ def _connector_tiles(g: Graph, prefix: str, region: str, col: int, items: list[d
 
 
 WORKSPACE_EMPTY_NOTE = 20       # 空的项目目录多到这个数才单独提一句：零星几个不值得说
+SPEECH_COLUMN = 4                # 个人云端分区里语音接口那一列（0 Claude、1 Google、2 模型服务、3 GitHub）
 _EDGE_FOR_NODE = {"live": "live", "ok": "ok", "bad": "broken", "warn": "warn", "off": "off"}
 
 
@@ -376,7 +377,9 @@ def voice_services(g: Graph, f: dict) -> None:
     else:
         state = "unknown" if not last else "live" if last.get("ok") else "bad"
     key_line = L("key.tail", tail=key.get("tail", "")) if key.get("present") else L("key.none")
-    g.node("voice_minimax", "cloud_personal", 2, "provider", L("voice.minimax"), s.get("minimax_model", ""), state, "big",
+    # 账单是个人的，所以在个人账号带里；但它们给所有 AI 用，单独一列、中性灰，不和哪一家的账号混着
+    g.column("cloud_personal", SPEECH_COLUMN, caption=L("caption.speech"))
+    g.node("voice_minimax", "cloud_personal", SPEECH_COLUMN, "speech", L("voice.minimax"), s.get("minimax_model", ""), state, "big",
            icon="bell", lines=[host, key_line], badge=L("in_use") if in_use == "minimax" else "",
            facts=[[L("fact.key"), L("key.where", ref=minimax_tts.SECRET_REF, tail=key.get("tail", "")) if key.get("present")
                    else L("key.missing")],
@@ -385,7 +388,7 @@ def voice_services(g: Graph, f: dict) -> None:
            actions=[dict(CHECK_VOICE)], source=_src(f["cfg_path"], "tts"))
     edge = health.get("edge")
     edge_state = "unknown" if not edge else "live" if edge.get("ok") else "bad"
-    g.node("voice_edge", "cloud_personal", 2, "provider", L("voice.edge"), L("voice.free"), edge_state, "big", icon="bell",
+    g.node("voice_edge", "cloud_personal", SPEECH_COLUMN, "speech", L("voice.edge"), L("voice.free"), edge_state, "big", icon="bell",
            lines=[s.get("edge_voice", ""), L("voice.no_key_needed")], badge=L("in_use") if in_use == "edge" else "",
            facts=[[L("voice.fact.voice"), s.get("edge_voice", "")], [L("voice.fact.last"), _voice_result("edge", edge)],
                   [L("fact.note"), L("voice.note_edge")]],
