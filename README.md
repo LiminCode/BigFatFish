@@ -56,7 +56,7 @@ The interface follows **Settings → General → Language** (中文 / English).
 | Get Windows notifications you can click through | [Notifications](#notifications) | Settings → Notifications |
 | Catch up on work: tickets, PRs, Slack | [Work side](#work-side-briefing-slack-watch-notes) | Right-click → Daily Briefing / Slack Watch / Work notes |
 | Jot things down and remember them | [Personal side](#personal-side-briefing-quick-capture-review-memory) | Right-click → Personal Assistant |
-| Listen instead of read | [Reading aloud](#reading-aloud) | Config panorama → Speech source |
+| Listen instead of read | [Reading aloud](#reading-aloud) | Config panorama → Speech; right-click → Long text to speech |
 
 ### Session fish: one fish per Claude Code conversation
 
@@ -92,8 +92,9 @@ A label only helps if you are looking. Both of these are off by default; turn th
 - **Next one:** the moment you send a prompt to one conversation, a bubble names the conversation that has waited
   longest and for how long. Click it to jump there.
 - **Session sounds:** separate sounds for start, approval, done and error.
-- **Choose the voice:** the free Edge voice (default) or MiniMax (paid, more natural in Chinese). If MiniMax fails,
-  Edge reads the sentence instead.
+- **Choose the voice** (config panorama → **Speech**): the free Edge voice (default, with its voice, rate, pitch and
+  volume) or MiniMax (paid, more natural in Chinese). If MiniMax fails, Edge reads the sentence instead. Each source
+  has its own tile on the map, green only after a real test synthesis has worked.
 
 <p align="center"><img src="docs/images/readme/next-en.png" alt="A bubble from the big fish naming the next waiting conversation" width="720"></p>
 
@@ -137,7 +138,7 @@ clones, Claude connectors, and the Antigravity and Gemini apps.
   memory overview compares the memories on both sides.
 - **Needs attention:** a list of what is wrong, some items with a *Repair* button.
 - **It is the settings console** for the AI features: briefings, Slack watch, work notes, the personal assistant,
-  quick capture, vault sync, speech source, memory distill, the Claude Code link, session fish, recent conversations
+  quick capture, vault sync, speech, memory distill, the Claude Code link, session fish, recent conversations
   and session sounds. A setting is edited in exactly one place, and saving applies it without a restart.
 - The page talks only to a server inside the fish that listens only on `127.0.0.1`; reading or changing data needs
   a token the fish hands to the page. It loads nothing from the internet, and secrets on the map show only their last
@@ -225,7 +226,12 @@ Put `.md` or `.txt` files into the reading folder's `inbox` and the reading page
 length and estimated price first and asks before anything over $0.20. The fish clears its own review audio; it never
 deletes anything in your reading folder.
 
+**Long text to speech** (right-click menu) is a small window for text you just want as a file: paste any length,
+pick a MiniMax model and a folder, and it is split into parts, synthesized and joined into one mp3. It shows the
+number of parts and the estimated price before you start.
+
 <p align="center"><img src="docs/images/readme/reading-en.png" alt="Reading page: inbox files with estimated price, and the audio library" width="720"></p>
+<p align="center"><img src="docs/images/readme/reading-paste-en.png" alt="Long text to speech window with character count, parts and estimated price" width="560"></p>
 
 ### Chat with Claude
 
@@ -274,7 +280,7 @@ deletes anything in your reading folder.
 - **Recent conversations, today's usage and notifications** are read from local files and APIs. None of them goes
   online.
 - **Spoken reminders** (off by default) send the conversation's title to the speech service (edge-tts or MiniMax).
-  **Reading aloud** sends the text of the note or file to MiniMax.
+  **Reading aloud** sends the text of the note, file or pasted text to MiniMax.
 - **The session board** keeps your marks (done, parked until, next step) in `session-board.json` in the data
   folder: session IDs, times, favourites, your next-step lines and a 12-character hash of the last question, never the text.
 - **The config panorama** changes things only when you ask it to (saving a setting, repairing hooks, syncing). It is

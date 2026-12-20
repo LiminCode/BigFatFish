@@ -475,6 +475,39 @@ DEMO = {
                           ("task", r"C:\Users\me\Github\demo-app", "README 给关键功能加上截图。")]},
 }
 
+def reading_paste(lang: str, out: Path) -> list[Path]:
+    """「长文转语音」小窗：贴一大段字，底下写着字数、段数和大约费用。"""
+    from pet.config import Config
+    from pet.reading_window import ReadingPasteWindow
+
+    class IdleService(QObject):
+        """没有任务在跑的朗读服务：窗口只读它的状态。"""
+
+        changed = Signal()
+        finished = Signal(object, bool)
+        busy = False
+
+        def snapshot(self):
+            return {"job": None}
+
+    paragraph = {"zh": "缓存从请求开头往后比对，只要前面有一个字不一样，后面的就全部作废。"
+                       "所以固定不变的内容放在最前面，会变的内容放在最后面。\n\n",
+                 "en": "A cache is compared from the start of the request, so one changed character early on "
+                       "throws away everything after it. Put what never changes first and what changes last.\n\n"}[lang]
+    title = {"zh": "# 为什么提示缓存要求前缀稳定\n\n", "en": "# Why prompt caching needs a stable prefix\n\n"}[lang]
+    config = Config(base=Path(tempfile.mkdtemp(prefix="bff-paste-")))
+    config.set("ui_language", lang)
+    window = ReadingPasteWindow(config, IdleService())
+    window.resize(640, 520)
+    window.text_edit.setPlainText(title + paragraph * 150)
+    window.show()
+    pump(0.8)                                   # 字数和段数停手 300 ms 后才算
+    window.text_edit.clearFocus()
+    shot = grab(window)
+    window.hide()
+    return [save(on_desktop([shot]), out, f"reading-paste-{lang}")]
+
+
 SHOTS = {
     "fish": fish_scene,
     "next": next_bubble,
@@ -483,6 +516,7 @@ SHOTS = {
     "toasts": toasts,
     "dashboard": dashboard,
     "distill": memory_distill,
+    "paste": reading_paste,
 }
 
 

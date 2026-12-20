@@ -33,6 +33,7 @@ from PySide6.QtCore import QPoint, QUrl, Qt  # noqa: E402
 from PySide6.QtWebEngineWidgets import QWebEngineView  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from pet import tts_settings  # noqa: E402
 from pet import capture_review as cr  # noqa: E402
 from pet import i18n, reading  # noqa: E402
 from pet import session_board as sb  # noqa: E402
@@ -246,7 +247,27 @@ def reading_provider(lang: str):
 def graph() -> dict:
     import panorama_samples as samples
 
-    return sources.build(samples.facts())
+    facts = samples.facts()
+    # 样本里没有语音的两块来源磁贴，这里补上演示数据：两边都试通过
+    facts["features"].setdefault("tts", {})["tts"] = tts_settings.normalize({"provider": "edge"})
+    tried = {"ok": True, "at": time.time() - 600}
+    facts["voice"] = {"key": {"present": True, "tail": "9z9z"}, "health": {"minimax": tried, "edge": tried}}
+    return sources.build(facts)
+
+
+#: Chromium 拒绝打开的端口里落在 1024 以上的那些。本机服务用系统给的随机端口，Windows 的动态端口段从 1024 起时
+#: 会抽到它们，页面只剩一张 ERR_UNSAFE_PORT
+UNSAFE_PORTS = frozenset((1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666,
+                          6667, 6668, 6669, 6679, 6697, 10080))
+
+
+def start_server(router) -> PanoramaServer:
+    while True:
+        server = PanoramaServer(router)
+        server.start()
+        if server.port not in UNSAFE_PORTS:
+            return server
+        server.stop()
 
 
 #: 截图名 → (报告名, provider 的工厂；None = 配置全景地图本身, 页面宽, 页面高, 缩放, 画完后跑的脚本)
@@ -302,17 +323,20 @@ def capture(name: str, lang: str, out: Path) -> Path:
         data = provider()
         port.body = render.report_payload(data, revision=1, page=port.page)
         json.loads(port.body)
-    server = PanoramaServer(build_router(feed, settings=port, wait_seconds=1.0))
-    server.start()
+    server = start_server(build_router(feed, settings=port, wait_seconds=1.0))
     view = QWebEngineView()
     view.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
     view.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
     view.resize(width, height)
     view.move(QPoint(-20000, -20000))
     view.show()
+    loaded: list[bool] = []
+    view.loadFinished.connect(loaded.append)
     view.load(QUrl(server.page_url("/" if factory is None else f"/report/{report}")))
     view.setZoomFactor(zoom)
     pump(3.0)
+    if loaded != [True]:
+        raise RuntimeError(f"{name}-{lang}：页面没打开（{loaded}）")
     if script:
         view.page().runJavaScript(script)
         pump(1.5)
