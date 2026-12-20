@@ -1,3 +1,5 @@
+import pytest
+
 from pet.menu_layout import (
     load_default_menu_layout,
     materialize_implicit_separators,
@@ -1410,6 +1412,7 @@ def test_setting_row_stacks_a_wide_control_before_copy_becomes_unreadable():
 
 def test_compact_ai_provider_controls_stay_inside_their_setting_row(tmp_path, monkeypatch):
     from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QFontInfo
     from PySide6.QtWidgets import QApplication, QScrollArea
 
     from pet import modern_settings_dialog as settings_mod
@@ -1429,6 +1432,9 @@ def test_compact_ai_provider_controls_stay_inside_their_setting_row(tmp_path, mo
         font = control.font()
         font.setPixelSize(17)
         control.setFont(font)
+    if not QFontInfo(dialog.ai_page.add_provider_btn.font()).family():
+        dialog.reject()
+        pytest.skip("Windows 的 offscreen 平台没有字体，每个字都量成方块，宽度没有意义（Linux / mac CI 照测）")
     dialog.ai_page.add_provider_btn.setText("添加新的 Provider")
     dialog.ai_page.delete_provider_btn.setText("删除当前 Provider")
     dialog.show()

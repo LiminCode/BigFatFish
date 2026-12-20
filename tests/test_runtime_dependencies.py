@@ -43,6 +43,10 @@ TRANSITIVE_ALLOWED = {
 }
 
 
+# 只是个壳的发行包：requirements.txt 写壳，模块文件实际装在它拉进来的子包里。
+META_PACKAGES = {"pyside6": ("pyside6-essentials", "pyside6-addons")}
+
+
 def _declared_requirement_names() -> set[str]:
     """requirements.txt 里的发行包名（规范化：小写、「_/.」统一成「-」）。"""
     names = set()
@@ -53,6 +57,8 @@ def _declared_requirement_names() -> set[str]:
         name = re.split(r"[<>=!;\[\s]", line, maxsplit=1)[0]
         if name:
             names.add(_canonical(name))
+    for name in list(names):
+        names.update(META_PACKAGES.get(name, ()))
     return names
 
 
