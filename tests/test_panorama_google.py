@@ -129,7 +129,7 @@ OUT_LINE, IN_LINE = "E1202 errorreport.go:282] You are not logged into Antigravi
 def _antigravity(home: Path, *log: str, email: str = "dev@home.example") -> Path:
     _write(home / "AppData" / "Local" / "Programs" / "antigravity" / "Antigravity.exe")
     data = home / "AppData" / "Roaming" / "Antigravity"
-    _write(data / "app_storage.json", json.dumps({"agy.onboarding.lastLoginUsername": email, "aux-pane-v2-session": "private"}))
+    _write(data / "app_storage.json", json.dumps({"agy.onboarding.lastLoginUsername": email, "aux-pane-v2-session": "do-not-copy-me"}))
     _write(data / "logs" / "main.log", "[info] Starting app (v2.36.0) with\n[info] Starting app (v2.37.0) with dynamic port")
     _write(data / "logs" / "language_server.log", "\n".join(log))
     return home
@@ -140,7 +140,7 @@ def _antigravity(home: Path, *log: str, email: str = "dev@home.example") -> Path
 def test_the_last_word_in_the_log_says_whether_it_is_signed_in(tmp_path, log, signed_in):
     out = probes.antigravity_desktop(_antigravity(tmp_path, *log))
     assert out["signed_in"] is signed_in and out["email"] == "dev@home.example" and out["version"] == "2.37.0"
-    assert "private" not in json.dumps(out)
+    assert "do-not-copy-me" not in json.dumps(out)
 
 
 def test_no_antigravity_app_is_empty_and_a_fresh_one_has_no_account(tmp_path):

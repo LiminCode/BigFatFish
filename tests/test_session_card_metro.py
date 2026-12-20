@@ -13,7 +13,9 @@
 from __future__ import annotations
 
 import json
+import ntpath
 import os
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -414,6 +416,7 @@ def test_the_desktop_app_is_found_through_the_package_registry(monkeypatch):
 
     root = r"C:\Apps\Claude_4.29.0.0_x64__pzs8sxrjxfjjc"
     monkeypatch.setattr(host_icons.sys, "platform", "win32")
+    monkeypatch.setattr(host_icons, "os", SimpleNamespace(path=ntpath, environ=os.environ))  # 假装 Windows 也要用它的拼法
     monkeypatch.setattr(host_icons, "_desktop_package_roots", lambda: [root])
     found = host_icons.host_executable("desktop", exists=lambda path: path.startswith(root))
     assert found == root + r"\app\claude.exe"
