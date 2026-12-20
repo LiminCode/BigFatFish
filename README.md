@@ -4,7 +4,7 @@
 
 **A desktop pet for people who live in Claude Code.** Every Claude Code conversation you open gets its own little
 fish on the desktop. The label over its head shows the conversation's title and state. The fish works while the
-conversation works, nudges you when a tool needs your OK, and one click takes you back to that conversation.
+conversation works, calls you back when one is waiting, and one click takes you back to that conversation.
 A **session board** lists every conversation you have, open or not, so you can wrap them up. A **config
 panorama** draws everything AI-related on the machine as one map.
 
@@ -44,26 +44,59 @@ The interface follows **Settings → General → Language** (中文 / English).
 
 ## Features
 
+### At a glance
+
+| You want to… | Use | Where |
+|---|---|---|
+| See what every running conversation is doing | [Session fish](#session-fish-one-fish-per-claude-code-conversation) | On the desktop |
+| Be pulled back when one is waiting for you | [Getting you back](#getting-you-back) | Config panorama → Session sounds |
+| Clear out old conversations | [Session board](#session-board-every-conversation-on-one-page) | Right-click → Session board |
+| See and change everything AI-related on the machine | [Config panorama](#config-panorama-everything-ai-related-on-one-map) | Right-click → Config panorama |
+| See usage and recent conversations at the top of the screen | [Dynamic island](#dynamic-island) | Top of the screen |
+| Get Windows notifications you can click through | [Notifications](#notifications) | Settings → Notifications |
+| Catch up on work: tickets, PRs, Slack | [Work side](#work-side-briefing-slack-watch-notes) | Right-click → Daily Briefing / Slack Watch / Work notes |
+| Jot things down and remember them | [Personal side](#personal-side-briefing-quick-capture-review-memory) | Right-click → Personal Assistant |
+| Listen instead of read | [Reading aloud](#reading-aloud) | Config panorama → Speech; right-click → Long text to speech |
+
 ### Session fish: one fish per Claude Code conversation
 
-- **One fish per conversation**, for conversations on Windows and in WSL. The fish are half the size of the big fish.
-- **The label over its head** reads "title · state". The four states are *Working* (light green), *Needs OK*
-  (waiting for a tool approval), *Your turn* (sky blue: the turn finished and you haven't looked yet) and *Napping*.
-  A fish stays on *Your turn* until you jump to the conversation or type in it, so you can see at a glance which
-  finished conversations you haven't read.
-- **A gold laurel** marks conversations running the models you pick (right-click → Agent link → *Laurel for which model*).
-- **It follows the conversation:** the fish works while the conversation works, celebrates when a turn ends, waits
-  for you, and leaves when the conversation closes. If Claude Code is killed, the fish notices within 60 seconds
-  and leaves too.
+- **One fish per open conversation**, on Windows and in WSL. The fish are half the size of the big fish.
+- **The label over its head** reads "title · state". The states are *Working* (light green), *Needs OK* (waiting for
+  a tool approval), *Your turn* (sky blue: Claude spoke last and you haven't replied), *Napping* and *Frozen* (grey:
+  the conversation was open in the last few days but its process is gone).
+- ***Your turn* lasts until you reply.** Jumping there to look doesn't clear it; it only stops the spoken reminder. It
+  is restored from the transcript after the fish restarts.
+- **A gold laurel** marks conversations running the models you pick (Config panorama → Session fish).
+- **It follows the conversation:** the fish works while the conversation works, celebrates when a turn ends and waits
+  for you. If Claude Code is killed, the fish notices within 60 seconds.
 - **Click a fish for its detail card:** where it was opened (VS Code extension, Claude Desktop, terminal, WSL),
   state, model and effort, how long it has been running, context usage, your last question, the folder and Git
   branch, and buttons to jump, open the folder or copy the resume command.
 - **Jump back to the conversation:** VS Code brings the right window forward and opens that conversation, Claude
   Desktop opens the session directly, and Windows Terminal selects the tab by title. When none of those works, the
   fish copies `claude --resume <id>`.
-- **Rally:** right-click the big fish → *Rally* gathers every small fish around it.
+- **Rally** and **line up:** right-click the big fish to gather every small fish around it, or in a row by state.
+
+<p align="center"><img src="docs/images/readme/fish-en.png" alt="The big fish and four session fish, each with a label showing the conversation title and state" width="100%"></p>
 
 <p align="center"><img src="docs/images/readme/session-card-en.png" alt="Detail card of a session fish" width="380"></p>
+
+### Getting you back
+
+A label only helps if you are looking. Both of these are off by default; turn them on in the config panorama under
+**Session sounds**.
+
+- **Say it when a conversation is waiting:** Claude finished or stopped for approval, and you haven't come back in
+  half a minute (no keyboard or mouse input, or another window in front). One spoken sentence names the
+  conversation. Once per wait; silent in Do Not Disturb, full screen, or while the fish is hidden.
+- **Next one:** the moment you send a prompt to one conversation, a bubble names the conversation that has waited
+  longest and for how long. Click it to jump there.
+- **Session sounds:** separate sounds for start, approval, done and error.
+- **Choose the voice** (config panorama → **Speech**): the free Edge voice (default, with its voice, rate, pitch and
+  volume) or MiniMax (paid, more natural in Chinese). If MiniMax fails, Edge reads the sentence instead. Each source
+  has its own tile on the map, green only after a real test synthesis has worked.
+
+<p align="center"><img src="docs/images/readme/next-en.png" alt="A bubble from the big fish naming the next waiting conversation" width="720"></p>
 
 ### Session board: every conversation on one page
 
@@ -73,28 +106,22 @@ I still have open, and which ones should I have wrapped up long ago? Right-click
 address bar, so you can leave it on a screen. The window remembers its position and size.
 
 - **One row per conversation from the last 90 days**, on Windows and in WSL, including ones whose process is gone.
-  A row is the conversation's transcript, not a process or an editor tab. Closing the tab loses nothing, and you
-  can reopen the conversation from here at any time.
-- **Columns by who has to act and how long it has been quiet:** *Waiting on you* (needs an approval or a reply,
-  a parked item came due, or it is marked working but has been silent for 15 minutes, which usually means a
-  pop-up is waiting for your click), *Running*, *Last 3 days*, *This week*, *Quiet for over 7 days*, and the
-  folded *Parked* and *Done*. Each column has its own colour.
-- **Each row** shows the title, your last question and Claude's last reply in two tiles, where it was opened
-  (VS Code in VS Code's blue, Claude Desktop, terminal, script), Windows or WSL, the current phase, and whether
-  an editor tab still points at it. Expand a row for the folder, branch, transcript file and resume command.
-- **Sort them out on the page:**
-  - *Open* jumps to the conversation.
-  - *Done* marks it finished.
-  - *Park* puts it away until tomorrow, in 3 days or in a week. It comes due at 8 a.m. that day and moves back to
-    *Waiting on you*.
-  - *+ Next step* writes one line about what to do next.
+  A row is the conversation's transcript, not a process or an editor tab, so you can reopen it at any time.
+- **Columns by who has to act and how long it has been quiet:** *Waiting on you* (needs an approval or a reply, a
+  parked item came due, or it is marked working but has been silent for 15 minutes), *Running*, *Favourites*,
+  *Last 3 days*, *This week*, *Quiet for over 7 days*, and the folded *Parked* and *Done*.
+- **What needs you lights up:** waiting rows breathe, running rows have a light moving round the border, and the one
+  that has waited longest is marked **Next**. **Next ↓** at the top scrolls to it.
+- **Each row** shows the title, your last question and Claude's last reply, where it was opened, Windows or WSL, the
+  current phase, and whether an editor tab still points at it.
+- **Sort them out on the page:** *Open*, *Done*, *Park* (until tomorrow, 3 days or a week), *+ Next step* (one line
+  about what to do next) and *Favourite*. *Done* and *Park* also send that
+  conversation's fish away. These are marks only and never touch the conversation; use it again and the mark is
+  dropped.
+- **Find things:** search covers titles, questions and replies; topic chips group by ticket, workspace or folder; a
+  filter bar narrows by source, system, state and tab. A light / dark switch applies to this page only.
 
-  *Done* and *Park* also send that conversation's fish away. They are only marks on this page and never touch the
-  conversation itself. If you use the conversation again, the mark is dropped and the row moves to where it now
-  belongs.
-- **Find things:** search covers titles, questions and replies. Topic chips group conversations by ticket number,
-  workspace or folder. A filter bar narrows by source, system (Windows / WSL), state and tab. Each option shows how many rows
-  you would get by picking it, and the board remembers your picks.
+<p align="center"><img src="docs/images/readme/board-en.png" alt="Session board with waiting, running and favourite conversations" width="100%"></p>
 
 ### Config panorama: everything AI-related on one map
 
@@ -103,84 +130,108 @@ Right-click the fish → **Config panorama** (also a button on the island's conn
 browser: its own `config.json`, the keychain, the Windows and WSL copies of `~/.claude`, your knowledge-base
 clones, Claude connectors, and the Antigravity and Gemini apps.
 
-- **Two account bands × two tiers:** personal and work side by side, cloud on top and this machine below, one
-  column per vendor. A line between two tiles means "this uses that". How it is drawn tells you its state:
-  - flowing: works;
-  - amber and blinking: needs attention;
-  - red and broken in the middle: broken;
-  - grey dotted: can't be detected from here;
-  - faint: the feature is off.
+- **Two account bands × two tiers:** personal and work side by side, cloud on top and this machine below. A line
+  between two tiles means "this uses that", and how it is drawn tells you its state: flowing works, blinking amber
+  needs attention, red and broken is broken, grey dotted can't be detected, faint is off.
 - **Click a tile** for its details: accounts, models, hooks, the managed block in `CLAUDE.md`, project memory,
-  plugins and MCP servers, where each feature writes, its last 12 runs, and whether a scheduled job is late. You
-  can open the listed files read-only, and the memory overview compares the memories on both sides.
-- **Needs attention:** a list of what is wrong, some items with a *Repair* button. For example, if a link is on
-  but its hooks are missing, one confirmation puts the hooks back.
-- **It is becoming the settings console.** These settings have already moved here from the settings window:
-  briefings, Slack watch, work notes, the personal assistant, memory distill, the Claude Code link, session fish,
-  recent conversations and session sounds. A setting is edited in exactly one place, and saving applies it
-  without a restart.
-- **Content pages:** the same local server also serves the work briefing, personal briefing, work notes, Slack
-  watch, timeline and session board pages, so these open in the browser too.
-- The page talks only to a server inside the fish that listens only on `127.0.0.1`; reading or changing
-  data needs a token the fish hands to the page.
-  It loads nothing from the internet, and secrets show only their last 4 characters.
+  plugins and MCP servers, where each feature writes, and its last 12 runs. Listed files open read-only, and the
+  memory overview compares the memories on both sides.
+- **Needs attention:** a list of what is wrong, some items with a *Repair* button.
+- **It is the settings console** for the AI features: briefings, Slack watch, work notes, the personal assistant,
+  quick capture, vault sync, speech, memory distill, the Claude Code link, session fish, recent conversations
+  and session sounds. A setting is edited in exactly one place, and saving applies it without a restart.
+- The page talks only to a server inside the fish that listens only on `127.0.0.1`; reading or changing data needs
+  a token the fish hands to the page. It loads nothing from the internet, and secrets on the map show only their last
+  4 characters.
+
+<p align="center"><img src="docs/images/readme/panorama-en.png" alt="Config panorama: personal and work accounts, cloud and this machine, connected by lines that show state" width="100%"></p>
+
+**Timeline and vault sync.** Your Markdown knowledge base can sync itself with GitHub on a schedule (off by
+default): it commits, pulls and pushes, and never picks a side in a conflict. The **Timeline** page shows what ran,
+when, how long it took and what it pushed, together with commits made by others.
+
+<p align="center"><img src="docs/images/readme/timeline-en.png" alt="Timeline of scheduled jobs and vault syncs" width="720"></p>
 
 ### Dynamic island
 
 A capsule at the top of the screen. Click it to expand the card.
 
 - Session counts on the capsule ("1 working · 1 to answer · 1 waiting"), a green or red API connection icon,
-  and buttons for the work briefing, the personal assistant and notifications.
-- **The card** lists the conversations that need you, your **recent notifications** and your **recent
-  conversations**. Recent conversations remember where each one was opened, because `claude --resume` only lists
-  conversations from the current folder. Click a row to go back. Right-click to resume in a terminal, open in
-  VS Code, pin it, or copy the path.
-- **Today's usage:** the token count of all Claude Code conversations today, read from local files. The Windows
-  account and the one inside WSL are shown side by side (`Win 2.4M · WSL 1.8M`). Click it to open a **7-day
-  dashboard**: tokens and messages sent per account, when you started and stopped working, and focus time.
+  and buttons for the work briefing, the personal assistant and the message log.
+- **The card** lists the conversations that need you, the **message log** (every notification bubble the fish has
+  shown; click a row to go back to that conversation) and your **recent conversations**. These remember where each
+  one was opened, because `claude --resume` only lists conversations from the current folder. Right-click to resume
+  in a terminal, open in VS Code, pin it, or copy the path.
+- **Today's usage:** the token count of all Claude Code conversations today, read from local files, with the Windows
+  account and the one inside WSL side by side. Click it for a **7-day dashboard**: tokens and messages sent per
+  account, when you started and stopped working, and focus time.
 - Two looks: the original dark capsule, or Metro tiles.
 
 <p align="center">
-  <img src="docs/images/readme/island-en.png" alt="Dynamic island card with sessions, notifications and recent conversations" width="49%">
+  <img src="docs/images/readme/island-en.png" alt="Dynamic island card with sessions, message log and recent conversations" width="49%">
   <img src="docs/images/readme/dashboard-en.png" alt="7-day usage dashboard" width="44%">
 </p>
 
 ### Notifications
 
-- The fish reads Windows notifications through the official `UserNotificationListener` API and lists them on the
-  island.
+- The fish reads Windows notifications through the official `UserNotificationListener` API.
 - **Its own pop-ups**, Windows Phone / Metro style, in the corner and on the monitor you choose. Several stay on
   screen at once, for anywhere from a few seconds to "until I close it".
-- **Stacking by source:** Slack notifications stack by channel and Chrome notifications by site, each with its own
-  switch. Click a stack to expand it, then click the message you want.
-- **Clicking jumps straight to the source:** Slack opens that message, and Chrome hands the click back to the page
-  (Gmail opens the mail). No trip through the Action Center.
+- **Stacking by source:** Slack notifications stack by channel, Chrome notifications by site and other apps by app.
+  Click a stack to expand it, then click the message you want.
+- **Clicking jumps straight to the source:** Slack opens that message, and Chrome hands the click back to the page.
 - No pop-ups while you are in a full-screen app or Do Not Disturb is on.
 - Settings → **Notifications**. Pop-ups are off by default.
 
 <p align="center"><img src="docs/images/readme/toasts-en.png" alt="Notification pop-ups: a collapsed Slack stack, the same stack expanded, and a Chrome notification" width="100%"></p>
 
-### Daily summaries
+### Work side: briefing, Slack watch, notes
 
-All of these live under Settings → **Briefings & notes**. Every prompt is editable, and you choose the model,
-the effort level and when each one runs.
+These run in the Claude Code account signed in inside WSL, with read-only tools only. Each opens as a page in your
+browser; its settings, prompts, model and schedule are in the config panorama.
 
-- **Work briefing:** on workdays, the Claude Code account signed in inside WSL reads your Jira, pull requests,
-  Slack, calendar and (optionally) email, then writes a briefing. Only read-only tools are allowed. A one-line
-  summary pops up in a bubble, and the full text opens as a page in your browser. Bugs are pinned and highlighted.
-- **Slack watch:** while you are at the computer, every 15 minutes the same account checks Slack for anything
-  waiting on you. New items pop up in a bubble, and you can open, snooze or mark each one done.
+- **Work briefing:** on workdays, reads your sprint, Jira, pull requests, Slack, calendar and (optionally) email and
+  writes a briefing. A one-line summary pops up in a bubble. On the page you can filter by priority, bugs and
+  updates, tick off what you have handled, and see exactly how it was generated.
+- **Slack watch:** while you are at the computer, every 15 minutes it checks for anything waiting on you. You can
+  open, snooze or finish each item.
 - **Work notes:** paste a Slack or Jira link or a snippet. Claude reads it, summarizes it and sets a reminder.
   Notes are saved as Markdown.
-- **Personal assistant** (person icon on the island): the fish's own Claude, using your API key, reads a local
-  clone of your Markdown knowledge base and writes a personal briefing. You can also jot ideas, which are appended
-  and pushed with git.
+
+<p align="center"><img src="docs/images/readme/briefing-en.png" alt="Work briefing page with sections, priorities and filters" width="100%"></p>
+
+<p align="center"><img src="docs/images/readme/notes-en.png" alt="Work notes page: list on the left, summary and actions on the right" width="720"></p>
+
+### Personal side: briefing, quick capture, review, memory
+
+These use the fish's own Claude with your API key and a local clone of your Markdown knowledge base.
+
+- **Personal briefing** (person icon on the island).
+- **Quick capture:** at the top of that page, type a thought, paste a link or a screenshot. Each capture is one file
+  in the inbox, pushed with git; a couple of minutes later Claude files it into your learning notes.
+- **Review:** due notes come back one card at a time. Recall first, then reveal, then say whether you remembered;
+  the next date follows from that. A reminder appears once a day.
 - **Session memory distill:** pulls what you said in Claude Code (decisions, preferences, corrections) out of the
-  session transcripts into a local candidate pool. Once a day it is summarized into proposals for your memory.
-  You accept, edit or reject each proposal; accepted ones go into a managed block of `~/.claude/CLAUDE.md` and
-  your project memory, so later sessions follow them.
+  transcripts, and once a day turns it into proposals. You accept, edit or reject each one; accepted ones go into a
+  managed block of `~/.claude/CLAUDE.md` and your project memory, so later sessions follow them.
+
+<p align="center"><img src="docs/images/readme/review-en.png" alt="Review card with the answer revealed and three choices" width="640"></p>
 
 <p align="center"><img src="docs/images/readme/distill-en.png" alt="Session memory distill flow page" width="60%"></p>
+
+### Reading aloud
+
+Turn text into MP3 and listen in the browser (MiniMax, needs a key). Every review card has a *Read aloud* button.
+Put `.md` or `.txt` files into the reading folder's `inbox` and the reading page turns them into audio. It shows the
+length and estimated price first and asks before anything over $0.20. The fish clears its own review audio; it never
+deletes anything in your reading folder.
+
+**Long text to speech** (right-click menu) is a small window for text you just want as a file: paste any length,
+pick a MiniMax model and a folder, and it is split into parts, synthesized and joined into one mp3. It shows the
+number of parts and the estimated price before you start.
+
+<p align="center"><img src="docs/images/readme/reading-en.png" alt="Reading page: inbox files with estimated price, and the audio library" width="720"></p>
+<p align="center"><img src="docs/images/readme/reading-paste-en.png" alt="Long text to speech window with character count, parts and estimated price" width="560"></p>
 
 ### Chat with Claude
 
@@ -228,15 +279,18 @@ the effort level and when each one runs.
   title and path. "Last question" on the detail card is read when you open it and kept in memory.
 - **Recent conversations, today's usage and notifications** are read from local files and APIs. None of them goes
   online.
+- **Spoken reminders** (off by default) send the conversation's title to the speech service (edge-tts or MiniMax).
+  **Reading aloud** sends the text of the note, file or pasted text to MiniMax.
 - **The session board** keeps your marks (done, parked until, next step) in `session-board.json` in the data
-  folder: session IDs, times, your next-step lines and a 12-character hash of the last question, never the text.
-- **The config panorama** only reads. It is meant for you and is not redacted: account emails, machine names and
-  memory names appear on it. Don't share the page or its offline snapshot
+  folder: session IDs, times, favourites, your next-step lines and a 12-character hash of the last question, never the text.
+- **The config panorama** changes things only when you ask it to (saving a setting, repairing hooks, syncing). It is
+  meant for you and is not redacted: account emails, machine names and memory names appear on it, and the file viewer
+  shows settings files as they are (never the keychain or login files). Don't share the page or its offline snapshot
   (`%APPDATA%\big-fat-fish\panorama\panorama.html`).
 - **The work briefing, Slack watch and work notes** run in your own Claude Code account inside WSL, with read-only
   tools only.
-- **The personal briefing and memory distill** send excerpts (knowledge-base files, or sentences you said) to
-  Anthropic with your API key. The raw candidate pool stays on this machine and out of git.
+- **The personal briefing, memory distill and capture filing** send excerpts (knowledge-base files, inbox notes, or
+  sentences you said) to Anthropic with your API key. The raw candidate pool stays on this machine and out of git.
 - The image pool (`assets/big_blue_fat_fish/`) and `raw-material/` contain images collected from the web whose
   sources and licenses were not checked one by one. They are for personal, non-commercial use only. See
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) §6.
@@ -249,6 +303,8 @@ the effort level and when each one runs.
 | DeepSeek entries: balance, Harness, web page, and the balance slots on the island | This project centers on Claude Code. The code is still there, only the entry points are gone. |
 | NetEase / QQ Music launchers and the startup disk scan for them | Replaced by YouTube Music. The scan took 3–5 s at every start. Lyrics still work. |
 | The status dot on the island capsule | Replaced by the API connection icon and session counts. |
+| Screen watching, "interpret this dropped file" and the vision model settings | Not used here ([ADR 0016](docs/adr/0016-drop-screen-watching-and-file-interpret.md)). |
+| Quick launch and the tools-and-help menu | Not used here ([ADR 0017](docs/adr/0017-drop-quick-launch-and-tools-help.md)). |
 
 ## Relationship to upstream
 
@@ -274,5 +330,7 @@ the effort level and when each one runs.
 - [CHANGELOG.md](CHANGELOG.md): user-visible changes, one line each.
 - [CONTEXT.md](CONTEXT.md): domain glossary.
 - Tests: `python -m pytest -q` (set `QT_QPA_PLATFORM=offscreen` when headless).
-- The screenshots in this README come from the real widgets fed with demo data. To regenerate them, run
-  `python scripts/capture_readme_shots.py` (it needs the frame sequences a first run of the fish generates).
+- The screenshots in this README come from the real widgets and pages fed with demo data. To regenerate them, run
+  `python scripts/capture_readme_shots.py` (desktop; needs the frame sequences a first run of the fish generates,
+  or `BFF_FRAMES_ROOT` pointing at a checkout that has them) and `python scripts/capture_readme_pages.py` (browser
+  pages).
