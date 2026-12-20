@@ -129,7 +129,8 @@ def _add_report_routes(router: Router, port, wait_seconds: float) -> None:
         name = request.params["name"]
         if not port.has_report(name):
             raise HttpError(404, "not_found")
-        return Response(200, render.report_shell(port.report_page(name)).encode("utf-8"), "text/html; charset=utf-8")
+        shell = render.report_shell(port.report_page(name), icon=port.report_icon(name))
+        return Response(200, shell.encode("utf-8"), "text/html; charset=utf-8")
 
     def data(request: Request) -> Response:
         name = request.params["name"]
@@ -158,8 +159,9 @@ def _add_report_routes(router: Router, port, wait_seconds: float) -> None:
 
 
 def build_router(feed: Feed, *, files=None, settings=None, wait_seconds: float = LONG_POLL_SECONDS,
-                 collect: Callable[[], object] | None = None) -> Router:
-    """``collect``：发布台还是空的时候（肥鱼刚重启、开着的标签页重连上来）怎么现采一轮——不开浏览器，采完自己发布。"""
+                 collect: Callable[[], object] | None = None, loaded: Callable[[], object] | None = None) -> Router:
+    """``collect``：发布台还是空的时候（肥鱼刚重启、开着的标签页重连上来）怎么现采一轮——不开浏览器，采完自己发布。
+    ``loaded``：页面刚载入 / 刷新（不带编号来要现成的那份）时叫一声——全景图的应用窗口要重新照看图标。请求线程上调。"""
     router = Router()
     router.static("/", lambda: render.shell().encode("utf-8"), "text/html; charset=utf-8")
     for name, content_type in render.ASSETS.items():
@@ -176,6 +178,8 @@ def build_router(feed: Feed, *, files=None, settings=None, wait_seconds: float =
             except Busy:                        # 界面线程这会儿腾不出手：页面过几秒再来
                 raise HttpError(503, "not_ready") from None
         if after is None:
+            if loaded is not None:
+                loaded()
             body = feed.latest()
             if body is None and collect is not None:
                 body = feed.wait_newer(0, wait_seconds)     # 第一段发布只要零点几秒：等到就直接回，省页面一轮重试

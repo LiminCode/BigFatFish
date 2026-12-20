@@ -37,6 +37,8 @@ from .settings_api import Busy
 
 log = logging.getLogger(__name__)
 OUT_SUBDIR = "panorama"
+#: 图标照看者表里全景图自己那一页的键（报告名都不是空串）
+MAIN_PAGE = ""
 
 
 def _spawn_thread(target: Callable[[], None]) -> None:
@@ -110,7 +112,9 @@ class PanoramaService(QObject):
         self._wsl = wsl or probes.wsl_side
         self._write = write or (lambda facts, out_dir: render.write(sources.build(facts), out_dir))
         self._open_page = open_page or _open_in_browser
-        self._open_app = open_app or _open_in_app_window   # provider 标了 window = "app" 的报告用它开（见 open_report）
+        # 应用窗口：全景图自己那一页（_open_main）和 provider 标了 window = "app" 的报告（open_report）用它开。
+        # 只换了 open_page 的调用方（测试、旧接线）没有应用窗口可开——不然会在那台机器上真起一个 Chrome。
+        self._open_app = open_app or (_open_in_app_window if open_page is None else (lambda url: False))
         self._spawn = spawn or _spawn_thread
         self._server = server                   # 第一次要开页面时才创建（见 _page_target）
         self._feed = Feed()                     # 发布台：采集线程往上放，本机服务的请求线程来取、来等
@@ -200,7 +204,7 @@ class PanoramaService(QObject):
             self._focus = focus if focus and _known_group(focus) else ""
         if self._busy:
             if self._feed.latest() is not None or self.page_path.is_file():
-                self._open_page(self._page_target(str(self.page_path)))
+                self._open_main(self._page_target(str(self.page_path)))
             else:
                 self._show_page = True          # 在路上的是安静的一轮，还没发布过：等它第一段发布时替用户开
             return False
@@ -496,15 +500,32 @@ class PanoramaService(QObject):
         return WindowIconKeeper(svg, title, watched, parent=self)
 
     def _icon_keeper(self, name: str):
-        """（界面线程）这份报告的应用窗口图标的照看者；provider 没标 ``window = "app"`` 和 ``icon`` 的返回 None。"""
-        provider = self._reports.get(name)
-        if getattr(provider, "window", "") != "app" or not getattr(provider, "icon", ""):
-            return None
+        """（界面线程）这份报告的应用窗口图标的照看者；provider 没标 ``window = "app"`` 和 ``icon`` 的返回 None。
+        ``MAIN_PAGE`` 是全景图自己那一页：图标和标题在 ``render`` 里，有页面挂在图上等更新就算有人看着。"""
         keeper = self._icon_keepers.get(name)
-        if keeper is None:
-            keeper = self._icon_keepers[name] = self._make_icon_keeper(
-                render.PAGE_DIR / provider.icon, provider.window_title, lambda: self.report_watched(name))
+        if keeper is not None:
+            return keeper
+        if name == MAIN_PAGE:
+            icon, title, watched = render.MAIN_ICON, render.window_title, lambda: self._feed.waiting > 0
+        else:
+            provider = self._reports.get(name)
+            if getattr(provider, "window", "") != "app" or not getattr(provider, "icon", ""):
+                return None
+            icon, title, watched = provider.icon, provider.window_title, lambda: self.report_watched(name)
+        keeper = self._icon_keepers[name] = self._make_icon_keeper(render.PAGE_DIR / icon, title, watched)
         return keeper
+
+    def _open_main(self, target: str) -> None:
+        """（界面线程）开全景图自己那一页。本机服务的网址开成独立的应用窗口（和会话看板一样，``app_window``）并照看它的图标，
+        开不了退回默认浏览器；离线快照是一个文件，只交给默认浏览器。"""
+        if target.startswith("http://") and self._open_app(target):
+            self._icon_keeper(MAIN_PAGE).watch()
+            return
+        self._open_page(target)
+
+    def report_icon(self, name: str) -> str:
+        """这份报告自己的页面图标（provider 的 ``icon``）；没有就是空串。请求线程上也调：只读登记表。"""
+        return str(getattr(self._reports.get(name), "icon", "") or "")
 
     def _on_page_loaded(self, name: str) -> None:
         """页面刚载入 / 刷新（打开、F5、肥鱼重启后页面自己接上）：没在照看就从快节奏照看起来；在照看了慢节奏会赶上。"""
@@ -554,7 +575,8 @@ class PanoramaService(QObject):
 
                 reader = Reader(config_dir=self._config.dir, home=Path.home(), run_wsl=run_wsl)
                 self._server = PanoramaServer(build_router(self._feed, files=reader, settings=self,
-                                                           collect=lambda: self.on_gui(self.collect_quietly)),
+                                                           collect=lambda: self.on_gui(self.collect_quietly),
+                                                           loaded=lambda: self._page_loaded.emit(MAIN_PAGE)),
                                               session=self.session_path)
             self._server.start()
             return self._server.page_url() if path == "/" else self._server.page_url(path)
@@ -586,7 +608,7 @@ class PanoramaService(QObject):
             target = self._page_target(text)
             # 网址里的 # 片段是令牌，不进日志
             log.info("配置全景：Windows 一侧已发布，打开浏览器 %s", target.split("#")[0])
-            self._open_page(target)
+            self._open_main(target)
             return
         self._busy = False
         if stage == "error":

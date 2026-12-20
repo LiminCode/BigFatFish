@@ -205,20 +205,22 @@ def _workspace_tile(g: Graph, node_id: str, region: str, owner_node: str, zone: 
 
 
 def _connector_tiles(g: Graph, prefix: str, region: str, col: int, items: list[dict], owner: str, how: str,
-                     probed: str = "") -> list[str]:
-    """一组 connector 拆成最多两块：通的一块、其余一块——这样连线才能一条流动、一条断开 / 待处理。"""
+                     probed: str = "", good_state: str = "live") -> list[str]:
+    """一组 connector 拆成最多两块：通的一块、其余一块——这样连线才能一条流动、一条断开 / 待处理。
+
+    ``owner`` 是哪个 AI 的：同一个账号带里不止一个 AI 有 connector，标题只写是谁的（磁贴上标题只有 140 px，再长就被截掉），
+    状态在副标题、颜色和图标上。``good_state``：通的那一块是这次亲自连过（``live``），还是只在磁盘上看到登录着（``ok``）。"""
     good = [i for i in items if i["state"] == "ok"]
     rest = [i for i in items if i["state"] != "ok"]
     known = [[L("fact.how_known"), how], *_pairs([L("conn.probed"), probed])]
-    made = []
+    made, title = [], L("conn.title", owner=owner)
     if good or not items:
-        made.append(g.node(f"{prefix}_ok", region, col, "connector", L("conn.ok_title", owner=owner),
-                           L("count", n=len(good)) if items else L("conn.none"), "live" if good else "unknown", "tall",
+        made.append(g.node(f"{prefix}_ok", region, col, "connector", title,
+                           L("conn.ok_sub", n=len(good)) if items else L("conn.none"), good_state if good else "unknown", "tall",
                            items=good, facts=known))
     if rest:
         counts = [(sum(i["state"] == state for i in rest), state) for state in ("bad", "auth", "unknown")]
         state = "bad" if counts[0][0] else "warn" if counts[1][0] else "unknown"
-        title = L("conn.unknown_title", owner=owner) if state == "unknown" else L("conn.rest_title", owner=owner)
         made.append(g.node(f"{prefix}_rest", region, col, "connector", title,
                            " · ".join(L(f"conn.count_{name}", n=n) for n, name in counts if n), state, "tall",
                            icon="plugoff", items=rest, facts=known))
@@ -259,7 +261,8 @@ def claude_code_windows(g: Graph, f: dict) -> None:
                   [L("fact.credentials"), L("fact.credentials_oauth")]], source=_src(c["credentials_path"]))
     # 个人账号的 connector 挂在 claude.ai 账号上：磁盘上只留着「连过哪些」，现状本机读不到
     items = [{"name": name.replace("claude.ai ", ""), "state": "unknown", "detail": L("conn.ever_connected")} for name in c["ever_connected"]]
-    tiles = _connector_tiles(g, "conn_p", "cloud_personal", 0, items, L("zone.personal"), L("conn.how_personal")) if items else []
+    tiles = _connector_tiles(g, "conn_p", "cloud_personal", FAMILY_COLUMNS["claude"], items, L("family.claude"),
+                             L("conn.how_personal")) if items else []
     hooks = _hook_events(c["hooks"])
     link_on = f["features"]["link_win"]["enabled"]
     g.node("cc_win", "win", 0, "entry", L("node.claude_cli"), _model_line(c["model"], c["effort"]), "ok", icon="claude",
@@ -481,7 +484,8 @@ def claude_code_wsl(g: Graph, f: dict) -> None:
     if looked and f.get("refreshing"):                     # 图上垫着上一轮的结果，新的一轮还在路上
         looked = L("probe.refreshing", when=looked)
     how = L("conn.how_work", seconds=w.get("mcp_probe_seconds")) if w.get("connectors") is not None else L("conn.how_skipped")
-    tiles = _connector_tiles(g, "conn_w", "cloud_work", 1, items, L("zone.work"), how, checked)
+    # 云端和本机一样一家公司一列：账号在上，它自己的 connector 跟在下面（Antigravity 的在旁边那一列，见 google_tools）
+    tiles = _connector_tiles(g, "conn_w", "cloud_work", FAMILY_COLUMNS["claude"], items, L("family.claude"), how, checked)
     hooks = _hook_events(w["hooks"])
     link_on = f["features"]["link_wsl"]["enabled"]
     g.node(WSL_ENTRY, "wsl", 0, "entry", L("node.claude_cli"), _model_line(w["model"], w["effort"]), "ok", icon="claude",
@@ -534,7 +538,7 @@ def _antigravity_tiles(g: Graph, side: str, agy: dict, src: dict | None) -> None
     email = agy.get("email", "")
     state = "ok" if agy.get("login_file") else "unknown" if email else "bad"
     account, cli = f"acct_agy_{side}", f"agy_{side}"
-    g.node(account, cloud, 0 if side == "wsl" else 1, "account", L("node.acct_agy"), email or L("unknown_account"), state, "big", icon="antigravity",
+    g.node(account, cloud, FAMILY_COLUMNS["google"], "account", L("node.acct_agy"), email or L("unknown_account"), state, "big", icon="antigravity",
            lines=[L("agy.used_by")],
            facts=_pairs([L("fact.account"), email], [L("agy.auth_method"), agy.get("auth_method", "")],
                         [L("agy.seen_at"), agy.get("seen_at", "")],
@@ -597,6 +601,58 @@ def _antigravity_config(g: Graph, side: str, cfg: dict, owner: str, src) -> None
                            source=src(cfg.get("mcp_path", ""), "mcpServers")))
         g.edge(owner, made[-1], "connector")
     _belongs_to(g, "Antigravity", *made)
+    _antigravity_plugins(g, side, cfg, owner, src)
+
+
+def _antigravity_plugins(g: Graph, side: str, cfg: dict, owner: str, src) -> None:
+    """Antigravity 的插件：本机一块清单（装了的全在里面，接在它那一列最后，和 Claude 的「插件」对应），云端是它自己的
+    connector——要登录外部服务的那几个，跟在它的账号下面，和 Claude 的 connector 各占一列。
+
+    登录状态只有磁盘上的记录可看，而且记录对不上是哪个插件的，所以整组一个说法：记录够数 = 都有登录记录（通，但不是这次
+    亲自连过）；不够 = 都进待处理，说清差几份；那份文件不在 = 登录存在别处，探测不到。停用的、只有技能的插件不是 connector。"""
+    detail = cfg.get("plugin_detail") or []
+    if not detail:
+        return
+    col, rows = FAMILY_COLUMNS["google"], []
+    for plugin in detail:
+        auth = plugin.get("auth") or []
+        word = L("agy_plug.off") if not plugin.get("enabled") else L("agy_plug.signs_in") if auth else L("agy_plug.skills_only")
+        rows.append({"name": plugin.get("title") or plugin.get("name", ""), "state": "ok" if plugin.get("enabled") else "off", "detail": word,
+                     "more": _pairs([L("agy.version"), plugin.get("version", "")], [L("fact.source"), plugin.get("source", "")],
+                                    [L("agy_plug.skills"), L("count", n=plugin["skills"]) if plugin.get("skills") else ""],
+                                    [L("conn.target"), _join(domain for a in auth for domain in a.get("domains") or [])])})
+    folder = cfg.get("plugins_path", "")
+    listing = g.node(f"agy_plug_{side}", side, col, "plugin", L("node.plugins"), L("plugins.sub", n=sum(bool(p.get("enabled")) for p in detail)),
+                     "ok", "row", items=rows, facts=_pairs([L("fact.location"), folder]), source=src(folder, folder=True))
+    g.edge(owner, listing, "config")
+    _belongs_to(g, "Antigravity", listing)
+
+    needing = [plugin for plugin in detail if plugin.get("enabled") and plugin.get("auth")]
+    if not needing:
+        return
+    logins = cfg.get("plugin_logins") or {}
+    readable, records = bool(logins.get("exists")), int(logins.get("records") or 0)
+    if not readable:
+        state, word = "unknown", L("agy_conn.elsewhere")
+    elif records >= len(needing):
+        state, word = "ok", L("agy_conn.signed_in")
+    else:
+        state, word = "auth", L("agy_conn.short") if records else L("agy_conn.none")
+    items = [{"name": plugin.get("title") or plugin.get("name", ""), "state": state, "detail": word,
+              "more": _pairs([L("conn.target"), _join(domain for a in plugin["auth"] for domain in a.get("domains") or [])],
+                             [L("agy_conn.scopes"), _join(scope for a in plugin["auth"] for scope in a.get("scopes") or [])],
+                             [L("agy_conn.signs_in_with"), _join(f"{a.get('provider', '')} · {a.get('kind', '')}".strip(" ·") for a in plugin["auth"])],
+                             [L("agy.version"), plugin.get("version", "")])}
+             for plugin in needing]
+    cloud = "cloud_work" if side == "wsl" else "cloud_personal"
+    for tile in _connector_tiles(g, f"conn_agy_{side}", cloud, col, items, "Antigravity", L("agy_conn.how"), good_state="ok"):
+        g.add_fact(tile, L("agy_conn.accounts"), _join(logins.get("identities") or []))
+        g.add_fact(tile, L("agy_conn.records"), L("agy_conn.records_value", n=records) if readable else "")
+        g.add_fact(tile, L("fact.modified"), logins.get("mtime", ""))
+        g.mark(tile, source=src(logins.get("path", "")) if readable else src(folder, folder=True))
+        g.edge(owner, tile, "connector", _EDGE_FOR_NODE.get(g.state_of(tile), "unknown"))
+    if state == "auth":
+        g.quest("warn", L("quest.agy_plugins_auth", side=L(f"side.{side}"), need=len(needing), have=records), f"conn_agy_{side}_rest")
 
 
 @source

@@ -266,16 +266,21 @@ def test_a_model_service_wears_the_mark_of_the_company_behind_its_address(host, 
     assert _node(graph, "prov_api-1").get("icon") == icon
 
 
-def test_the_cloud_is_grouped_by_company_and_two_rows_are_enough():
-    """云端那一层的高度由最高的一列决定：Claude 账号和它的 connector 一列，Google 的账号一列，别全堆在一列里。"""
+def test_the_cloud_is_grouped_by_company_on_both_sides():
+    """云端那一层的高度由最高的一列决定：每家公司一列，账号在上、它自己的 connector 在下，别全堆在一列里。
+    公司侧 Claude 的 connector 常常是「已连」「待处理」两块，所以最高三行；个人侧两行。"""
     graph = sources.build(_everything())
     columns: dict[tuple, list] = {}
     for node in graph["nodes"]:
         if node["region"].startswith("cloud_"):
             columns.setdefault((node["region"], node["col"]), []).append(node["id"])
-    assert max(map(len, columns.values())) == 2, columns
+    assert max(len(ids) for (region, _), ids in columns.items() if region == "cloud_personal") == 2, columns
+    assert max(map(len, columns.values())) == 3, columns
     assert columns["cloud_personal", 0] == ["acct_personal", "conn_p_rest"]
     assert columns["cloud_personal", 1] == ["acct_agy_app", "acct_gemini"]
+    assert columns["cloud_work", 0] == ["acct_work", "conn_w_ok", "conn_w_rest"], "Claude 的 connector 在 Claude 账号下面"
+    assert columns["cloud_work", 1] == ["acct_agy_wsl"], "Antigravity 的账号不再叠在 Claude 账号下面"
+    assert columns["cloud_work", 2] == ["gh_work"]
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])

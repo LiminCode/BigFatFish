@@ -68,8 +68,11 @@ ASSETS = {**{name: "text/css; charset=utf-8"
              for name in STYLES + REPORT_STYLES + NOTES_STYLES + REVIEW_STYLES + SESSIONS_STYLES + READING_STYLES},
           **{name: "text/javascript; charset=utf-8"
              for name in MODULES + REPORT_MODULES + NOTES_MODULES + REVIEW_MODULES + SESSIONS_MODULES + READING_MODULES},
-          # 会话看板开在 --app 窗口里，浏览器拿页面图标当任务栏图标（没有就是一个地球）
-          "sessions-icon.svg": "image/svg+xml"}
+          # 开在 --app 窗口里的页面：浏览器拿页面图标当任务栏图标（没有就是一个地球）。一扇窗一张，底色各不相同
+          "sessions-icon.svg": "image/svg+xml", "panorama-icon.svg": "image/svg+xml", "briefing-icon.svg": "image/svg+xml"}
+#: 全景图自己那一页的图标，和外壳里写着它的那一行（离线快照是一个文件，没有 ``/panorama-icon.svg``：``render`` 把这行去掉）
+MAIN_ICON = "panorama-icon.svg"
+ICON_LINK = '<link rel="icon" type="image/svg+xml" href="/%s">'
 # 模块里只许这两种写法，bundle() 才拼得起来：整行的具名 import，和顶层声明前的 export。
 _IMPORT_LINE = re.compile(r"^import \{\w+(?:, \w+)*\} from '\./[a-z]+\.js';\n", re.M)
 _EXPORT_PREFIX = re.compile(r"^export (?=(?:function|const) )", re.M)
@@ -212,13 +215,22 @@ def report_window_title(title: str) -> str:
     return L("ui.report_window_title", title=title)
 
 
-def report_shell(page: str = "report") -> str:
+def window_title() -> str:
+    """全景图那一页的窗口标题（外壳里写的、页面拿到数据后设的都是这句）：肥鱼按它找全景图的应用窗口。"""
+    return L("ui.window_title")
+
+
+def report_shell(page: str = "report", *, icon: str = "") -> str:
     """报告页 / 笔记页的外壳：公开的静态文件，没有数据，只有结构、语言、临时标题（页面拿到数据后再换）和「正在重连」「接不上了」那两句话。
-    ``page`` 是 ``PAGE_SHELLS`` 里的一种；不认识的当 report。"""
+    ``page`` 是 ``PAGE_SHELLS`` 里的一种；不认识的当 report。
+    ``icon``：这份报告自己的页面图标（provider 的 ``icon``，``ASSETS`` 里登记过的才认）。外壳是几份报告共用的，
+    所以图标不写死在文件里，按报告写进去；外壳自己已经带了图标的（看板）不再写第二遍。"""
     shell_name, script_tag = PAGE_SHELLS.get(page, PAGE_SHELLS["report"])
     page = (PAGE_DIR / shell_name).read_text(encoding="utf-8")
     if script_tag not in page:
         raise RuntimeError("report shell lost its script tag")
+    if icon in ASSETS and icon.endswith(".svg") and 'rel="icon"' not in page:
+        page = page.replace("</head>", ICON_LINK % icon + "\n</head>", 1)
     return page.replace("__LANG__", _language()).replace("__TITLE__", _html(L("ui.report_shell_title"))).replace(
         "__LOST__", _html(L("ui.report_lost"))).replace("__RETRY__", _html(L("ui.reconnecting")))
 
@@ -240,7 +252,8 @@ def render(graph: dict) -> str:
     data = json.dumps(page_data(graph), ensure_ascii=False).replace("</", "<\\/")
     script = f"<script>\nconst {DATA_NAME} = {data};\n{bundle()}</script>"
     styles = "".join(_text(name) for name in STYLES)
-    return shell().replace(STYLE_LINK, f"<style>\n{styles}</style>").replace(SCRIPT_TAGS, script)
+    page = shell().replace(ICON_LINK % MAIN_ICON + "\n", "")        # 快照是一个文件：那张图标在它那儿不存在
+    return page.replace(STYLE_LINK, f"<style>\n{styles}</style>").replace(SCRIPT_TAGS, script)
 
 
 def write(graph: dict, out_dir: str | Path) -> Path:

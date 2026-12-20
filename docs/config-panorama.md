@@ -75,8 +75,12 @@
 - 磁贴的尺寸在 `layout.js` 的 `SZ`。账号、模型服务、GitHub 那几块（`big`）和 connector（`tall`）同为 206×82、图标在左，
   同一行对得齐；高度正好放标题、副标题和两行字，所以来源给 `big` 的 `lines` 最多两行。
 - **页面按地图总宽缩放整张图**（`interact.js` 的 `fit`），所以多一列，所有字都会变小：同类的东西叠在一列里，不要一块占一列。
-- **云端按公司分列**：个人侧是 Claude（账号 + 它的 connector）、Google（Antigravity、Gemini）、模型服务、GitHub。这一层的高度由最高的一列
-  决定，全堆在一列里下面就空出一大片；加一家公司先看能不能补进矮的那一列。
+- **云端按公司分列**，两侧一样，列的先后就是 `sources.FAMILY_COLUMNS`：个人侧是 Claude（账号 + 它的 connector）、Google（Antigravity、
+  Gemini）、模型服务、GitHub；公司侧是 Claude（账号 + 它的 connector）、Google（Antigravity 账号 + 它的 connector）、GitHub。
+  这一层的高度由最高的一列决定，全堆在一列里下面就空出一大片；加一家公司先看能不能补进矮的那一列。
+  **connector 是谁的，看它在谁的账号下面，标题上也写着**（「Claude connector」「Antigravity connector」）：同一个账号带里不止一个 AI
+  有 connector，不能只写「公司 connector」。标题只写是谁的——磁贴上标题只有 140 px，再接上「· 待处理」就被截掉；
+  状态在副标题（「已连 14 个」「4 失败 · 18 待授权」「7 探测不到」）、颜色和图标上。
 - **公司图标**：账号磁贴和本机的程序磁贴用公司的图标（`icon="claude" / "antigravity" / "gemini" / "github"`），模型服务按地址认
   （`sources._BRAND_HOSTS`），认不出的用芯片。程序名下的文件磁贴留着功能图标（齿轮、书），不然一列全是同一个图标。
   图标是 `util.js` 里自己画的单色简化版，没有搬官方素材；页面没有的图标名会退成圆点，测试守着。
@@ -85,14 +89,27 @@
   程序是 `std`，它名下的文件是矮一档的 `row`，详情里多一行「属于」——以后别家也有「项目记忆」时不会认错。
   加一家公司 = `FAMILY_COLUMNS` 加一行、文案加 `panorama.family.<id>`、`util.js` 加同名图标，再把它的磁贴指到那一列。
 - **Antigravity 自己的配置**（`claude_home_probe.antigravity_config`，两侧都跑）跟在它的程序磁贴下面，顺序和 Claude 那一列一样：
-  设置（权限预设、自动执行、工作区外的文件、终端沙箱、插件）→ `GEMINI.md` → 项目与会话 → MCP。设置那一块一直有，别的有东西才画。
+  设置（权限预设、自动执行、工作区外的文件、终端沙箱、插件）→ `GEMINI.md` → 项目与会话 → MCP → 插件。设置那一块一直有，别的有东西才画。
   只带出枚举值和数量：主机名、信任的工作区路径、MCP 的命令和环境变量、项目文件的内容都不带，登录文件不碰。
   权限那几个键没改过时不在文件里，照实写「权限没改过」，不当成「关」。Windows 上桌面版和 CLI 共用 `~/.gemini`，配置挂在桌面版下面。
+- **Antigravity 的 connector 是它的插件**（`sources._antigravity_plugins`，2026-12-20）。Antigravity 连外部服务不靠 MCP（`mcp_config.json`
+  实测是空的），靠插件：每个插件一个目录，带 `auth.json` 的要登录外部服务（Gmail、Drive 这类，各带一个本地命令行），不带的只有技能。
+  图上分两处：**本机**它那一列最后一块「插件」（`agy_plug_<侧>`，装了的全在里面：要登录 / 只有技能 / 已停用，和 Claude 的「插件」对应）；
+  **云端**它的账号下面是 connector 磁贴（`conn_agy_<侧>_ok` / `_rest`，和 Claude 的同一个 `_connector_tiles`），只收启用着、要登录的那几个，
+  每条下面是连到哪些域名、要了哪些权限（权限地址的最后一段）。
+  **登录状态只有磁盘上的记录可看**（`claude_home_probe.antigravity_plugin_logins`）：登录记录文件里只数条目名、只取旁边写着账号的那一项，
+  装令牌的字典不碰。记录的编号对不上是哪个插件的（试过插件名、客户端 ID、权限的各种拼法和常见摘要，都不是），所以整组一个说法：
+  记录够数 = 都「有登录记录」，磁贴和线是 `ok`（通，但没有亲自连一次，所以不是 Claude 那边的 `live`）；不够 = 都进「待处理」并出一条待处理，
+  写明几个要登录、存着几份；那份文件不在 = 登录存在别处（系统钥匙串）或从没登录，画成「探测不到」，不猜。
+  已知的不准：卸掉的插件留下的旧记录会被算进去。插件自带的 MCP 服务器（`agy` 的更新说明里提到会以 `<插件>_<服务器>` 的名字挂上）
+  这台机器上没有一个实例，格式没见过，所以没读。
 - **一列里换了主人要起个小标题**（节点的 `heading`）：肥鱼那一列放满了功能，它的落盘数据借 Google 列的下半段，上方写「肥鱼的数据」
   （`places.Place.heading`）；三个知识库克隆在公司线那一列的底部，正对着上面的 GitHub，上方写「知识库克隆」。
   贴底那一摞的第一块，标题放在本来就留着的 26 px 空当里，不另占高度。
-- **公司云端是 账号 | connector | GitHub**，没有照个人侧把 connector 放到 Claude 账号下面：公司的 connector 常常是「已连」和「待处理」
-  两块，再加账号就是三行，整层云端会多出一行空白。所以 Antigravity 的账号仍叠在 Claude 账号下面。
+- **公司云端最高三行**（2026-12-20 改）：原来是 账号 | connector | GitHub、Antigravity 的账号叠在 Claude 账号下面，为的是省一行——
+  公司的 connector 常常是「已连」「待处理」两块，放到账号下面就是三行。Antigravity 有了自己的 connector 之后这个排法说不清哪块是谁的
+  （它的账号正好挨着 Claude 的「待处理」），所以改成和个人侧一样按公司分列，接受云端高一行（样例数据：整张图高 +56～92 px，
+  宽不变；没装 Antigravity 时反而少一列，窄 252 px）。
 
 ### 页面脚本是原生模块，离线快照把它们拼起来
 
@@ -202,7 +219,20 @@
 朗读页（`/report/reading`，2026-12-13）是第五种：provider 带 `page = "reading"` 和 `off_gui`（要读收件箱里的文件、读钥匙串），外壳 `reading.html`、
 模块 `reading.js` + `player.js`，动作 `POST /api/actions/reading {op: start | cancel}`；从「语音」磁贴的「查看」进。机制见[长材料朗读](reading.md)。
 provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--app` 开成独立窗口（`app_window.py`），开不了退回默认浏览器；
-现在只有会话看板这样标。机制见[会话看板](session-board.md)。
+会话看板和工作简报这样标（2026-12-20 加了工作简报；个人简报、笔记页、复习页、朗读页照旧开标签页）。机制见[会话看板](session-board.md)。
+
+**三扇应用窗口，各有自己的图标**（2026-12-20）：会话看板（青）、全景图自己那一页（蓝，三块连着线的磁贴）、工作简报（橙，一段标题加三行字）。
+图标是 `page/` 下写死颜色的 SVG（`sessions-icon.svg` / `panorama-icon.svg` / `briefing-icon.svg`，`render.ASSETS` 里登记、公开、不要令牌），
+任务栏上靠底色分开。
+- **全景图那一页不是报告**，没有 provider：`service._open_main` 把本机服务的网址交给 `--app`，开不了退回默认浏览器；离线快照是一个文件，
+  只交给默认浏览器（快照里也没有图标那一行——`/panorama-icon.svg` 在文件那儿不存在）。图标照看者的键是 `MAIN_PAGE`（空串），
+  按 `render.window_title()` 找窗，有页面挂在 `/api/graph` 上等更新就算有人看着；页面载入 / 刷新由路由的 `loaded` 回调报上来
+  （不带编号要现成那份的那一下），和报告页的 `_page_loaded` 走同一条信号。
+- **报告外壳是几份报告共用的**（`report.html`：工作简报和个人简报），图标不能写死在文件里：`render.report_shell(page, icon=…)`
+  按 provider 的 `icon` 写进 `<head>`，只认 `ASSETS` 里登记的；外壳自己带了图标的（看板）不写第二遍。
+- **换图标、重建任务栏按钮、退出时还回去**都是看板那一套（`window_icon.py`），一扇窗一个照看者；一次查看实测中位 0.25～0.27 ms（542 个顶层窗口）。
+- **只换了 `open_page` 的调用方没有应用窗口**：`PanoramaService(open_page=…)` 不给 `open_app` 时，应用窗口那条路是关的（直接走 `open_page`）。
+  测试都只换 `open_page`；不这样，全景图一开，测试机上就真起一个 Chrome。应用自己两个都不给，走真的。
 正面的按钮很小：动作的结果只换按钮里那格字（超长省略，全句在悬停提示上），开了页的 2.5 秒后换回原来的字（`repair.js`）。
 
 **时间轴在右栏里看**（2026-11-24，`timeline.js`）：动作字典带 `show: "panel"` 的按钮不发动作，而是在右栏占详情那张卡的位置，
@@ -751,6 +781,12 @@ Antigravity CLI / Antigravity 桌面版 / Gemini 桌面版升级后先核对这�
   `enableTerminalSandbox` 和 `plugins.<名字>.enabled`；`config/mcp_config.json` 的 `mcpServers`（实测是空文件）；`config/projects/*.json`（只数）；
   `antigravity/` 和 `antigravity-cli/` 下的 `conversations/`、`brain/`（只数）；`antigravity-cli/settings.json` 的 `trustedWorkspaces`（只数）。
   `~/.gemini/GEMINI.md` 是按 Gemini 系工具的惯例找的，这台机器上没有这个文件，没实测过 Antigravity 读不读它。
+- 插件（2026-12-20 按 `agy` 1.6.1 在 WSL 里实测，和 `agy plugin list --json` 对过是同一批）：`~/.gemini/config/plugins/<名字>/` 一个插件一个目录；
+  清单是 `plugin.json`（`displayName`、`version`），从别家搬来的在 `.antigravity-plugin/plugin.json`；`skills/<名字>/` 一个技能一个目录（只数）；
+  `auth.json` 的 `providers.<服务商>`：`type`、`domains`、`oauth2.scopes`（别的键不读）。来源是 `config.json` 的
+  `plugins.<名字>.installedFrom.marketplace`，搬来的看 `config/import_manifest.json` 的 `imports[].source`；停用是 `plugins.<名字>.enabled == false`。
+  登录记录在 `~/.config/antigravity/plugin-secrets.json`（日志里叫 file-based secret storage）：条目名 `<用户>/oauth2:<编号>@<n>`（值是令牌字典，不读）、
+  `…@<n>_IDENTITY`（值是登录的账号）。Windows 上这份记录在哪没实测过（那边没装要登录的插件），找不到就是「探测不到」。
 
 - `~/.gemini/antigravity-cli/log/cli-<年月日>_<时分秒>.log` 里的 `applyAuthResult: email=…, authMethod=…`（首次登录和之后的静默登录都写）；
   `~/.gemini/bin/agy.version.json` 的 `version`；`~/.gemini/antigravity-cli/antigravity-oauth-token`（只看在不在）。

@@ -33,8 +33,10 @@ from .. import work_briefing as wb
 from ..i18n import t
 from . import markdown
 from .actions import ActionError
+from .render import report_window_title
 
 WORK_BRIEFING = "work_briefing"
+WORK_BRIEFING_ICON = "briefing-icon.svg"      # 工作简报那扇应用窗口的图标（page/ 下，render.ASSETS 里登记）
 PERSONAL_BRIEFING = "personal_briefing"
 CAPTURE_ACTION = "add_capture"                     # 个人简报页顶部输入区的「记下」：写进 AI-Base 的收件箱并推送（add_capture）
 ORGANIZE_ACTION = "organize_captures"              # 随手记磁贴上的「现在整理」（organize_captures）
@@ -75,6 +77,11 @@ def work_briefing(service_of: Callable[[], object], config) -> Callable[[], dict
                         html=rendered, sections=split_sections(rendered))
         data["details"] = trace_sections(getattr(service, "last_trace", dict)() or {})
         return data
+
+    # 和会话看板一样开在独立的应用窗口里、有自己的图标（service.open_report、window_icon.py）
+    build.window = "app"                                 # type: ignore[attr-defined]
+    build.icon = WORK_BRIEFING_ICON                      # type: ignore[attr-defined]
+    build.window_title = lambda: report_window_title(t("briefing.app"))   # type: ignore[attr-defined]
     return build
 
 
