@@ -5,7 +5,7 @@
 
 1. 生命周期：只绑 ``127.0.0.1``；跟着肥鱼起停，不空闲自停。给了会话文件（``session``）就把端口和令牌记在里面，
    肥鱼重启后用回同一个端口、同一个令牌——开着的标签页自己重连得上；端口被别人占了就换一个空的，令牌照旧。
-   没给会话文件时端口由系统随机给、每次启动换一个令牌。
+   没给会话文件时端口由系统随机给、每次启动换一个令牌。浏览器不肯打开的端口（``BLOCKED_PORTS``）从不使用。
 2. 守门：每个请求先过同一串检查（见 ``PanoramaServer._check``），通过了才交给路由表里的处理函数。
 3. 路由表 ``Router``：一条 = (方法, 路径模板) → 处理函数。以后的接口（读图、读写设置、读写文件、动作）
    都往表里加，不改这里的守门逻辑。
@@ -46,6 +46,11 @@ MAX_BODY = 17 << 20                 # 写请求正文上限 17 MiB：随手记�
                                     # 设置和记忆文件都远小于它。只认本机回环、要令牌，正文读进内存一次就丢
 POLL_SECONDS = 2.0                  # 服务线程多久醒一次看「该不该停」；stop() 会敲门叫醒它，这个间隔只是兜底
 REQUEST_TIMEOUT = 10.0              # 一条连接最多占一个线程这么久（挡只连不发的慢连接）
+
+#: 浏览器不肯打开的端口（页面只剩一张 ERR_UNSAFE_PORT）里 1023 以上的全部：Chromium ``net/base/port_util.cc`` 的
+#: kRestrictedPorts，Chrome、Edge、Qt WebEngine 同一张表。Windows 的动态端口段从 1024 起时系统会分到它们。
+BLOCKED_PORTS = frozenset((1719, 1720, 1723, 2049, 3659, 4045, 5060, 5061, 6000, 6566,
+                           6665, 6666, 6667, 6668, 6669, 6697, 10080))
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 WRITE_METHODS = frozenset(METHODS) - {"GET"}
@@ -199,6 +204,20 @@ class _Httpd(ThreadingHTTPServer):
         log.debug("配置全景服务：连接出错", exc_info=True)
 
 
+def _bind_free(handler: type[BaseHTTPRequestHandler]) -> _Httpd:
+    """让系统挑一个浏览器肯打开的空端口。分到挡掉的号先占着不放（系统就不会又给同一个），挑完一起关。"""
+    rejected: list[_Httpd] = []
+    try:
+        while True:
+            httpd = _Httpd((HOST, 0), handler)
+            if httpd.server_address[1] not in BLOCKED_PORTS:
+                return httpd
+            rejected.append(httpd)
+    finally:
+        for unwanted in rejected:
+            unwanted.server_close()
+
+
 class PanoramaServer:
     """``start()`` 起服务并返回根网址；``stop()`` 停。两者都可重复调用，线程安全。
 
@@ -258,12 +277,15 @@ class PanoramaServer:
             remembered = load_session(self._session) if self._session is not None else None
             httpd = None
             if remembered is not None:
-                try:
-                    httpd = _Httpd((HOST, remembered[0]), Handler)
-                except OSError:                     # 上次的端口被别的程序占了：换一个空的，令牌照旧
-                    log.info("配置全景服务：上次的端口 %d 被占了，换一个", remembered[0])
+                if remembered[0] in BLOCKED_PORTS:  # 旧版本记下的打不开的端口：扔掉端口，令牌照旧
+                    log.info("配置全景服务：上次的端口 %d 浏览器不肯打开，换一个", remembered[0])
+                else:
+                    try:
+                        httpd = _Httpd((HOST, remembered[0]), Handler)
+                    except OSError:                 # 上次的端口被别的程序占了：换一个空的，令牌照旧
+                        log.info("配置全景服务：上次的端口 %d 被占了，换一个", remembered[0])
             if httpd is None:
-                httpd = _Httpd((HOST, 0), Handler)
+                httpd = _bind_free(Handler)
             httpd.timeout = self._poll
             halt = threading.Event()
             self._httpd, self._halt = httpd, halt
