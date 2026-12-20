@@ -252,7 +252,8 @@ def test_features_with_a_page_of_their_own_open_it_from_their_face():
     graph = sources.build(samples.facts())
     for node_id, report in FEATURE_PAGES.items():
         tile = _node(graph, node_id)
-        assert tile["face"] == _page(report) and tile["actions"] == [_page(report)], node_id
+        more = [{"name": "open_reading_paste", "words": "voice_paste", "ask": False, "body": {}}] if node_id == "f_tts" else []
+        assert tile["face"] == _page(report) and tile["actions"] == [_page(report), *more], node_id
     sync = _node(graph, "f_vault_sync")
     assert sync["face"] == TIMELINE and sync["actions"] == [TIMELINE], "同步的运行记录就在时间轴上：在右栏里看"
     with_face = {n["id"] for n in graph["nodes"] if n["id"].startswith("f_") and n.get("face")}

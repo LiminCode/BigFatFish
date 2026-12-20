@@ -40,6 +40,7 @@ PREVIEW_SOUND_ACTION = "preview_sound"
 PREVIEW_VOICE_ACTION = "preview_voice"
 #: 语音来源磁贴上的「现在检查」
 CHECK_VOICE_ACTION = "check_voice"
+OPEN_PASTE_ACTION = "open_reading_paste"
 
 
 def preview_voice(speak: Callable[[], bool]) -> Callable[[object], dict]:
@@ -49,6 +50,13 @@ def preview_voice(speak: Callable[[], bool]) -> Callable[[object], dict]:
         if not isinstance(body, dict) or body.get("group") != "tts":
             raise ActionError(400, "bad_setting")
         return {"group": "tts", "id": str(body.get("id") or ""), "state": "played" if speak() else "failed"}
+    return run
+
+
+def open_reading_paste(open_window: Callable[[], bool]) -> Callable[[object], dict]:
+    """「长文转语音」：打开肥鱼的那个小窗（``reading_window``）。要建窗口，只在界面线程上跑。"""
+    def run(_body) -> dict:
+        return {"state": "opened" if open_window() else "failed"}
     return run
 
 

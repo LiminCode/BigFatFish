@@ -862,6 +862,7 @@ def test_modern_context_menu_has_compact_semantic_groups(monkeypatch):
         "配置全景",
         "AI 对话",
         "待办提醒",
+        "长文转语音",
         "VS Code 工作区",
         "YouTube Music",
         "Claude Desktop",

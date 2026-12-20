@@ -174,7 +174,8 @@ FEATURES: tuple[Feature, ...] = (
             report="activity"),
     # 语音合成来源：整条语音通道用哪个服务出声（edge-tts / MiniMax）。不调大模型，所以走 link 这条路。
     # 「查看」开朗读页（长材料朗读，ADR 0025：收件箱、朗读库、占用）；每次合成在运行记录里是一行 reading
-    Feature("tts", "link", "bell", tts_settings.CONFIG_KEY, _tts, note="tts", jobs=("reading",), report="reading"),
+    Feature("tts", "link", "bell", tts_settings.CONFIG_KEY, _tts, note="tts", jobs=("reading",), report="reading",
+            more=({"name": "open_reading_paste", "words": "voice_paste", "ask": False, "body": {}},)),
     Feature("link_wsl", "link", "link", "agent_link.claude_wsl", _link("claude_wsl", sys.platform == "win32"),
             settings_group="link_wsl", writes=(("set_wsl", "config", _always),), note="link_wsl"),
     # 设置已经搬到配置全景（settings_table 里登记了这个键）：磁贴上是「设置」按钮，不再指向设置窗口的哪一页

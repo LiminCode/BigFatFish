@@ -59,6 +59,12 @@ def normalize(raw: Any) -> dict:
     voice = voice.strip()[:_VOICE_MAX] if isinstance(voice, str) else ""
     folder = raw.get("reading_dir")
     folder = folder.strip()[:_DIR_MAX].strip() if isinstance(folder, str) else ""
+    pasted = raw.get("paste_dir")
+    pasted = pasted.strip()[:_DIR_MAX].strip() if isinstance(pasted, str) else ""
+    last_model = raw.get("paste_model")
+    pasted = raw.get("paste_dir")
+    pasted = pasted.strip()[:_DIR_MAX].strip() if isinstance(pasted, str) else ""
+    last_model = raw.get("paste_model")
     return {
         "provider": provider if provider in PROVIDERS else DEFAULT_PROVIDER,
         "minimax_model": model if model in minimax_tts.MODELS else minimax_tts.DEFAULT_MODEL,
@@ -71,4 +77,7 @@ def normalize(raw: Any) -> dict:
         "reading_dir": folder or DEFAULT_READING_DIR,
         "reading_cache_mb": _whole(raw.get("reading_cache_mb"), DEFAULT_READING_CACHE_MB, READING_CACHE_MB_RANGE),
         "reading_warn_gb": _whole(raw.get("reading_warn_gb"), DEFAULT_READING_WARN_GB, READING_WARN_GB_RANGE),
+        # 「长文转语音」小窗上次用的目录和模型；空 = 还没用过，跟着朗读目录和上面的模型
+        "paste_dir": pasted,
+        "paste_model": last_model if last_model in minimax_tts.MODELS else "",
     }
