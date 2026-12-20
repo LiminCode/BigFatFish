@@ -120,7 +120,7 @@ def test_connectors_split_into_a_flowing_tile_and_a_tile_that_needs_attention():
 
 def test_without_wsl_the_work_side_is_simply_not_on_the_map():
     graph = sources.build(samples.facts(wsl="absent"))
-    assert {r["zone"] for r in graph["regions"]} == {"personal"}
+    assert {r["zone"] for r in graph["regions"]} == {"personal", "shared"}      # 公用接口跟有没有 WSL 无关
     assert not any(n["region"] in ("wsl", "cloud_work") for n in graph["nodes"])
     assert not any(e["to"] == "cc_wsl" for e in graph["edges"])                # 公司线的目标没了，线被丢掉而不是悬空
     assert graph["meta"]["pending"] is False
