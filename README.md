@@ -226,12 +226,12 @@ Put `.md` or `.txt` files into the reading folder's `inbox` and the reading page
 length and estimated price first and asks before anything over $0.20. The fish clears its own review audio; it never
 deletes anything in your reading folder.
 
-**Long text to speech** (right-click menu) is a small window for text you just want as a file: paste any length,
-pick a MiniMax model and a folder, and it is split into parts, synthesized and joined into one mp3. It shows the
-number of parts and the estimated price before you start.
+**Long text to speech** is the top block of the same page (also in the right-click menu), for text you just want as
+a file: paste any length, pick a MiniMax model and a folder, and it is split into parts, synthesized and joined into
+one mp3. It shows the number of parts and the estimated price before you start and a progress bar while it runs; when
+it is done, the page states how many characters MiniMax actually billed and what that costs.
 
-<p align="center"><img src="docs/images/readme/reading-en.png" alt="Reading page: inbox files with estimated price, and the audio library" width="720"></p>
-<p align="center"><img src="docs/images/readme/reading-paste-en.png" alt="Long text to speech window with character count, parts and estimated price" width="560"></p>
+<p align="center"><img src="docs/images/readme/reading-en.png" alt="Reading page: the long-text block with character count, parts and estimated price, above the inbox files and the audio library" width="720"></p>
 
 ### Chat with Claude
 

@@ -237,10 +237,23 @@ def reading_provider(lang: str):
     is_dir = Path.is_dir
     Path.is_dir = lambda self: True if self == root / reading.INBOX_DIR else is_dir(self)
     service = SimpleNamespace(snapshot=lambda: {"settings": {"reading_dir": str(root), "minimax_model": "speech-2.8-hd",
+                                                             "minimax_voice": tts_settings.normalize({})["minimax_voice"],
+                                                             "paste_dir": "", "paste_model": "",
                                                              "reading_warn_gb": 5, "reading_cache_mb": 300},
                                                 "job": None, "last": None, "cache_dir": "cache"},
                               adopt=lambda _inbox, _shelf: None)
     return reading_page.provider(lambda: service, CONFIG, on_gui, key=lambda: "demo")
+
+
+def paste_script(lang: str) -> str:
+    """往「长文转语音」里贴一段演示文字；发一个 input 事件，字数和估价由页面自己向 ``_Port.run_action`` 要。"""
+    title = L(lang, "# Why prompt caching needs a stable prefix\n\n", "# 为什么提示缓存要求前缀稳定\n\n")
+    paragraph = L(lang, "A cache is compared from the start of the request, so one changed character early on throws away "
+                        "everything after it. Put what never changes first and what changes last.\n\n",
+                  "缓存从请求开头往后比对，只要前面有一个字不一样，后面的就全部作废。所以固定不变的内容放在最前面，会变的放在最后面。\n\n")
+    text = title + paragraph * 150
+    return (f"var box = document.getElementById('paste-text'); box.value = {json.dumps(text)};"
+            "box.dispatchEvent(new Event('input', {bubbles: true}));")
 
 
 # ---------------------------------------------------------------- 配置全景
@@ -255,7 +268,7 @@ def graph() -> dict:
     return sources.build(facts)
 
 
-#: 截图名 → (报告名, provider 的工厂；None = 配置全景地图本身, 页面宽, 页面高, 缩放, 画完后跑的脚本)
+#: 截图名 → (报告名, provider 的工厂；None = 配置全景地图本身, 页面宽, 页面高, 缩放, 画完后跑的脚本或按语言给脚本的函数)
 #: 时间轴页用窄窗口（单栏版式）
 PAGES = {
     "board": (sessions.REPORT, board_provider, 1400, 1000, 1.0, ""),
@@ -265,7 +278,7 @@ PAGES = {
     "notes": (notes.WORK_NOTES, notes_provider, 1200, 700, 1.0, ""),
     "review": (reports.REVIEW, review_provider, 900, 600, 1.0,
                "document.querySelector('button[data-op=show]').click();"),
-    "reading": (reading_page.REPORT, reading_provider, 1000, 640, 1.0, ""),
+    "reading": (reading_page.REPORT, reading_provider, 1000, 1200, 1.0, paste_script),
 }
 
 
@@ -274,6 +287,10 @@ class _Port:
 
     def __init__(self) -> None:
         self.name, self.page, self.body = "", "report", b""
+
+    def run_action(self, _name, body):
+        """看页面时唯一会发的动作：长文转语音算字数。"""
+        return {"state": "ok", "stats": reading_page.paste_stats(str(body.get("text") or ""), str(body.get("model") or ""))}
 
     def has_report(self, name):
         return name == self.name
@@ -324,7 +341,7 @@ def capture(name: str, lang: str, out: Path) -> Path:
     if loaded != [True]:
         raise RuntimeError(f"{name}-{lang}：页面没打开（{loaded}）")
     if script:
-        view.page().runJavaScript(script)
+        view.page().runJavaScript(script(lang) if callable(script) else script)
         pump(1.5)
     image = view.grab().toImage()
     if image.width() > MAX_WIDTH:                           # 进仓库的图不用比这更宽
