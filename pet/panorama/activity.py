@@ -195,7 +195,7 @@ def describe(run: dict) -> str:
     speech = next((e for e in effects if e.get("kind") == "speech"), None)
     if speech is not None:                                  # 长材料朗读：合成了几段、多少字符（按计费口径）、哪个模型
         return t("activity.did.spoke", chunks=speech.get("chunks", 0), chars=speech.get("chars", 0),
-                 billed=speech.get("billed", 0), model=speech.get("model") or "?")
+                 billed=speech.get("actual") or speech.get("billed", 0), model=speech.get("model") or "?")
     notes = next((e for e in effects if e.get("kind") == "notes"), None)
     extra = next((e for e in effects if e.get("kind") in ("model", "found")), None)
     if notes is not None:                                   # 随手记的整理：整理了几条、还剩几条、用的模型

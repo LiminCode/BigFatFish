@@ -167,15 +167,39 @@ def _start_paste(service, field: Callable[[str], str], confirmed: bool, now: Cal
     return answer
 
 
+def _usd(chars: int, rate: float) -> str:
+    usd = chars * rate / 1_000_000
+    return f"${usd:.2f}" if usd >= 0.01 else f"${usd:.4f}"
+
+
+def bill_text(last: dict) -> str:
+    """一次贴字合成花了多少：服务回了计费字符就按它算（旁边写上事前估计），没回就只能按估计。一段都没合成是空。"""
+    estimate, actual = last.get("billed", 0), last.get("actual", 0)
+    if not last.get("chunks") or not estimate:
+        return ""
+    rate = reading.USD_PER_MILLION.get(last.get("model", ""), max(reading.USD_PER_MILLION.values()))
+    words = {"rate": f"{rate:g}", "model": last.get("model", ""), "estimate": f"{estimate:,}", "est_usd": _usd(estimate, rate)}
+    if actual:
+        return t("reading.paste.bill.actual", actual=f"{actual:,}", usd=_usd(actual, rate), **words)
+    return t("reading.paste.bill.estimate", **words)
+
+
 def _paste_block(settings: dict, root: Path, job: dict | None, last: dict | None, picked: int) -> dict:
     """页面最上面「贴一段字」那一块：界面上的字、上次用的目录和模型、上一次贴的结果。"""
     words = {key: t(f"reading.paste.{key}") for key in
              ("title", "placeholder", "model", "folder", "browse", "name", "name_hint", "start", "open_folder")}
     block = {"words": words, "models": list(minimax_tts.MODELS), "model": settings["paste_model"] or settings["minimax_model"],
              "folder": settings["paste_dir"] or str(root), "picked": picked, "busy": job is not None,
-             "voice": t("reading.paste.voice", voice=settings["minimax_voice"]), "result": "", "bad": False, "can_open": False}
+             "voice": t("reading.paste.voice", voice=settings["minimax_voice"]), "result": "", "bad": False, "can_open": False,
+             "bill": "", "progress": None}
+    if job is not None and job["source"] == "paste":
+        done, total = job["done"], job["total"]
+        block["progress"] = {"done": done, "total": total,
+                             "text": t("reading.paste.stopping") if job["stopping"]
+                             else t("reading.paste.progress", done=done, total=total)}
     if job is None and last is not None and last["source"] == "paste":
         chunks = last.get("chunks", 0)
+        block["bill"] = bill_text(last)
         if last["state"] == "ok":
             block.update(result=t("reading.paste.done", path=last["path"], chunks=chunks), can_open=True)
         elif last["state"] == "stopped":

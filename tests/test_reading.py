@@ -66,7 +66,8 @@ def test_speakable_is_deterministic_and_never_keeps_code_or_addresses():
 
 def test_billing_counts_a_chinese_character_twice():
     assert reading.billed_chars("") == 0 and reading.billed_chars("abc 1") == 5
-    assert reading.billed_chars("中文") == 4 and reading.billed_chars("a中，") == 5, "全角标点也按两个算（宁可估多）"
+    assert reading.billed_chars("中文") == 4 and reading.billed_chars("a中，") == 4, "汉字算两个，全角标点算一个（官方规则）"
+    assert reading.billed_chars("かな한") == 6, "官方没提的假名、谚文仍按两个算"
     assert reading.estimate_usd("中" * 500_000, "speech-2.8-turbo") == pytest.approx(60.0)
     assert reading.estimate_usd("a" * 1_000_000, "speech-2.8-hd") == pytest.approx(100.0)
     assert reading.estimate_usd("a" * 1_000_000, "some-new-model") == pytest.approx(100.0), "不认识的模型按贵的估"
@@ -152,7 +153,7 @@ def test_synthesis_writes_the_chunks_in_order_and_reports_progress(tmp_path):
     info = reading.synthesize_to(text, out, synth=synth, on_progress=lambda done, total: progress.append((done, total)), limit=70)
     assert seen == text.split("\n") and out.read_bytes() == b"<1><2><3>"
     assert progress == [(1, 3), (2, 3), (3, 3)]
-    assert info == {"path": out, "chunks": 3, "chars": 93, "billed": 186, "bytes": 9}, "字数按真正发出去的那几段算"
+    assert info == {"path": out, "chunks": 3, "chars": 93, "billed": 183, "bytes": 9}, "字数按真正发出去的那几段算"
     assert [path.name for path in tmp_path.iterdir()] == ["note.mp3"], "临时文件不留"
 
 
