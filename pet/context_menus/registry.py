@@ -59,6 +59,7 @@ ACTION_LABELS = {
     "memory_distill": "会话记忆蒸馏",
     "todo_panel": "待办提醒",
     "config_panorama": "配置全景",
+    "reading_paste": "长文转语音",
     "modern_settings": "肥鱼设置", "quit": "退出",
 }
 
@@ -85,6 +86,7 @@ ACTION_ICONS = {
     "memory_distill": "automation",
     "todo_panel": "todo",
     "config_panorama": "globe",
+    "reading_paste": "chat",
     "modern_settings": "settings", "quit": "quit",
     "voice_chime_now": "chat", "voice_chime_toggle": "chat",
     "festival_now": "todo", "festival_toggle": "todo",
@@ -147,6 +149,10 @@ def _build_todo_panel(menu, pet):
 
 def _build_config_panorama(menu, pet):
     return add_action(menu, t("menu.registry.config_panorama"), "globe", pet.on_open_config_panorama, close_on_trigger=True)
+
+
+def _build_reading_paste(menu, pet):
+    return add_action(menu, t("menu.registry.reading_paste"), "chat", pet.on_open_reading_paste, close_on_trigger=True)
 
 
 def _build_voice_chime_now(menu, pet):
@@ -255,6 +261,9 @@ class MenuActionRegistry:
             ),
             "config_panorama": MenuActionSpec(
                 _build_config_panorama, _callback_available("on_open_config_panorama")
+            ),
+            "reading_paste": MenuActionSpec(
+                _build_reading_paste, _callback_available("on_open_reading_paste")
             ),
             "voice_chime_now": MenuActionSpec(
                 _build_voice_chime_now, _callback_available("on_voice_chime_now")

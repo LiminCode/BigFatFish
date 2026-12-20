@@ -143,7 +143,8 @@ def test_settings_default_to_the_free_source_and_survive_garbage():
     assert ts.normalize(None) == {"provider": "edge", "minimax_model": "speech-2.8-turbo",
                                   "minimax_voice": "Chinese (Mandarin)_Warm_Bestie", "minimax_region": "global",
                                   "reading_dir": "D:\\Reading", "reading_cache_mb": 300, "reading_warn_gb": 5,
-                                  "edge_voice": "zh-CN-XiaoxiaoNeural", "rate": 0, "pitch": 0, "volume": 80}
+                                  "edge_voice": "zh-CN-XiaoxiaoNeural", "rate": 0, "pitch": 0, "volume": 80,
+                                  "paste_dir": "", "paste_model": ""}
     assert ts.normalize("junk") == ts.normalize(None)
     dirty = ts.normalize({"provider": "google", "minimax_model": "gpt", "minimax_voice": "  ", "minimax_region": 7})
     assert dirty == ts.normalize(None)
@@ -152,7 +153,7 @@ def test_settings_default_to_the_free_source_and_survive_garbage():
     assert kept == {"provider": "minimax", "minimax_model": "speech-2.8-hd", "minimax_voice": "my-cloned-voice",
                     "minimax_region": "china", "reading_dir": "D:\\Reading", "reading_cache_mb": 300,
                     "reading_warn_gb": 5, "edge_voice": "zh-CN-XiaoxiaoNeural", "rate": 0, "pitch": 0,
-                    "volume": 80}, "不认识的键（尤其是密钥）不留"
+                    "volume": 80, "paste_dir": "", "paste_model": ""}, "不认识的键（尤其是密钥）不留"
 
 
 def test_the_reading_settings_are_clamped_and_never_touch_the_disk(monkeypatch):

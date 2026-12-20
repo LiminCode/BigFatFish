@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
 """长材料朗读的 Qt 侧：一次一个任务、在哪个线程合成、结果怎么回界面线程。切段、合成、清点都在 ``reading``（ADR 0025）。
 
-两种来源：
+三种来源：
 
 - **复习笔记**（``start_review``）：标题 + 要点 + 我的话念成一段，存进肥鱼自己管的朗读缓存
   ``<数据目录>/reading_cache/<指纹>.mp3``。指纹盖着要念的字、音色、模型、码率，所以笔记没改就不再合成；每个任务跑完
   按设置里的上限清一次缓存（最旧的先删）。
 - **收件箱文件**（``start_inbox``）：``<朗读目录>/inbox`` 里的一个 ``.md`` / ``.txt``，念成 ``<朗读目录>/<文件名>.mp3``，
   已经有同名的就加 `` (2)``。朗读库里的东西这里只会多、不会少。
+- **粘贴小窗**（``start_text``，``reading_window``）：用户贴进来的一大段字，模型、保存目录、文件名在窗口里选；同样从不覆盖。
+  目录是用户在窗口里指的那个，不建目录。页面发不起这一种。
 
 **朗读总是用 MiniMax**（设置里的音色 / 模型 / 平台，码率 64 kbps），不管「用哪个服务合成语音」选的是谁——那个选择管的是
 肥鱼自己出声；长材料要的是稳定的音色和不限长度，免费的那个接口两样都不保证。没有密钥就是 ``no_key``，不退回别的服务。
@@ -56,7 +58,7 @@ class ReadingResult:
 
     ok: bool = False
     state: str = "failed"
-    source: str = ""                    # review / inbox
+    source: str = ""                    # review / inbox / paste
     model: str = ""
     chars: int = 0
     billed: int = 0
@@ -65,6 +67,7 @@ class ReadingResult:
     seconds: float = 0.0
     code: int = 0                       # 失败时服务给的错误码（MiniMaxError.code）；别的失败是 0
     audio: str = ""                     # 做出来的那段音频给页面用的标识（不进运行记录）
+    path: str = ""                      # 写出来的文件：只给粘贴小窗用（打开文件夹），不进运行记录和日志
 
 
 def review_text(note) -> str:
@@ -210,6 +213,26 @@ class ReadingService(QObject):
             return {"state": "needs_confirm", "usd": known["usd"]}
         return self._launch("inbox", file_id, name=known["name"], text=None, target=None)
 
+    def start_text(self, text: str, *, model: str, folder: str, name: str, confirmed: bool = False) -> dict:
+        """（界面线程，粘贴小窗）把一段贴进来的字念成 ``<folder>/<name>.mp3``，已经有同名的就加 `` (2)``。
+        ``{state}``：started / busy / empty / no_drive / missing（目录不在，这里不建）/ needs_confirm（带 ``usd``）/ failed。
+        音色和平台用设置里的，模型用窗口里选的（认不出的按设置里的）。"""
+        if self._job is not None:
+            return {"state": "busy"}
+        spoken = reading.speakable(str(text or ""))
+        if not spoken.strip():
+            return {"state": "empty"}
+        root, where = reading.locate(folder)
+        if where != "ok":
+            return {"state": where}
+        if model not in minimax_tts.MODELS:
+            model = self.settings()["minimax_model"]
+        usd = reading.estimate_usd(spoken, model)
+        if usd > reading.CONFIRM_USD and not confirmed:
+            return {"state": "needs_confirm", "usd": usd}
+        target = root / f"{reading.safe_name(name)}{reading.AUDIO_SUFFIX}"
+        return self._launch("paste", "paste", name="", text=spoken, target=target, model=model)
+
     def cancel(self) -> str:
         """取消正在跑的任务：``stopping``（合成完手上这一段就停，半截文件删掉）/ ``idle``（没有任务）。"""
         if self._job is None:
@@ -226,9 +249,12 @@ class ReadingService(QObject):
         self._job = None
 
     # ---------------------------------------------------------- 跑
-    def _launch(self, source: str, key: str, *, name: str, text: str | None, target: Path | None) -> dict:
+    def _launch(self, source: str, key: str, *, name: str, text: str | None, target: Path | None,
+                model: str = "") -> dict:
         self._generation += 1
         generation, settings, stop = self._generation, self.settings(), threading.Event()
+        if model:
+            settings = {**settings, "minimax_model": model}
         self._stop, self._source = stop, source
         self._job = {"source": source, "key": key, "name": name, "done": 0, "total": 0, "stopping": False}
         synth, key_of, clock = self._synth, self._key, self._clock
@@ -272,7 +298,9 @@ class ReadingService(QObject):
         job, self._job = self._job, None
         self._last = {"source": job["source"], "key": job["key"], "state": result.state, "code": result.code}
         if result.ok and out is not None:
-            if job["source"] == "inbox":                 # 新文件马上能在页面上播，不用等下一次清点
+            if job["source"] == "paste":
+                result.path = str(out)
+            elif job["source"] == "inbox":               # 新文件马上能在页面上播，不用等下一次清点
                 result.audio = reading.item_id("l", Path(out).name)
                 self._library_audio[result.audio] = Path(out)
             else:
@@ -316,7 +344,7 @@ def _work(source: str, name: str, text: str | None, target: Path | None, setting
                 return result, None
             text = reading.speakable(reading.read_inbox(entry))
             target = root / f"{reading.safe_name(Path(name).stem)}{reading.AUDIO_SUFFIX}"
-        else:
+        elif source == "review":
             cache_dir.mkdir(parents=True, exist_ok=True)
         if not str(text or "").strip():
             result.state = "empty"
