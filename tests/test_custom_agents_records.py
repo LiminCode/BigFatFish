@@ -42,9 +42,9 @@ def test_the_description_names_the_columns_and_the_write_path_keeps_or_rejects_r
 
     new, errors = st.check_changes(GROUP, {}, {"custom_agents": [
         {"key": " gemini ", "name": " Gemini CLI ", "path": " ~/g.jsonl "}, {"key": "", "name": "", "path": ""},
-        {"key": "codex", "name": "Codex", "path": "C:/ev/codex.jsonl"}]})
+        {"key": "aider", "name": "Aider", "path": "C:/ev/aider.jsonl"}]})
     assert errors == [] and new["custom_agents"] == [{"key": "gemini", "name": "Gemini CLI", "path": "~/g.jsonl"},
-                                                      {"key": "codex", "name": "Codex", "path": "C:/ev/codex.jsonl"}], "去空白、全空的行不要"
+                                                      {"key": "aider", "name": "Aider", "path": "C:/ev/aider.jsonl"}], "去空白、全空的行不要"
     for bad in ([{"key": "Gemini", "name": "x", "path": "~/g.jsonl"}],        # 大写：功能会改成小写 → 和提交的不一样
                 [{"key": "claude", "name": "x", "path": "~/g.jsonl"}],        # 和内置键重名：功能会丢掉这一行
                 [{"key": "gemini", "name": "", "path": "~/g.jsonl"}],         # 名字空：功能会补成 key
@@ -92,11 +92,11 @@ def test_the_form_draws_a_table_with_add_and_delete_and_saves_the_rows_as_dicts(
 
     out = _page(engine, "view.openSettings('link_win');"
                         "fire('click', {add: 'custom_agents'});"
-                        "fire('input', {rec: 'custom_agents', i: '1', f: 'key'}, ' codex ');"
-                        "fire('input', {rec: 'custom_agents', i: '1', f: 'path'}, 'C:/ev/codex.jsonl');"
+                        "fire('input', {rec: 'custom_agents', i: '1', f: 'key'}, ' aider ');"
+                        "fire('input', {rec: 'custom_agents', i: '1', f: 'path'}, 'C:/ev/aider.jsonl');"
                         "fire('click', {save: 'custom_agents'});")
     assert out["patches"][0]["body"]["changes"] == {"custom_agents": [
-        {"key": "gemini", "name": "Gemini", "path": "~/g.jsonl"}, {"key": "codex", "name": "", "path": "C:/ev/codex.jsonl"}]}, "字段去空白，整张表一次交"
+        {"key": "gemini", "name": "Gemini", "path": "~/g.jsonl"}, {"key": "aider", "name": "", "path": "C:/ev/aider.jsonl"}]}, "字段去空白，整张表一次交"
 
     out = _page(engine, "view.openSettings('link_win');"
                         "fire('click', {del: 'custom_agents', i: '0'});"
@@ -151,14 +151,14 @@ def test_custom_agents_are_added_removed_and_rebuilt_without_a_restart(tmp_path)
 
     # 新增一个（开关没开：登记但不起）
     _set(config, [{"key": "gemini", "name": "Gemini CLI", "path": str(tmp_path / "g2.jsonl")},
-                  {"key": "codex", "name": "Codex", "path": str(tmp_path / "c.jsonl")}], gemini=True)
+                  {"key": "aider", "name": "Aider", "path": str(tmp_path / "c.jsonl")}], gemini=True)
     mgr.apply_config()
-    assert "codex" in mgr.monitors and not mgr.monitors["codex"]._running and mgr.agent_names["codex"] == "Codex"
+    assert "aider" in mgr.monitors and not mgr.monitors["aider"]._running and mgr.agent_names["aider"] == "Aider"
 
     # 删掉：停并移除；内置的不受影响
     _set(config, [], gemini=True)
     mgr.apply_config()
-    assert "gemini" not in mgr.monitors and "codex" not in mgr.monitors and not second._running
+    assert "gemini" not in mgr.monitors and "aider" not in mgr.monitors and not second._running
     assert "gemini" not in mgr.agent_names and set(mgr.AGENT_NAMES) <= set(mgr.monitors)
     mgr.stop_all() if hasattr(mgr, "stop_all") else None
 

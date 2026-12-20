@@ -13,7 +13,9 @@
 from __future__ import annotations
 
 import json
+import ntpath
 import os
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -26,6 +28,7 @@ from pet import claude_session_jump as sj
 from pet import session_card_themes as themes
 from pet.claude_session_jump import OpenWorkspace
 from pet.config import Config
+from pet.pet_sprite import PetSprite
 from pet.session_pet_ui import SessionDetailCard, context_text, phase_line, workspace_text
 from tests.test_session_pet_details import SID, _pump, _session, shell  # noqa: F401 - shell 是 fixture
 
@@ -414,6 +417,7 @@ def test_the_desktop_app_is_found_through_the_package_registry(monkeypatch):
 
     root = r"C:\Apps\Claude_4.29.0.0_x64__pzs8sxrjxfjjc"
     monkeypatch.setattr(host_icons.sys, "platform", "win32")
+    monkeypatch.setattr(host_icons, "os", SimpleNamespace(path=ntpath, environ=os.environ))  # 假装 Windows 也要用它的拼法
     monkeypatch.setattr(host_icons, "_desktop_package_roots", lambda: [root])
     found = host_icons.host_executable("desktop", exists=lambda path: path.startswith(root))
     assert found == root + r"\app\claude.exe"
@@ -456,7 +460,7 @@ def test_host_icons_are_warmed_at_the_cards_size(shell, monkeypatch):  # noqa: F
     monkeypatch.setattr(host_icons, "warm", lambda widget, size, **_kw: sizes.append(size) or 0)
     shell._config.set("agent_link", {**shell._config.get("agent_link"), "session_card_text_size": 130})
     shell.session_actions._warm_host_icons()
-    assert sizes == [21], "16 px × 130%"
+    assert sizes == [21, PetSprite._CAPTION_HOST_PX], "详情卡 16 px × 130%，再加小鱼标签胶囊里那一份"
 
 
 def test_path_and_branch_share_one_tile_scroll_sideways_and_copy(tmp_path):

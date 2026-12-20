@@ -131,7 +131,7 @@ def _registry_distros() -> list[tuple[str, bool]]:
                 except OSError:
                     continue
         return found
-    except (OSError, ValueError, TypeError):
+    except (ImportError, OSError, ValueError, TypeError):
         return []
 
 
@@ -150,7 +150,7 @@ def default_wsl_distro() -> str:
             guid = winreg.QueryValueEx(lxss, "DefaultDistribution")[0]
             with winreg.OpenKey(lxss, str(guid)) as distro:
                 return str(winreg.QueryValueEx(distro, "DistributionName")[0] or "")
-    except (OSError, ValueError, TypeError):
+    except (ImportError, OSError, ValueError, TypeError):
         return ""
 
 

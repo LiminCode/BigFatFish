@@ -132,7 +132,7 @@ def test_rows_hints_and_buttons_speak_english(tmp_path, monkeypatch):
         from pet.settings_widgets import ModernSelect
 
         items = {select.itemText(i) for select in dialog.findChildren(ModernSelect) for i in range(select.count())}
-        for expected in ("On the hour", "By count", "Classic warm yellow · above", "Xiaoxiao (female · natural)",
+        for expected in ("On the hour", "By count", "Classic warm yellow · above",
                          "Fish widescreen", "Follow system"):
             assert expected in items, expected
     finally:

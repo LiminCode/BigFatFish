@@ -17,8 +17,8 @@ from PySide6.QtWidgets import QApplication
 
 from pet import i18n
 from pet import work_notes as wn
-from pet.work_notes_ui import WorkNotesController
-from tests.test_work_notes_ui import SLACK, _Fakes, _Host, _service, repo  # noqa: F401 - repo 是 fixture
+from pet.panorama import notes as notes_page
+from tests.test_work_notes_ui import SLACK, _Fakes, _service, repo  # noqa: F401 - repo 是 fixture
 
 app = QApplication.instance() or QApplication([])
 
@@ -41,7 +41,8 @@ def test_a_hook_blocked_push_is_explained_and_other_failures_show_the_tail():
     assert wn.describe_sync_failure("boom") == "git push failed: boom"
 
 
-def test_the_panel_shows_the_reason_offers_push_again_and_pushes_everything(tmp_path, repo):  # noqa: F811
+def test_the_page_shows_the_reason_offers_push_again_and_pushes_everything(tmp_path, repo):  # noqa: F811
+    """面板 2026-11 换成浏览器里的笔记页：状态行有字且仓库在，页面就给「再推一次」（``repoHtml``，见笔记页脚本的测试）。"""
     class _HookBlocked(_Fakes):
         def sync(self, settings, message):
             self.syncs.append(message)
@@ -49,29 +50,22 @@ def test_the_panel_shows_the_reason_offers_push_again_and_pushes_everything(tmp_
 
     fakes = _HookBlocked()
     service = _service(tmp_path, repo, fakes)
-    controller = WorkNotesController(_Host(), service)
-    panel = controller.panel()
-    try:
-        assert panel.push_btn.isHidden(), "没失败时不显示「再推一次」"
-        panel.input.setPlainText(f"{SLACK}\n看一下")
-        panel.add_btn.click()
-        status = panel.status_label.text()
-        assert "Sphinx" in status and "终端" in status and "再推一次" in status
-        assert panel.status_label.toolTip() == status and not panel.push_btn.isHidden()
-        assert fakes.syncs == ["note: 记一条", "note: 总结"]
-        panel.push_btn.click()
-        assert fakes.syncs[-1] == "note: push" and panel.status_label.text() == "" and panel.push_btn.isHidden()
-    finally:
-        panel.deleteLater()
-        app.processEvents()
+    page = notes_page.work_notes(lambda: service, service._config)
+    act = notes_page.note_action({notes_page.WORK_NOTES: lambda: service})
+
+    assert page()["repo"]["status"] == "", "没失败时状态行是空的：页面不显示「再推一次」"
+    act({"report": notes_page.WORK_NOTES, "op": "add", "text": f"{SLACK}\n看一下"})
+    shown = page()["repo"]
+    assert shown["ready"] and "Sphinx" in shown["status"] and "终端" in shown["status"] and "再推一次" in shown["status"]
+    assert fakes.syncs == ["note: 记一条", "note: 总结"]
+    assert act({"report": notes_page.WORK_NOTES, "op": "push"})["state"] == "started"
+    assert fakes.syncs[-1] == "note: push" and page()["repo"]["status"] == ""
 
 
 def test_the_push_button_speaks_english(tmp_path, repo):  # noqa: F811
-    service = _service(tmp_path, repo, _Fakes())
+    service = _service(tmp_path, repo, _Fakes(git_ok=False))
     service._config.set("ui_language", "en")
-    panel = WorkNotesController(_Host(), service).panel()
-    try:
-        assert panel.push_btn.text() == "Push again" and "git hook" in panel.push_btn.toolTip()
-    finally:
-        panel.deleteLater()
-        app.processEvents()
+    i18n.set_language("en")
+    service.push_now()
+    assert notes_page.work_notes(lambda: service, service._config)()["repo"]["status"].startswith("git push failed:")
+    assert i18n.t("panorama.ui.notes_btn_push") == "Push again"

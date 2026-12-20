@@ -426,7 +426,7 @@ def test_the_menu_offers_the_briefing_at_the_root(briefing_shell):
     briefing_shell.work_briefing = WorkBriefingController(briefing_shell, service, open_report=lambda: (opened.append(1), True)[1])
     menu = briefing_shell._build_menu_for(briefing_shell.sprite)
     root = [a.text() for a in menu.actions() if not a.isSeparator()]
-    assert root[1] == "工作简报" and root.index("工作简报") < root.index("AI 对话")
+    assert root.index("护驾") < root.index("工作简报") < root.index("AI 对话")   # 护驾 / 列队 11-25 起在页面组之上
     entry = _find(menu, "工作简报")
     assert entry.menu() is None, "不再是子菜单"
     agent_link = _find(menu, "Agent 联动").menu()
