@@ -469,3 +469,13 @@ def test_the_regenerate_button_posts_and_leaves_the_redraw_to_the_started_signal
     assert failed["buttonDisabled"] is False and failed["status"] == "没能发起，看肥鱼的日志。"
     lost = _page(engine, [_ok(_payload()), '{"hang": true}'], click)["dom"]
     assert lost["buttonDisabled"] is False and lost["status"] == "连不上肥鱼。"
+
+
+# ───────────────────────── 版面 ─────────────────────────
+
+def test_the_content_takes_the_whole_grid_when_there_is_no_sidebar():
+    """没有分区时（时间轴页、空的、用不了的）左栏藏起来，右栏不能掉进给左栏的 240px 那一列。"""
+    shell = render.PAGE_DIR.joinpath("report.html").read_text(encoding="utf-8")
+    assert re.search(r'id="side" hidden>.*?</aside>\s*<div class="content">', shell, re.S), "规则靠两者相邻"
+    css = render.asset("report.css").decode("utf-8")
+    assert re.search(r"\.side\[hidden\]\s*\+\s*\.content\s*\{[^}]*grid-column:\s*1\s*/\s*-1", css)

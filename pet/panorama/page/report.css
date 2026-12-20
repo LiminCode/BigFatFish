@@ -59,6 +59,7 @@ main{padding-top:18px;padding-bottom:48px}
 .grid{display:grid;grid-template-columns:240px minmax(0,1fr);gap:0 26px;align-items:start}
 .side{position:sticky;top:96px}
 .side[hidden]{display:none}
+.side[hidden]+.content{grid-column:1/-1}   /* 没有分区：左栏藏起来，右栏占满，别掉进 240px 那一列 */
 .side-title{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--m-muted);margin:4px 0 6px}
 .nav{display:flex;flex-direction:column;gap:6px;margin-bottom:18px}
 .tile{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;color:#fff;text-decoration:none;background:var(--src-other);
