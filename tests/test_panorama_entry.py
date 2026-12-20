@@ -151,7 +151,7 @@ def test_shell_opens_the_panorama_from_the_island_panel_and_reuses_one_service(t
         assert len(fake_service.made) == 1 and fake_service.made[0].opened == 1
         assert fake_service.made[0].config is shell.config
         assert fake_service.made[0].apply == shell._apply_external_config_change      # 页面改了设置后跑的应用链，和设置进程存盘后的是同一条
-        assert set(fake_service.made[0].actions) == {"repair_hooks", "generate_report", "add_capture", "open_obsidian", "note", "preview_sound", "check_remote", "sync_vault", "open_report", "organize_captures", "review", "session_board", "reading"}   # 「修复」、「重新生成」、随手记、开 Obsidian、笔记动作、试听、现在核对、朗读
+        assert set(fake_service.made[0].actions) == {"repair_hooks", "generate_report", "add_capture", "open_obsidian", "note", "preview_sound", "preview_voice", "check_voice", "open_reading_paste", "check_remote", "sync_vault", "open_report", "organize_captures", "review", "session_board", "reading"}   # 「修复」、「重新生成」、随手记、开 Obsidian、笔记动作、试听、现在核对、朗读
         assert set(fake_service.made[0].reports) == {"activity", "work_briefing", "personal_briefing", "review", "work_notes", "slack_watch", "sessions", "reading"}   # 报告页与笔记页都登记进了服务
         assert fake_service.made[0].audio("l-not-issued") is None                  # 取音频的入口也接上了；没发过的标识什么都拿不到
         shell._api_key_monitor.status_changed.emit("bad", "DeepSeek · 认证失败")
@@ -177,4 +177,22 @@ def test_without_an_island_the_health_is_simply_unknown(tmp_path, fake_service):
         shell.open_config_panorama()
         assert fake_service.made[0].health() == ("unknown", "")
     finally:
+        _teardown_shell(shell)
+
+
+def test_shell_opens_one_paste_window_for_the_menu_and_the_tile_button(tmp_path, fake_service):
+    """右键菜单和全景按钮走同一个方法：没起过朗读服务就现起，窗口整个进程一扇。"""
+    from tests.test_island_shell_wiring import _make_shell, _teardown_shell
+
+    shell = _make_shell(tmp_path)
+    shell.app = app
+    try:
+        assert shell.open_reading_paste() is True
+        first = shell._reading_window
+        assert first.isVisible() and first.windowTitle() == "长文转语音"
+        assert shell.open_reading_paste() is True and shell._reading_window is first
+    finally:
+        window = getattr(shell, "_reading_window", None)
+        if window is not None:
+            window.close()
         _teardown_shell(shell)

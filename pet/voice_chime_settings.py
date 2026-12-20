@@ -3,10 +3,11 @@
 
 配置键（config.py 顶层平铺键）：
     voice_chime_enabled / voice_chime_schedule / voice_chime_custom_times /
-    voice_chime_voice / voice_chime_rate / voice_chime_pitch / voice_chime_volume /
     voice_chime_show_bubble / voice_chime_show_quote /
     voice_chime_custom_quotes_zh / voice_chime_custom_quotes_en /
     voice_chime_builtin_quotes_zh / voice_chime_builtin_quotes_en
+
+音色 / 语速 / 音调 / 音量 2026-12-19 搬到了配置全景的「语音」（配置键 ``tts``），原处留一行跳过去的按钮。
 
 台词/歌词每天整套换新、当天内每次报时按序取不同条目。内置库（中 / 英各一份）在页上
 看得见、改得了：编辑框预填代码里的内置库，保存时和内置原文一样就存空串（留空 = 代码
@@ -22,8 +23,6 @@ _write_config 保存。
 
 from __future__ import annotations
 
-import re
-
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -35,42 +34,21 @@ from PySide6.QtWidgets import (
 )
 
 from .modern_settings_dialog import (
-    BrowserSpinBox,
     SettingRow,
     SettingsSection,
     ToggleSwitch,
 )
+from .settings_moved import moved_row
 from .settings_widgets import ModernSelect
 from .voice_chime import (
-    DEFAULT_PITCH,
-    DEFAULT_RATE,
     DEFAULT_SHOW_BUBBLE,
     DEFAULT_SHOW_QUOTE,
-    DEFAULT_VOICE,
-    DEFAULT_VOLUME,
     SCHEDULE_KEYS,
     SCHEDULE_LABELS,
-    VOICE_OPTIONS,
     builtin_quotes_text,
-    clean_pitch,
-    clean_rate,
     clean_schedule,
-    clean_voice,
-    clean_volume,
 )
 from .i18n import maybe_t, t
-
-
-def _sync_voice_select(select: ModernSelect, config) -> None:
-    """按配置值刷新音色下拉：配置音色不在预设列表时追加一项并选中。
-
-    配置值可能是手改的、也可能是**微软已经下架**的音色：显式标成「不在清单里」，
-    别让用户以为它还是有效选项（服务层会自动改用默认音色并给一次提示）。
-    """
-    current = clean_voice(config.get("voice_chime_voice", DEFAULT_VOICE))
-    if select.findData(current) < 0:
-        select.addItem(t("settings.voice.not_list_current", current=current), current)
-    select.setCurrentData(current)
 
 
 class VoiceChimeSettingsPage(QWidget):
@@ -97,33 +75,6 @@ class VoiceChimeSettingsPage(QWidget):
         self.custom_edit.setText(str(self.config.get("voice_chime_custom_times", "") or ""))
         self.custom_edit.setPlaceholderText(t("settings.voice.e_g_08_30_12"))
         self.schedule_select.currentIndexChanged.connect(self._refresh_custom_enabled)
-
-        # ---- 语音 ----
-        self.voice_select = ModernSelect(self, width=230)
-        for value, label in VOICE_OPTIONS:
-            # 显示名跟随界面语言；VOICE_OPTIONS 里的中文是 zh 原文（也给服务层的提示用）
-            label = maybe_t("settings.voice.option_" + re.sub(r"[^a-z0-9]+", "_", value.lower()).strip("_")) or label
-            self.voice_select.addItem(label, value)
-        _sync_voice_select(self.voice_select, self.config)
-
-        # 速率/音调/音量一律走纯逻辑层清洗：config.json 被手改成非法值时
-        # 回落默认值，绝不让设置页在构造期抛异常把用户挡在设置界面之外。
-        self.rate_spin = BrowserSpinBox(self)
-        self.rate_spin.setRange(-100, 100)
-        self.rate_spin.setSuffix(" %")
-        self.rate_spin.setValue(clean_rate(self.config.get("voice_chime_rate", DEFAULT_RATE)))
-        self.rate_spin.setToolTip(t("settings.voice.rate_offset_0_normal_positive"))
-
-        self.pitch_spin = BrowserSpinBox(self)
-        self.pitch_spin.setRange(-50, 50)
-        self.pitch_spin.setSuffix(" Hz")
-        self.pitch_spin.setValue(clean_pitch(self.config.get("voice_chime_pitch", DEFAULT_PITCH)))
-        self.pitch_spin.setToolTip(t("settings.voice.pitch_offset_0_normal_positive"))
-
-        self.volume_spin = BrowserSpinBox(self)
-        self.volume_spin.setRange(0, 100)
-        self.volume_spin.setSuffix(" %")
-        self.volume_spin.setValue(clean_volume(self.config.get("voice_chime_volume", DEFAULT_VOLUME)))
 
         self.bubble_check = ToggleSwitch(self)
         self.bubble_check.setChecked(bool(self.config.get("voice_chime_show_bubble", DEFAULT_SHOW_BUBBLE)))
@@ -177,15 +128,7 @@ class VoiceChimeSettingsPage(QWidget):
             SettingsSection(
                 t("settings.voice.voice"),
                 [
-                    SettingRow(
-                        "voice_chime_voice",
-                        t("settings.voice.voice_2"),
-                        t("settings.voice.built_chinese_english_voices_edge"),
-                        self.voice_select,
-                    ),
-                    SettingRow("voice_chime_rate", t("settings.voice.rate"), t("settings.voice.speaking_rate_offset_percent_0"), self.rate_spin),
-                    SettingRow("voice_chime_pitch", t("settings.voice.pitch"), t("settings.voice.pitch_offset_hz_0_normal"), self.pitch_spin),
-                    SettingRow("voice_chime_volume", t("settings.voice.volume"), t("settings.voice.announcement_volume_0_100"), self.volume_spin),
+                    moved_row(self, "tts"),
                     SettingRow("voice_chime_show_bubble", t("settings.voice.announcement_bubble"), t("settings.voice.show_announcement_text_line_lyric"), self.bubble_check),
                     SettingRow("voice_chime_show_quote", t("settings.voice.lines_lyrics"), t("settings.voice.add_line_lyric_each_announcement"), self.quote_check),
                     SettingRow("voice_chime_preview", t("settings.voice.preview_now"), t("settings.voice.speak_one_time_announcement_line_2"), self.preview_btn),
@@ -279,16 +222,12 @@ class VoiceChimeSettingsPage(QWidget):
 
     # ------------------------------------------------------------ 配置读写
     def apply_to_config(self) -> None:
-        """把控件值合并写回 config（仅写语音报时 13 键）。"""
+        """把控件值合并写回 config（仅写语音报时 9 键）。"""
         if self.config is None:
             return
         self.config.set("voice_chime_enabled", self.enabled_check.isChecked())
         self.config.set("voice_chime_schedule", self.schedule_select.currentData() or "hourly")
         self.config.set("voice_chime_custom_times", self.custom_edit.text().strip())
-        self.config.set("voice_chime_voice", clean_voice(self.voice_select.currentData() or DEFAULT_VOICE))
-        self.config.set("voice_chime_rate", self.rate_spin.value())
-        self.config.set("voice_chime_pitch", self.pitch_spin.value())
-        self.config.set("voice_chime_volume", self.volume_spin.value())
         self.config.set("voice_chime_show_bubble", self.bubble_check.isChecked())
         self.config.set("voice_chime_show_quote", self.quote_check.isChecked())
         self.config.set("voice_chime_custom_quotes_zh", self.custom_zh_edit.toPlainText().strip())

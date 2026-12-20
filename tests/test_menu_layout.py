@@ -26,6 +26,7 @@ def test_modern_default_v1_has_compact_root_and_safety_actions():
         "chat",
         "todo_panel",
         "memory_distill",
+        "reading_paste",
         "default.separator-interaction",
         "vscode_workspaces",
         "youtube_music",
@@ -337,6 +338,7 @@ def test_missing_user_layout_resolves_versioned_default():
         "slack_watch",
         "session_board",
         "memory_distill",
+        "reading_paste",
         "voice_chime_now",
         "voice_chime_toggle",
         "festival_now",
@@ -366,6 +368,7 @@ def test_missing_user_layout_resolves_versioned_default():
         "chat",
         "todo_panel",
         "memory_distill",
+        "reading_paste",
         "vscode_workspaces",
         "youtube_music",
         "claude_desktop",
@@ -525,6 +528,7 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
         "配置全景",
         "AI 对话",
         "待办提醒",
+        "长文转语音",
         "VS Code 工作区",
         "YouTube Music",
         "Claude Desktop",
@@ -541,7 +545,7 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
         "厉害了我的鲸", "|",
         "护驾", "列队", "|",
         "配置全景", "|",
-        "AI 对话", "待办提醒", "|",
+        "AI 对话", "待办提醒", "长文转语音", "|",
         "VS Code 工作区", "YouTube Music",
         "Claude Desktop", "Claude Code（WSL）", "|",
         "肥鱼控制", "|",
@@ -975,9 +979,12 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
         all_rows = dialog.findChildren(SettingRow)
         chime_rows = [r for r in all_rows if r.objectName().startswith("settingRow_voice_chime_")]
         festival_rows = [r for r in all_rows if r.objectName().startswith("settingRow_festival")]
-        # 语音报时页实测 12 行（基础设置 3 + 语音 7 + 台词/歌词 2）：锁「整组都在、
+        # 语音报时页的行（音色参数已搬到配置全景）：锁「整组都在、
         # 一个不漏」，行本身不动，只是被域收集机制 reparent 进「语音」域。
-        assert len(chime_rows) == 14, "语音报时整组 14 行（含两份内置台词库）都必须在「语音」域"
+        assert len(chime_rows) == 10, "语音报时整组 10 行（含两份内置台词库）都必须在「语音」域"
+        # 音色 / 语速 / 音调 / 音量搬到了配置全景：原地只留一行「搬走了」+ 打开按钮。
+        moved = dialog.findChild(SettingRow, "settingRow_tts_moved")
+        assert moved is not None and voice_page.isAncestorOf(moved)
         assert len(festival_rows) == 12, "节日提醒 12 行整体移入「语音」域"
         for item in chime_rows + festival_rows:
             assert voice_page.isAncestorOf(item), f"{item.objectName()} 必须在「语音」域"

@@ -1,6 +1,7 @@
 # 长材料朗读
 
-> 把文字念成 mp3 在浏览器页里听：今天到期的复习笔记，和你放进收件箱文件夹的任何 `.md` / `.txt`（书、文章、笔记）。
+> 把文字念成 mp3：今天到期的复习笔记和收件箱文件夹里的 `.md` / `.txt`（书、文章、笔记）在浏览器页里听；随手一大段字贴进
+> 「长文转语音」小窗，存成你指定目录里的一个文件。
 > 合成用 MiniMax 的付费接口（[ADR 0024](adr/0024-speech-has-a-paid-source-and-a-free-fallback.md)）；为什么这样做、
 > 两种音频为什么分开放，见 [ADR 0025](adr/0025-long-form-reading.md)。
 
@@ -9,7 +10,8 @@
 | 文件 | 职责 |
 |---|---|
 | `pet/reading.py` | 纯逻辑（零 Qt、自己不联网）：`speakable`（Markdown → 能念的字）、`billed_chars` / `estimate_usd`、`chunks`（切段）、`clean_mp3`（去掉一段 mp3 自带的文件头）、`synthesize_to`（逐段合成成一个文件）、`locate`（朗读目录在不在）、`inbox_files` / `read_inbox`、`library_files` / `usage`、`prune`（只清朗读缓存）、`safe_name` / `free_path`、`item_id` / `cache_key`、`read_audio` |
-| `pet/reading_service.py` | `ReadingService`（界面线程上的 QObject）：一次一个任务，`start_review` / `start_inbox` / `cancel`，后台线程合成，结果和进度经排队信号回来；`listen`（一张复习卡能不能听）、`adopt` / `audio_path`（标识表） |
+| `pet/reading_window.py` | 「长文转语音」小窗（Qt，只有界面） |
+| `pet/reading_service.py` | `ReadingService`（界面线程上的 QObject）：一次一个任务，`start_review` / `start_inbox` / `start_text` / `cancel`，后台线程合成，结果和进度经排队信号回来；`listen`（一张复习卡能不能听）、`adopt` / `audio_path`（标识表） |
 | `pet/minimax_tts.py` | HTTP 客户端 `synthesize`；长材料传 `bitrate=64000` |
 | `pet/tts_settings.py` | 配置键 `tts` 里的三项：`reading_dir`、`reading_cache_mb`、`reading_warn_gb` |
 | `pet/panorama/reading_page.py` | 配置全景这一侧：朗读页的数据（`provider`）、复习卡上的「朗读」（`listen_card`）、动作（`action`）、取音频（`audio_reader`）、失败原因的那句话（`failure_text`） |
@@ -107,10 +109,23 @@ blob 网址用完要还：换一段、卡片翻走、文件被拿走、页面关
   开始播，按钮换成 `<audio controls>`（暂停、拖动是它自带的）和倍速 0.75× / 1× / 1.25× / 1.5× / 2×；没成 = 一句原因，能再点。
   缓存里本来就有的点一下直接播。它在卡片外面（卡片翻面会整块重画）。焦点在这一条里时空格 / 回车归播放器，别处照旧是看答案；
   1 / 2 / 3 在哪都是打分。
-- **朗读页**（`/report/reading`，全景「语音合成来源」磁贴的「查看」）：从上到下是要你动手的说明（没有密钥、目录或盘不在、
+- **朗读页**（`/report/reading`，全景「语音」磁贴的「查看」）：从上到下是要你动手的说明（没有密钥、目录或盘不在、
   还没有 `inbox`）、正在跑的任务（能取消）、播放器、收件箱（多少字、大约多少钱、「朗读」）、朗读库（多大、哪天、「播放」）、
   占用（朗读库多大和在哪、朗读缓存多大和上限、超过提醒线的那句话）。provider 标了 `off_gui`：要读收件箱文件数字数、读钥匙串，
   不在界面线程上做；「这个文件多少字」按（名字, 大小, 修改时间）记着，文件没动不重读。
+
+### 长文转语音小窗
+
+入口：右键菜单「长文转语音」，或全景「语音」磁贴详情里的同名按钮（`POST /api/actions/open_reading_paste`）。整个进程一扇窗。
+
+- 贴进来的字先过 `speakable`，再按收件箱同一套 `chunks` / `synthesize_to` 切段、合成、接成一个 mp3。停手 300 ms 后显示字数、
+  计费字符、段数和估价；超过 $0.20 先问。
+- **模型**在窗口里选（只有 MiniMax 的三个），音色和平台用设置里的。**目录**不替你建、同名**不覆盖**；文件名不填就是第一行加月日。
+  上次的目录和模型记在 `tts.paste_dir` / `tts.paste_model`（只在这扇窗里改，页面上不列）。
+- 和页面上的朗读**共用一次一个**：别的在跑时「开始」是灰的。关窗口不停任务。
+- 中途失败或取消什么文件都不留，已经合成的那几段照常计费（和收件箱一样，没有断点续做）。
+- 单次上限：同步接口一次要少于 10,000 字符（官方文档），超过 3,000 建议流式，最长 100 万字符那种要走异步接口。肥鱼每段最多
+  9,000 计费字符（`reading.CHUNK_BILLED`，汉字算 2），所以只用同步接口、没接异步。
 
 ### 发给 MiniMax 的是什么
 
@@ -119,13 +134,14 @@ MiniMax 的条款允许用输入改进服务——所以念什么是你一项一
 
 ## 设置
 
-配置全景「语音合成来源」那一组（配置键 `tts`）：
+配置全景「语音」那一组（配置键 `tts`）：
 
 | 项 | 默认 | 说明 |
 |---|---|---|
 | `reading_dir` 朗读目录 | `D:\Reading` | 完整路径。收件箱是它下面的 `inbox` |
 | `reading_cache_mb` 朗读缓存上限 | 300（50–5000） | 复习笔记音频的上限，超了最旧的先删 |
 | `reading_warn_gb` 朗读库提醒线 | 5（1–500） | 只提醒，不删 |
+| `paste_dir` / `paste_model`（不在页面上） | 空 | 长文转语音小窗上次用的目录和模型；空 = 朗读目录和 `minimax_model` |
 
 音色、模型、平台用同一组里的 `minimax_voice` / `minimax_model` / `minimax_region`。
 **密钥**在系统钥匙串的 `connector/minimax`：在终端运行 `python -m pet.minimax_tts set-key` 设置或更换（输入不回显），
@@ -136,7 +152,8 @@ MiniMax 的条款允许用输入改进服务——所以念什么是你一项一
 - **不做 Range / 流式**：本机回环上取 30 MB 约 50–60 毫秒，整个取回来换的是「每个数据接口都要令牌头」这条规矩不开口子。
   代价是一次响应的上限（64 MiB）。
 - **每段去掉文件头后直接拼**，不重新编码、不写新的索引帧：剩下的是等码率的帧流，播放器按文件大小估总时长、按比例拖动。
-  这一点是用 ffmpeg 做的样本在浏览器里验证的；真的 MiniMax 输出长什么样（有没有这些文件头、是不是严格等码率）还没看过。
+  这一点先用 ffmpeg 做的样本在浏览器里验证过；2026-12-19 用真的 MiniMax 输出接了三段（speech-2.6-turbo、64 kbps、32 kHz 单声道），
+  ffprobe 报的时长 13.75 秒等于三段之和，ffmpeg 整段解码没有错误。浏览器里拖动真输出还没试。
 - **朗读库登记成 `cache` + 能重新生成**，而不是「该留的内容」：它确实能从原文重新合成，把它标成内容会在全景上永远挂着一条
   「只在这台机器上」。`cache` 在存储表里只回答「丢了从哪恢复」，不授权任何人清它。
 - **收件箱不登记进存储表**：那是你自己放进去的原文，不是肥鱼落盘的数据。别把唯一的一份放在那里。

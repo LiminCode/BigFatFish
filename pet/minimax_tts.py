@@ -27,7 +27,7 @@ SECRET_REF = "connector/minimax"
 HOSTS = {"global": "api.minimax.io", "china": "api.minimax.cn"}
 REGIONS = tuple(HOSTS)
 DEFAULT_REGION = "global"
-MODELS = ("speech-2.8-turbo", "speech-2.8-hd")
+MODELS = ("speech-2.8-turbo", "speech-2.8-hd", "speech-2.6-turbo")
 DEFAULT_MODEL = MODELS[0]
 #: 下拉里给的几个普通话系统音色（两个平台都有）；自己克隆的音色在页面上手填 voice_id
 VOICES = (

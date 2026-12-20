@@ -41,7 +41,7 @@ CHUNK_BILLED = 9_000
 #: 长材料用 64 kbps（单声道人声够用）：一分钟约 0.48 MB、一小时约 29 MB。报时那种短句仍是 128 kbps。
 BITRATE = 64_000
 #: 每百万计费字符的美元价（2026-12 的官方价）；不认识的模型按最贵的估
-USD_PER_MILLION = {"speech-2.8-turbo": 60.0, "speech-2.8-hd": 100.0}
+USD_PER_MILLION = {"speech-2.8-turbo": 60.0, "speech-2.8-hd": 100.0, "speech-2.6-turbo": 60.0}
 CONFIRM_USD = 0.20                      # 估价超过它，页面先问一句、把数字给人看
 RATE_LIMIT_CODE = 1002                  # 服务的「限流」（每分钟 60 次）
 RATE_LIMIT_WAITS = (2.0, 5.0, 15.0)     # 撞上限流：等这几次，还不行就算失败

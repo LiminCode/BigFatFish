@@ -79,7 +79,9 @@ def _vault_sync(cfg):
 def _tts(cfg):
     """语音合成来源：一直「开着」（语音通道总要有个来源）；「模型」一栏写实际在用的——MiniMax 的模型名或 edge-tts。"""
     s = tts_settings.normalize(cfg.get(tts_settings.CONFIG_KEY))
-    return _settings(True, s["minimax_model"] if s["provider"] == "minimax" else "edge-tts")
+    row = _settings(True, s["minimax_model"] if s["provider"] == "minimax" else "edge-tts")
+    row["tts"] = s                  # 语音那两块来源磁贴要知道选的是谁、哪个平台和音色（改设置后跟着功能这一段一起重读）
+    return row
 
 
 def _briefing(cfg):
@@ -172,7 +174,8 @@ FEATURES: tuple[Feature, ...] = (
             report="activity"),
     # 语音合成来源：整条语音通道用哪个服务出声（edge-tts / MiniMax）。不调大模型，所以走 link 这条路。
     # 「查看」开朗读页（长材料朗读，ADR 0025：收件箱、朗读库、占用）；每次合成在运行记录里是一行 reading
-    Feature("tts", "link", "bell", tts_settings.CONFIG_KEY, _tts, note="tts", jobs=("reading",), report="reading"),
+    Feature("tts", "link", "bell", tts_settings.CONFIG_KEY, _tts, note="tts", jobs=("reading",), report="reading",
+            more=({"name": "open_reading_paste", "words": "voice_paste", "ask": False, "body": {}},)),
     Feature("link_wsl", "link", "link", "agent_link.claude_wsl", _link("claude_wsl", sys.platform == "win32"),
             settings_group="link_wsl", writes=(("set_wsl", "config", _always),), note="link_wsl"),
     # 设置已经搬到配置全景（settings_table 里登记了这个键）：磁贴上是「设置」按钮，不再指向设置窗口的哪一页

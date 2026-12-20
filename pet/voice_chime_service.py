@@ -31,7 +31,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import edge_tts_endpoint, minimax_tts, tts_settings
+from . import edge_tts_endpoint, minimax_tts, tts_health, tts_settings
 from .i18n import t
 from .voice_chime import (
     DEFAULT_VOICE,
@@ -216,9 +216,11 @@ class _TTSWorker(threading.Thread):
             self._out_path.write_bytes(audio)
         except minimax_tts.MiniMaxError as exc:
             reason = str(exc)
+            tts_health.record(tts_health.MINIMAX, False, code=exc.code, detail=exc.message)
         except Exception as exc:  # noqa: BLE001 - 写盘失败之类：同样退回
             reason = f"MiniMax: {type(exc).__name__}"
         else:
+            tts_health.record(tts_health.MINIMAX, True)
             self._on_done(str(self._out_path), self._text, "")
             return ""
         logger.warning("MiniMax 合成失败：%s", reason)
@@ -268,11 +270,13 @@ class _TTSWorker(threading.Thread):
                         )
                     if minimax_error:
                         _note_fallback(minimax_error)
+                    tts_health.record(tts_health.EDGE, True)
                     self._on_done(str(self._out_path), self._text, "")
                     return
                 # 服务端「成功」但没给音频（0 字节）：也算失败，别留下空缓存
                 errors.append(f"{candidate} 第{attempt}次: 服务端未返回音频（空文件）")
                 self._discard_partial()
+        tts_health.record(tts_health.EDGE, False, detail=(errors[-1].split(": ", 2)[1] if errors and ": " in errors[-1] else ""))
         self._on_done(
             str(self._out_path), self._text,
             (f"{minimax_error}；" if minimax_error else "") + "edge-tts 合成失败 → " + "；".join(errors[-4:])

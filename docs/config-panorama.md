@@ -200,7 +200,7 @@
 会话看板（`/report/sessions`，2026-12-04）是第四种：provider 带 `page = "sessions"` 和 `off_gui`（要读对话记录、起 `wsl.exe`，和时间轴页一样
 不在界面线程上做），外壳 `sessions.html`、模块 `sessions.js`，动作 `POST /api/actions/session_board`。它不从全景图的磁贴进，从右键菜单进。
 朗读页（`/report/reading`，2026-12-13）是第五种：provider 带 `page = "reading"` 和 `off_gui`（要读收件箱里的文件、读钥匙串），外壳 `reading.html`、
-模块 `reading.js` + `player.js`，动作 `POST /api/actions/reading {op: start | cancel}`；从「语音合成来源」磁贴的「查看」进。机制见[长材料朗读](reading.md)。
+模块 `reading.js` + `player.js`，动作 `POST /api/actions/reading {op: start | cancel}`；从「语音」磁贴的「查看」进。机制见[长材料朗读](reading.md)。
 provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--app` 开成独立窗口（`app_window.py`），开不了退回默认浏览器；
 现在只有会话看板这样标。机制见[会话看板](session-board.md)。
 正面的按钮很小：动作的结果只换按钮里那格字（超长省略，全句在悬停提示上），开了页的 2.5 秒后换回原来的字（`repair.js`）。
@@ -362,6 +362,7 @@ sequenceDiagram
 2026-12-13 同组加了「等你时念一句」的开关和秒数、「发出指令后提示下一个在等的对话」的开关，都不挂在提示音总开关下，机制见[会话小鱼](session-fish.md)）。
 同日新增一组「语音合成来源」`tts`（来源下拉、MiniMax 的音色 / 模型 / 平台；它本来就不在设置窗口里，所以没有要删的旧控件），机制见[人设与语音](persona-and-voice.md)。
 搬一组，设置窗口里那一组的控件和保存代码同时删掉，原处留一行说明和一个按钮（ADR 0014：任何时刻一项设置只有一个编辑入口）。
+2026-12-19 这一组改名「语音」，并入从设置窗口搬来的 Edge 音色 / 语速 / 音调 / 音量；来源下拉旁有「试听」（`preview_voice`）。图上多了两块来源磁贴 `voice_minimax` / `voice_edge`（`sources.voice_services`）：颜色照实——试通过才绿，没试过是灰的，选了 MiniMax 却没有密钥或上一次没成是红的；密钥只显示末 4 位，详情里有「现在检查」。
 
 `agent_link` 前四组在设置窗口里本来就没有控件（提示音效那一组有，2026-11-21 搬的时候删了控件和保存代码），删的是**右键菜单里的选值子菜单**：
 开关留在菜单（通道、每个会话一只小鱼、记录最近的对话），上限 / 保留天数 / 配色 / 字号 / 桂冠 / 行数换成一条「会话小鱼设置…」

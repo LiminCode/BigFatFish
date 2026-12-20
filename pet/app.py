@@ -36,11 +36,12 @@ from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, QWidget
 
 from . import autostart as autostart_mod
-from .i18n import t
+from .i18n import current_language, t
 from . import catalog
 from . import click_sound
 from . import overlay_instance_gate as overlay_gate_mod
 from . import self_talk_voice
+from . import tts_settings
 from . import slot_manager as slot_manager_mod
 from . import webm_clip as webm_clip_mod
 from .config import APP_DIR_NAME, Config, _default_base
@@ -473,6 +474,7 @@ class PetInstance:
             if not self.config.instance_id else None)
         win.on_open_todo_panel = self._slot_wrap(self.shell.open_todo_panel)
         win.on_open_config_panorama = self._slot_wrap(self.shell.open_config_panorama)
+        win.on_open_reading_paste = self._slot_wrap(self.shell.open_reading_paste)
         win.on_voice_chime_now = self._slot_wrap(self.shell.trigger_voice_chime_now)
         win.on_toggle_voice_chime = self._slot_wrap(self.shell.toggle_voice_chime)
         # 点击自言自语的朗读走同一条音频通道（AppShell 持有，进程内唯一）。
@@ -1563,6 +1565,12 @@ class AppShell:
             except Exception:
                 logging.exception("停止语音报时服务失败")
             self.voice_chime_service = None
+
+    def _preview_voice(self) -> bool:
+        """配置全景语音那一组的「试听」：按存着的设置念一句。通道没开着就为这一句建起来。"""
+        service = self.ensure_audio_channel()
+        service.apply_config()
+        return bool(service.speak(t("panorama.voice.preview_text"), log_tag="语音试听"))
 
     # ------------------------------------------------------------ 功能门控（节日提醒）
     def _festival_wanted(self) -> bool:
@@ -3513,6 +3521,29 @@ class AppShell:
         except Exception:  # noqa: BLE001 - 可选服务，缺失不阻断启动
             logging.exception("长材料朗读接线失败")
 
+    def open_reading_paste(self) -> bool:
+        """「长文转语音」小窗（``reading_window``）：整个进程一个，再点一次就把它拿到前面。"""
+        try:
+            self._start_reading()                       # 幂等；朗读服务没起来过（单宠旧拓扑）就现在起
+            service = getattr(self, "_reading", None)
+            if service is None:
+                return False
+            window = getattr(self, "_reading_window", None)
+            if window is None or not shiboken6.isValid(window) or window.language != current_language():
+                from .reading_window import ReadingPasteWindow
+
+                if window is not None and shiboken6.isValid(window):
+                    window.close()
+                    window.deleteLater()
+                window = self._reading_window = ReadingPasteWindow(self.config, service)
+            window.showNormal()
+            window.raise_()
+            window.activateWindow()
+            return True
+        except Exception:  # noqa: BLE001 - 菜单项和页面按钮不许抛
+            logging.exception("长文转语音：窗口打不开")
+            return False
+
     def _start_vault_sync(self) -> None:
         """知识库定时同步（可选服务，2026-11-22）：每分钟看一眼该不该跑，开关默认关。不需要 WSL、不调模型。
         跑完之后：时间轴页开着就重画（后台线程上）；配置全景开着就重探本机一侧；要用户出手的结果冒一句气泡。"""
@@ -3935,6 +3966,12 @@ class AppShell:
                               panorama_reports.PERSONAL_BRIEFING: panorama_reports.generate_briefing(personal_service),
                               panorama_notes.SLACK_WATCH: panorama_notes.check_slack(slack_watch_service)}),
                          panorama_actions.PREVIEW_SOUND_ACTION: panorama_actions.preview_sound(lambda: self.config),
+                         panorama_actions.PREVIEW_VOICE_ACTION: panorama_actions.preview_voice(self._preview_voice),
+                         panorama_actions.OPEN_PASTE_ACTION: panorama_actions.open_reading_paste(self.open_reading_paste),
+                         panorama_actions.CHECK_VOICE_ACTION: panorama_actions.check_voice(
+                             lambda: tts_settings.normalize(self.config.get(tts_settings.CONFIG_KEY)),
+                             lambda work: self._panorama_service.on_gui(work),
+                             lambda side: self._panorama_service.refresh(side)),
                          panorama_actions.CHECK_REMOTE_ACTION: panorama_actions.check_remote(
                              vault_repos, lambda work: self._panorama_service.on_gui(work),
                              lambda side: self._panorama_service.refresh(side), journal=self._runs(), lock=self._vault_sync().lock,
