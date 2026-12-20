@@ -620,7 +620,7 @@ flowchart LR
 | 3 | 带了 Origin 就必须是自己；写请求必须带 Origin | 403 | 跨站请求 |
 | 4 | 浏览器标了 `Sec-Fetch-Site`：接口只认 `same-origin`，静态外壳还认 `none` | 403 | 别的站嵌入、别的站发起的调用 |
 | 5 | 非公开路由要自定义请求头 `X-Panorama-Token`（常数时间比较）；放在查询串里不算 | 401 | 没拿到令牌的一切调用方 |
-| 6 | 写请求：`Content-Type` 是 JSON、有 `Content-Length`、不超过 1 MiB | 415 / 411 / 413 | 跨站表单提交、超大正文 |
+| 6 | 写请求：`Content-Type` 是 JSON、有 `Content-Length`、不超过 17 MiB | 415 / 411 / 413 | 跨站表单提交、超大正文 |
 
 - **只绑 `127.0.0.1`**；Windows 上设 `SO_EXCLUSIVEADDRUSE`，别的进程不能再绑同一个端口顶替。
 - **端口和令牌记在 `panorama-session.json`**（`server.load_session` / `save_session`，先写临时文件再替换），下次启动用回同一对：
@@ -632,6 +632,9 @@ flowchart LR
   （`netsh int ipv4 show dynamicport tcp`），系统随机分端口时就会分到它们：分到了占住不放、再要一个（`_bind_free`）；会话文件里
   记着的是这种端口就扔掉端口、令牌照旧。Chromium 往表里加号时这里要跟着加。
 - 令牌放在页面网址的 `#` 片段里交给页面（`page_url()`）：片段不发给服务器、不进 Referer。页面读到后应立刻从地址栏抹掉，之后只放在请求头里。
+- **拒掉的请求也要把正文读完**（`_RequestHandler._discard_unread`）：守门在读正文之前就拒绝，带着没读的数据关连接，对端
+  收到的是连接重置，状态码和原因一起丢（Windows 上是 `ConnectionAbortedError`，页面上表现成断线而不是「令牌不对」「太大」）。
+  所以回完答复先关写端，再读走丢掉，最多 `DRAIN_LIMIT`（正文上限的两倍）、最久 `REQUEST_TIMEOUT`。比这还大的仍可能收到重置。
 - **「来自本机」不能当豁免**：服务只绑回环，所有请求本来就来自本机，包括浏览器里任何网页发的；按来源 IP 放行等于拆掉全部守门。
 - **不发任何 `Access-Control-*` 头**；响应带只许同源的内容策略（因此页面不能有内联脚本；放开的只有三处：内联 `style`
   属性，页面脚本靠它给磁贴定位；`data:` 图片，随手记粘贴的截图缩略图；`blob:` 音频，朗读的 mp3 带令牌取回来再交给
