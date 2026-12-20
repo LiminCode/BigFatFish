@@ -6,6 +6,7 @@
 新的一条加在最上面（规则见 [`AGENTS.md`](AGENTS.md) 的 Delivery evidence discipline）。
 
 ## 2026-12
+- 12-20 配置全景：Antigravity 也有自己的 connector 了——它那些要登录外部服务的插件（Gmail、Drive 这类）画在它的账号下面，有没有登录记录、登录的是哪个账号、各有什么权限都看得到；本机那一列多一块「插件」清单。公司云端改成和个人侧一样一家公司一列（Claude 账号 + Claude 的 connector、Antigravity 账号 + 它的 connector、GitHub），connector 磁贴的标题写明是谁的（「Claude connector」「Antigravity connector」），状态挪到副标题（「已连 14 个」），不再被截成半句
 - 12-19 修复：时间轴页（还有空的、用不了的报告页）在宽窗口里整页挤成一条窄栏、说明文字不见了——现在占满整页。会话记忆蒸馏和配置全景页脚里过时的几句话也改了（「第一期 / 第二期 / 第三期」、页面「只读」）
 - 12-19 修复：用 Python 3.10 / 3.11 运行时设置窗口打不开（语法错误）
 - 12-19 长文转语音：多段时有进度条；做完写明 MiniMax 报的实际计费字符和金额；事前估计改按官方规则数（全角标点算 1 个，不再算 2 个）

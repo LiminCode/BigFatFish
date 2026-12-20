@@ -35,6 +35,8 @@ AGY_LOG_LIMIT = 10              # 找 Antigravity 登录的是谁，最多往回
 AGY_LOG_BYTES = 2 * 1024 * 1024  # 一份日志最多读开头这么多
 _AGY_LOGIN_RE = re.compile(r"applyAuthResult: email=([^,\s]+), authMethod=([^,\s]*)")
 _AGY_LOG_NAME_RE = re.compile(r"cli-(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)\d\d\.log$")
+AGY_PLUGIN_LIMIT = 60           # Antigravity 的插件最多列这么多个
+_AGY_PLUGIN_LOGIN_RE = re.compile(r"/oauth2:[0-9a-f]+@\d+$")   # 插件登录记录的条目名：<用户>/oauth2:<编号>@<第几个账号>
 
 
 def _load(path):
@@ -451,12 +453,71 @@ def _entries(*folders):
     return total
 
 
+def _agy_dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _agy_strings(value):
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def antigravity_plugins(root, configured):
+    """装在 ``~/.gemini/config/plugins/<名字>/`` 里的插件，一个一行（和 ``agy plugin list`` 列的是同一批；内置的不在这个目录里）。
+
+    清单是 ``plugin.json``，从别家搬来的放在 ``.antigravity-plugin/plugin.json``。``auth`` 是它要登录的外部服务
+    （``auth.json`` 的 ``providers``）：只带出服务商的名字、类型、域名和权限的短名（地址的最后一段）；
+    客户端 ID 和密钥、令牌地址、环境变量都不带。没有 ``auth.json`` = 不连外部服务（只有技能）。"""
+    base = os.path.join(root, "config", "plugins")
+    imported = {str(_agy_dict(row).get("name") or ""): str(_agy_dict(row).get("source") or "")
+                for row in _load(os.path.join(root, "config", "import_manifest.json")).get("imports") or []}
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        names = []
+    found = []
+    for name in names:
+        folder = os.path.join(base, name)
+        if not os.path.isdir(folder) or len(found) >= AGY_PLUGIN_LIMIT:
+            continue
+        manifest = _load(os.path.join(folder, "plugin.json")) or _load(os.path.join(folder, ".antigravity-plugin", "plugin.json"))
+        options = _agy_dict(configured.get(name))
+        origin = _agy_dict(options.get("installedFrom"))
+        try:
+            skills = sum(os.path.isdir(os.path.join(folder, "skills", skill)) for skill in os.listdir(os.path.join(folder, "skills")))
+        except OSError:
+            skills = 0
+        auth = []
+        for provider, spec in sorted(_agy_dict(_load(os.path.join(folder, "auth.json")).get("providers")).items()):
+            spec = _agy_dict(spec)
+            auth.append({"provider": str(provider), "kind": str(spec.get("type") or ""), "domains": _agy_strings(spec.get("domains")),
+                         "scopes": [scope.rstrip("/").rsplit("/", 1)[-1] for scope in _agy_strings(_agy_dict(spec.get("oauth2")).get("scopes"))]})
+        found.append({"name": name, "title": str(manifest.get("displayName") or manifest.get("name") or name),
+                      "version": str(manifest.get("version") or origin.get("version") or ""),
+                      "source": str(origin.get("marketplace") or imported.get(name) or ""),
+                      "enabled": options.get("enabled", True) is not False, "skills": skills, "auth": auth})
+    return found
+
+
+def antigravity_plugin_logins(home):
+    """插件登录外部服务之后留下的记录（Linux 上是 ``~/.config/antigravity/plugin-secrets.json``）：有几份、登录的是哪些账号。
+
+    这是凭据文件：只数条目名（``…/oauth2:<编号>@<n>``）、只取旁边写着账号的那一项（``…_IDENTITY``），装着令牌的那几个
+    字典不碰。条目的编号和插件对不上（不是插件名，也不是客户端 ID 的常见摘要），所以只有总数。
+    文件不在 = 登录存在别处（系统钥匙串）或者从没登录过：分不出来，照实说没看到。"""
+    path = os.path.join(str(home), ".config", "antigravity", "plugin-secrets.json")
+    exists = os.path.isfile(path)
+    data = _load(path) if exists else {}
+    return {"path": path, "exists": exists, "mtime": _mtime(path) if exists else "",
+            "records": sum(1 for key, value in data.items() if _AGY_PLUGIN_LOGIN_RE.search(key) and isinstance(value, dict)),
+            "identities": sorted({value for key, value in data.items() if key.endswith("_IDENTITY") and isinstance(value, str) and value})}
+
+
 def antigravity_config(home):
-    """Antigravity（桌面版和 CLI 共用 ``~/.gemini``）自己的配置：权限设置、启用的插件、MCP 服务器的名字、规矩文件
+    """Antigravity（桌面版和 CLI 共用 ``~/.gemini``）自己的配置：权限设置、插件和它们的登录记录、MCP 服务器的名字、规矩文件
     （``GEMINI.md``）、项目和对话各有多少。没有 ``config/config.json`` 是 ``{}``。
 
     只带出设置里的枚举值和数量。主机名、信任的工作区路径、MCP 的命令和环境变量、项目文件的内容都不带；
-    登录文件（``oauth_creds.json``、``*-oauth-token``、``google_accounts.json``）不碰。
+    登录文件（``oauth_creds.json``、``*-oauth-token``、``google_accounts.json``）不碰，插件的登录记录只数条目、只取账号。
     权限那几个键没改过时根本不在文件里：照实给空值，不当成「关」。"""
     root = os.path.join(str(home), ".gemini")
     path = os.path.join(root, "config", "config.json")
@@ -472,13 +533,18 @@ def antigravity_config(home):
     servers = _load(mcp_path).get("mcpServers")
     homes = [os.path.join(root, name) for name in ("antigravity", "antigravity-cli")]      # 桌面版的、CLI 的
     projects = os.path.join(root, "config", "projects")
+    detail = antigravity_plugins(root, plugins)
+    switched_off = {plugin["name"] for plugin in detail if not plugin["enabled"]}
     return {
         "folder": root, "settings_path": path, "settings_mtime": _mtime(path),
         "permission_preset": str(user.get("permissionPreset") or ""), "auto_execution": str(user.get("autoExecutionPolicy") or ""),
         "file_access": str(user.get("nonWorkspaceFileAccessPolicy") or ""),
         "terminal_sandbox": sandbox if isinstance(sandbox, bool) else None,
-        "plugins": sorted(str(name) for name, options in plugins.items()
-                          if not isinstance(options, dict) or options.get("enabled", True)),
+        # 配置里登记的（含内置的）加上装在插件目录里的（从别家搬来的不登记）
+        "plugins": sorted(({str(name) for name, options in plugins.items() if not isinstance(options, dict) or options.get("enabled", True)}
+                           | {plugin["name"] for plugin in detail}) - switched_off),
+        "plugin_detail": detail, "plugins_path": os.path.join(root, "config", "plugins"),
+        "plugin_logins": antigravity_plugin_logins(home),
         "cli_settings_path": cli_path if os.path.isfile(cli_path) else "",
         "trusted_workspaces": (len(trusted) if isinstance(trusted, list) else 0) if os.path.isfile(cli_path) else None,
         "mcp_path": mcp_path, "mcp_servers": sorted(str(name) for name in servers) if isinstance(servers, dict) else [],

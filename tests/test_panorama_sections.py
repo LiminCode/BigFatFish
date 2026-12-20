@@ -141,7 +141,8 @@ def test_the_sections_do_not_make_the_map_wider_or_the_local_row_taller(engine):
     facts = samples.facts()
     del facts["voice"]                                       # 语音接口那一列是后加的；这里量的是分节
     out = _run(engine, sources.build(facts))
-    assert out["width"] == before["width"] and out["height"] <= before["height"] + 36, "最多高出一行列头"
+    # 公司云端也按公司分列之后（Claude 的 connector 到了 Claude 账号下面）：没装 Antigravity 时少一列、云端多一行 connector（92）
+    assert out["width"] == before["width"] - 252 and out["height"] <= before["height"] + 36 + 92, "最多高出一行列头和一行 connector"
     widths = {region["id"]: len({n["col"] for n in sources.build(_everything())["nodes"] if n["region"] == region["id"]})
               for region in sources.build(_everything())["regions"]}
     assert widths["win"] == 4 and widths["wsl"] == 3 and widths["cloud_work"] == 3 and widths["cloud_personal"] == 4 + ("voice" in _everything())
