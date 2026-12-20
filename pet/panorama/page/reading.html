@@ -32,6 +32,18 @@
     <audio id="player" controls preload="auto" hidden></audio>
     <div class="speeds" id="speeds" hidden></div>
   </section>
+  <section id="paste" hidden>
+    <h2 id="paste-title"></h2>
+    <div class="paste">
+      <textarea id="paste-text" rows="10"></textarea>
+      <p class="stats" id="paste-stats"></p>
+      <div class="line"><span class="label" id="paste-model-label"></span><div class="choices" id="paste-models"></div></div>
+      <div class="line"><label class="label" for="paste-folder" id="paste-folder-label"></label><input id="paste-folder" type="text" spellcheck="false"><button class="btn ghost" id="paste-browse"></button></div>
+      <div class="line"><label class="label" for="paste-name" id="paste-name-label"></label><input id="paste-name" type="text"></div>
+      <p class="stats" id="paste-voice"></p>
+      <div class="line"><button class="btn" id="paste-start"></button><span class="result" id="paste-result"></span><button class="btn ghost" id="paste-open" hidden></button></div>
+    </div>
+  </section>
   <section id="lists" hidden>
     <h2 id="inbox-title"></h2>
     <div class="rows" id="inbox"></div>

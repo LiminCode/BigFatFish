@@ -8,7 +8,7 @@
   按设置里的上限清一次缓存（最旧的先删）。
 - **收件箱文件**（``start_inbox``）：``<朗读目录>/inbox`` 里的一个 ``.md`` / ``.txt``，念成 ``<朗读目录>/<文件名>.mp3``，
   已经有同名的就加 `` (2)``。朗读库里的东西这里只会多、不会少。
-- **粘贴小窗**（``start_text``，``reading_window``）：用户贴进来的一大段字，模型、保存目录、文件名在窗口里选；同样从不覆盖。
+- **贴一段字**（``start_text``，朗读页最上面那一块）：用户贴进来的一大段字，模型、保存目录、文件名在页面上选；同样从不覆盖。
   目录是用户在窗口里指的那个，不建目录。页面发不起这一种。
 
 **朗读总是用 MiniMax**（设置里的音色 / 模型 / 平台，码率 64 kbps），不管「用哪个服务合成语音」选的是谁——那个选择管的是
@@ -67,7 +67,7 @@ class ReadingResult:
     seconds: float = 0.0
     code: int = 0                       # 失败时服务给的错误码（MiniMaxError.code）；别的失败是 0
     audio: str = ""                     # 做出来的那段音频给页面用的标识（不进运行记录）
-    path: str = ""                      # 写出来的文件：只给粘贴小窗用（打开文件夹），不进运行记录和日志
+    path: str = ""                      # 写出来的文件：只给朗读页的「贴一段字」用（写明存哪了、打开文件夹），不进运行记录和日志
 
 
 def review_text(note) -> str:
@@ -99,7 +99,8 @@ class ReadingService(QObject):
         self._clock = clock or time.monotonic
         self._generation = 0
         self._job: dict | None = None               # 正在跑的那个：{source, key, name, done, total, stopping}
-        self._last: dict | None = None              # 上一个跑完的：{source, key, state, code}
+        self._last: dict | None = None              # 上一个跑完的：{source, key, state, code}，贴的字再带 {chunks, path}
+        self.picked = 0                             # 页面上「选择…」挑过几次目录：页面看它变了才换输入框里的字
         self._stop = threading.Event()
         self._source = ""
         self._review: dict[str, str] = {}                 # 给过页面的卡：笔记路径 → 要念的字
@@ -132,7 +133,7 @@ class ReadingService(QObject):
     def snapshot(self) -> dict:
         """（界面线程）朗读页的 provider 在请求线程上干活，开头回来拿这一份：设置、正在跑的、上一个的结果、缓存目录。"""
         return {"settings": self.settings(), "job": dict(self._job) if self._job else None,
-                "last": dict(self._last) if self._last else None, "cache_dir": str(self.cache_dir())}
+                "last": dict(self._last) if self._last else None, "cache_dir": str(self.cache_dir()), "picked": self.picked}
 
     def listen(self, note) -> dict:
         """（界面线程）复习页的一张卡此刻能不能听：``{state, audio, progress, error, code, usd}``。
@@ -214,9 +215,9 @@ class ReadingService(QObject):
         return self._launch("inbox", file_id, name=known["name"], text=None, target=None)
 
     def start_text(self, text: str, *, model: str, folder: str, name: str, confirmed: bool = False) -> dict:
-        """（界面线程，粘贴小窗）把一段贴进来的字念成 ``<folder>/<name>.mp3``，已经有同名的就加 `` (2)``。
+        """（界面线程，朗读页贴的一段字）把一段贴进来的字念成 ``<folder>/<name>.mp3``，已经有同名的就加 `` (2)``。
         ``{state}``：started / busy / empty / no_drive / missing（目录不在，这里不建）/ needs_confirm（带 ``usd``）/ failed。
-        音色和平台用设置里的，模型用窗口里选的（认不出的按设置里的）。"""
+        音色和平台用设置里的，模型用页面上选的（认不出的按设置里的）。"""
         if self._job is not None:
             return {"state": "busy"}
         spoken = reading.speakable(str(text or ""))
@@ -232,6 +233,25 @@ class ReadingService(QObject):
             return {"state": "needs_confirm", "usd": usd}
         target = root / f"{reading.safe_name(name)}{reading.AUDIO_SUFFIX}"
         return self._launch("paste", "paste", name="", text=spoken, target=target, model=model)
+
+    def remember_paste(self, *, folder: str = "", model: str = "") -> None:
+        """（界面线程）记下「贴一段字」这次用的目录和模型。写不进去只记日志：念书比记性重要。"""
+        try:
+            value = self.settings()
+            if folder:
+                value["paste_dir"] = folder
+            if model:
+                value["paste_model"] = model
+            self._config.set(tts_settings.CONFIG_KEY, tts_settings.normalize(value))
+            self._config.save()
+        except Exception:  # noqa: BLE001
+            log.exception("长文转语音：记不下这次的目录和模型")
+
+    def folder_picked(self, folder: str) -> None:
+        """（界面线程）系统的选文件夹对话框挑好了：记下，让朗读页换上。"""
+        self.picked += 1
+        self.remember_paste(folder=folder)
+        self.changed.emit()
 
     def cancel(self) -> str:
         """取消正在跑的任务：``stopping``（合成完手上这一段就停，半截文件删掉）/ ``idle``（没有任务）。"""
@@ -297,9 +317,11 @@ class ReadingService(QObject):
             return
         job, self._job = self._job, None
         self._last = {"source": job["source"], "key": job["key"], "state": result.state, "code": result.code}
+        if job["source"] == "paste":                    # 页面要写明合成了几段、存到哪了
+            self._last.update(chunks=result.chunks, path="")
         if result.ok and out is not None:
             if job["source"] == "paste":
-                result.path = str(out)
+                result.path = self._last["path"] = str(out)
             elif job["source"] == "inbox":               # 新文件马上能在页面上播，不用等下一次清点
                 result.audio = reading.item_id("l", Path(out).name)
                 self._library_audio[result.audio] = Path(out)

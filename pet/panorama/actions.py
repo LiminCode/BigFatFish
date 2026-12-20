@@ -54,7 +54,7 @@ def preview_voice(speak: Callable[[], bool]) -> Callable[[object], dict]:
 
 
 def open_reading_paste(open_window: Callable[[], bool]) -> Callable[[object], dict]:
-    """「长文转语音」：打开肥鱼的那个小窗（``reading_window``）。要建窗口，只在界面线程上跑。"""
+    """「长文转语音」：在浏览器里打开朗读页（贴一段字的那一块）。要起服务，只在界面线程上跑。"""
     def run(_body) -> dict:
         return {"state": "opened" if open_window() else "failed"}
     return run

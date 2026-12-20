@@ -514,8 +514,8 @@ GROUPS: tuple[Group, ...] = (
         Setting("reading_cache_mb", "number", bounds=tts.READING_CACHE_MB_RANGE, unit="settings.unit.mb"),
         Setting("reading_warn_gb", "number", bounds=tts.READING_WARN_GB_RANGE, unit="settings.unit.gb"),
     ), title_key="settings.tts.section",
-          not_editable={"paste_dir": "「长文转语音」小窗里选，记的是上次的目录",
-                        "paste_model": "「长文转语音」小窗里选，记的是上次的模型"}),
+          not_editable={"paste_dir": "朗读页「长文转语音」里选，记的是上次的目录",
+                        "paste_model": "朗读页「长文转语音」里选，记的是上次的模型"}),
     # 会话记忆蒸馏：一个配置键（memory_distill）分两组，和配置全景上的两块磁贴一一对应。
     # 个人侧这组还管抽取（总开关、扫不扫 WSL、保留几天、哪些目录算公司）：抽取在 Windows 这边跑，不靠 WSL。
     # 个人侧的模型存空串 = 跟 AI 对话一致；公司侧的模型名拼进 shell 命令（claude -p --model），过 normalize 的白名单。
