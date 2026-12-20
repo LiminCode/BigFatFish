@@ -164,12 +164,9 @@ def test_apply_config_tolerates_invalid_persisted_values(tmp_path, monkeypatch):
     一个坏值就能让语音报时在启动期直接抛。
     """
     service, app, cfg = _service(tmp_path, monkeypatch)
-    cfg.set("voice_chime_volume", "abc")
-    cfg.set("voice_chime_rate", None)
-    cfg.set("voice_chime_pitch", "12.5")
+    cfg.set("tts", {"volume": "abc", "rate": None, "pitch": "12.5", "edge_voice": ""})
     cfg.set("voice_chime_schedule", 3)
     cfg.set("voice_chime_custom_times", None)
-    cfg.set("voice_chime_voice", "")
 
     service.apply_config()  # 不得抛异常
 
@@ -220,9 +217,9 @@ def test_cached_audio_replays_without_resynthesis(tmp_path, monkeypatch):
     service.apply_config()
     sentence = "现在是上午九点整。测试台词"
     key = cache_key(sentence, {
-        "voice": cfg.get("voice_chime_voice"),
-        "rate": cfg.get("voice_chime_rate"),
-        "pitch": cfg.get("voice_chime_pitch"),
+        "voice": cfg.get("tts")["edge_voice"],
+        "rate": cfg.get("tts")["rate"],
+        "pitch": cfg.get("tts")["pitch"],
     })
     cache_dir = service._cache_dir
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -277,42 +274,31 @@ def test_is_running_tracks_timer_state(tmp_path, monkeypatch):
 
 
 def test_settings_page_opens_with_invalid_persisted_values(tmp_path):
-    """非法持久化值不得让设置页打不开（不能把用户挡在设置界面外）。
-
-    实测缺陷：__init__/refresh_from_config 用裸 int() 读 rate/pitch/volume，
-    config.json 里出现 'abc' 就读不出页面 → 用户既改不回来也进不去设置。
-    """
+    """非法持久化值不得让设置页打不开（不能把用户挡在设置界面外）。"""
     from pet.voice_chime_settings import VoiceChimeSettingsPage
 
     _qapp()
     cfg = Config(base=tmp_path)
-    cfg.set("voice_chime_rate", "abc")
-    cfg.set("voice_chime_pitch", "xyz")
-    cfg.set("voice_chime_volume", None)
     cfg.set("voice_chime_schedule", "no-such-mode")
 
     page = VoiceChimeSettingsPage(cfg)
 
-    assert page.rate_spin.value() == DEFAULT_RATE
-    assert page.pitch_spin.value() == DEFAULT_PITCH
-    assert page.volume_spin.value() == DEFAULT_VOLUME
     assert page.schedule_select.currentData() == "hourly"
 
 
-def test_settings_page_round_trips_seven_keys_through_save_reload(tmp_path):
-    """设置页 7 键写回 → 落盘 → 重新加载：值必须活下来（reload 白名单门禁）。"""
+def test_settings_page_keeps_schedule_and_leaves_the_voice_parameters_to_the_panorama(tmp_path):
+    """设置页写回 → 落盘 → 重新加载。音色 / 语速 / 音调 / 音量搬到了配置全景，这一页保存时不许碰它们。"""
     from pet.voice_chime_settings import VoiceChimeSettingsPage
 
     _qapp()
     cfg = Config(base=tmp_path)
+    cfg.set("tts", {"edge_voice": "zh-CN-YunxiNeural", "rate": 15, "pitch": -10, "volume": 65})
     page = VoiceChimeSettingsPage(cfg)
+    assert not hasattr(page, "voice_select") and not hasattr(page, "rate_spin")
+    assert page.tts_open_panorama is not None
     page.enabled_check.setChecked(True)
     page.schedule_select.setCurrentData("custom")
     page.custom_edit.setText("08:30, 12:00")
-    page.voice_select.setCurrentData("zh-CN-YunxiNeural")
-    page.rate_spin.setValue(15)
-    page.pitch_spin.setValue(-10)
-    page.volume_spin.setValue(65)
     page.apply_to_config()
     cfg.save()
 
@@ -320,42 +306,34 @@ def test_settings_page_round_trips_seven_keys_through_save_reload(tmp_path):
     assert reloaded.get("voice_chime_enabled") is True
     assert reloaded.get("voice_chime_schedule") == "custom"
     assert reloaded.get("voice_chime_custom_times") == "08:30, 12:00"
-    assert reloaded.get("voice_chime_voice") == "zh-CN-YunxiNeural"
-    assert reloaded.get("voice_chime_rate") == 15
-    assert reloaded.get("voice_chime_pitch") == -10
-    assert reloaded.get("voice_chime_volume") == 65
+    voice = reloaded.get("tts")
+    assert (voice["edge_voice"], voice["rate"], voice["pitch"], voice["volume"]) == ("zh-CN-YunxiNeural", 15, -10, 65)
 
 
-def test_settings_page_preview_writes_config_and_requests_preview(tmp_path):
-    """「试听」先落配置再发信号（服务端按最新值合成），且不落盘。"""
-    from pet.voice_chime_settings import VoiceChimeSettingsPage
+def test_old_top_level_voice_keys_move_into_tts_once(tmp_path):
+    """旧配置里的 voice_chime_voice / rate / pitch / volume 加载时搬进 tts；存过之后只认新键。"""
+    import json
 
-    _qapp()
     cfg = Config(base=tmp_path)
-    cfg.set("voice_chime_rate", 0)
-    page = VoiceChimeSettingsPage(cfg)
-    seen: list[str] = []
-    page.preview_requested.connect(seen.append)
+    cfg.save()
+    raw = json.loads(cfg.path.read_text(encoding="utf-8"))
+    raw["tts"] = {"provider": "minimax"}
+    raw.update({"voice_chime_voice": "zh-CN-YunxiNeural", "voice_chime_rate": 20, "voice_chime_pitch": -5,
+                "voice_chime_volume": 40})
+    cfg.path.write_text(json.dumps(raw), encoding="utf-8")
 
-    page.rate_spin.setValue(30)
-    page.preview_btn.click()
+    moved = Config(base=tmp_path)
+    voice = moved.get("tts")
+    assert voice["provider"] == "minimax"
+    assert (voice["edge_voice"], voice["rate"], voice["pitch"], voice["volume"]) == ("zh-CN-YunxiNeural", 20, -5, 40)
+    assert moved.save()
 
-    assert seen == [""], "试听应发出一次 preview_requested"
-    assert cfg.get("voice_chime_rate") == 30, "试听前缀值须先写回内存 config"
+    saved = json.loads(moved.path.read_text(encoding="utf-8"))
+    assert "voice_chime_rate" not in saved and saved["tts"]["rate"] == 20
+    saved["voice_chime_rate"] = 99
+    moved.path.write_text(json.dumps(saved), encoding="utf-8")
+    assert Config(base=tmp_path).get("tts")["rate"] == 20
 
-
-def test_settings_page_hint_matches_wired_voice_helper(tmp_path):
-    """音色提示必须是真接线：文案承诺「内置 20+ 款音色」，下拉里就得真能选到。"""
-    from pet.voice_chime import VOICE_OPTIONS
-    from pet.voice_chime_settings import VoiceChimeSettingsPage
-
-    _qapp()
-    page = VoiceChimeSettingsPage(Config(base=tmp_path))
-    data = {page.voice_select.itemData(i) for i in range(page.voice_select.count())}
-    labels = {page.voice_select.itemText(i) for i in range(page.voice_select.count())}
-    for value, label in VOICE_OPTIONS:
-        assert value in data, f"音色 {value} 未出现在音色下拉列表中"
-        assert label in labels, f"音色标签 {label} 未出现在音色下拉列表中"
 
 
 # ------------------------------------------------------------ AppShell 接线

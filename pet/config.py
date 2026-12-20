@@ -25,7 +25,7 @@ from .notification_center import normalize as normalize_notifications
 from .personal_vault import normalize as normalize_personal
 from .slack_watch import normalize as normalize_slack_watch
 from .vault_sync import normalize as normalize_vault_sync
-from .tts_settings import normalize as normalize_tts
+from .tts_settings import LEGACY_KEYS as TTS_LEGACY_KEYS, normalize as normalize_tts
 from .capture_organize import normalize as normalize_capture
 from .work_briefing import normalize as normalize_work_briefing
 from .work_notes import normalize as normalize_work_notes
@@ -1007,10 +1007,6 @@ class Config:
             "voice_chime_enabled": False,  # 语音报时总开关（默认关闭：主动打扰型功能，用户显式开启）
             "voice_chime_schedule": "hourly",  # hourly / every_30 / every_15 / every_5 / every_minute / custom
             "voice_chime_custom_times": "",  # 自定义时间点（HH:MM 逗号分隔，custom 模式生效）
-            "voice_chime_voice": "zh-CN-XiaoxiaoNeural",  # edge-tts 音色
-            "voice_chime_rate": 0,  # 语速偏移（%），-100~100
-            "voice_chime_pitch": 0,  # 音调偏移（Hz），-50~50
-            "voice_chime_volume": 80,  # 播放音量（0~100）
             "voice_chime_show_bubble": True,  # 报时气泡开关
             "voice_chime_show_quote": True,  # 台词/歌词开关
             "voice_chime_custom_quotes_zh": "",  # 自定义中文台词/歌词（一行一条，留空回退内置库）
@@ -1288,10 +1284,6 @@ class Config:
             "voice_chime_enabled",
             "voice_chime_schedule",
             "voice_chime_custom_times",
-            "voice_chime_voice",
-            "voice_chime_rate",
-            "voice_chime_pitch",
-            "voice_chime_volume",
             "voice_chime_show_bubble",
             "voice_chime_show_quote",
             "voice_chime_custom_quotes_zh",
@@ -1339,6 +1331,7 @@ class Config:
             self.data["agent_link"] = _merge_agent_link_data(raw["agent_link"])
         self._migrate_click_sound_config(raw)
         self._migrate_decode_broker_config(raw)
+        self._migrate_voice_params(raw)
         self.data["version"] = 4
         self._migrate_plaintext_keys_to_keyring()
 
@@ -1382,6 +1375,15 @@ class Config:
                     provider[ref_field] = ref
                 if store.get(ref) or store.set(ref, plaintext):
                     provider.pop(key_field, None)
+
+    def _migrate_voice_params(self, raw: dict) -> None:
+        """声音参数从顶层 ``voice_chime_*`` 搬进 ``tts``：盘上的 ``tts`` 还没有新键、顶层还有旧键时，拿旧值。
+        新键一旦存进去就只认新键；旧键不在默认值里，下次保存自然消失。"""
+        stored = raw.get("tts") if isinstance(raw.get("tts"), dict) else {}
+        moved = {new: raw[old] for new, old in TTS_LEGACY_KEYS if new not in stored and raw.get(old) is not None}
+        if moved:
+            current = self.data.get("tts")
+            self.data["tts"] = normalize_tts({**(current if isinstance(current, dict) else {}), **moved})
 
     def _migrate_click_sound_config(self, raw: dict) -> None:
         """旧版 click_sound_path 迁移为 click_sound_pack。"""

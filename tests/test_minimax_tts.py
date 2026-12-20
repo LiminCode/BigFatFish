@@ -142,7 +142,8 @@ def test_the_key_comes_from_the_keychain_account_and_nowhere_else(monkeypatch):
 def test_settings_default_to_the_free_source_and_survive_garbage():
     assert ts.normalize(None) == {"provider": "edge", "minimax_model": "speech-2.8-turbo",
                                   "minimax_voice": "Chinese (Mandarin)_Warm_Bestie", "minimax_region": "global",
-                                  "reading_dir": "D:\\Reading", "reading_cache_mb": 300, "reading_warn_gb": 5}
+                                  "reading_dir": "D:\\Reading", "reading_cache_mb": 300, "reading_warn_gb": 5,
+                                  "edge_voice": "zh-CN-XiaoxiaoNeural", "rate": 0, "pitch": 0, "volume": 80}
     assert ts.normalize("junk") == ts.normalize(None)
     dirty = ts.normalize({"provider": "google", "minimax_model": "gpt", "minimax_voice": "  ", "minimax_region": 7})
     assert dirty == ts.normalize(None)
@@ -150,7 +151,8 @@ def test_settings_default_to_the_free_source_and_survive_garbage():
                          "minimax_voice": " my-cloned-voice ", "minimax_region": "china", "api_key": KEY})
     assert kept == {"provider": "minimax", "minimax_model": "speech-2.8-hd", "minimax_voice": "my-cloned-voice",
                     "minimax_region": "china", "reading_dir": "D:\\Reading", "reading_cache_mb": 300,
-                    "reading_warn_gb": 5}, "不认识的键（尤其是密钥）不留"
+                    "reading_warn_gb": 5, "edge_voice": "zh-CN-XiaoxiaoNeural", "rate": 0, "pitch": 0,
+                    "volume": 80}, "不认识的键（尤其是密钥）不留"
 
 
 def test_the_reading_settings_are_clamped_and_never_touch_the_disk(monkeypatch):
@@ -195,7 +197,7 @@ def test_the_page_offers_the_source_as_a_dropdown():
     group = st.group("tts")
     assert group.config_key == "tts" and group.zone == "personal"
     by_id = {s.id: s for s in group.settings}
-    assert list(by_id) == ["provider", "minimax_voice", "minimax_model", "minimax_region",
+    assert list(by_id) == ["provider", "edge_voice", "rate", "pitch", "volume", "minimax_voice", "minimax_model", "minimax_region",
                            "reading_dir", "reading_cache_mb", "reading_warn_gb"]
     assert by_id["reading_dir"].control == "text"
     assert (by_id["reading_cache_mb"].control, by_id["reading_cache_mb"].bounds) == ("number", (50, 5000))
@@ -290,7 +292,7 @@ def test_with_minimax_selected_the_worker_gets_a_minimax_backend_and_its_own_cac
     app.processEvents()
 
     _use_minimax(service, minimax_model="speech-2.8-hd", minimax_voice="Chinese (Mandarin)_Gentleman")
-    service.cfg.set("voice_chime_rate", 20)
+    service.cfg.set("tts", {**service.cfg.get("tts"), "rate": 20})
     service.apply_config()
     service.speak("第一句")
 

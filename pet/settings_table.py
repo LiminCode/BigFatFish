@@ -36,6 +36,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -51,12 +52,13 @@ from . import tts_settings as tts
 from . import vault_sync as vs
 from . import work_briefing as wb
 from . import work_notes as wn
+from .voice_chime import VOICE_OPTIONS
 
 ZONES = ("personal", "work")                # 这一组设置管的是哪个账号那一侧的功能
 CONTROLS = ("toggle", "choice", "choice_or_text", "number", "text", "long_text", "lines", "records")
 COMMITS = ("immediate", "on_finish", "confirm")
 DISCLOSURES = ("primary", "advanced")
-ACTIONS = ("preview_sound",)                # 一项设置旁边能放的动作按钮
+ACTIONS = ("preview_sound", "preview_voice")   # 一项设置旁边能放的动作按钮
 _TEXT_CONTROLS = ("text", "long_text")
 
 
@@ -377,6 +379,11 @@ def _sound_event(event: str, title: str, hint: str) -> tuple[Setting, Setting]:
 _MINIMAX_VOICE_LABELS = tuple((voice, "settings.tts.voice." + voice.split("_", 1)[1].lower()) for voice in minimax_tts.VOICES)
 
 
+#: edge-tts 的内置音色在下拉里显示的名字：键和设置窗口原来用的那组一样
+_EDGE_VOICE_LABELS = tuple((voice, "settings.voice.option_" + re.sub(r"[^a-z0-9]+", "_", voice.lower()).strip("_"))
+                           for voice, _name in VOICE_OPTIONS)
+
+
 #: 会话小鱼上限的硬顶，抄自 ``config.SESSION_PETS_MAX_CAP``（不能导入 ``pet.config``：它经 speech_bubble_text 带进 Qt，
 #: 而本模块要在没有 Qt 的进程里能用）。两边对不上时 ``tests/test_settings_table.py`` 会红。
 _SESSION_PETS_MAX_CAP = 40
@@ -488,11 +495,17 @@ GROUPS: tuple[Group, ...] = (
     ), title_key="settings.vault_sync.section"),
     # 语音合成来源（2026-12-13）：整条语音通道（报时、节日语音、台词朗读、「等你时念一句」）用哪个服务合成。
     # MiniMax 的音色是下拉 + 自填（自己克隆的音色）；密钥不在这张表里——它在系统钥匙串，页面只管选来源。
-    # 音色 / 语速 / 音量那几项（voice_chime_*）还在设置窗口的「语音」里，等 M7 搬那一组时并过来。
+    # edge-tts 的音色 / 语速 / 音调 / 音量 2026-12-19 从设置窗口「语音」搬来（原 voice_chime_*）；「试听」按存着的设置念一句。
     # 后三项是长材料朗读（ADR 0025）：朗读目录只是一段文字（盘符在不在到用的时候才看），两个数字由 tts.normalize 夹在范围里。
     Group("tts", "voice", tts.CONFIG_KEY, "personal", tts.normalize, (
         Setting("provider", "choice", choices=tts.PROVIDERS,
-                labels=tuple((provider, f"settings.tts.provider.{provider}") for provider in tts.PROVIDERS)),
+                labels=tuple((provider, f"settings.tts.provider.{provider}") for provider in tts.PROVIDERS),
+                action="preview_voice"),
+        Setting("edge_voice", "choice_or_text", choices=tuple(voice for voice, _name in VOICE_OPTIONS),
+                labels=_EDGE_VOICE_LABELS),
+        Setting("rate", "number", bounds=(-100, 100), unit="settings.unit.percent"),
+        Setting("pitch", "number", bounds=(-50, 50), unit="settings.unit.hz"),
+        Setting("volume", "number", bounds=(0, 100), unit="settings.unit.percent"),
         Setting("minimax_voice", "choice_or_text", choices=minimax_tts.VOICES, labels=_MINIMAX_VOICE_LABELS),
         Setting("minimax_model", "choice", choices=minimax_tts.MODELS),
         Setting("minimax_region", "choice", choices=minimax_tts.REGIONS, disclosure="advanced",

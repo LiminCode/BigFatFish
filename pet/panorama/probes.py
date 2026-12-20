@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
 
-from .. import claude_hooks, config_backup, data_stores, personal_vault, run_journal, vault_sync, work_notes
+from .. import claude_hooks, config_backup, data_stores, minimax_tts, personal_vault, run_journal, tts_health, vault_sync, work_notes
 from . import claude_home_probe, features, storage_probe, store_walk
 
 SecretGet = Callable[[str], str]
@@ -286,6 +286,7 @@ def windows_side(cfg: dict, *, cfg_path: str | Path, secret_get: SecretGet, api_
         "cfg_path": str(cfg_path), "cfg_mtime": cfg_mtime,
         "providers": providers(cfg, secret_get), "api_health": {"state": api_health[0], "detail": api_health[1]},
         "github_token": secret_tail(secret_get("connector/github")),
+        "voice": {"key": secret_tail(secret_get(minimax_tts.SECRET_REF)), "health": tts_health.snapshot()},
         "chat": {"github_connector": bool(chat.get("github_connector")), "knowledge_base_enabled": bool(chat.get("knowledge_base_enabled")),
                  "knowledge_base_repo": str(chat.get("knowledge_base_repo") or "")},
         "config_backup": config_backup.normalize(cfg.get("config_backup")),

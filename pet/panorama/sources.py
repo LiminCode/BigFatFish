@@ -9,10 +9,12 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import re
 from typing import Callable
 
 from .. import data_stores as ds
+from .. import minimax_tts
 from .. import settings_table
 from ..i18n import t
 from . import activity, features, files, memory_scope, places
@@ -332,6 +334,73 @@ def model_services(g: Graph, f: dict) -> None:
             g.quest("unknown", L("quest.not_checked", name=p["name"]), f"prov_{p['id']}")
 
 
+#: 语音磁贴和来源磁贴上的「现在检查」
+CHECK_VOICE = {"name": "check_voice", "words": "voice_check", "ask": False, "body": {}}
+
+
+def _voice_result(source: str, row: dict | None) -> str:
+    """一个语音来源最近一次结果 → 一句话。没试过就说没试过。"""
+    if not row:
+        return L("voice.untried")
+    when = dt.datetime.fromtimestamp(row.get("at") or 0).strftime("%H:%M")
+    if row.get("ok"):
+        return L("voice.ok_at", when=when)
+    return L("voice.bad_at", when=when, why=_voice_why(source, row))
+
+
+def _voice_why(source: str, row: dict) -> str:
+    code, detail = row.get("code") or 0, str(row.get("detail") or "")
+    if source == "minimax" and code in _VOICE_CODES:
+        return L(f"voice.why.{_VOICE_CODES[code]}")
+    return " · ".join(str(x) for x in (code if code > 0 else "", detail) if x) or L("voice.why.unknown")
+
+
+#: MiniMax 的错误码 → 原因的键；别的码照原样带上服务给的说明
+_VOICE_CODES = {1008: "balance", 1004: "bad_key", 2049: "bad_key", 1002: "rate_limit", -2: "network"}
+
+
+@source
+def voice_services(g: Graph, f: dict) -> None:
+    """语音的两个来源各一块磁贴：MiniMax（付费、要密钥）和微软的 Edge 朗读（免费）。「语音」那项功能连过去。
+
+    颜色照实：试通过才流动；没试过是灰的；密钥没有、上一次没成是红的。"""
+    voice = f.get("voice")
+    s = ((f["features"].get("tts") or {}).get("tts")) or {}
+    if not voice or not s:
+        return
+    key, health, in_use = voice.get("key") or {}, voice.get("health") or {}, s.get("provider")
+    host = minimax_tts.HOSTS.get(s.get("minimax_region"), minimax_tts.HOSTS[minimax_tts.DEFAULT_REGION])
+    last = health.get("minimax")
+    if not key.get("present"):
+        state = "bad" if in_use == "minimax" else "unknown"
+    else:
+        state = "unknown" if not last else "live" if last.get("ok") else "bad"
+    key_line = L("key.tail", tail=key.get("tail", "")) if key.get("present") else L("key.none")
+    g.node("voice_minimax", "cloud_personal", 2, "provider", L("voice.minimax"), s.get("minimax_model", ""), state, "big",
+           icon="bell", lines=[host, key_line], badge=L("in_use") if in_use == "minimax" else "",
+           facts=[[L("fact.key"), L("key.where", ref=minimax_tts.SECRET_REF, tail=key.get("tail", "")) if key.get("present")
+                   else L("key.missing")],
+                  [L("fact.address"), host], [L("fact.model"), s.get("minimax_model", "")], [L("voice.fact.voice"), s.get("minimax_voice", "")],
+                  [L("voice.fact.last"), _voice_result("minimax", last)], [L("fact.note"), L("voice.note_minimax")]],
+           actions=[dict(CHECK_VOICE)], source=_src(f["cfg_path"], "tts"))
+    edge = health.get("edge")
+    edge_state = "unknown" if not edge else "live" if edge.get("ok") else "bad"
+    g.node("voice_edge", "cloud_personal", 2, "provider", L("voice.edge"), L("voice.free"), edge_state, "big", icon="bell",
+           lines=[s.get("edge_voice", ""), L("voice.no_key_needed")], badge=L("in_use") if in_use == "edge" else "",
+           facts=[[L("voice.fact.voice"), s.get("edge_voice", "")], [L("voice.fact.last"), _voice_result("edge", edge)],
+                  [L("fact.note"), L("voice.note_edge")]],
+           actions=[dict(CHECK_VOICE)], source=_src(f["cfg_path"], "tts"))
+    for node_id, node_state in (("voice_minimax", state), ("voice_edge", edge_state)):
+        g.edge("f_tts", node_id, "personal", _EDGE_FOR_NODE.get(node_state, "unknown"))
+    if in_use == "minimax" and not key.get("present"):
+        g.quest("bad", L("voice.quest.no_key"), "voice_minimax")
+    elif last and not last.get("ok"):
+        g.quest("bad", L("voice.quest.failed", name=L("voice.minimax"), why=_voice_why("minimax", last)), "voice_minimax")
+    if edge and not edge.get("ok"):
+        g.quest("bad" if in_use == "edge" else "info", L("voice.quest.failed", name=L("voice.edge"), why=_voice_why("edge", edge)),
+                "voice_edge")
+
+
 @source
 def fish_features(g: Graph, f: dict) -> None:
     active = next((p for p in f["providers"] if p["active"]), None)
@@ -344,7 +413,9 @@ def fish_features(g: Graph, f: dict) -> None:
         s = f["features"][feature.id]
         node_id = f"f_{feature.id}"
         when = s["when"] or (L("when.every", n=s["every_minutes"]) if s["every_minutes"] else "")
-        if feature.route == "link":
+        if s.get("tts"):                # 语音和联动排在一列，但它说的是实际在用哪个来源，不是「监视 + hooks」
+            sub = s["model"]
+        elif feature.route == "link":
             sub = L("link.on") if s["enabled"] else L("state.off")
         elif feature.follows_provider:
             sub = _model_line(active["model"], active["effort"]) if active else L("no_provider")

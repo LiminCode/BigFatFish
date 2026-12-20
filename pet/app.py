@@ -41,6 +41,7 @@ from . import catalog
 from . import click_sound
 from . import overlay_instance_gate as overlay_gate_mod
 from . import self_talk_voice
+from . import tts_settings
 from . import slot_manager as slot_manager_mod
 from . import webm_clip as webm_clip_mod
 from .config import APP_DIR_NAME, Config, _default_base
@@ -1563,6 +1564,12 @@ class AppShell:
             except Exception:
                 logging.exception("停止语音报时服务失败")
             self.voice_chime_service = None
+
+    def _preview_voice(self) -> bool:
+        """配置全景语音那一组的「试听」：按存着的设置念一句。通道没开着就为这一句建起来。"""
+        service = self.ensure_audio_channel()
+        service.apply_config()
+        return bool(service.speak(t("panorama.voice.preview_text"), log_tag="语音试听"))
 
     # ------------------------------------------------------------ 功能门控（节日提醒）
     def _festival_wanted(self) -> bool:
@@ -3935,6 +3942,11 @@ class AppShell:
                               panorama_reports.PERSONAL_BRIEFING: panorama_reports.generate_briefing(personal_service),
                               panorama_notes.SLACK_WATCH: panorama_notes.check_slack(slack_watch_service)}),
                          panorama_actions.PREVIEW_SOUND_ACTION: panorama_actions.preview_sound(lambda: self.config),
+                         panorama_actions.PREVIEW_VOICE_ACTION: panorama_actions.preview_voice(self._preview_voice),
+                         panorama_actions.CHECK_VOICE_ACTION: panorama_actions.check_voice(
+                             lambda: tts_settings.normalize(self.config.get(tts_settings.CONFIG_KEY)),
+                             lambda work: self._panorama_service.on_gui(work),
+                             lambda side: self._panorama_service.refresh(side)),
                          panorama_actions.CHECK_REMOTE_ACTION: panorama_actions.check_remote(
                              vault_repos, lambda work: self._panorama_service.on_gui(work),
                              lambda side: self._panorama_service.refresh(side), journal=self._runs(), lock=self._vault_sync().lock,
