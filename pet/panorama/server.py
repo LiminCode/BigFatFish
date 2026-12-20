@@ -33,6 +33,7 @@ import secrets
 import socket
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,6 +47,7 @@ MAX_BODY = 17 << 20                 # 写请求正文上限 17 MiB：随手记�
                                     # 设置和记忆文件都远小于它。只认本机回环、要令牌，正文读进内存一次就丢
 POLL_SECONDS = 2.0                  # 服务线程多久醒一次看「该不该停」；stop() 会敲门叫醒它，这个间隔只是兜底
 REQUEST_TIMEOUT = 10.0              # 一条连接最多占一个线程这么久（挡只连不发的慢连接）
+DRAIN_LIMIT = 2 * MAX_BODY          # 被拒的请求最多再读这么多丢掉（见 _discard_unread）；要大过 MAX_BODY，超限的那次也得拿到 413
 
 #: 浏览器不肯打开的端口（页面只剩一张 ERR_UNSAFE_PORT）里 1023 以上的全部：Chromium ``net/base/port_util.cc`` 的
 #: kRestrictedPorts，Chrome、Edge、Qt WebEngine 同一张表。Windows 的动态端口段从 1024 起时系统会分到它们。
@@ -396,8 +398,35 @@ class _RequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"                   # 一问一答就关连接：没有连接复用要管
 
     def _respond(self) -> None:
-        response = self.server_ref.handle(self.command, self.path, self.headers, self.rfile.read, self.server)
+        self._consumed = 0
+        response = self.server_ref.handle(self.command, self.path, self.headers, self._read_body, self.server)
         self._send(response)
+        self._discard_unread()
+
+    def _read_body(self, length: int) -> bytes:
+        data = self.rfile.read(length)
+        self._consumed = len(data)
+        return data
+
+    def _discard_unread(self) -> None:
+        """守门拒掉的请求正文还没读。带着没读的数据关连接，对端收到的是连接重置，刚发的答复跟着丢（Windows 上
+        最明显），所以读走丢掉再关。先关写端，对端立刻看到答复结束；丢弃有大小和时间上限。"""
+        try:
+            left = min(int(self.headers.get("Content-Length", "0")), DRAIN_LIMIT) - self._consumed
+        except ValueError:
+            return
+        if left <= 0:
+            return
+        deadline = time.monotonic() + self.timeout
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            while left > 0 and time.monotonic() < deadline:
+                chunk = self.rfile.read1(min(left, 1 << 16))
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except OSError:
+            log.debug("配置全景服务：丢弃正文时对端断开或超时", exc_info=True)
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _respond
     do_OPTIONS = do_HEAD = do_TRACE = do_CONNECT = _respond     # 都会在守门里得到 405

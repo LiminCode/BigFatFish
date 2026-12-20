@@ -367,6 +367,38 @@ def test_write_without_a_length_is_rejected(server):
     assert status == 411
 
 
+#: 比回环套接字缓冲区大得多：服务端不把它读走，客户端就一定还在发
+LARGE = b"x" * (8 << 20)
+
+
+@pytest.mark.parametrize("status, path, extra, body", [
+    (401, "/api/echo", {"token": "wrong"}, LARGE),
+    (403, "/api/echo", {"origin": None}, LARGE),
+    (404, "/api/nope", {}, LARGE),
+    (415, "/api/echo", {"headers": {"Content-Type": "text/plain"}}, LARGE),
+    (413, "/api/echo", {}, b"x" * (srv.MAX_BODY + 1)),
+], ids=["bad_token", "no_origin", "unknown_path", "not_json", "too_large"])
+def test_a_rejected_write_still_gets_its_answer(server, status, path, extra, body):
+    """不等正文读完就拒绝：关连接时还有没读的数据，对端收到的是连接重置，拒绝原因丢了（Windows 上是
+    ``ConnectionAbortedError``）。多发几次，碰运气读得完的那一次说明不了什么。"""
+    kwargs = {"origin": server.base_url, **extra}
+    for _ in range(5):
+        assert _call(server, "POST", path, body=body, **kwargs)[0] == status
+
+
+def test_a_rejected_write_whose_body_never_comes_is_answered_and_closed_at_once(server):
+    """声明了正文却一直不发的连接：答复照样马上给，服务端这一侧也马上关写端。"""
+    import socket
+
+    with socket.create_connection(("127.0.0.1", server.port), timeout=5) as client:     # 小于 REQUEST_TIMEOUT
+        client.sendall(f"POST /api/echo HTTP/1.1\r\nHost: 127.0.0.1:{server.port}\r\n"
+                       f"Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n".encode("ascii"))
+        received = b""
+        while chunk := client.recv(4096):
+            received += chunk
+    assert received.startswith(b"HTTP/1.0 403")
+
+
 @pytest.mark.parametrize("method", ["OPTIONS", "HEAD", "TRACE", "DELETE"])
 def test_methods_without_a_route_are_refused(server, method):
     status, headers, _body = _call(server, method, origin=server.base_url)
