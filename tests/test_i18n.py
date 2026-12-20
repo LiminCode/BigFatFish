@@ -101,3 +101,10 @@ def test_config_sets_the_language_on_load_and_reload(tmp_path):
     config.set("ui_language", "klingon")
     config.save()
     assert Config(tmp_path).get("ui_language") == "zh"
+
+
+def test_no_text_talks_about_development_phases():
+    """「第一期」「phase 2」是开发排期，做完就过期：界面上说现在能做什么，不说排到哪一步。"""
+    phase = re.compile(r"第[一二三四五六七八九十\d]+期|\bphase\s*\d", re.I)
+    stale = [f"{lang}: {key}" for lang in ("zh", "en") for key, text in i18n.table(lang).items() if phase.search(text)]
+    assert stale == []
