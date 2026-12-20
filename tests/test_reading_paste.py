@@ -137,7 +137,7 @@ def test_a_paste_that_cannot_start_says_why_and_nothing_is_remembered(setup, tmp
 def test_the_stats_line_counts_parts_and_cost(setup):
     service, _config, _calls, _out = setup
     answer = _action(service)({"op": "measure", "text": "这是一句话。" * 2000, "model": "speech-2.8-hd"})
-    assert "段" in answer["stats"] and "24000" in answer["stats"]
+    assert "段" in answer["stats"] and "22000" in answer["stats"], "2000 句：汉字 10000 个算两个，句号 2000 个算一个"
 
 
 def test_choosing_a_folder_answers_at_once_and_the_pick_reaches_the_page(setup, tmp_path):
@@ -159,6 +159,38 @@ def test_choosing_a_folder_answers_at_once_and_the_pick_reaches_the_page(setup, 
     assert _wait(lambda: changed)
     block = _page(service, config)
     assert seen == ["D:\\old"] and block["folder"] == str(other) and block["picked"] == before + 1
+
+
+def test_the_bill_uses_what_minimax_reports_and_progress_shows_while_generating(setup, tmp_path):
+    out = setup[3]
+    config = setup[1]
+    held, seen = [], []
+
+    def synth(text, **_kwargs):
+        audio = minimax_tts.Audio(b"mp3")
+        audio.billed = 1000
+        return audio
+
+    service = ReadingService(config, synth=synth, key=lambda: KEY, spawn=held.append)
+    try:
+        assert _action(service)(_paste(out, "这是一句话。" * 2000, confirmed=True))["state"] == "started"
+        block = _page(service, config)
+        assert block["progress"] == {"done": 0, "total": 3, "text": "已完成 0/3 段"} and not block["bill"]
+        service.changed.connect(lambda: seen.append((_page(service, config)["progress"] or {}).get("text")))
+        held[0]()
+        assert _wait(lambda: not service.busy)
+        assert [text for text in seen if text] == ["已完成 1/3 段", "已完成 2/3 段", "已完成 3/3 段"]
+        block = _page(service, config)
+        assert block["progress"] is None
+        assert "3,000" in block["bill"] and "$0.18" in block["bill"] and "22,000" in block["bill"] and "$1.32" in block["bill"]
+    finally:
+        service.stop()
+
+
+def test_without_a_reported_count_the_bill_says_it_is_an_estimate():
+    text = reading_page.bill_text({"chunks": 2, "billed": 1000, "actual": 0, "model": "speech-2.8-hd"})
+    assert "没回实际计费字符" in text and "$0.10" in text
+    assert reading_page.bill_text({"chunks": 0, "billed": 0}) == ""
 
 
 def test_the_default_name_is_the_first_line_and_the_date():
