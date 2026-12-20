@@ -10,13 +10,13 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
-from pet import i18n, minimax_tts, reading
+from pet import folder_picker, i18n, minimax_tts, reading
 from pet import tts_settings as ts
 from pet.config import Config
 from pet.reading_service import ReadingService
-from pet.reading_window import ReadingPasteWindow, default_name
+from pet.panorama import reading_page
 
 app = QApplication.instance() or QApplication([])
 KEY = "sk-api-secret-0000000000ABCD"
@@ -55,11 +55,6 @@ def setup(tmp_path):
     service.stop()
 
 
-def _window(service, config, **kwargs):
-    kwargs.setdefault("ask", lambda _title, _question: True)
-    return ReadingPasteWindow(config, service, now=lambda: NOW, **kwargs)
-
-
 def test_a_long_paste_is_split_and_joined_into_one_file_with_the_chosen_model(setup):
     service, _config, calls, out = setup
     text = "这是一句话。" * 2000                       # 计费字符两万多：要切成几段
@@ -90,49 +85,84 @@ def test_it_never_overwrites_and_never_creates_the_folder(setup):
     assert len(calls) == 1
 
 
+def _action(service, **kwargs):
+    return reading_page.action(lambda: service, now=lambda: NOW, **kwargs)
+
+
+def _page(service, config):
+    build = reading_page.provider(lambda: service, config, lambda work: work(), key=lambda: KEY)
+    return build()["paste"]
+
+
+def _paste(folder, text, **extra):
+    return {"op": "start", "source": "paste", "text": text, "model": "speech-2.6-turbo", "folder": str(folder), "name": "", **extra}
+
+
 def test_an_expensive_paste_asks_first_and_no_means_nothing_is_sent(setup):
-    service, config, calls, out = setup
-    asked = []
-    window = _window(service, config, ask=lambda _title, question: asked.append(question) or False)
-    window.text_edit.setPlainText("字" * 4000)          # 8000 计费字符，超过 $0.20
-    window.start()
-    assert asked and "$" in asked[0]
+    service, _config, calls, out = setup
+    answer = _action(service)(_paste(out, "字" * 4000))          # 8000 计费字符，超过 $0.20
+    assert answer["state"] == "needs_confirm" and "$" in answer["confirm"]
     assert calls == [] and list(out.iterdir()) == []
 
 
-def test_the_window_remembers_the_folder_and_model_and_reports_where_it_saved(setup, tmp_path):
+def test_the_page_starts_a_paste_remembers_the_choice_and_says_where_it_saved(setup, tmp_path):
     service, config, _calls, _out = setup
     other = tmp_path / "other"
     other.mkdir()
     opened = []
-    window = _window(service, config, choose_folder=lambda _start: str(other), open_folder=opened.append)
-    window.browse_btn.click()
-    window.model_buttons["speech-2.6-turbo"].click()
-    window.text_edit.setPlainText("# 第一章\n\n很久以前。")
-    window.start()
-    assert _wait(window.open_btn.isEnabled)
+    action = _action(service, open_folder=opened.append)
+    assert action({"op": "open_folder"})["state"] == "missing"
 
+    assert action(_paste(other, "# 第一章\n\n很久以前。"))["state"] == "started"
+    assert _wait(lambda: not service.busy)
     saved = other / "第一章 12-19.mp3"
-    assert saved.is_file() and str(saved) in window.status_label.text()
-    window.open_btn.click()
-    assert opened == [str(other)]
+    block = _page(service, config)
+    assert saved.is_file() and str(saved) in block["result"] and block["can_open"] and not block["bad"]
+    assert action({"op": "open_folder", "path": "C:\\Windows"})["state"] == "opened"
+    assert opened == [str(other)], "开哪个文件夹由服务定，页面送来的路径不认"
 
     settings = ts.normalize(config.get(ts.CONFIG_KEY))
     assert (settings["paste_dir"], settings["paste_model"]) == (str(other), "speech-2.6-turbo")
-    assert settings["minimax_model"] == "speech-2.8-turbo", "窗口里选的模型不改肥鱼自己出声用的那个"
-    reopened = _window(service, config)
-    assert reopened.folder_edit.text() == str(other) and reopened.model() == "speech-2.6-turbo"
+    assert settings["minimax_model"] == "speech-2.8-turbo", "页面上选的模型不改肥鱼自己出声用的那个"
+    assert (block["folder"], block["model"]) == (str(other), "speech-2.6-turbo")
+
+
+def test_a_paste_that_cannot_start_says_why_and_nothing_is_remembered(setup, tmp_path):
+    service, config, calls, _out = setup
+    answer = _action(service)(_paste(tmp_path / "nope", "你好。"))
+    assert answer["state"] == "missing" and "没有这个文件夹" in answer["message"]
+    assert not calls and not ts.normalize(config.get(ts.CONFIG_KEY))["paste_dir"]
 
 
 def test_the_stats_line_counts_parts_and_cost(setup):
+    service, _config, _calls, _out = setup
+    answer = _action(service)({"op": "measure", "text": "这是一句话。" * 2000, "model": "speech-2.8-hd"})
+    assert "段" in answer["stats"] and "24000" in answer["stats"]
+
+
+def test_choosing_a_folder_answers_at_once_and_the_pick_reaches_the_page(setup, tmp_path):
     service, config, _calls, _out = setup
-    window = _window(service, config)
-    window.text_edit.setPlainText("这是一句话。" * 2000)
-    assert _wait(lambda: "段" in window.stats_label.text() and "24000" in window.stats_label.text())
+    other = tmp_path / "picked"
+    other.mkdir()
+    seen, changed = [], []
+
+    def choose(parent, _title, start):
+        assert isinstance(parent, QWidget)
+        seen.append(start)
+        return str(other)
+
+    service.changed.connect(lambda: changed.append(True))
+    action = _action(service, choose_folder=lambda start: folder_picker.ask_folder("选", start, service.folder_picked, choose=choose))
+    before = _page(service, config)["picked"]
+    assert action({"op": "browse", "folder": "D:\\old"}) == {"op": "browse", "state": "opened"}
+    assert seen == [], "对话框还没弹：请求先回去"
+    assert _wait(lambda: changed)
+    block = _page(service, config)
+    assert seen == ["D:\\old"] and block["folder"] == str(other) and block["picked"] == before + 1
 
 
 def test_the_default_name_is_the_first_line_and_the_date():
-    assert default_name("\n\n## 读书笔记：习惯。\n正文", NOW) == "读书笔记：习惯 12-19"
-    assert default_name("```\ncode only\n```", NOW).endswith(" 12-19")
-    assert len(default_name("长" * 500, NOW)) == 36
+    assert reading_page.default_name("\n\n## 读书笔记：习惯。\n正文", NOW) == "读书笔记：习惯 12-19"
+    assert reading_page.default_name("```\ncode only\n```", NOW).endswith(" 12-19")
+    assert len(reading_page.default_name("长" * 500, NOW)) == 36
     assert set(minimax_tts.MODELS) == set(reading.USD_PER_MILLION), "每个能选的模型都要有价钱"

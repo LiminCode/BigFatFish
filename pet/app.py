@@ -35,8 +35,9 @@ from PySide6.QtCore import QObject, QPoint, QRect, QTimer, Qt, Signal
 from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, QWidget
 
+from . import folder_picker
 from . import autostart as autostart_mod
-from .i18n import current_language, t
+from .i18n import t
 from . import catalog
 from . import click_sound
 from . import overlay_instance_gate as overlay_gate_mod
@@ -3522,27 +3523,22 @@ class AppShell:
             logging.exception("长材料朗读接线失败")
 
     def open_reading_paste(self) -> bool:
-        """「长文转语音」小窗（``reading_window``）：整个进程一个，再点一次就把它拿到前面。"""
+        """「长文转语音」：在浏览器里打开朗读页，贴一段字的那一块在最上面。"""
         try:
             self._start_reading()                       # 幂等；朗读服务没起来过（单宠旧拓扑）就现在起
-            service = getattr(self, "_reading", None)
-            if service is None:
-                return False
-            window = getattr(self, "_reading_window", None)
-            if window is None or not shiboken6.isValid(window) or window.language != current_language():
-                from .reading_window import ReadingPasteWindow
-
-                if window is not None and shiboken6.isValid(window):
-                    window.close()
-                    window.deleteLater()
-                window = self._reading_window = ReadingPasteWindow(self.config, service)
-            window.showNormal()
-            window.raise_()
-            window.activateWindow()
-            return True
+            return getattr(self, "_reading", None) is not None and self._open_report("reading")
         except Exception:  # noqa: BLE001 - 菜单项和页面按钮不许抛
-            logging.exception("长文转语音：窗口打不开")
+            logging.exception("长文转语音：朗读页打不开")
             return False
+
+    def _choose_reading_folder(self, current: str) -> None:
+        """朗读页上的「选择…」：弹系统的选文件夹对话框，挑好了记下、页面自己换上。"""
+        def picked(folder: str) -> None:
+            service = getattr(self, "_reading", None)
+            if service is not None:
+                service.folder_picked(folder)
+
+        folder_picker.ask_folder(t("reading.paste.folder"), current, picked)
 
     def _start_vault_sync(self) -> None:
         """知识库定时同步（可选服务，2026-11-22）：每分钟看一眼该不该跑，开关默认关。不需要 WSL、不调模型。
@@ -3985,7 +3981,9 @@ class AppShell:
                          panorama_reports.ORGANIZE_ACTION: panorama_reports.organize_captures(
                              lambda: getattr(self, "_capture_organizer", None)),
                          panorama_reports.REVIEW_ACTION: panorama_reports.review_action(lambda: getattr(self, "_review", None)),
-                         panorama_reading.ACTION: panorama_reading.action(reading_service),
+                         panorama_reading.ACTION: panorama_reading.action(
+                             reading_service, choose_folder=self._choose_reading_folder,
+                             open_folder=folder_picker.open_folder),
                          panorama_reports.OBSIDIAN_ACTION: panorama_actions.generate_report(
                              {panorama_reports.PERSONAL_BRIEFING: panorama_reports.open_obsidian(personal)}),
                          panorama_notes.NOTE_ACTION: panorama_notes.note_action({panorama_notes.WORK_NOTES: notes_service,

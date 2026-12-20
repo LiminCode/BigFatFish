@@ -180,19 +180,16 @@ def test_without_an_island_the_health_is_simply_unknown(tmp_path, fake_service):
         _teardown_shell(shell)
 
 
-def test_shell_opens_one_paste_window_for_the_menu_and_the_tile_button(tmp_path, fake_service):
-    """右键菜单和全景按钮走同一个方法：没起过朗读服务就现起，窗口整个进程一扇。"""
+def test_shell_opens_the_reading_page_for_the_menu_and_the_tile_button(tmp_path, fake_service, monkeypatch):
+    """右键菜单和全景按钮走同一个方法：没起过朗读服务就现起，然后在浏览器里开朗读页。"""
     from tests.test_island_shell_wiring import _make_shell, _teardown_shell
 
     shell = _make_shell(tmp_path)
     shell.app = app
+    opened: list[str] = []
+    monkeypatch.setattr(shell, "_open_report", lambda name, **_kwargs: opened.append(name) or True)
     try:
         assert shell.open_reading_paste() is True
-        first = shell._reading_window
-        assert first.isVisible() and first.windowTitle() == "长文转语音"
-        assert shell.open_reading_paste() is True and shell._reading_window is first
+        assert opened == ["reading"] and shell._reading is not None
     finally:
-        window = getattr(shell, "_reading_window", None)
-        if window is not None:
-            window.close()
         _teardown_shell(shell)
