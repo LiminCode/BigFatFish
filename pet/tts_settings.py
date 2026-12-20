@@ -77,7 +77,7 @@ def normalize(raw: Any) -> dict:
         "reading_dir": folder or DEFAULT_READING_DIR,
         "reading_cache_mb": _whole(raw.get("reading_cache_mb"), DEFAULT_READING_CACHE_MB, READING_CACHE_MB_RANGE),
         "reading_warn_gb": _whole(raw.get("reading_warn_gb"), DEFAULT_READING_WARN_GB, READING_WARN_GB_RANGE),
-        # 「长文转语音」小窗上次用的目录和模型；空 = 还没用过，跟着朗读目录和上面的模型
+        # 朗读页「长文转语音」上次用的目录和模型；空 = 还没用过，跟着朗读目录和上面的模型
         "paste_dir": pasted,
         "paste_model": last_model if last_model in minimax_tts.MODELS else "",
     }
