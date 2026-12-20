@@ -10,7 +10,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 
 from pet import i18n
@@ -25,6 +25,13 @@ SVG = render.PAGE_DIR / "sessions-icon.svg"
 @pytest.fixture(autouse=True)
 def _app():
     yield QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def _icon_handles(monkeypatch):
+    """``QImage.toHICON`` 只有 Windows 有；别的平台给个按边长区分的假句柄，照看的节奏照样测。"""
+    if not hasattr(QImage, "toHICON"):
+        monkeypatch.setattr(window_icon.WindowIconKeeper, "_icon", lambda self, size: 1000 + size)
 
 
 class _Browser:

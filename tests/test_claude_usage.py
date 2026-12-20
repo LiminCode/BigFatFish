@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import PureWindowsPath
 
 import pytest
 
@@ -270,7 +271,8 @@ def test_wsl_roots_come_from_running_distros_and_their_home_folders(tmp_path):
     assert wsl_projects_roots(distros=[], running=[], share=unc) is None, "没有 WSL：就一个账号"
     assert wsl_projects_roots(distros=["Ubuntu"], running=[], share=unc) == [], "没在运行：不碰共享（碰了会把它拉起来）"
     assert wsl_projects_roots(distros=["Ubuntu"], running=["Ubuntu"], share=lambda d: tmp_path / "nowhere") == []
-    assert str(wsl_share("Ubuntu-24.04") / "home") == r"\\wsl.localhost\Ubuntu-24.04\home"
+    # 按 Windows 的读法比：posix 上 Path 用 "/" 拼，共享只有 Windows 上才有
+    assert PureWindowsPath(wsl_share("Ubuntu-24.04") / "home") == PureWindowsPath(r"\\wsl.localhost\Ubuntu-24.04\home")
 
 
 def test_running_distros_are_read_from_wsl_exe():

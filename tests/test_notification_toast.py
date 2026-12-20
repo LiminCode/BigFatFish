@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -140,7 +141,9 @@ def test_topmost_watchdog_runs_while_cards_are_shown_and_stops_after(stack):
     stack._watch.setInterval(10)
     stack.push(_notice(1))
     assert stack._watch.isActive()
-    QTest.qWait(120)
+    deadline = time.monotonic() + 5.0          # 等到第三次重插，别赌 120 ms 里一定跳得够三下（mac CI 上只跳了两下）
+    while raised.count(1) < 3 and time.monotonic() < deadline:
+        QTest.qWait(10)
     assert raised.count(1) >= 3
     stack.visible_cards()[0].dismiss("closed")
     app.processEvents()

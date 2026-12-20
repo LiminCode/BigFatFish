@@ -2,6 +2,7 @@
    （任务开始、每合成完一段、结束，服务都发布一份新的）。
 
    从上到下：要用户动手的说明（没有密钥、朗读目录或盘不在、还没有 inbox）、正在跑的任务（能取消）、播放器、
+   贴一段字（切段合成、接成一个 mp3；目录用系统对话框挑，浏览器拿不到本机路径）、
    收件箱（每个文件多少字、大约多少钱、「朗读」）、朗读库（每个 mp3 多大、「播放」）、占用。
    动作一律 POST /api/actions/reading：{op: start, source: inbox, id, confirmed?} / {op: cancel}。
    估价超过两毛的那一行带着 confirm（一句带数字的话）：点「朗读」先 confirm()，点了「是」才发、并带上 confirmed。
@@ -39,6 +40,7 @@ export function libraryHtml(rows, S, playing, dead) {
   var el = function (id) { return document.getElementById(id); };
   var dead = false, S = {}, R = {}, sending = false, playingName = '', hadJob = false;
   var player = makePlayer(api, el('player'), el('speeds'));
+  var model = '', serverModel = '', serverFolder = '', picked = 0, measureTimer = 0, measureSeq = 0;
 
   function gone() { dead = true; el('cancel').disabled = true; paint(); }   /* 令牌作废：重连也没用 */
   function say(text, cls) { el('status').textContent = text || ''; el('status').className = 'status' + (cls ? ' ' + cls : ''); }
@@ -47,6 +49,79 @@ export function libraryHtml(rows, S, playing, dead) {
   function paint() {
     el('inbox').innerHTML = inboxHtml(R.inbox, S, dead || sending || !!R.job);
     el('library').innerHTML = libraryHtml(R.library, S, player.loaded(), dead);
+    var busy = dead || sending || !!(R.paste && R.paste.busy);
+    el('paste-start').disabled = busy;
+    el('paste-browse').disabled = dead;
+    el('paste-open').disabled = dead;
+  }
+
+  function paintModels() {
+    el('paste-models').innerHTML = ((R.paste && R.paste.models) || []).map(function (name) {
+      return '<button type="button" class="spd' + (name === model ? ' on' : '') + '" data-model="' + esc(name) + '" aria-pressed="' + (name === model) + '">' + esc(name) + '</button>';
+    }).join('');
+  }
+
+  function showPaste(P) {
+    el('paste').hidden = !P;
+    if (!P) return;
+    var W = P.words || {};
+    el('paste-title').textContent = W.title || '';
+    el('paste-text').placeholder = W.placeholder || '';
+    el('paste-text').setAttribute('aria-label', W.placeholder || '');
+    el('paste-model-label').textContent = W.model || '';
+    el('paste-folder-label').textContent = W.folder || '';
+    el('paste-browse').textContent = W.browse || '';
+    el('paste-name-label').textContent = W.name || '';
+    el('paste-name').placeholder = W.name_hint || '';
+    el('paste-start').textContent = W.start || '';
+    el('paste-open').textContent = W.open_folder || '';
+    el('paste-voice').textContent = P.voice || '';
+    el('paste-result').textContent = P.result || '';
+    el('paste-result').className = 'result' + (P.bad ? ' bad' : '');
+    el('paste-open').hidden = !P.can_open;
+    el('paste-bill').textContent = P.bill || '';
+    el('paste-bill').hidden = !P.bill;
+    showProgress(P.progress);
+    /* 页面每合成完一段就重画一次：只有服务那边的值真的变了才盖掉用户正在改的 */
+    if (P.folder !== serverFolder || P.picked !== picked) { el('paste-folder').value = P.folder || ''; serverFolder = P.folder; picked = P.picked; }
+    if (P.model !== serverModel) { model = P.model; serverModel = P.model; }
+    paintModels();
+    if (!el('paste-stats').textContent) measure();
+  }
+
+  /* 多段时的进度条：一段都还没好的时候没有数值，浏览器画成来回走的样子 */
+  function showProgress(progress) {
+    el('paste-progress').hidden = !progress;
+    if (!progress) return;
+    var bar = el('paste-bar');
+    if (progress.done > 0 && progress.total > 0) { bar.max = progress.total; bar.value = progress.done; }
+    else bar.removeAttribute('value');
+    el('paste-progress-text').textContent = progress.text || '';
+  }
+
+  function measure() {
+    var seq = ++measureSeq;
+    api.post('/api/actions/reading', {op: 'measure', text: el('paste-text').value, model: model}).then(function (r) {
+      if (seq === measureSeq && r.status === 200) el('paste-stats').textContent = (r.body || {}).stats || '';
+    }).then(null, function () {});
+  }
+
+  function measureSoon() { clearTimeout(measureTimer); measureTimer = setTimeout(measure, 400); }
+
+  function startPaste(confirmed) {
+    if (dead || sending) return;
+    sending = true; paint(); say('');
+    api.post('/api/actions/reading', {op: 'start', source: 'paste', text: el('paste-text').value, model: model,
+      folder: el('paste-folder').value, name: el('paste-name').value, confirmed: !!confirmed}).then(function (r) {
+      var b = r.body || {}, state = r.status === 200 ? b.state : 'failed';
+      sending = false; paint();
+      if (state === 'needs_confirm') { if (confirm(b.confirm || '')) startPaste(true); return; }
+      el('paste-result').textContent = state === 'started' ? '' : (b.message || S.reading_failed || '');
+      el('paste-result').className = 'result bad';
+      el('paste-open').hidden = true;
+      if (state === 'started') el('paste-bill').hidden = true;
+      if (state === 'started') say(S.reading_started || '', 'ok');
+    }).then(null, function () { sending = false; paint(); say(S.report_action_lost || '', 'bad'); });
   }
 
   function show(data) {
@@ -71,6 +146,7 @@ export function libraryHtml(rows, S, playing, dead) {
     el('cancel').textContent = job && job.stopping ? S.reading_stopping || '' : S.reading_cancel || '';
     el('cancel').disabled = dead || !job || !!job.stopping;
     el('lists').hidden = !on;
+    showPaste(on ? R.paste : null);
     el('inbox-title').textContent = S.reading_inbox_title || '';
     el('library-title').textContent = S.reading_library_title || '';
     el('storage-title').textContent = S.reading_storage_title || '';
@@ -123,6 +199,23 @@ export function libraryHtml(rows, S, playing, dead) {
   }
   el('inbox').addEventListener('click', clicked);
   el('library').addEventListener('click', clicked);
+  el('paste-text').addEventListener('input', measureSoon);
+  el('paste-models').addEventListener('click', function (event) {
+    var b = event.target.closest ? event.target.closest('[data-model]') : null;
+    if (!b) return;
+    model = b.dataset.model; paintModels(); measure();
+  });
+  el('paste-start').addEventListener('click', function () { startPaste(false); });
+  el('paste-browse').addEventListener('click', function () {
+    api.post('/api/actions/reading', {op: 'browse', folder: el('paste-folder').value}).then(function (r) {
+      if (r.status !== 200) say(S.reading_failed || '', 'bad');
+    }).then(null, function () { say(S.report_action_lost || '', 'bad'); });
+  });
+  el('paste-open').addEventListener('click', function () {
+    api.post('/api/actions/reading', {op: 'open_folder'}).then(function (r) {
+      if (r.status !== 200 || (r.body || {}).state !== 'opened') say(S.reading_missing || '', 'bad');
+    }).then(null, function () { say(S.report_action_lost || '', 'bad'); });
+  });
   el('cancel').addEventListener('click', function () {
     if (dead) return;
     el('cancel').disabled = true;

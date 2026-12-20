@@ -4,6 +4,9 @@
 - **朗读页**（``/report/reading``，``provider``）：收件箱（每个文件多少字、大约多少钱、「朗读」）、朗读库（每个 mp3 多大、
   「播放」）、正在跑的任务（能取消）、占用（朗读库多大、朗读缓存多大和上限、超过提醒线的那句话）。页面上**没有删除**：
   朗读库是用户特意生成的，只告诉他占了多少、在哪，清理由他自己到文件夹里做。
+- **贴一段字**（页面最上面那一块）：贴进来的长文切段合成、接成一个 mp3，存到选的文件夹。动作里的 ``measure`` 数字数和段数、
+  ``browse`` 让肥鱼弹系统的选文件夹对话框（浏览器拿不到本机路径）、``start``（``source: paste``）开始、``open_folder`` 打开
+  刚写出文件的那个文件夹（路径在服务手里，页面不送）。
 - **复习卡上的「朗读」**（``listen_card``，``reports.review_page`` 调）：这张卡能不能听、正在生成到第几段、上次为什么没成。
 - **动作** ``POST /api/actions/reading``（``action``）：``{op: start, source: review, path}`` / ``{op: start, source: inbox, id}`` /
   ``{op: cancel}``。估价超过 ``reading.CONFIRM_USD`` 而请求里没带 ``confirmed``，回 ``needs_confirm`` 和那句带数字的话——
@@ -32,6 +35,10 @@ SETTINGS_GROUP = "tts"                  # 「设置」翻到配置全景的哪�
 MB, GB = 1 << 20, 1 << 30
 WARN_UNIT = GB                          # 设置里的提醒线按 GB 写
 _MEASURE_MAX = 600                      # 「这个文件多少字」的缓存最多记这么多个
+_NAME_HEAD = 30                         # 贴一段字没填文件名时，取第一行的这么多个字
+#: ``start_text`` 没开始的几种 → 给人看的那句话
+_PASTE_REFUSED = {"busy": "reading.paste.busy", "empty": "reading.error.empty", "no_drive": "reading.paste.no_drive",
+                  "missing": "reading.paste.missing"}
 #: 服务的错误码 → 给人看的那句话的键（``reading.error.<键>``）；不在这里的码说「错误码 N」
 _CODE_WORDS = {1008: "balance", 1004: "bad_key", 2049: "bad_key", reading.RATE_LIMIT_CODE: "rate_limit",
                minimax_tts.NETWORK: "network"}
@@ -59,6 +66,22 @@ def failure_text(state: str, code: int = 0) -> str:
     return t("reading.error.code", code=code) if code else t("reading.error.failed")
 
 
+def default_name(text: str, now: dt.datetime) -> str:
+    """没填文件名时叫什么：要念的第一行（截短）+ 月日。"""
+    head = next((line.strip() for line in reading.speakable(text[:2000]).splitlines() if line.strip()), "")
+    head = head[:_NAME_HEAD].strip(" 。.!！?？,，:：;；")
+    return f"{head or t('reading.paste.untitled')} {now:%m-%d}"
+
+
+def paste_stats(text: str, model: str) -> str:
+    """贴进来的字下面那一行：多少字、计费字符、切成几段、大约多少钱。"""
+    spoken = reading.speakable(text)
+    if not spoken.strip():
+        return t("reading.paste.stats_empty", limit=reading.CHUNK_BILLED)
+    return t("reading.paste.stats", chars=len(spoken), billed=reading.billed_chars(spoken),
+             chunks=len(reading.chunks(spoken)), usd=money(reading.estimate_usd(spoken, model)))
+
+
 def listen_card(service, note) -> dict:
     """（界面线程）复习页一张卡上的「朗读」：``{state, audio, progress, status, failed, confirm}``。
     ``confirm`` 非空 = 估价超过两毛，页面点「朗读」时先拿这句话问。"""
@@ -69,9 +92,14 @@ def listen_card(service, note) -> dict:
             "status": failure_text(info["error"], info["code"]) if failed else "", "failed": failed, "confirm": confirm}
 
 
-def action(service_of: Callable[[], object]) -> Callable[[object], dict]:
+def action(service_of: Callable[[], object], *, choose_folder: Callable[[str], None] | None = None,
+           open_folder: Callable[[str], None] | None = None,
+           now: Callable[[], dt.datetime] = dt.datetime.now) -> Callable[[object], dict]:
     """``POST /api/actions/reading``，在界面线程上跑（只查表、起线程，不等合成）。回 ``{op, state, …}``：
 
+    - ``measure`` ``{text, model}``：回 ``stats`` 那一行字；``browse`` ``{folder}``：弹系统对话框，马上回 ``opened``
+      （挑好了服务会发 ``changed``，页面自己换上）；``open_folder``：打开上次贴一段字写出文件的文件夹；
+    - ``start`` ``{source: paste, text, model, folder, name}``：``ReadingService.start_text``，没开始时带 ``message``；
     - ``start``：``ReadingService.start_review`` / ``start_inbox`` 的回答（started / ready 带 ``audio`` / busy / missing /
       failed），``needs_confirm`` 时带 ``confirm``（那句带数字的话）；
     - ``cancel``：``stopping`` / ``idle``。
@@ -81,13 +109,34 @@ def action(service_of: Callable[[], object]) -> Callable[[object], dict]:
     def run(body) -> dict:
         body = body if isinstance(body, dict) else {}
         op = body.get("op")
-        if op not in ("start", "cancel"):
+        if op not in ("start", "cancel", "measure", "browse", "open_folder"):
             raise ActionError(400, "bad_op")
         service = service_of()
         if service is None:
             raise ActionError(503, "unavailable")
         if op == "cancel":
             return {"op": op, "state": service.cancel()}
+
+        def field(name: str) -> str:
+            value = body.get(name)
+            return value if isinstance(value, str) else ""
+
+        if op == "measure":
+            model = field("model") if field("model") in minimax_tts.MODELS else service.settings()["minimax_model"]
+            return {"op": op, "state": "ok", "stats": paste_stats(field("text"), model)}
+        if op == "browse":
+            if choose_folder is None:
+                raise ActionError(503, "unavailable")
+            choose_folder(field("folder"))
+            return {"op": op, "state": "opened"}
+        if op == "open_folder":
+            last = service.snapshot()["last"]
+            if open_folder is None or not last or not last.get("path"):
+                return {"op": op, "state": "missing"}
+            open_folder(str(Path(last["path"]).parent))
+            return {"op": op, "state": "opened"}
+        if body.get("source") == "paste":
+            return _start_paste(service, field, body.get("confirmed") is True, now)
         source, confirmed = body.get("source"), body.get("confirmed") is True
         if source not in ("review", "inbox"):
             raise ActionError(400, "bad_source")
@@ -102,6 +151,63 @@ def action(service_of: Callable[[], object]) -> Callable[[object], dict]:
             answer["confirm"] = t("reading.confirm.generic", cost=f"{out['usd']:.2f}")
         return answer
     return run
+
+
+def _start_paste(service, field: Callable[[str], str], confirmed: bool, now: Callable[[], dt.datetime]) -> dict:
+    text, folder, model = field("text"), field("folder").strip(), field("model")
+    out = service.start_text(text, model=model, folder=folder, name=field("name").strip() or default_name(text, now()),
+                             confirmed=confirmed)
+    answer = {"op": "start", "state": out["state"]}
+    if out["state"] == "started":
+        service.remember_paste(folder=folder, model=model if model in minimax_tts.MODELS else "")
+    elif out["state"] == "needs_confirm":
+        answer["confirm"] = t("reading.confirm.generic", cost=f"{out['usd']:.2f}")
+    else:
+        answer["message"] = t(_PASTE_REFUSED.get(out["state"], "reading.error.failed"))
+    return answer
+
+
+def _usd(chars: int, rate: float) -> str:
+    usd = chars * rate / 1_000_000
+    return f"${usd:.2f}" if usd >= 0.01 else f"${usd:.4f}"
+
+
+def bill_text(last: dict) -> str:
+    """一次贴字合成花了多少：服务回了计费字符就按它算（旁边写上事前估计），没回就只能按估计。一段都没合成是空。"""
+    estimate, actual = last.get("billed", 0), last.get("actual", 0)
+    if not last.get("chunks") or not estimate:
+        return ""
+    rate = reading.USD_PER_MILLION.get(last.get("model", ""), max(reading.USD_PER_MILLION.values()))
+    words = {"rate": f"{rate:g}", "model": last.get("model", ""), "estimate": f"{estimate:,}", "est_usd": _usd(estimate, rate)}
+    if actual:
+        return t("reading.paste.bill.actual", actual=f"{actual:,}", usd=_usd(actual, rate), **words)
+    return t("reading.paste.bill.estimate", **words)
+
+
+def _paste_block(settings: dict, root: Path, job: dict | None, last: dict | None, picked: int) -> dict:
+    """页面最上面「贴一段字」那一块：界面上的字、上次用的目录和模型、上一次贴的结果。"""
+    words = {key: t(f"reading.paste.{key}") for key in
+             ("title", "placeholder", "model", "folder", "browse", "name", "name_hint", "start", "open_folder")}
+    block = {"words": words, "models": list(minimax_tts.MODELS), "model": settings["paste_model"] or settings["minimax_model"],
+             "folder": settings["paste_dir"] or str(root), "picked": picked, "busy": job is not None,
+             "voice": t("reading.paste.voice", voice=settings["minimax_voice"]), "result": "", "bad": False, "can_open": False,
+             "bill": "", "progress": None}
+    if job is not None and job["source"] == "paste":
+        done, total = job["done"], job["total"]
+        block["progress"] = {"done": done, "total": total,
+                             "text": t("reading.paste.stopping") if job["stopping"]
+                             else t("reading.paste.progress", done=done, total=total)}
+    if job is None and last is not None and last["source"] == "paste":
+        chunks = last.get("chunks", 0)
+        block["bill"] = bill_text(last)
+        if last["state"] == "ok":
+            block.update(result=t("reading.paste.done", path=last["path"], chunks=chunks), can_open=True)
+        elif last["state"] == "stopped":
+            block["result"] = t("reading.paste.stopped", chunks=chunks)
+        else:
+            billed = t("reading.paste.billed", chunks=chunks) if chunks else ""
+            block.update(result=failure_text(last["state"], last["code"]) + billed, bad=True)
+    return block
 
 
 def provider(service_of: Callable[[], object], config, on_gui: Callable[[Callable[[], object]], object], *,
@@ -172,6 +278,7 @@ def provider(service_of: Callable[[], object], config, on_gui: Callable[[Callabl
         data["inbox_empty"] = t("reading.inbox.empty", inbox=str(inbox_dir)) if where == "ok" and not inbox else ""
         data["library_empty"] = t("reading.library.empty") if where == "ok" and not shelf else ""
         data["job"] = _job_line(job)
+        data["paste"] = _paste_block(settings, root, job, last, snap.get("picked", 0))
         used = reading.usage(root) if where == "ok" else {"files": 0, "bytes": 0}
         cached = reading.usage(snap["cache_dir"])
         over = used["bytes"] > settings["reading_warn_gb"] * WARN_UNIT
@@ -197,7 +304,8 @@ def _job_line(job: dict | None) -> dict | None:
     """正在跑的那个任务，在页面顶上的一行：念的是谁、到第几段、是不是已经在停。"""
     if job is None:
         return None
-    who = t("reading.job.inbox", name=job["name"]) if job["source"] == "inbox" else t("reading.job.review")
+    who = (t("reading.job.inbox", name=job["name"]) if job["source"] == "inbox"
+           else t("reading.job.paste") if job["source"] == "paste" else t("reading.job.review"))
     progress = t("reading.job.progress", done=job["done"], total=job["total"]) if job["total"] else t("reading.job.starting")
     return {"text": who + progress, "stopping": bool(job["stopping"])}
 

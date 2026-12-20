@@ -79,6 +79,12 @@ def _sync_spawn(target) -> None:
     target()
 
 
+@pytest.fixture(autouse=True)
+def _wsl_is_installed(monkeypatch):
+    """问 WSL 之前产品先找 ``wsl.exe``；这里的 runner 是假的，不该看跑测试的机器装没装 WSL。"""
+    monkeypatch.setattr(svc.claude_hooks, "wsl_exe", lambda: r"C:\Windows\System32\wsl.exe")
+
+
 def _service(tmp_path, *, enabled: bool = True, opener=None, spawn=_sync_spawn):
     config = Config(tmp_path / "appdata")
     config.set(md.CONFIG_KEY, {**md.normalize(None), "enabled": enabled})

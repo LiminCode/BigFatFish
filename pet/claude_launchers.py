@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+import ntpath
 import os
 import shutil
 import subprocess
@@ -264,7 +265,7 @@ def fit_new_window(before: set[int], *, windows: Callable[[], set[int]] = termin
 
 
 def _is_windows_terminal(argv: list[str]) -> bool:
-    return bool(argv) and os.path.basename(str(argv[0])).lower().split(".")[0] == "wt"
+    return bool(argv) and ntpath.basename(str(argv[0])).lower().split(".")[0] == "wt"
 
 
 def launch_wsl_claude(argv: list[str], *, popen: Callable = subprocess.Popen,

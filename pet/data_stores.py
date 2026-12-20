@@ -288,6 +288,8 @@ NOT_STORES: dict[str, str] = {
     "opencode.db": "别家程序（OpenCode）的数据库：只读",
     "obsidian.json": "Obsidian 的库登记表：只读，用来判断知识库有没有登记",
     "storage.json": "VS Code 的存储文件：只读，用来找最近的工作区",
+    "main.log": "别家程序（Antigravity 桌面版）的日志：只读，用来看版本号",
+    "language_server.log": "别家程序（Antigravity 桌面版）的日志：只读，用来看登没登录",
     "workspace.json": "VS Code 的工作区描述：只读",
     "wpndatabase.db": "Windows 通知中心的数据库：只读（先复制到临时目录再读）",
     "bridge.install.pending": "一条台词的键，不是文件",

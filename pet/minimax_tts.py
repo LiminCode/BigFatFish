@@ -126,6 +126,12 @@ def _checked(data: dict) -> dict:
     return data
 
 
+class Audio(bytes):
+    """合成出来的 mp3 字节，带上服务自己报的计费字符数（``extra_info.usage_characters``；没报是 0）。"""
+
+    billed: int = 0
+
+
 def synthesize(text: str, *, api_key: str, model: str = DEFAULT_MODEL, voice_id: str = DEFAULT_VOICE,
                speed: float = 1.0, region: str = DEFAULT_REGION, timeout: float = TIMEOUT_S,
                bitrate: int = DEFAULT_BITRATE) -> bytes:
@@ -151,7 +157,11 @@ def synthesize(text: str, *, api_key: str, model: str = DEFAULT_MODEL, voice_id:
         audio = b""
     if not audio:
         raise MiniMaxError(0, "服务没有返回音频")
-    return audio
+    out = Audio(audio)
+    extra = data.get("extra_info") if isinstance(data.get("extra_info"), dict) else {}
+    usage = extra.get("usage_characters")
+    out.billed = usage if isinstance(usage, int) and usage > 0 else 0
+    return out
 
 
 def list_voices(*, api_key: str, region: str = DEFAULT_REGION, timeout: float = TIMEOUT_S) -> list[dict]:

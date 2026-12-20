@@ -6,8 +6,10 @@
 """
 from __future__ import annotations
 
+import ntpath
 import os
 import sys
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -84,6 +86,7 @@ def test_the_icon_is_fetched_once_per_kind_and_size():
 
 def test_executables_are_looked_up_in_a_sensible_order(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(host_icons, "os", SimpleNamespace(path=ntpath, environ=os.environ))  # 假装 Windows 也要用它的拼法
     monkeypatch.setenv("LOCALAPPDATA", r"C:\U\me\AppData\Local")
     monkeypatch.setenv("ProgramFiles", r"C:\Program Files")
     monkeypatch.setenv("SystemRoot", r"C:\Windows")

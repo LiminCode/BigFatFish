@@ -50,7 +50,7 @@ def test_synthesize_posts_one_request_and_returns_the_decoded_audio(monkeypatch)
     audio = mm.synthesize("改登录，等你回复", api_key=KEY, model="speech-2.8-hd", voice_id="Chinese (Mandarin)_Gentleman",
                           speed=1.2)
 
-    assert audio == MP3
+    assert audio == MP3 and audio.billed == 16, "服务回的计费字符跟着音频走"
     ((url, payload, api_key, timeout),) = calls
     assert url == "https://api.minimax.io/v1/t2a_v2" and api_key == KEY and timeout > 0
     assert payload["model"] == "speech-2.8-hd" and payload["text"] == "改登录，等你回复"

@@ -5,7 +5,9 @@
 
 [tool.ruff]
 line-length = 160   # 与存量代码现状匹配（F 规则不检查行长，此值仅作基线声明）
-target-version = "py313"
+# README 写的最低版本。本机是 3.13、CI 是 3.11：按本机版本查的话，3.12 才有的写法谁都不报，
+# 到 CI 上整批测试在收集阶段就挂掉（2026-10-16 起 main 因此一直是红的）。
+target-version = "py310"
 
 [tool.ruff.lint]
 select = ["F"]

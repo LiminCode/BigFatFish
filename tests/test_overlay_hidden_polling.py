@@ -113,9 +113,11 @@ def test_hidden_overlay_polls_nothing(monkeypatch):
     monkeypatch.setattr(platform_win, "_set_windows_click_through", clicks)
     overlay = _overlay()
     try:
-        _pump(400)
-        visible_calls = cursor.calls
-        assert visible_calls >= 2, "前提：可见期轮询在跑"
+        assert overlay._input_controller is not None and overlay._input_controller._timer.isActive()
+        deadline = time.monotonic() + 10.0      # 满载的 CI 上 400 ms 里可能一拍都没轮到：等到轮询真跑起来
+        while cursor.calls < 2 and time.monotonic() < deadline:
+            _pump(20)
+        assert cursor.calls >= 2, "前提：可见期轮询在跑"
         overlay.hide()
         before = cursor.calls
         _pump(400)

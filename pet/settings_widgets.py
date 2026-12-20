@@ -1495,9 +1495,8 @@ class SettingsSection(QWidget):
     def _set_expanded(self, expanded: bool) -> None:
         self.card.setVisible(expanded)
         if self.toggle is not None:
-            self.toggle.setAccessibleName(
-                f"{t("settings.ui.collapse") if expanded else t("settings.ui.expand")}{self.toggle.text()}"
-            )
+            verb = t("settings.ui.collapse") if expanded else t("settings.ui.expand")
+            self.toggle.setAccessibleName(f"{verb}{self.toggle.text()}")
             self.toggle.update()
 class CollapsibleGroup(QWidget):
     """可折叠分组容器：一个折叠头 + 若干「小标题 + 设置卡」子分组。
@@ -1645,7 +1644,8 @@ class SettingsTabContainer(QWidget):
         for position, (header, page) in enumerate(zip(self._buttons, self._pages)):
             expanded = position == index
             header.setChecked(expanded)
-            header.setAccessibleName(f"{t("settings.ui.collapse") if expanded else t("settings.ui.expand")}{self._labels[position]}")
+            verb = t("settings.ui.collapse") if expanded else t("settings.ui.expand")
+            header.setAccessibleName(f"{verb}{self._labels[position]}")
             page.setVisible(expanded)
             header.update()
         self._pages[index].updateGeometry()

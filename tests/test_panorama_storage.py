@@ -146,7 +146,7 @@ def test_the_reading_folder_is_measured_without_walking_into_it(tmp_path):
     assert out == {"path": str(tmp_path), "exists": True, "state": "ok", "files": 2, "truncated": False, "unknown": [], "unknown_count": 0,
                    "stores": {"reading_library": {"files": 2, "bytes": 8, "mtime": "2026-12-13 09:30"}}, "warn_gb": 7,
                    "warn_bytes": 7 << 30}
-    assert "private" not in json.dumps(out) and "PRIVATE" not in json.dumps(out)
+    assert "private-title" not in json.dumps(out) and "PRIVATE-TEXT" not in json.dumps(out)   # macOS 的临时目录本身在 /private 下
     gone = storage_probe.reading({"tts": {"reading_dir": str(tmp_path / "nope")}})
     assert (gone["exists"], gone["state"], gone["stores"], gone["warn_gb"]) == (False, "missing", {}, 5)
     cfg = {"tts": {"reading_dir": str(tmp_path)}}
