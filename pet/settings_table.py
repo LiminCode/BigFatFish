@@ -37,11 +37,13 @@ import copy
 import hashlib
 import json
 import re
+import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import capture_organize as co
 from . import claude_hooks
+from . import desktop_layout as dlay
 from . import memory_distill as md
 from .click_sound import BUILTIN_AGENT_SOUNDS      # 导入时不碰 Qt（QtMultimedia 在它里面是惰性的）
 from . import session_card_themes as sct
@@ -493,6 +495,17 @@ GROUPS: tuple[Group, ...] = (
         Setting("interval_minutes", "number", bounds=vs.INTERVAL_RANGE, unit="settings.unit.minutes", depends_on="enabled"),
         Setting("idle_minutes", "number", bounds=vs.IDLE_RANGE, unit="settings.unit.minutes", depends_on="enabled"),
     ), title_key="settings.vault_sync.section"),
+    # 桌面布局（2026-11-30，生来就在页面上）：哪个窗口放哪个虚拟桌面，登录后放回去。规则是一张 records 小表，五列全是字符串：
+    # 桌面写名字（「*」= 钉在所有桌面）、进程名（必填，没有的行被 normalize 丢掉 → rejected）、标题关键字、VS Code 地址、启动命令。
+    # 「保存当前布局」「立即恢复」是磁贴上的动作，不是设置。只在 Windows 上有虚拟桌面。
+    Group("desktop_layout", "automation", dlay.CONFIG_KEY, "personal", dlay.normalize, (
+        Setting("restore_on_startup", "toggle"),
+        Setting("watch_minutes", "number", bounds=dlay.WATCH_RANGE, unit="settings.unit.minutes", depends_on="restore_on_startup"),
+        Setting("launch_missing", "toggle", depends_on="restore_on_startup"),
+        Setting("desktops", "lines"),
+        Setting("rules", "records", fields=tuple((name, f"settings.desktop_layout.rules.{name}") for name in dlay.RULE_FIELDS)),
+    ), title_key="settings.desktop_layout.section", available=lambda: sys.platform == "win32",
+        unavailable_text="settings.desktop_layout.not_windows"),
     # 语音合成来源（2026-12-13）：整条语音通道（报时、节日语音、台词朗读、「等你时念一句」）用哪个服务合成。
     # MiniMax 的音色是下拉 + 自填（自己克隆的音色）；密钥不在这张表里——它在系统钥匙串，页面只管选来源。
     # edge-tts 的音色 / 语速 / 音调 / 音量 2026-12-19 从设置窗口「语音」搬来（原 voice_chime_*）；「试听」按存着的设置念一句。

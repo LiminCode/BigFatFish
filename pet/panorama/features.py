@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .. import capture_organize as co
+from .. import desktop_layout as dlay
 from .. import memory_distill as md
 from .. import personal_vault as pv
 from .. import slack_watch
@@ -69,6 +70,28 @@ def _capture(cfg):
 ORGANIZE_ACTION = {"name": "organize_captures", "words": "organize", "ask": False, "body": {}}
 #: 随手记磁贴详情里的「复习」：开复习页（今天到期的笔记，一次一张卡）
 REVIEW_ACTION = {"name": "open_report", "words": "review_open", "ask": False, "body": {"report": "review"}, "icon": "eye"}
+
+
+#: 桌面布局磁贴详情里的三个动作：保存当前布局（覆盖规则里的「放哪」，先问）、从当前窗口添加（只加不改）、立即恢复（挪窗口）
+LAYOUT_ACTIONS = (
+    {"name": "save_desktop_layout", "words": "layout_save", "ask": True, "body": {"update": True}},
+    {"name": "save_desktop_layout", "words": "layout_add", "ask": False, "body": {"update": False}},
+    {"name": "restore_desktop_layout", "words": "layout_restore", "ask": False, "body": {}},
+)
+
+
+def _desktop_layout(cfg):
+    s = dlay.normalize(cfg.get(dlay.CONFIG_KEY))
+    return _settings(s["restore_on_startup"] and bool(s["rules"]))
+
+
+def _desktop_layout_facts(cfg) -> list:
+    """规则几条、桌面几个，再加规则表里值得提醒的地方（同名工作区、写错的桌面名、按标签页标题认的浏览器）。
+    ``(文案键, 参数)`` 的列表，由 sources 翻译——这里不调 ``t()``。"""
+    s = dlay.normalize(cfg.get(dlay.CONFIG_KEY))
+    out = [("fact.layout_rules", {"rules": len(s["rules"]), "desktops": len(s["desktops"])})]
+    out += [(f"fact.layout_warn_{kind}", {"name": name}) for kind, name in dlay.warnings(s)]
+    return out
 
 
 def _vault_sync(cfg):
@@ -136,7 +159,8 @@ class Feature:
     late: str = ""                        # 该跑没跑怎么算（LATE_RULES）；空 = 不判断（Slack 关注只在人在的时候跑）
     report: str = ""                      # 它在浏览器里那张页（PanoramaService 登记的报告名）：有了磁贴正面就有「查看」；
                                           # activity = 时间轴，在右栏里看
-    more: tuple = ()                      # 详情里「查看」后面的动作按钮（页面上的动作 dict，见 repair.js）
+    more: tuple = ()                      # 详情里「查看」后面的动作按钮（页面上的动作 dict，见 repair.js）；没有页的功能也可以有
+    facts: Callable[[dict], list] | None = None     # 详情里多几行：cfg → [(文案键, 参数)]，键在 panorama.* 下
 
 
 #: ``Feature.late``：``interval`` = 超过两个周期没跑（周期是那项功能的「每 N 分钟」）；``daily`` = 每天一次的，超过四天没跑
@@ -172,6 +196,9 @@ FEATURES: tuple[Feature, ...] = (
     Feature("vault_sync", "link", "repo", "vault_sync", _vault_sync, note="vault_sync",
             writes=(("vault_personal", "github", _always),), jobs=(vault_sync.JOB, vault_sync.CHECK_JOB), late="interval",
             report="activity"),
+    # 桌面布局：不调模型，肥鱼自己把窗口放回各自的虚拟桌面。「开」= 启动后恢复开着、而且有规则。磁贴上的历史条是每次恢复
+    Feature("desktop_layout", "link", "window", dlay.CONFIG_KEY, _desktop_layout, note="desktop_layout", jobs=(dlay.JOB,),
+            more=LAYOUT_ACTIONS, facts=_desktop_layout_facts),
     # 语音合成来源：整条语音通道用哪个服务出声（edge-tts / MiniMax）。不调大模型，所以走 link 这条路。
     # 「查看」开朗读页（长材料朗读，ADR 0025：收件箱、朗读库、占用）；每次合成在运行记录里是一行 reading
     Feature("tts", "link", "bell", tts_settings.CONFIG_KEY, _tts, note="tts", jobs=("reading",), report="reading",
@@ -195,5 +222,6 @@ def read_all(cfg: dict) -> dict:
     for feature in FEATURES:
         row = feature.settings(cfg)
         row["writes"] = [[target, line] for target, line, active in feature.writes if active(cfg)]
+        row["facts"] = [[key, dict(values)] for key, values in feature.facts(cfg)] if feature.facts else []
         out[feature.id] = row
     return out

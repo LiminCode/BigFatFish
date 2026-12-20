@@ -233,6 +233,11 @@ provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--
 - **换图标、重建任务栏按钮、退出时还回去**都是看板那一套（`window_icon.py`），一扇窗一个照看者；一次查看实测中位 0.25～0.27 ms（542 个顶层窗口）。
 - **只换了 `open_page` 的调用方没有应用窗口**：`PanoramaService(open_page=…)` 不给 `open_app` 时，应用窗口那条路是关的（直接走 `open_page`）。
   测试都只换 `open_page`；不这样，全景图一开，测试机上就真起一个 Chrome。应用自己两个都不给，走真的。
+
+没有页的功能也可以有 `Feature.more`（2026-11-30）：桌面布局磁贴的详情里是「保存当前布局」（`save_desktop_layout {update: true}`，先问）、
+「从当前窗口添加」（`save_desktop_layout {update: false}`）、「立即恢复」（`restore_desktop_layout`），回 started / busy / empty。
+`Feature.facts` 让功能在详情里多几行（cfg → `[(文案键, 参数)]`，`sources` 翻译成 `panorama.<键>_label` / `panorama.<键>`）：
+桌面布局用它列规则数、桌面数和规则表里的提醒（同名工作区、写错的桌面名、按标签页标题认的浏览器）。机制见[桌面布局](desktop-layout.md)。
 正面的按钮很小：动作的结果只换按钮里那格字（超长省略，全句在悬停提示上），开了页的 2.5 秒后换回原来的字（`repair.js`）。
 
 **时间轴在右栏里看**（2026-11-24，`timeline.js`）：动作字典带 `show: "panel"` 的按钮不发动作，而是在右栏占详情那张卡的位置，

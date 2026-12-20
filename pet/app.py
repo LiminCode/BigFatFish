@@ -2084,6 +2084,7 @@ class AppShell:
             self._start_personal()
             self._start_memory_distill()
             self._start_vault_sync()
+            self._start_desktop_layout()
             self._start_reading()
         else:
             self._create_ui_with_character_fallback(character_id)
@@ -3493,6 +3494,38 @@ class AppShell:
         elif result.state == "failed" and (manual or said != "failed"):
             self._overlay_shell.show_bubble(t("capture.bubble.failed"), 6000)
 
+    def _start_desktop_layout(self) -> None:
+        """桌面布局（可选服务，2026-11-30，只在 Windows 上）：哪个窗口放哪个虚拟桌面，登录后放回去。启动后过 5 秒开始看
+        「启动后恢复」的那几分钟；右键菜单和配置全景磁贴上的「保存当前布局」「立即恢复」都走壳上这一个控制器。"""
+        if getattr(self, "desktop_layout", None) is not None or sys.platform != "win32":
+            return
+        try:
+            from . import desktop_layout
+            from .desktop_layout_service import DesktopLayoutService
+            from .desktop_layout_ui import SETTINGS_GROUP, DesktopLayoutController
+
+            def refresh_panorama() -> None:
+                panorama = getattr(self, "_panorama_service", None)
+                if panorama is not None and shiboken6.isValid(panorama):
+                    panorama.refresh("win")
+
+            def bubble(text: str, ms: int) -> None:
+                if self._overlay_shell is not None:
+                    self._overlay_shell.show_bubble(text, ms)
+
+            service = DesktopLayoutService(self.config, default_name=lambda n: t("desktop_layout.default_desktop", n=n),
+                                           parent=self.app)
+            self.desktop_layout = DesktopLayoutController(
+                self.config, service, bubble=bubble, open_settings=lambda: self.open_config_panorama(focus=SETTINGS_GROUP),
+                changed=refresh_panorama)
+            if self._overlay_shell is not None:
+                self._overlay_shell.desktop_layout = self.desktop_layout
+            service.finished.connect(lambda *_args: refresh_panorama())
+            self._record_runs(desktop_layout.JOB, service)
+            service.start()
+        except Exception:  # noqa: BLE001 - 可选服务，缺失不阻断启动
+            logging.exception("桌面布局接线失败")
+
     def _start_reading(self) -> None:
         """长材料朗读（可选服务，2026-12-13，ADR 0025）：复习笔记和收件箱里的文件用 MiniMax 念成 mp3，在页面上听。
         只在页面上点了才跑、一次一个，不定时。每个变化（开始、合成完一段、结束）：复习页在界面线程上重画，
@@ -3878,6 +3911,7 @@ class AppShell:
             outcome = {run_recording.SLACK_WATCH: run_recording.slack_outcome,
                        run_recording.CAPTURE_ORGANIZE: run_recording.organize_outcome,
                        run_recording.CAPTURE_REVIEW: run_recording.review_outcome,
+                       run_recording.DESKTOP_LAYOUT: run_recording.desktop_layout_outcome,
                        run_recording.READING: run_recording.reading_outcome}.get(job, run_recording.briefing_outcome)
 
             def timeline_changed() -> None:
@@ -3906,7 +3940,7 @@ class AppShell:
         """配置全景的服务对象（第一次要用时才建）。页面、报告页、本机服务都挂在它上面。"""
         service = getattr(self, "_panorama_service", None)
         if service is None or not shiboken6.isValid(service):
-            from . import personal_vault, work_notes
+            from . import desktop_layout_ui, personal_vault, work_notes
             from .panorama import actions as panorama_actions
             from .panorama import activity as panorama_activity
             from .panorama import notes as panorama_notes
@@ -3988,6 +4022,8 @@ class AppShell:
                              {panorama_reports.PERSONAL_BRIEFING: panorama_reports.open_obsidian(personal)}),
                          panorama_notes.NOTE_ACTION: panorama_notes.note_action({panorama_notes.WORK_NOTES: notes_service,
                                                                                   panorama_notes.SLACK_WATCH: slack_notes_service}),
+                         "save_desktop_layout": desktop_layout_ui.save_action(lambda: getattr(self, "desktop_layout", None)),
+                         "restore_desktop_layout": desktop_layout_ui.restore_action(lambda: getattr(self, "desktop_layout", None)),
                          # 会话看板上的动作：完成 / 搁置 / 继续 / 下一步 / 打开 / 重新扫描（panorama/sessions.py）
                          panorama_sessions.ACTION: panorama_sessions.board_action(
                              self._session_board_decisions, board_scanner,

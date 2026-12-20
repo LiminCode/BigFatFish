@@ -175,6 +175,15 @@ def trigger_name(trigger) -> str:
     return _name("trigger", str(trigger or ""))
 
 
+def _windows_sentence(effect: dict, result) -> str:
+    """桌面布局的一次恢复：「挪 3 · 钉 1 · 本来就在 5 · 2 个没出现 · 1 个挪不成」，只说不是 0 的。挪不了的 Windows 上一句话说完。"""
+    if result == "skipped":
+        return t("activity.did.windows_unsupported")
+    parts = [t(f"activity.did.windows_{key}", n=int(effect.get(key) or 0))
+             for key in ("moved", "pinned", "placed", "created", "launched", "missing", "failed") if effect.get(key)]
+    return " · ".join(parts) or t("activity.result.noop")
+
+
 def describe(run: dict) -> str:
     """一次运行做了什么，一句话。"""
     effect, result = _git_effect(run), run.get("result")
@@ -184,11 +193,14 @@ def describe(run: dict) -> str:
         return t("activity.did.blocked")
     if effect.get("review"):
         return t("activity.did.review", n=effect.get("files", 0), d=effect.get("deletions", 0))
+    effects = [e for e in run.get("effects") or [] if isinstance(e, dict)]
+    windows = next((e for e in effects if e.get("kind") == "windows"), None)
+    if windows is not None:                                 # 桌面布局：挪了几个、钉了几个、没出现的、挪不成的
+        return _windows_sentence(windows, result)
     if result == "failed":
         return t("activity.did.failed")
     if result == "noop":
         return t("activity.result.noop")
-    effects = [e for e in run.get("effects") or [] if isinstance(e, dict)]
     reviewed = next((e for e in effects if e.get("kind") == "reviewed"), None)
     if reviewed is not None:                                # 复习打完分之后的推送：推了几条
         return t("activity.did.reviewed", n=reviewed.get("notes", 0))

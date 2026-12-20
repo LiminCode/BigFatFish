@@ -74,3 +74,4 @@ PR 满足下面**任意一条**才新增一份 ADR：
 | [0024](0024-speech-has-a-paid-source-and-a-free-fallback.md) | 语音合成可以选付费来源（MiniMax），免费的 edge-tts 留作退路；密钥只在系统钥匙串里 |
 | [0025](0025-long-form-reading.md) | 长材料朗读：肥鱼自己生成的音频（复习笔记）它自己管容量，用户特意生成的（朗读库）永远不自动删；每次合成都由用户点 |
 | [0026](0026-waiting-for-a-reply-is-read-from-the-record.md) | 「等你回复」到用户回话为止（看过不算回了），重启后按对话记录认；恢复出来的不念，只当「下一个」的候选 |
+| [0027](0027-desktop-layout-vendors-a-csharp-helper.md) | 桌面布局读窗口走公开接口，挪别的程序的窗口靠抄进仓库的 C# 源码、本机编译 |
