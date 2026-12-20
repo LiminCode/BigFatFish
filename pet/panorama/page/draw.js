@@ -24,7 +24,7 @@ html += (G.groups || []).map(g => { const m = G.nodes.filter(n => n.group === g.
 G.regions.forEach(r => r.cols.forEach(c => { if (c.caption) html += `<div class="cap${c.icon ? ' fam' : ''}" style="left:${c.x + 2}px;top:${r.y + PADT + (c.icon ? 5 : 8)}px">` +
   (c.icon ? `<svg viewBox="0 0 24 24">${ICONS[c.icon] || ICONS.dot}</svg>` : '') + `${esc(c.caption)}</div>`; }));
 G.nodes.forEach(n => { if (n.heading) html += `<div class="cap" style="left:${n.x + 2}px;top:${n.y - 18}px">${esc(n.heading)}</div>`; });
-if (G.zones.length > 1 && G.zones[1].id === 'work' && G.meta.bridge) {   /* 桥只画在个人和公司之间 */ const z = G.zones[0], t = G.tiers[G.tiers.length - 1];
+if (G.zones.length > 1 && G.meta.bridge) { const z = G.zones[0], t = G.tiers[G.tiers.length - 1];
   html += `<div class="bridge" style="left:${z.x + z.w}px;top:${t.y + 6}px;width:${BRIDGE}px">${esc(G.meta.bridge)}<i>› › ›</i></div>`; }
 html += `<svg class="roads" width="${W}" height="${H}">` + E.map((e, i) => { const p = e.pts, d = e.d, end = p[p.length - 1];
   return `<g class="edge st-${e.state}" data-e="${i}" style="--lc:${G.lines[e.line].color}"><path class="rail" d="${d}"/><path class="flow" d="${d}"/><circle class="end" cx="${end[0]}" cy="${end[1]}" r="3.6"/></g>`; }).join('') + `</svg>`;

@@ -19,8 +19,7 @@ QUEST_LEVELS = ("bad", "warn", "unknown", "info")
 SIZES = ("bar", "row", "std", "tall", "big")
 
 #: 强调色是 Windows Phone 那一套，页面按 ``memory_distill_ui.tile_fill`` 同一条规则柔化（饱和度 ×0.6、明度 ×0.8）。
-#: 账号带从左到右。``shared``（公用）不属于哪个账号：个人和公司的 AI 都用得上的接口放这里，中性灰。
-ZONES = (("personal", "#60a917"), ("work", "#0050ef"), ("shared", "#647687"))
+ZONES = (("personal", "#60a917"), ("work", "#0050ef"))
 TIERS = ("cloud", "local")
 KINDS = {
     "entry": ("#0050ef", "terminal"), "app": ("#647687", "fish"), "feature_personal": ("#00aba9", "chat"),
