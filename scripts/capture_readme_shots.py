@@ -63,14 +63,14 @@ def save(image: QImage, out: Path, name: str) -> Path:
     return path
 
 
-def desktop(width: int, height: int, dpr: float) -> QImage:
-    """一块干净的「桌面」：上浅下深的蓝灰渐变。"""
+def desktop(width: int, height: int, dpr: float, top: str = "#dfe8f1", bottom: str = "#a9bccf") -> QImage:
+    """一块干净的「桌面」：上浅下深的蓝灰渐变（透明底、白字的窗口换一对深色）。"""
     image = QImage(int(width * dpr), int(height * dpr), QImage.Format.Format_ARGB32_Premultiplied)
     image.setDevicePixelRatio(dpr)
     painter = QPainter(image)
     gradient = QLinearGradient(0, 0, 0, height)
-    gradient.setColorAt(0.0, QColor("#dfe8f1"))
-    gradient.setColorAt(1.0, QColor("#a9bccf"))
+    gradient.setColorAt(0.0, QColor(top))
+    gradient.setColorAt(1.0, QColor(bottom))
     painter.fillRect(QRectF(0, 0, width, height), gradient)
     painter.end()
     return image
@@ -176,6 +176,34 @@ def fish_scene(lang: str, out: Path) -> list[Path]:
     return [save(image, out, f"fish-{lang}")]
 
 
+def next_bubble(lang: str, out: Path) -> list[Path]:
+    """「下一个」：刚给一个对话发了指令，肥鱼冒气泡说下一个是谁、等了多久。"""
+    from pet import catalog
+    from pet.speech_bubble import PetSpeechBubble
+    from pet.waiting_callout import waited_text
+
+    width, height = 800, 350
+    frame = character_frame("shenshen", "idle")
+    big = catalog.DEFAULT_SCALE
+    bubble = PetSpeechBubble()
+    bubble.show_text(waited_text(DEMO[lang]["s3"], 6 * 60), QRect(-20000, -19000, 200, 220), duration_ms=60000)
+    pump(0.3)
+    shot = bubble.grab().toImage()
+    bubble.hide()
+    image = desktop(width, height, 2.0)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    t = i18n.t
+    for x, y, scale, facing, caption, tone in (
+            (40, 75, big, "right", "", ""),
+            (540, 0, big / 2, "left", f"{DEMO[lang]['s1']} · {t('session.phase.working')}", "working"),
+            (540, 170, big / 2, "left", f"{DEMO[lang]['s3']} · {t('session.phase.review')}", "review")):
+        make_sprite(frame, x=x, y=y, scale=scale, facing=facing, dpr=2.0, caption=caption, tone=tone).paint(painter)
+    painter.drawImage(QPointF(336, 112), shot)  # 气泡在大鱼头的右边，尖角朝左指着它
+    painter.end()
+    return [save(image, out, f"next-{lang}")]
+
+
 def avatar_pixmap() -> QPixmap:
     from pet.overlay_shell import _crop_icon_pixmap
 
@@ -216,7 +244,7 @@ def demo_sessions(lang: str) -> list[dict]:
 
 
 def island_card(lang: str, out: Path) -> list[Path]:
-    """灵动岛（Metro 样式）展开后的卡片：会话汇总、最近的对话、通知。"""
+    """灵动岛（Metro 样式）展开后的卡片：会话汇总、最近的对话、消息记录。"""
     from pet import claude_hooks
     from pet.config import Config
     from pet.dynamic_island import DynamicIsland
@@ -237,7 +265,7 @@ def island_card(lang: str, out: Path) -> list[Path]:
     island.set_session_counts(claude_hooks.session_counts(sessions))
     island.set_briefing_state("unread")
     island.set_personal_state("idle")
-    island.set_notification_count(2)
+    island.set_message_count(2)
     headline, detail = claude_hooks.summarize_sessions(sessions)
     island.set_balance_info(detail, headline)
     island.set_last_message(DEMO[lang]["last_message"])
@@ -247,11 +275,10 @@ def island_card(lang: str, out: Path) -> list[Path]:
          "host": hosts[i], "path": DEMO[lang]["paths"][i], "ago": DEMO[lang]["ago"][i],
          "live": i < 3, "pinned": i == 0}
         for i in range(4)], is_open=True, max_rows=10)
-    island.set_notifications([
-        {"key": i + 1, "title": title, "app": app_name, "app_id": app_name, "sender": sender, "message": message,
-         "ago": ago, "unread": i == 0, "in_center": True}
-        for i, (app_name, title, sender, message, ago) in enumerate(DEMO[lang]["notices"])], is_open=True,
-        logos=demo_logos())
+    island.set_messages([
+        {"key": i + 1, "title": title, "text": text, "subtitle": "", "ago": ago, "unread": i == 0, "host": hosts[i],
+         "where": "", "path": DEMO[lang]["paths"][i], "session": True, "kind": "session"}
+        for i, (title, text, ago) in enumerate(DEMO[lang]["messages"])], is_open=True)
     island.set_pet_visible(True)
     island.move(OFFSCREEN)
     island.show()
@@ -270,7 +297,8 @@ def island_card(lang: str, out: Path) -> list[Path]:
     return [save(image, out, f"island-{lang}")]
 
 
-def on_desktop(shots: list[QImage], *, margin: int = 28, gap: int = 16, vertical: bool = False) -> QImage:
+def on_desktop(shots: list[QImage], *, margin: int = 28, gap: int = 16, vertical: bool = False,
+               colors: tuple[str, str] = ("#dfe8f1", "#a9bccf")) -> QImage:
     """把几张带透明的抓图并排（或竖排）贴到一块「桌面」上。"""
     dpr = max(s.devicePixelRatio() for s in shots)
     sizes = [(s.width() / s.devicePixelRatio(), s.height() / s.devicePixelRatio()) for s in shots]
@@ -280,7 +308,7 @@ def on_desktop(shots: list[QImage], *, margin: int = 28, gap: int = 16, vertical
     else:
         w = sum(sw for sw, _ in sizes) + gap * (len(shots) - 1) + 2 * margin
         h = max(sh for _, sh in sizes) + 2 * margin
-    image = desktop(int(w), int(h), dpr)
+    image = desktop(int(w), int(h), dpr, *colors)
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
     x = y = margin
@@ -369,12 +397,16 @@ def dashboard(lang: str, out: Path) -> list[Path]:
             day=day, start=None if start is None else origin + (start - activity_log.DAY_START_HOUR) * 3600,
             end=None if end is None else origin + (end - activity_log.DAY_START_HOUR) * 3600,
             active_minutes=active, focus_minutes=focus))
-    data = DashboardData(usage=usage, activity=activity, recording_since=today - dt.timedelta(days=30))
+    wsl = [claude_week.DayUsage(day=d.day, input=d.input // 2, output=d.output // 2, cache_write=d.cache_write // 2,
+                                cache_read=d.cache_read // 2, prompts=d.prompts // 3) for d in usage]
+    accounts = [claude_week.AccountWeek("windows", usage), claude_week.AccountWeek("wsl", wsl)]
+    data = DashboardData(usage=accounts, activity=activity, recording_since=today - dt.timedelta(days=30))
     window = UsageDashboardWindow()
     window.apply_theme("dark")
     window.set_content(build_tiles(data), footer_text(data))
     window.adjustSize()
-    return [save(grab(window), out, f"dashboard-{lang}")]
+    window.resize(window.width(), window.height() + 36)     # 页脚那段换行后比估的高，不留余量会压在磁贴上
+    return [save(on_desktop([grab(window)], margin=20, colors=("#24344d", "#0f1726")), out, f"dashboard-{lang}")]
 
 
 def memory_distill(lang: str, out: Path) -> list[Path]:
@@ -416,6 +448,8 @@ DEMO = {
            "ago": ["now", "now", "12 min ago", "2 h ago"],
            "notices": [("Slack", "#release", "Amy", "Build 2.3.0 is green, ready to ship?", "2 min ago"),
                        ("Google Chrome", "mail.example.com", "", "Weekly report is due on Friday", "25 min ago")],
+           "messages": [("Fix login white screen", "Needs your OK to run Bash", "2 min ago"),
+                        ("Write release notes", "Done, your turn", "25 min ago")],
            "prompt": "Add a Save button that writes the config without closing the window, and bind it to Ctrl+S.",
            "slack_stack": ("#release", ["Amy: Build 2.3.0 is green", "Amy: QA signed off on the login fix",
                                         "Ben: Ready to ship?"]),
@@ -431,6 +465,7 @@ DEMO = {
            "ago": ["刚刚", "刚刚", "12 分钟前", "2 小时前"],
            "notices": [("Slack", "#发布", "Amy", "2.3.0 构建通过了，可以发吗？", "2 分钟前"),
                        ("Google Chrome", "mail.example.com", "", "周报周五前交", "25 分钟前")],
+           "messages": [("修登录页白屏", "等你批准运行 Bash", "2 分钟前"), ("写发布说明", "做完了，等你回复", "25 分钟前")],
            "prompt": "加一个「保存」按钮：写入配置但不关窗口，绑定 Ctrl+S。",
            "slack_stack": ("#发布", ["Amy: 2.3.0 构建通过了", "Amy: 登录页的修复 QA 验过了", "Ben: 可以发了吗？"]),
            "chrome": ("周报", "mail.example.com · 周五前发给 Amy"),
@@ -442,6 +477,7 @@ DEMO = {
 
 SHOTS = {
     "fish": fish_scene,
+    "next": next_bubble,
     "island": island_card,
     "card": session_card,
     "toasts": toasts,
