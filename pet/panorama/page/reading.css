@@ -1,0 +1,71 @@
+/* 朗读页（/report/reading）：收件箱、朗读库、占用。颜色令牌和 Qt 共用（tokens.css 的 --m-*，深色默认、data-theme="light" 换浅色）。
+   Metro：方角、磁贴无边框、白字不描边、悬停提亮，层次用玻璃阴影；和复习页同一套按钮和倍速样式。 */
+:root{color-scheme:dark;--link:#6cb4ff;--bad:#ff6b61;--ok:#3cb371;--warn:#ffa94d;--glass:0 10px 30px rgba(0,0,0,.28)}
+:root[data-theme="light"]{color-scheme:light;--link:#0a6fd6;--bad:#d93025;--ok:#2e8b57;--warn:#e8710a;--glass:0 10px 28px rgba(0,0,0,.12)}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--m-page);color:var(--m-text);font:15px/1.6 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:0 28px}
+[hidden]{display:none !important}
+
+.top{position:sticky;top:0;z-index:5;background:var(--m-page);box-shadow:0 1px 0 var(--m-divider)}
+.bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 24px;padding-top:16px;padding-bottom:10px}
+.tl h1{margin:0;font-size:28px;font-weight:300;letter-spacing:.02em;color:var(--m-title)}
+.tr{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.status{color:var(--m-muted);font-size:13px;max-width:460px}.status.bad{color:var(--bad)}.status.ok{color:var(--ok)}
+.btn{background:var(--m-accent);color:var(--m-selected-text);border:0;padding:8px 18px;font:inherit;font-size:14px;cursor:pointer;box-shadow:var(--glass);line-height:1.3;text-decoration:none;flex:none}
+.btn:hover{filter:brightness(1.08)}.btn:focus-visible{outline:2px solid var(--m-outline);outline-offset:2px}
+.btn:disabled{background:var(--m-page);color:var(--m-disabled);cursor:default;box-shadow:none;filter:none}
+.btn.ghost{background:var(--m-page);color:var(--m-text);box-shadow:none;padding:6px 14px;font-size:13px}
+.btn.ghost:hover{background:var(--m-tile-hover);filter:none}
+.top .btn.ghost{background:var(--m-tile)}
+.lost{max-width:920px;margin:10px auto 0;padding:10px 28px;color:var(--warn);font-size:13px}
+
+main{padding-top:22px;padding-bottom:56px}
+.empty,.hint{color:var(--m-muted);font-size:14px;margin:10px 0 0}
+h2{margin:30px 0 10px;font-size:13px;font-weight:600;letter-spacing:.06em;color:var(--m-muted)}
+
+/* 要用户动手的说明：没有密钥、目录或盘不在、还没有 inbox。只说该做什么，页面上没有替他做的按钮 */
+.notice{background:var(--m-tile);box-shadow:inset 3px 0 0 var(--warn);padding:10px 16px;margin:0 0 8px;font-size:14px}
+
+/* 正在跑的任务，和播放器：各一条磁贴 */
+.job,.now{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;background:var(--m-tile);padding:12px 18px;margin-top:10px;box-shadow:var(--glass)}
+.job-text{flex:1 1 240px}
+.now-name{flex:1 1 100%;font-size:13px;color:var(--m-muted)}
+.now audio{height:36px;flex:1 1 320px;min-width:240px}
+.speeds{display:flex;align-items:center;gap:4px}
+.spd-label{color:var(--m-muted);font-size:12.5px;margin-right:4px}
+.spd{background:var(--m-page);color:var(--m-text);border:0;padding:4px 9px;font:inherit;font-size:12.5px;cursor:pointer}
+.spd:hover{background:var(--m-tile-hover)}.spd:focus-visible{outline:2px solid var(--m-outline);outline-offset:1px}
+.spd.on{background:var(--m-accent);color:var(--m-selected-text)}
+
+/* 收件箱和朗读库：一行一个文件，右边一个按钮 */
+.rows{display:flex;flex-direction:column;gap:2px}
+.row{display:flex;align-items:center;gap:14px;background:var(--m-tile);padding:10px 16px}
+.row:hover{background:var(--m-tile-hover)}
+.row.playing{box-shadow:inset 3px 0 0 var(--m-accent)}
+.what{flex:1 1 auto;min-width:0}
+.name{color:var(--m-title);overflow-wrap:anywhere}
+.detail,.note{color:var(--m-muted);font-size:12.5px}.note.bad{color:var(--bad)}
+.row.too_large .name,.row.empty .name{color:var(--m-muted)}
+
+/* 贴一段字：一块磁贴，大输入框在上，选项一行一个 */
+.paste{display:flex;flex-direction:column;gap:10px;background:var(--m-tile);padding:14px 16px;box-shadow:var(--glass)}
+.paste textarea,.paste input{border:2px solid transparent;border-radius:0;background:var(--m-page);color:var(--m-text);font:inherit;font-size:14px;padding:8px 10px}
+.paste textarea{width:100%;min-height:180px;resize:vertical}
+.paste textarea:focus,.paste input:focus{outline:none;border-color:var(--m-accent)}
+.line{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.line .label{flex:0 0 4.5em;color:var(--m-muted);font-size:13px}
+.line input{flex:1 1 260px;min-width:0}
+.choices{display:flex;flex-wrap:wrap;gap:4px}
+.stats{margin:0;color:var(--m-muted);font-size:12.5px}
+.result{flex:1 1 240px;color:var(--m-muted);font-size:13px;overflow-wrap:anywhere}.result.bad{color:var(--bad)}
+
+.progress{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--m-muted)}
+.progress progress{flex:1 1 auto;height:10px;accent-color:var(--m-accent)}
+.bill{margin:0;background:var(--m-page);box-shadow:inset 3px 0 0 var(--m-accent);padding:8px 12px;font-size:13.5px}
+
+/* 占用：朗读库多大（用户自己清）、朗读缓存多大和上限（肥鱼自己清）；超过提醒线的那句在最上面 */
+.storage{background:var(--m-tile);padding:12px 16px;font-size:13.5px;color:var(--m-muted)}
+.storage p{margin:0 0 4px;overflow-wrap:anywhere}.storage p:last-child{margin:0}
+.storage .warn{color:var(--warn)}
+@media (max-width:560px){.wrap{padding:0 16px}.row{flex-wrap:wrap}}

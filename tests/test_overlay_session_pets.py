@@ -107,6 +107,27 @@ def test_clearing_spawned_pets_also_dismisses_session_pets(shell):
     assert shell.is_session_pet(session) is False
 
 
+def test_a_bubble_can_carry_a_one_shot_click_action_that_expires_with_it(shell, monkeypatch):
+    """「下一个在等的对话」的气泡：点它是跳过去，不是开快速对话；只管这一条气泡，过了它的时间就作废。"""
+    opened, clicked = [], []
+    monkeypatch.setattr(shell, "open_quick_chat", lambda sprite=None: opened.append(sprite) or True)
+
+    shell._arm_bubble_click(lambda: clicked.append("jump"), 3000)
+    shell._on_bubble_clicked(shell.sprite)
+    assert clicked == ["jump"] and opened == []
+    shell._on_bubble_clicked(shell.sprite)
+    assert clicked == ["jump"] and opened == [shell.sprite], "用过一次就没了，之后的气泡照旧开快速对话"
+
+    shell._arm_bubble_click(lambda: clicked.append("late"), -1000)        # 那条气泡早就收了
+    shell._on_bubble_clicked(shell.sprite)
+    assert clicked == ["jump"] and len(opened) == 2
+
+    shell._arm_bubble_click(lambda: clicked.append("stale"), 3000)
+    shell._arm_bubble_click(None, 3000)                                    # 后来的普通气泡把它顶掉
+    shell._on_bubble_clicked(shell.sprite)
+    assert clicked == ["jump"] and len(opened) == 3
+
+
 def test_caption_setter_updates_the_sprite(shell):
     sprite = shell.spawn_session_pet()
     shell.set_session_pet_caption(sprite, "dsh-pet · 工作中")
@@ -159,8 +180,9 @@ def test_session_gets_a_fish_that_follows_its_phase(shell, controller):
     assert _session_pets(shell) == []
 
 
-def test_a_finished_turn_waits_for_the_user_until_they_have_looked(shell, controller):
-    """回合结束 ≠ 休息：用户还没去看之前是「等你回复」，看过了才落回「休息中」。"""
+def test_a_finished_turn_waits_for_the_user_until_they_reply_and_looking_only_quiets_it(shell, controller):
+    """回合结束 ≠ 休息：用户回话之前一直是「等你回复」。去看过不等于回了（2026-12-17 用户定的）：
+    标签不变，只是不再念它（``quiet``）。"""
     key = ("claude", "A")
     controller.on_session_update("claude", _update(project="p"))
     (fish,) = _session_pets(shell)
@@ -175,15 +197,125 @@ def test_a_finished_turn_waits_for_the_user_until_they_have_looked(shell, contro
     assert controller.retitle(key, "改过的名字") is True
     assert fish.caption == "改过的名字 · 等你回复"
 
+    assert "quiet" not in controller.sessions()[0], "还没看过：到点会念"
     assert controller.acknowledge(key) is True
-    assert fish.caption == "改过的名字 · 休息中" and fish.caption_tone == "resting"
-    assert shell.behavior.held(fish) == ("idle1",)
-    assert controller.sessions()[0]["phase"] == "resting"
+    assert fish.caption == "改过的名字 · 等你回复" and fish.caption_tone == "review", "看过不等于回了"
+    assert shell.behavior.held(fish) == ("click1",)
+    row = controller.sessions()[0]
+    assert row["phase"] == "review" and row["quiet"] is True and row["since"] == finished
     assert controller.since(key) == finished, "「已 N 分钟」仍从回合结束算起"
     assert controller.acknowledge(key) is False, "已经看过了"
 
     controller.on_session_update("claude", _update(phase="resting", title="又改了", project="p"))
-    assert fish.caption == "又改了 · 休息中", "看过之后不会自己变回等你回复"
+    assert fish.caption == "又改了 · 等你回复" and controller.sessions()[0]["quiet"] is True
+
+    controller.on_session_update("claude", _update(phase="working", title="又改了", project="p"))     # 回话了
+    assert fish.caption == "又改了 · 工作中" and "quiet" not in controller.sessions()[0]
+    controller.on_session_update("claude", _update(phase="resting", title="又改了", project="p"))     # 又答完了
+    assert fish.caption == "又改了 · 等你回复" and "quiet" not in controller.sessions()[0], "新的一次等待：重新算"
+
+
+def test_a_resting_conversation_adopted_with_claude_having_spoken_last_is_waiting_but_quiet(shell, controller):
+    """肥鱼重启、对话隔天被重新认领：记录里最后说话的是 Claude（认领那一方查的，``awaited_at`` = 最后那条记录的时刻）
+    的，认领进来就是「等你回复」，不是「休息中」；但它是恢复出来的，不是刚答完——不念。"""
+    controller.on_session_update("claude", {**_update("A", phase="resting", project="a"), "adopted": "1", "awaited_at": 5000.0})
+    controller.on_session_update("claude", {**_update("B", phase="resting", project="b"), "adopted": "1"})
+    controller.on_session_update("claude", {**_update("C", phase="resting", project="c"), "adopted": "1", "awaited_at": 0})
+    rows = {row["sessionId"]: row for row in controller.sessions()}
+    assert rows["A"]["phase"] == "review" and rows["A"]["quiet"] is True and rows["A"]["since"] == 5000.0
+    assert controller.since(("claude", "A")) == 5000.0, "起点是最后那条记录的时刻，不是认领的时刻"
+    assert all(row["adopted"] is True for row in rows.values()), "认领进来的行带着记号：念一句那边据此分得清「一出现就在干活」是不是你刚发的指令"
+    assert rows["B"]["phase"] == "resting" and rows["C"]["phase"] == "resting" and "quiet" not in rows["B"], "记录没这么说的照旧休息中"
+    captions = sorted(fish.caption for fish in _session_pets(shell))
+    assert captions == ["a · 等你回复", "b · 休息中", "c · 休息中"]
+
+    controller.on_session_update("claude", {**_update("B", phase="resting", project="b"), "awaited_at": 5000.0})
+    assert {row["sessionId"]: row["phase"] for row in controller.sessions()}["B"] == "resting", "只在认领那一刻认：后来的更新带着也不算"
+    controller.on_session_update("claude", _update("A", phase="resting", title="T", project="a"))
+    assert {row["sessionId"]: row["phase"] for row in controller.sessions()}["A"] == "review", "之后的更新不把它冲回休息中"
+    controller.on_session_update("claude", _update("A", phase="working", title="T", project="a"))
+    row = {row["sessionId"]: row for row in controller.sessions()}["A"]
+    assert "quiet" not in row and "adopted" not in row, "通道喂过一次之后就是普通的行"
+
+
+def test_a_conversation_the_user_closed_or_marked_done_stops_waiting_and_is_not_restored(shell, monkeypatch):
+    """「关闭这只」、看板上的「完成 / 搁置」（走的是同一个决定）= 用户说过现在不管它：它不再算等你回复，
+    重启后也不按记录恢复出来当「下一个」的候选；它再活跃时决定作废，照常重新等。没有鱼的会话也能这样关。"""
+    monkeypatch.setattr(SessionPetController, "WORK_CLIPS", ("act1",))
+    monkeypatch.setattr(SessionPetController, "REST_CLIPS", ("idle1",))
+    monkeypatch.setattr(SessionPetController, "REVIEW_CLIPS", ("click1",))
+    decisions = SessionFishDecisions(None)
+    ctl = SessionPetController(shell, enabled=lambda: True, decisions=decisions)
+    key = ("claude", "A")
+    ctl.on_session_update("claude", _update("A", project="p"))
+    ctl.on_session_update("claude", _update("A", phase="resting", project="p"))
+    assert ctl.sessions()[0]["phase"] == "review" and len(_session_pets(shell)) == 1
+    assert ctl.dismiss_key(key) is True
+    assert ctl.sessions()[0]["phase"] == "resting" and _session_pets(shell) == [] and decisions.is_dismissed(key)
+    assert ctl.dismiss_key(key) is False, "已经关着了"
+
+    assert ctl.dismiss_key(("claude", "C")) is True, "还没出场（或没有鱼）的会话也记下决定"
+    ctl.on_session_update("claude", {**_update("C", phase="resting", project="c"), "adopted": "1", "awaited_at": 5000.0})
+    assert {row["sessionId"]: row["phase"] for row in ctl.sessions()}["C"] == "resting", "关着的不按记录恢复"
+
+    ctl.on_session_update("claude", _update("A", project="p"))                       # 又给它发了指令：决定作废
+    ctl.on_session_update("claude", _update("A", phase="resting", project="p"))
+    assert {row["sessionId"]: row["phase"] for row in ctl.sessions()}["A"] == "review" and not decisions.is_dismissed(key)
+
+
+def test_restored_conversations_are_not_called_out_but_are_next_up_candidates(shell, controller):
+    from pet.waiting_callout import WaitingCallout
+
+    now, spoken, nudged = [9000.0], [], []
+    callout = WaitingCallout(sessions=controller.sessions, settings=lambda: (True, 30.0),
+                             speak=lambda text: spoken.append(text) or True, away=lambda limit: True, clock=lambda: now[0],
+                             nudge=lambda row, waited, sentence: nudged.append((row["sessionId"], waited, sentence)) or True,
+                             nudge_enabled=lambda: True)
+    controller.sessions_changed.connect(callout.sync)
+    controller.on_session_update("claude", {**_update("A", phase="resting", title="甲", project="a"), "adopted": "1", "awaited_at": 8000.0})
+    controller.on_session_update("claude", {**_update("B", phase="resting", title="乙", project="b"), "adopted": "1", "awaited_at": 3000.0})
+    assert not callout.is_armed(), "恢复出来的等待不念：不然肥鱼一启动就把所有没回的对话挨个念一遍"
+    now[0] += 600
+    callout.check()
+    assert spoken == []
+
+    controller.on_session_update("claude", _update("C", project="c"))          # 用户给 C 发了指令
+    assert nudged == [("B", 9600.0 - 3000.0, "乙，等你回复")], "下一个：等得最久的（按记录的时刻），照样出声"
+    controller.on_session_update("claude", _update("C", phase="resting", project="c"))
+    controller.on_session_update("claude", _update("C", phase="working", project="c"))
+    assert [item[0] for item in nudged] == ["B", "A"], "每次等待只提一次，接着轮到下一个"
+
+
+def test_a_finished_turn_is_called_out_when_nobody_comes_back(shell, controller):
+    """「等你回复 / 等你批准」之后人没回来 → 念一句；去看过就不念（标签还是等你回复）。接的是登记表的 sessions_changed。"""
+    from pet.waiting_callout import WaitingCallout
+
+    now, spoken = [100.0], []
+    callout = WaitingCallout(sessions=controller.sessions, settings=lambda: (True, 30.0),
+                             speak=lambda text: spoken.append(text) or True, away=lambda limit: True,
+                             clock=lambda: now[0])
+    controller.sessions_changed.connect(callout.sync)
+
+    controller.on_session_update("claude_wsl", _update(project="api"))
+    assert not callout.is_armed(), "在干活：没什么可念的"
+    controller.on_session_update("claude_wsl", _update(phase="resting", title="Fix login loop", project="api"))
+    assert callout.is_armed()
+    now[0] += 30
+    callout.check()
+    assert spoken == ["Fix login loop，等你回复"], "标签上的「(WSL)」后缀不念"
+
+    controller.on_session_update("claude_wsl", _update(phase="working", title="Fix login loop", project="api"))
+    controller.on_session_update("claude_wsl", _update(phase="waiting", title="Fix login loop", project="api"))
+    now[0] += 30
+    callout.check()
+    assert spoken[-1] == "Fix login loop，等你批准"
+
+    controller.on_session_update("claude_wsl", _update(phase="resting", title="Fix login loop", project="api"))
+    assert callout.is_armed()
+    assert controller.acknowledge(("claude_wsl", "A")) is True       # 用户点了「跳到对话」
+    now[0] += 30
+    callout.check()
+    assert len(spoken) == 2 and not callout.is_armed()
 
 
 def test_the_next_prompt_clears_the_reminder_and_the_next_finish_raises_it_again(shell, controller):
@@ -571,6 +703,25 @@ def _registry_item(phase="resting", **extra):
             "host_session": DESK_HOST, **extra}
 
 
+def test_a_conversation_adopted_from_the_local_run_list_is_checked_against_its_record_once(shell, running):
+    """没有联动通道在喂的会话由小鱼这一层自己按清单认领：认领那一刻问一次记录（``awaited``），之后不再问。"""
+    asked = []
+    running.awaited = lambda key, item: asked.append(key) or (NOW - 7200 if key[1] == "answered" else 0.0)
+    for sid in ("answered", "chatting"):
+        running.history_store.record("claude", sid, seen=NOW - 600, cwd=r"C:\w\p", title=sid, entrypoint="claude-desktop")
+        running.live[("claude", sid)] = _registry_item("resting", transcript=rf"C:\t\{sid}.jsonl")
+    running.live[("claude", "busy")] = _registry_item("working", transcript=r"C:\t\busy.jsonl")
+    running.history_store.record("claude", "busy", seen=NOW - 600, cwd=r"C:\w\p", title="busy", entrypoint="claude-desktop")
+    running.reconcile()
+    rows = {row["sessionId"]: row for row in running.sessions()}
+    assert rows["answered"]["phase"] == "review" and rows["answered"]["quiet"] is True and rows["answered"]["since"] == NOW - 7200
+    assert rows["chatting"]["phase"] == "resting" and rows["busy"]["phase"] == "working"
+    assert sorted(asked) == [("claude", "answered"), ("claude", "chatting")], "只问休息中的；在干活的不用问"
+    running.reconcile()
+    running.reconcile()
+    assert len(asked) == 2 and {row["sessionId"]: row["phase"] for row in running.sessions()}["answered"] == "review", "清单没变：不重问、不重放"
+
+
 def test_a_recent_conversation_whose_process_is_still_running_is_not_frozen(shell, running):
     """User 2026-11-14: after a pet restart with the Claude Code link switched off, a conversation they had
     just typed into showed up as 冻结 (frozen). Frozen means the process is gone; the run list says it is not,
@@ -669,6 +820,19 @@ def _cap(shell, n):
 
 def _fish_keys(shell, ctl):
     return sorted(ctl.key_of(s)[1] for s in _session_pets(shell))
+
+
+def test_a_quiet_waiting_fish_also_makes_room_for_a_working_session(shell, persistent):
+    """按记录恢复之后，开着的对话大多是「等你回复」。它们要是都不让位，干活的会话又会没有鱼（2026-11-25 那个问题）。
+    恢复出来的、看过的（``quiet``）和休息中的一样让位；刚答完、还没看过的不让。"""
+    _cap(shell, 2)
+    persistent.on_session_update("claude_wsl", {**_adopted("old-wait"), "awaited_at": NOW - 9000})
+    persistent.on_session_update("claude_wsl", _update("fresh", phase="working", project="p"))
+    persistent.on_session_update("claude_wsl", _update("fresh", phase="resting", project="p"))     # 刚答完，没看过
+    assert _fish_keys(shell, persistent) == ["fresh", "old-wait"]
+    persistent.on_session_update("claude_wsl", _update("busy", phase="working", project="p"))
+    assert _fish_keys(shell, persistent) == ["busy", "fresh"], "让位的是恢复出来的那只，不是刚答完的"
+    assert ("claude_wsl", "old-wait") in {(s["agent"], s["sessionId"]) for s in persistent.sessions()}
 
 
 def test_a_working_session_displaces_the_longest_resting_fish_when_the_cap_is_full(shell, persistent):

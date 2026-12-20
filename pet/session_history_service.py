@@ -28,6 +28,7 @@ from PySide6.QtCore import QObject, QTimer, Signal, Slot
 from . import claude_session_history as history_mod
 from .i18n import t
 from . import claude_session_info, claude_session_jump
+from .off_ui import OffUi
 from .claude_session_history import HistoryEntry, SessionHistory
 
 log = logging.getLogger(__name__)
@@ -291,13 +292,21 @@ def _open_path(path: str) -> bool:
 
 
 class SessionHistoryActions:
-    """「最近的对话」里一行的动作。每个动作返回一句给用户看的话（空 = 没有可说的）。"""
+    """「最近的对话」里一行的动作。每个动作返回一句给用户看的话（空 = 没有可说的）。
+
+    ``run`` / ``activate`` 是会等的：``SLOW`` 里的动作要读 VS Code 的窗口记录、碰 WSL 共享，
+    WSL 不回话时一次要等一两分钟。**界面线程上一律用 ``run_later`` / ``activate_later``**。
+    """
+
+    #: 不许在界面线程上做的动作
+    SLOW = frozenset({"vscode", "folder"})
 
     def __init__(self, *, popen: Callable = _popen, open_vscode: Callable = claude_session_jump.open_in_vscode,
                  open_path: Callable = _open_path, copy: Callable[[str], None] | None = None,
                  which: Callable = shutil.which, wsl: str | None = None,
                  find_workspace: Callable = claude_session_jump.workspace_from_storage,
                  note_workspace: Callable | None = None) -> None:
+        self._off_ui: OffUi | None = None
         self._popen = popen
         self._open_vscode = open_vscode
         self._open_path = open_path
@@ -322,6 +331,30 @@ class SessionHistoryActions:
         handler = getattr(self, f"_do_{action}", None) if action.isidentifier() else None
         return handler(entry) if callable(handler) else ""
 
+    def activate_later(self, entry: HistoryEntry, done: Callable[[str], None]) -> None:
+        self.run_later(history_mod.default_action(entry), entry, done)
+
+    def run_later(self, action: str, entry: HistoryEntry, done: Callable[[str], None]) -> None:
+        """界面线程上用这个：那句话经 ``done`` 给回来（也在界面线程上）。
+
+        快的动作（终端、复制——剪贴板只能在界面线程上碰）当场做完；``SLOW`` 里的放后台线程，一次只做一件，
+        上一件还没回来就当场说明，不排队。"""
+        if action not in self.SLOW:
+            done(self.run(action, entry))
+            return
+        if self._off_ui is None:
+            self._off_ui = OffUi(name="pet-session-history-action")
+
+        def finish(result) -> None:
+            text, found = result
+            if found and self._note_workspace is not None:
+                self._note_workspace(entry.key, found)       # 历史只能在界面线程上改
+            done(text)
+
+        work = (lambda: self._vscode(entry)) if action == "vscode" else (lambda: (self._do_folder(entry), {}))
+        if not self._off_ui.start(work, finish, on_error=("", {})):
+            done(t("history.status.busy"))
+
     def _do_terminal(self, entry: HistoryEntry) -> str:
         argv = history_mod.terminal_resume_argv(entry, which=self._which, wsl=self._wsl)
         if argv is None or not self._popen(argv):
@@ -329,7 +362,15 @@ class SessionHistoryActions:
         return t("history.result.resumed", label=entry.label)
 
     def _do_vscode(self, entry: HistoryEntry) -> str:
+        text, found = self._vscode(entry)
+        if found and self._note_workspace is not None:
+            self._note_workspace(entry.key, found)
+        return text
+
+    def _vscode(self, entry: HistoryEntry) -> tuple[str, dict]:
+        """（那句话, 顺路从 VS Code 状态库找回来的工作区）。不碰历史：可以在后台线程里跑。"""
         detail = self._detail(entry)
+        found: dict = {}
         if not entry.workspace:
             # 改之前记下的老会话没有工作区：VS Code 关掉的窗口留下的状态库里还能找到（几十毫秒）
             try:
@@ -339,14 +380,12 @@ class SessionHistoryActions:
                 found = {}
             if found:
                 detail.extra["workspace"] = found
-                if self._note_workspace is not None:
-                    self._note_workspace(entry.key, found)
         if self._open_vscode(detail):
             label = (detail.extra.get("workspace") or {}).get("label") or entry.folder or entry.cwd
-            return t("history.result.opened_vscode", path=label)
+            return t("history.result.opened_vscode", path=label), found
         if self._do_folder(entry) == "":
-            return t("history.result.no_code_opened_folder")
-        return t("history.result.no_code_no_folder")
+            return t("history.result.no_code_opened_folder"), found
+        return t("history.result.no_code_no_folder"), found
 
     def _do_folder(self, entry: HistoryEntry) -> str:
         path = claude_session_jump.explorer_path(self._detail(entry))

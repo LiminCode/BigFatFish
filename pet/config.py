@@ -25,6 +25,7 @@ from .notification_center import normalize as normalize_notifications
 from .personal_vault import normalize as normalize_personal
 from .slack_watch import normalize as normalize_slack_watch
 from .vault_sync import normalize as normalize_vault_sync
+from .tts_settings import LEGACY_KEYS as TTS_LEGACY_KEYS, normalize as normalize_tts
 from .capture_organize import normalize as normalize_capture
 from .desktop_layout import normalize as normalize_desktop_layout
 from .work_briefing import normalize as normalize_work_briefing
@@ -269,6 +270,12 @@ def _default_agent_link_data() -> dict:
         "sound_attention_enabled": True,
         "sound_done_enabled": True,
         "sound_error_enabled": True,
+        # 等你时念一句（pet/waiting_callout.py）：会话停在「等你回复 / 等你批准」这么多秒（5~600）而人没回来，
+        # 用语音通道念一句对话名。对话名会发给语音合成服务，所以默认关。
+        "waiting_callout_enabled": False,
+        "waiting_callout_seconds": 30.0,
+        # 下一个：人刚给一个对话发了指令、而别的对话在等时，冒一个能点的气泡说下一个是谁（那句话备好了就同时念）
+        "waiting_next_enabled": False,
     }
 
 
@@ -369,6 +376,8 @@ def _clean_agent_link_data(raw: Any) -> dict:
         "sound_attention_enabled",
         "sound_done_enabled",
         "sound_error_enabled",
+        "waiting_callout_enabled",
+        "waiting_next_enabled",
     ):
         if key in raw:
             result[key] = bool(raw[key])
@@ -396,6 +405,9 @@ def _clean_agent_link_data(raw: Any) -> dict:
         result["sound_volume"] = _float_or_default(raw.get("sound_volume"), defaults["sound_volume"], 0.0, 1.0)
     if "sound_cooldown_seconds" in raw:
         result["sound_cooldown_seconds"] = _float_or_default(raw.get("sound_cooldown_seconds"), defaults["sound_cooldown_seconds"], 0.0, 30.0)
+    if "waiting_callout_seconds" in raw:
+        result["waiting_callout_seconds"] = _float_or_default(raw.get("waiting_callout_seconds"),
+                                                              defaults["waiting_callout_seconds"], 5.0, 600.0)
     # 减法后退役的键（概率门 / 卡住检测 / 行为模式 / 探索看门狗，含它们的旧
     # 布尔/百分比前身）：读入即丢弃，保存时不再写回，配置里不留死键。
     for dead_key in _AGENT_LINK_REMOVED_KEYS:
@@ -892,6 +904,8 @@ class Config:
             "personal": normalize_personal(None),
             # 知识库定时同步（每隔一阵、停笔后把个人知识库的克隆和远端对齐；默认关），见 pet/vault_sync.py
             "vault_sync": normalize_vault_sync(None),
+            # 语音从哪合成（edge-tts / MiniMax），见 pet/tts_settings.py；密钥不在这里，在系统钥匙串
+            "tts": normalize_tts(None),
             # 随手记的整理任务（个人 key 照知识库里的规矩把 0-Inbox 整理成笔记；默认开），见 pet/capture_organize.py
             "capture": normalize_capture(None),
             # 桌面布局（哪个窗口放哪个虚拟桌面；登录后放回去），见 pet/desktop_layout.py
@@ -996,10 +1010,6 @@ class Config:
             "voice_chime_enabled": False,  # 语音报时总开关（默认关闭：主动打扰型功能，用户显式开启）
             "voice_chime_schedule": "hourly",  # hourly / every_30 / every_15 / every_5 / every_minute / custom
             "voice_chime_custom_times": "",  # 自定义时间点（HH:MM 逗号分隔，custom 模式生效）
-            "voice_chime_voice": "zh-CN-XiaoxiaoNeural",  # edge-tts 音色
-            "voice_chime_rate": 0,  # 语速偏移（%），-100~100
-            "voice_chime_pitch": 0,  # 音调偏移（Hz），-50~50
-            "voice_chime_volume": 80,  # 播放音量（0~100）
             "voice_chime_show_bubble": True,  # 报时气泡开关
             "voice_chime_show_quote": True,  # 台词/歌词开关
             "voice_chime_custom_quotes_zh": "",  # 自定义中文台词/歌词（一行一条，留空回退内置库）
@@ -1192,6 +1202,7 @@ class Config:
             "work_notes",
             "personal",
             "vault_sync",
+            "tts",
             "capture",
             "desktop_layout",
             "memory_distill",
@@ -1277,10 +1288,6 @@ class Config:
             "voice_chime_enabled",
             "voice_chime_schedule",
             "voice_chime_custom_times",
-            "voice_chime_voice",
-            "voice_chime_rate",
-            "voice_chime_pitch",
-            "voice_chime_volume",
             "voice_chime_show_bubble",
             "voice_chime_show_quote",
             "voice_chime_custom_quotes_zh",
@@ -1328,6 +1335,7 @@ class Config:
             self.data["agent_link"] = _merge_agent_link_data(raw["agent_link"])
         self._migrate_click_sound_config(raw)
         self._migrate_decode_broker_config(raw)
+        self._migrate_voice_params(raw)
         self.data["version"] = 4
         self._migrate_plaintext_keys_to_keyring()
 
@@ -1371,6 +1379,15 @@ class Config:
                     provider[ref_field] = ref
                 if store.get(ref) or store.set(ref, plaintext):
                     provider.pop(key_field, None)
+
+    def _migrate_voice_params(self, raw: dict) -> None:
+        """声音参数从顶层 ``voice_chime_*`` 搬进 ``tts``：盘上的 ``tts`` 还没有新键、顶层还有旧键时，拿旧值。
+        新键一旦存进去就只认新键；旧键不在默认值里，下次保存自然消失。"""
+        stored = raw.get("tts") if isinstance(raw.get("tts"), dict) else {}
+        moved = {new: raw[old] for new, old in TTS_LEGACY_KEYS if new not in stored and raw.get(old) is not None}
+        if moved:
+            current = self.data.get("tts")
+            self.data["tts"] = normalize_tts({**(current if isinstance(current, dict) else {}), **moved})
 
     def _migrate_click_sound_config(self, raw: dict) -> None:
         """旧版 click_sound_path 迁移为 click_sound_pack。"""
@@ -1588,6 +1605,7 @@ class Config:
         self.data["work_notes"] = normalize_work_notes(self.data.get("work_notes"))
         self.data["personal"] = normalize_personal(self.data.get("personal"))
         self.data["vault_sync"] = normalize_vault_sync(self.data.get("vault_sync"))
+        self.data["tts"] = normalize_tts(self.data.get("tts"))
         self.data["capture"] = normalize_capture(self.data.get("capture"))
         self.data["desktop_layout"] = normalize_desktop_layout(self.data.get("desktop_layout"))
         self.data["memory_distill"] = normalize_memory_distill(self.data.get("memory_distill"))
@@ -1773,6 +1791,7 @@ class Config:
             "work_notes",
             "personal",
             "vault_sync",
+            "tts",
             "capture",
             "desktop_layout",
             "memory_distill",

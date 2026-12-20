@@ -155,6 +155,7 @@ def facts(*, cfg=None, health="ok", wsl="ready", win=None, providers=None, backu
         "features": features.read_all(cfg if cfg is not None else all_on_config()),
         "personal_vault": repo("handbook", "acme-home"), "work_vault": repo("field-notes", "acme-work"), "work_mirror": mirror(),
         "vault_sync": {"personal": None},
+        "voice": {"key": {"present": True, "tail": "v0ic"}, "health": {}},
         "win": win or home(), "wsl": wsl_value, "storage": storage(backup=backup, unknown=unknown),
         "timing": {"windows_s": 0.3, "wsl_s": 6.5},
     }

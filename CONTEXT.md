@@ -12,7 +12,7 @@ vary without changing this contract.
 _Avoid_: Pixel parity, identical native chrome
 
 **Settings System**:
-The single product surface that owns every persistent user preference. Legacy
+The Qt window for pet preferences. Settings of the AI features are edited on the config panorama instead (ADR 0014); each preference has exactly one place to edit it. Legacy
 settings may temporarily redirect into it but do not define a second contract.
 _Avoid_: Modern settings, legacy settings
 

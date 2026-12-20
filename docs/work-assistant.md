@@ -2,7 +2,7 @@
 
 > 三个功能共用一条通道：肥鱼经 `wsl.exe` 在 WSL 里无界面跑一次 `claude -p`，由那里登录着的公司账号经它自己的连接器
 > （Slack / Jira / Confluence / 日历 / 邮件）去读、去总结，肥鱼只拿最后那段结果。用户看到的是：每个工作日一份简报
-> （气泡一句概要 + 窗口全文）、电脑在用时 Slack 上有要管的事就冒提醒、随手记一条笔记由公司 Claude 补背景并定提醒。
+> （气泡一句概要 + 浏览器页面里的全文）、电脑在用时 Slack 上有要管的事就冒提醒、随手记一条笔记由公司 Claude 补背景并定提醒。
 > 只在装了 WSL 的 Windows、overlay 形态下出现；简报与 Slack 关注默认关。个人侧见 [个人侧助理](personal-assistant.md)。
 
 ## 模块
@@ -11,7 +11,7 @@
 |---|---|
 | `pet/work_briefing.py` | 零 Qt。配置 `normalize`、`is_due`、放行 / 拒绝名单（含设置里的 `extra_allowed_tools`）、`claude_command`、`pr_command` / `format_pull_requests`、提示词模板与 `render_template`、`parse_output`、`parse_trace`（运行记录）、`linkify`、状态文件 |
 | `pet/work_briefing_service.py` | `WorkBriefingService`：每分钟 `check()`，到点在 daemon 线程里 `generate`，信号排队回 GUI 线程落盘 |
-| `pet/work_briefing_ui.py` | `WorkBriefingController`：提醒气泡、岛按钮状态、「查看」开浏览器里的简报页。Qt 的简报窗口 `WorkBriefingWindow` 2026-11-21 删了；主题偏好的几个函数在 `pet/window_theme.py` |
+| `pet/work_briefing_ui.py` | `WorkBriefingController`：提醒气泡、岛按钮状态、「查看」开浏览器里的简报页（2026-12-20 起是独立的应用窗口、有自己的图标，见[配置全景](config-panorama.md)「三扇应用窗口」）。Qt 的简报窗口 `WorkBriefingWindow` 2026-11-21 删了；主题偏好的几个函数在 `pet/window_theme.py` |
 | `pet/panorama/reports.py` / `markdown.py` | 浏览器里的简报页：把 `WorkBriefingService` 的最近一份翻成页面数据，Markdown → HTML。见[配置全景](config-panorama.md)「报告页」 |
 | `pet/panorama/notes.py` | 浏览器里的笔记页与 Slack 关注页：把 `WorkNotesService`（和 Slack 关注的检查状态）翻成页面数据，页面的动作分发回服务。见[配置全景](config-panorama.md)「笔记页」 |
 | `pet/slack_watch.py` / `slack_watch_service.py` / `slack_watch_ui.py` | Slack 关注：`session_active`、`is_due`、`since_for`、JSON 约定、去重 `fresh_items`、总提醒与存档；控制器的 `open_report` 开浏览器里的 Slack 关注页 |
@@ -131,7 +131,7 @@ flowchart LR
 - **提示词按界面语言整套切换**（`_PROMPTS["zh" / "en"]`），不是在中文提示词里加一句「用英文写」——周围全是中文时模型遵从
   不稳。`parse_output` 同时认 `概要：` 与 `Summary:`（含加粗、反引号写法，`SUMMARY_PREFIXES`），第一行拆出来给气泡，没有
   这一行就用兜底概要。已生成的简报 / 笔记不会重译。
-- 用户可改提示词（`prompt_zh` / `prompt_en`，空 = 内置；工作简报的在配置全景上改，其余的在设置页）。填占位符只用 `render_template`，**不要换成 `str.format`**：
+- 用户可改提示词（`prompt_zh` / `prompt_en`，空 = 内置；三个功能的都在配置全景上改）。填占位符只用 `render_template`，**不要换成 `str.format`**：
   模板里有 JSON 示例的花括号。
 - 改过模板之后，来源开关只管 Claude 能用哪些工具，提示词里提不提某个来源由用户自己写。模板和内置一字不差时存空串，
   以后内置模板更新能跟上。
@@ -212,7 +212,7 @@ flowchart LR
   本机服务起不来时三个控制器各冒一句「页打不开」（`briefing.bubble.page_failed` / `notes.bubble.page_failed` /
   `slack.bubble.page_failed`）。随之：`WorkBriefingController` 不再有 `window` / `tab_providers`（`open_window()` 这个名字留着，
   菜单外观层和岛都这么调，它现在就是开页），`WorkNotesController` 只剩提醒与「查看」，样式令牌从此只有 `report.css` 顶部那一组。
-- **菜单入口在根菜单第一组**（2026-11-21）：工作简报 / 个人简报 / 工作笔记 / Slack 关注 / 配置全景五张页排在彩蛋下面，一项一件事——
+- **菜单入口在根菜单第一组**（2026-11-21）：工作简报 / 个人简报 / 工作笔记 / Slack 关注 / 配置全景五张页（后来加了会话看板，共六张）排在彩蛋下面，一项一件事——
   开页；「现在生成 / 工作日自动生成 / 简报设置…」「现在检查 / 自动检查 / 间隔」那些子菜单删了，页上都有（ADR 0014）。表在
   `context_menus/shared.py` 的 `PAGE_ENTRIES`（动作 id、壳上的控制器属性、门面方法、图标），注册表、旧版菜单、托盘菜单共用；
   壳上没挂控制器的页整项不出现。见[设置与菜单](settings-and-menu.md)「右键菜单：布局树」。

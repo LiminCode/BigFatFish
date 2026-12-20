@@ -26,6 +26,17 @@ html,body{margin:0;background:var(--m-page);color:var(--m-text);font:15px/1.6 "S
 main{padding-top:26px;padding-bottom:48px}
 .empty{color:var(--m-muted);font-size:15px;margin:24px 0}
 
+/* 「朗读」那一条：贴在卡片上沿，和卡片同色。按钮 → 生成中（灰）→ 播放器 + 倍速；右边是一句状态 */
+.listen{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--m-tile);padding:10px 30px;box-shadow:0 1px 0 var(--m-divider)}
+.listen .btn.ghost{background:var(--m-page)}.listen .btn.ghost:hover{background:var(--m-tile-hover)}
+.listen audio{height:34px;flex:1 1 260px;min-width:220px;max-width:460px}
+.speeds{display:flex;align-items:center;gap:4px}
+.spd-label{color:var(--m-muted);font-size:12.5px;margin-right:4px}
+.spd{background:var(--m-page);color:var(--m-text);border:0;padding:4px 9px;font:inherit;font-size:12.5px;cursor:pointer}
+.spd:hover{background:var(--m-tile-hover)}.spd:focus-visible{outline:2px solid var(--m-outline);outline-offset:1px}
+.spd.on{background:var(--m-accent);color:var(--m-selected-text)}
+.listen .status{flex:1 1 160px}
+
 /* 卡片：标题、一行出处，「看答案」；翻开后是要点和我的话，下面三个回答 */
 .card{background:var(--m-tile);padding:26px 30px 24px;box-shadow:var(--glass)}
 .card .left{color:var(--m-muted);font-size:12.5px;margin:0 0 10px}
@@ -43,4 +54,4 @@ main{padding-top:26px;padding-bottom:48px}
 .answers .remember{background:var(--a-remember)}.answers .fuzzy{background:var(--a-fuzzy)}.answers .forgot{background:var(--a-forgot)}
 .answers .btn:disabled{background:var(--m-page);color:var(--m-disabled)}
 .keys{color:var(--m-muted);font-size:12.5px;text-align:center;margin-top:14px}
-@media (max-width:560px){.wrap{padding:0 16px}.card{padding:20px 18px}.answers{grid-template-columns:1fr}}
+@media (max-width:560px){.wrap{padding:0 16px}.card{padding:20px 18px}.listen{padding:10px 18px}.answers{grid-template-columns:1fr}}

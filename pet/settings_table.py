@@ -36,6 +36,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import sys
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -47,16 +48,19 @@ from . import memory_distill as md
 from .click_sound import BUILTIN_AGENT_SOUNDS      # 导入时不碰 Qt（QtMultimedia 在它里面是惰性的）
 from . import session_card_themes as sct
 from . import personal_vault as pv
+from . import minimax_tts
 from . import slack_watch as sw
+from . import tts_settings as tts
 from . import vault_sync as vs
 from . import work_briefing as wb
 from . import work_notes as wn
+from .voice_chime import VOICE_OPTIONS
 
 ZONES = ("personal", "work")                # 这一组设置管的是哪个账号那一侧的功能
 CONTROLS = ("toggle", "choice", "choice_or_text", "number", "text", "long_text", "lines", "records")
 COMMITS = ("immediate", "on_finish", "confirm")
 DISCLOSURES = ("primary", "advanced")
-ACTIONS = ("preview_sound",)                # 一项设置旁边能放的动作按钮
+ACTIONS = ("preview_sound", "preview_voice")   # 一项设置旁边能放的动作按钮
 _TEXT_CONTROLS = ("text", "long_text")
 
 
@@ -351,7 +355,7 @@ _AGENT_LINK_GROUPS = {
     "session_history": ("session_history", "session_history_rows", "session_history_days", "session_history_max"),
     "link_sounds": ("sound_enabled", "sound_start_enabled", "sound_start_path", "sound_attention_enabled", "sound_attention_path",
                     "sound_done_enabled", "sound_done_path", "sound_error_enabled", "sound_error_path", "sound_volume",
-                    "sound_cooldown_seconds"),
+                    "sound_cooldown_seconds", "waiting_callout_enabled", "waiting_callout_seconds", "waiting_next_enabled"),
 }
 _AGENT_LINK_ELSEWHERE = {
     "dsh": "DSH 联动的菜单项 2026-10-14 下线；从页面打开只会起一个没有桥接插件的监视器，所以不给开（要不要整个删掉另议）",
@@ -371,6 +375,15 @@ def _sound_event(event: str, title: str, hint: str) -> tuple[Setting, Setting]:
             Setting(f"sound_{event}_path", "choice_or_text", choices=_SOUND_CHOICES, labels=_SOUND_LABELS,
                     depends_on=f"sound_{event}_enabled", action="preview_sound",
                     text=f"settings.link_sounds.sound_{event}_path", hint="settings.link_sounds.path_hint"))
+
+
+#: MiniMax 内置音色在下拉里显示的名字：``Chinese (Mandarin)_Warm_Bestie`` → ``settings.tts.voice.warm_bestie``
+_MINIMAX_VOICE_LABELS = tuple((voice, "settings.tts.voice." + voice.split("_", 1)[1].lower()) for voice in minimax_tts.VOICES)
+
+
+#: edge-tts 的内置音色在下拉里显示的名字：键和设置窗口原来用的那组一样
+_EDGE_VOICE_LABELS = tuple((voice, "settings.voice.option_" + re.sub(r"[^a-z0-9]+", "_", voice.lower()).strip("_"))
+                           for voice, _name in VOICE_OPTIONS)
 
 
 #: 会话小鱼上限的硬顶，抄自 ``config.SESSION_PETS_MAX_CAP``（不能导入 ``pet.config``：它经 speech_bubble_text 带进 Qt，
@@ -493,6 +506,29 @@ GROUPS: tuple[Group, ...] = (
         Setting("rules", "records", fields=tuple((name, f"settings.desktop_layout.rules.{name}") for name in dlay.RULE_FIELDS)),
     ), title_key="settings.desktop_layout.section", available=lambda: sys.platform == "win32",
         unavailable_text="settings.desktop_layout.not_windows"),
+    # 语音合成来源（2026-12-13）：整条语音通道（报时、节日语音、台词朗读、「等你时念一句」）用哪个服务合成。
+    # MiniMax 的音色是下拉 + 自填（自己克隆的音色）；密钥不在这张表里——它在系统钥匙串，页面只管选来源。
+    # edge-tts 的音色 / 语速 / 音调 / 音量 2026-12-19 从设置窗口「语音」搬来（原 voice_chime_*）；「试听」按存着的设置念一句。
+    # 后三项是长材料朗读（ADR 0025）：朗读目录只是一段文字（盘符在不在到用的时候才看），两个数字由 tts.normalize 夹在范围里。
+    Group("tts", "voice", tts.CONFIG_KEY, "personal", tts.normalize, (
+        Setting("provider", "choice", choices=tts.PROVIDERS,
+                labels=tuple((provider, f"settings.tts.provider.{provider}") for provider in tts.PROVIDERS),
+                action="preview_voice"),
+        Setting("edge_voice", "choice_or_text", choices=tuple(voice for voice, _name in VOICE_OPTIONS),
+                labels=_EDGE_VOICE_LABELS),
+        Setting("rate", "number", bounds=(-100, 100), unit="settings.unit.percent"),
+        Setting("pitch", "number", bounds=(-50, 50), unit="settings.unit.hz"),
+        Setting("volume", "number", bounds=(0, 100), unit="settings.unit.percent"),
+        Setting("minimax_voice", "choice_or_text", choices=minimax_tts.VOICES, labels=_MINIMAX_VOICE_LABELS),
+        Setting("minimax_model", "choice", choices=minimax_tts.MODELS),
+        Setting("minimax_region", "choice", choices=minimax_tts.REGIONS, disclosure="advanced",
+                labels=tuple((region, f"settings.tts.region.{region}") for region in minimax_tts.REGIONS)),
+        Setting("reading_dir", "text"),
+        Setting("reading_cache_mb", "number", bounds=tts.READING_CACHE_MB_RANGE, unit="settings.unit.mb"),
+        Setting("reading_warn_gb", "number", bounds=tts.READING_WARN_GB_RANGE, unit="settings.unit.gb"),
+    ), title_key="settings.tts.section",
+          not_editable={"paste_dir": "朗读页「长文转语音」里选，记的是上次的目录",
+                        "paste_model": "朗读页「长文转语音」里选，记的是上次的模型"}),
     # 会话记忆蒸馏：一个配置键（memory_distill）分两组，和配置全景上的两块磁贴一一对应。
     # 个人侧这组还管抽取（总开关、扫不扫 WSL、保留几天、哪些目录算公司）：抽取在 Windows 这边跑，不靠 WSL。
     # 个人侧的模型存空串 = 跟 AI 对话一致；公司侧的模型名拼进 shell 命令（claude -p --model），过 normalize 的白名单。
@@ -572,6 +608,16 @@ GROUPS: tuple[Group, ...] = (
                 hint="settings.link_sounds.volume_hint"),
         Setting("sound_cooldown_seconds", "number", bounds=(0.0, 30.0), unit="settings.unit.seconds", disclosure="advanced",
                 depends_on="sound_enabled", text="settings.dlg.cooldown", hint="settings.dlg.keeps_sounds_from_firing_too"),
+        # 等你时念一句（2026-12-13，pet/waiting_callout.py）：不挂在提示音总开关下——提示音是「响一声」，这个是「人没回来才开口」，
+        # 两个可以各开各的。秒数 5~600 照抄 _clean_agent_link_data 的夹值；每 5 秒一次的检查读配置的当前值，存了就生效。
+        Setting("waiting_callout_enabled", "toggle", text="settings.link_sounds.waiting_callout_enabled",
+                hint="settings.link_sounds.waiting_callout_enabled_hint"),
+        Setting("waiting_callout_seconds", "number", bounds=(5.0, 600.0), unit="settings.unit.seconds",
+                depends_on="waiting_callout_enabled", text="settings.link_sounds.waiting_callout_seconds",
+                hint="settings.link_sounds.waiting_callout_seconds_hint"),
+        # 下一个（2026-12-13）：发出指令的那一刻把等得最久的对话推到面前；和上面那项各开各的
+        Setting("waiting_next_enabled", "toggle", text="settings.link_sounds.waiting_next_enabled",
+                hint="settings.link_sounds.waiting_next_enabled_hint"),
     ), "panorama.feature.link_sounds"),
     # 灵动岛「最近的对话」：保留几天、最多几条这两项以前只能手改 config.json，这次一起露出来。
     _agent_link_group("session_history", "personal", (

@@ -33,8 +33,10 @@ from .. import work_briefing as wb
 from ..i18n import t
 from . import markdown
 from .actions import ActionError
+from .render import report_window_title
 
 WORK_BRIEFING = "work_briefing"
+WORK_BRIEFING_ICON = "briefing-icon.svg"      # 工作简报那扇应用窗口的图标（page/ 下，render.ASSETS 里登记）
 PERSONAL_BRIEFING = "personal_briefing"
 CAPTURE_ACTION = "add_capture"                     # 个人简报页顶部输入区的「记下」：写进 AI-Base 的收件箱并推送（add_capture）
 ORGANIZE_ACTION = "organize_captures"              # 随手记磁贴上的「现在整理」（organize_captures）
@@ -75,6 +77,11 @@ def work_briefing(service_of: Callable[[], object], config) -> Callable[[], dict
                         html=rendered, sections=split_sections(rendered))
         data["details"] = trace_sections(getattr(service, "last_trace", dict)() or {})
         return data
+
+    # 和会话看板一样开在独立的应用窗口里、有自己的图标（service.open_report、window_icon.py）
+    build.window = "app"                                 # type: ignore[attr-defined]
+    build.icon = WORK_BRIEFING_ICON                      # type: ignore[attr-defined]
+    build.window_title = lambda: report_window_title(t("briefing.app"))   # type: ignore[attr-defined]
     return build
 
 
@@ -156,7 +163,8 @@ def capture_composer(service) -> dict:
             "hint": t("personal.capture.hint"), "status": capture_status(service) if service is not None else "",
             "failed": service is not None and service.sync_state == "failed",
             "images": {"label": t("personal.capture.add_image"), "remove": t("personal.capture.remove_image"),
-                       "max": ci.MAX_IMAGES, "full": t("personal.capture.images_full", n=ci.MAX_IMAGES)},
+                       "max": ci.MAX_IMAGES, "full": t("personal.capture.images_full", n=ci.MAX_IMAGES),
+                       "bad": t("personal.capture.bad_image")},
             "action": {"name": CAPTURE_ACTION, "report": PERSONAL_BRIEFING}}
 
 
@@ -250,9 +258,14 @@ def review_sync_text(service) -> str:
     return ""
 
 
-def review_page(service_of: Callable[[], object], config, *, now: Callable[[], dt.datetime] | None = None) -> Callable[[], dict]:
+def review_page(service_of: Callable[[], object], config, *, now: Callable[[], dt.datetime] | None = None,
+                reading_of: Callable[[], object] | None = None) -> Callable[[], dict]:
     """复习页的 provider。``service_of()`` 给 ``ReviewService``（没接个人助理时是 None）。数据只在打分 / 推送之后变，
-    服务的 ``changed`` 让开着的页面重画。笔记内容只经带令牌的接口给本机浏览器，不进日志。"""
+    服务的 ``changed`` 让开着的页面重画。笔记内容只经带令牌的接口给本机浏览器，不进日志。
+    ``reading_of()`` 给 ``ReadingService``（长材料朗读，ADR 0025）：接上了每张卡就多一项 ``listen``——能不能听、正在生成到
+    第几段、上次为什么没成（``reading_page.listen_card``）；朗读服务的 ``changed`` 同样让这一页重画。"""
+    from .reading_page import listen_card
+
     def build() -> dict:
         service = service_of()
         data = {"id": REVIEW, "page": REVIEW_PAGE, "title": t("review.title"), "theme": theme(config), "available": False,
@@ -267,6 +280,10 @@ def review_page(service_of: Callable[[], object], config, *, now: Callable[[], d
         state = service.round()
         data["available"] = True
         data["cards"] = [review_card(note, today) for note in state["cards"]]
+        reading = reading_of() if reading_of is not None else None
+        if reading is not None:
+            for card, note in zip(data["cards"], state["cards"]):
+                card["listen"] = listen_card(reading, note)
         data["counts"] = {"due": state["due"], "done": state["done"]}
         data["empty_text"] = (t("review.empty_next", when=f"{state['next']:%m-%d}") if state["next"] else t("review.empty_none"))
         data["sync"] = {"text": review_sync_text(service), "failed": service.sync_state == "failed", "pending": len(service.pending())}
@@ -438,7 +455,9 @@ def trace_sections(trace: dict) -> list[dict]:
 
 
 def theme(config) -> str:
-    """页面的明暗：跟「外观」里的主题偏好（``system`` 按系统调色板定）。页面上不放切换按钮——那个偏好只在一处改。"""
+    """页面的明暗：跟「外观」里的主题偏好（``system`` 按系统调色板定）。页面上不放改这个偏好的按钮——它只在一处改。
+
+    会话看板另有一个只管它自己的深色 / 浅色钮（记在浏览器本机，见 ``page/sessions.js``）：没点过才用这里给的。"""
     from ..window_theme import resolve_dark, theme_preference
 
     return "dark" if resolve_dark(theme_preference(config)) else "light"

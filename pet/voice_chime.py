@@ -152,10 +152,6 @@ def default_chime_config() -> dict:
         "voice_chime_enabled": False,
         "voice_chime_schedule": "hourly",
         "voice_chime_custom_times": "",
-        "voice_chime_voice": DEFAULT_VOICE,
-        "voice_chime_rate": DEFAULT_RATE,
-        "voice_chime_pitch": DEFAULT_PITCH,
-        "voice_chime_volume": DEFAULT_VOLUME,
         "voice_chime_show_bubble": DEFAULT_SHOW_BUBBLE,
         "voice_chime_show_quote": DEFAULT_SHOW_QUOTE,
         "voice_chime_custom_quotes_zh": "",  # 自定义中文台词/歌词（一行一条，追加在内置库后面）
@@ -264,14 +260,16 @@ def normalize_chime_config(config) -> dict:
     """从 config 对象读取并清洗语音报时全部键（config 缺失字段用默认值）。"""
     if config is None:
         config = {}
+    voice = config.get("tts")                        # 声音参数在语音来源那个键下（pet/tts_settings.py）
+    voice = voice if isinstance(voice, dict) else {}
     return {
         "enabled": bool(config.get("voice_chime_enabled", False)),
         "schedule": clean_schedule(config.get("voice_chime_schedule", "hourly")),
         "custom_times": clean_custom_times(config.get("voice_chime_custom_times", "")),
-        "voice": clean_voice(config.get("voice_chime_voice", DEFAULT_VOICE)),
-        "rate": clean_rate(config.get("voice_chime_rate", DEFAULT_RATE)),
-        "pitch": clean_pitch(config.get("voice_chime_pitch", DEFAULT_PITCH)),
-        "volume": clean_volume(config.get("voice_chime_volume", DEFAULT_VOLUME)),
+        "voice": clean_voice(voice.get("edge_voice", DEFAULT_VOICE)),
+        "rate": clean_rate(voice.get("rate", DEFAULT_RATE)),
+        "pitch": clean_pitch(voice.get("pitch", DEFAULT_PITCH)),
+        "volume": clean_volume(voice.get("volume", DEFAULT_VOLUME)),
         "show_bubble": clean_flag(config.get("voice_chime_show_bubble", DEFAULT_SHOW_BUBBLE), DEFAULT_SHOW_BUBBLE),
         "show_quote": clean_flag(config.get("voice_chime_show_quote", DEFAULT_SHOW_QUOTE), DEFAULT_SHOW_QUOTE),
         "custom_quotes_zh": clean_custom_quotes(config.get("voice_chime_custom_quotes_zh", "")),
@@ -496,8 +494,13 @@ def edge_pitch_arg(pitch) -> str:
 
 
 def cache_key(text: str, cfg: dict) -> str:
-    """音频缓存文件名键：内容 + 音色 + 语速 + 音调的短哈希。"""
+    """音频缓存文件名键：内容 + 音色 + 语速 + 音调的短哈希。
+
+    来源不是 edge-tts 时（``cfg["provider"]``，见 pet/tts_settings.py）把来源和模型也算进去：同一句话两个来源
+    各存各的。edge-tts 的键不变，已有的缓存文件照旧命中。"""
     import hashlib
 
     raw = f"{text}|{cfg.get('voice')}|{edge_rate_arg(cfg.get('rate'))}|{edge_pitch_arg(cfg.get('pitch'))}"
+    if cfg.get("provider") not in (None, "", "edge"):
+        raw += f"|{cfg.get('provider')}|{cfg.get('model')}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -393,6 +394,7 @@ def _titles(dialog, settings_mod, ids):
     return [row.findChildren(QLabel)[0].text() for row in rows]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="本机目录那一行填的是 tmp_path：posix 路径以 / 开头，会按 WSL 路径归到发行版下（parse_directory）")
 def test_settings_offer_one_row_per_distro_and_persist_them(tmp_path, monkeypatch):
     monkeypatch.setattr(vw, "wsl_distros", lambda **kw: ["Ubuntu-24.04", "Debian"])
     config, settings_mod, dialog = _dialog(tmp_path, monkeypatch)
@@ -416,6 +418,9 @@ def test_settings_offer_one_row_per_distro_and_persist_them(tmp_path, monkeypatc
         assert reopened.vscode_wsl_dir_edits["Ubuntu-24.04"].text() == "/home/u/workspace"
         row = reopened.findChild(settings_mod.SettingRow, "settingRow_vscode_workspace_dir")
         reopened.vscode_workspace_dir_picker.setText(str(tmp_path / "nowhere"))
+        deadline = time.monotonic() + 20.0          # 目录在不在是后台线程问的（可能要碰 WSL 共享），结果排队回来
+        while "打不开" not in row.hint_label.text() and time.monotonic() < deadline:
+            QApplication.processEvents()
         assert "打不开" in row.hint_label.text()
     finally:
         reopened.deleteLater()

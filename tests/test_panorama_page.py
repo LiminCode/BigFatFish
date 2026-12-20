@@ -146,6 +146,26 @@ def test_every_tile_sits_inside_the_map_and_no_two_tiles_overlap(engine):
             assert x + w <= x2 or x2 + w2 <= x or y + h <= y2 or y2 + h2 <= y
 
 
+def test_the_cloud_tiles_are_as_tight_as_the_connector_tiles_next_to_them(engine):
+    """账号 / 模型服务 / GitHub 那几块（``big``）和旁边的 connector（``tall``）同宽同高，一行能对齐；
+    82 px 放得下标题、副标题和两行字，所以来源最多给两行。"""
+    i18n.set_language("zh")
+    graph = sources.build(samples.facts())
+    sizes = {}
+    for size, width, height in re.findall(r'class="tile sz-(\w+) [^"]*" data-id="[^"]+" style="[^"]*?width:([\d.]+)px;height:([\d.]+)px', _run(engine, graph)["map"]):
+        sizes.setdefault(size, set()).add((width, height))
+    assert sizes["big"] == sizes["tall"] == {("206", "82")}
+    big = [n for n in graph["nodes"] if n["size"] == "big"]
+    assert len(big) >= 5 and all(len(n.get("lines") or []) <= 2 for n in big)
+
+
+def test_more_model_services_do_not_make_the_map_wider(engine):
+    """页面把整张图按总宽缩放，图一宽所有字都变小：模型服务叠在一列里，加多少个都不撑宽。"""
+    i18n.set_language("zh")
+    widths = {_run(engine, sources.build(samples.facts(providers=[samples.provider(f"api-{i}", active=not i) for i in range(n)])))["width"] for n in (1, 2, 4)}
+    assert len(widths) == 1
+
+
 def test_page_text_follows_the_interface_language(engine):
     i18n.set_language("en")
     try:
@@ -801,10 +821,10 @@ def test_a_check_that_did_not_happen_can_be_tried_again(engine, reply, state, te
 def test_lists_are_compact_by_default_with_a_fold_per_item_a_count_and_a_filter_when_long(engine):
     i18n.set_language("zh")
     graph = sources.build(samples.facts())
-    long = _details(engine, graph, "st_fish_free", "undefined")           # 19 条：筛选框出现
-    assert long.count('<div class="item" data-row=') == 19 and long.count('<dl class="more" hidden>') == 19
-    assert long.count('<button class="fold" data-toggle=') == 19 and 'aria-expanded="false">▸</button>' in long
-    assert '<span class="lcount">19 条</span>' in long and 'class="lfilter" data-filter="st_fish_free"' in long
+    long = _details(engine, graph, "st_fish_free", "undefined")           # 20 条：筛选框出现
+    assert long.count('<div class="item" data-row=') == 20 and long.count('<dl class="more" hidden>') == 20
+    assert long.count('<button class="fold" data-toggle=') == 20 and 'aria-expanded="false">▸</button>' in long
+    assert '<span class="lcount">20 条</span>' in long and 'class="lfilter" data-filter="st_fish_free"' in long
     assert '<button class="peek" data-expand-all="1">全部展开</button>' in long
     short = _details(engine, graph, "st_cc_win_local", "undefined")       # 5 条：有折叠、没有筛选框
     assert '<span class="lcount">5 条</span>' in short and 'lfilter' not in short and 'data-expand-all' in short
@@ -849,25 +869,25 @@ def test_vault_tiles_open_the_timeline_straight_from_their_face(engine):
     data = json.dumps(render.page_data(graph), ensure_ascii=False)
     served = _evaluate(engine, FAKE_DOM + render.bundle(render.MODULES[:-1]) + f"\nvar size = start({data}, undefined, function () {{}});" + REPORT)
     faces = re.findall(r'<button class="face"[^>]*>', served["map"])
-    assert len(faces) == 9 and all('data-action="open_report"' in f and 'data-ask="0"' in f and "disabled" not in f for f in faces)
-    assert served["map"].count(">时间轴</span>") == 4 and served["map"].count(">查看</span>") == 5
+    assert len(faces) == 10 and all('data-action="open_report"' in f and 'data-ask="0"' in f and "disabled" not in f for f in faces)
+    assert served["map"].count(">时间轴</span>") == 4 and served["map"].count(">查看</span>") == 6
     tiles = {re.match(r'[^"]*" data-id="([^"]+)"', chunk).group(1): chunk for chunk in served["map"].split('<div class="tile ')[1:]}
     timeline = {"vault_personal", "vault_work", "vault_wsl", "f_vault_sync"}
     assert {tile for tile, body in tiles.items() if 'class="face"' in body and ">时间轴</span>" in body} == timeline
     assert all("has-face" in tiles[tile][:80] for tile in timeline)
     snapshot = re.findall(r'<button class="face"[^>]*>', _run(engine, graph)["map"])
-    assert len(snapshot) == 9 and all("disabled" in f for f in snapshot)
+    assert len(snapshot) == 10 and all("disabled" in f for f in snapshot)
 
 
 def test_feature_tiles_open_their_own_page_from_the_face(engine):
-    """工作简报 / 个人助理 / 工作笔记 / Slack 关注：正面「查看」开浏览器里那张页（不进右栏），图标是眼睛不是时钟。"""
+    """工作简报 / 个人助理 / 工作笔记 / Slack 关注 / 语音合成（朗读页）：正面「查看」开浏览器里那张页（不进右栏），图标是眼睛不是时钟。"""
     i18n.set_language("zh")
     data = json.dumps(render.page_data(sources.build(samples.facts())), ensure_ascii=False)
     served = _evaluate(engine, FAKE_DOM + render.bundle(render.MODULES[:-1]) + f"\nvar size = start({data}, undefined, function () {{}});" + REPORT)
     faces = re.findall(r'<button class="face".*?</button>', served["map"])
     pages = [f for f in faces if ">查看</span>" in f]
     assert sorted(re.search(r'&quot;report&quot;:&quot;(\w+)&quot;', f).group(1) for f in pages) == \
-        ["personal_briefing", "personal_briefing", "slack_watch", "work_briefing", "work_notes"]   # 个人助理和随手记开同一张页
+        ["personal_briefing", "personal_briefing", "reading", "slack_watch", "work_briefing", "work_notes"]   # 个人助理和随手记开同一张页
     assert all("data-show" not in f and 'data-words="open_page"' in f for f in pages)
     clock = next(f for f in faces if ">时间轴</span>" in f)
     assert all(re.search(r"<svg.*?</svg>", f).group(0) != re.search(r"<svg.*?</svg>", clock).group(0) for f in pages)

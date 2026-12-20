@@ -259,12 +259,14 @@ def test_pure_logic_modules_do_not_import_qt():
     # 2026-09-23 加入 overlay_settings_command：D12 指令通道的写/读/消费与拓扑门
     # 必须零 Qt——独立设置进程（pet/__main__.py --settings）禁止导入 pet.app/
     # overlay_shell，env 读取的唯一实现只能落在两侧都能 import 的轻模块里。
+    # 2026-12-13 加入 reading：长材料朗读的切段 / 估价 / 清点是纯逻辑（ADR 0025），存储探针在没有 Qt 的进程里也要
+    # 导入它；线程和信号在 reading_service 那一层。
     for name in (
         "collision.py", "physics.py",
         "festival_calendar.py", "festival_data.py", "festival.py",
         "festival_quotes_cn.py", "festival_quotes_west.py",
         "festival_quotes_west_movie.py", "festival_quotes_west_game.py",
-        "festival_quotes_west_song.py", "overlay_settings_command.py",
+        "festival_quotes_west_song.py", "overlay_settings_command.py", "reading.py",
     ):
         src = _read(name)
         assert "PySide6" not in src, f"{name} 引入了 Qt 依赖，破坏纯函数层定位"

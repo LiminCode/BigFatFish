@@ -130,6 +130,68 @@ def test_backup_state_without_any_repository_has_nowhere_to_go(tmp_path):
     assert storage_probe.backup_state({"config_backup": {"auto": True}}, tmp_path, "")["repo"] == ""
 
 
+# ───────────────────────── 朗读目录（长材料朗读，ADR 0025） ─────────────────────────
+
+def test_the_reading_folder_is_measured_without_walking_into_it(tmp_path):
+    """朗读目录是用户的文件夹：只数直接放在里面的 mp3（朗读库），不进 inbox、不报别的文件的名字。"""
+    _write(tmp_path, "book.mp3", "12345")
+    newest = _write(tmp_path, "article.mp3", "123")
+    _write(tmp_path, "inbox/private-title.md", "PRIVATE-TEXT")
+    _write(tmp_path, "inbox/copy.mp3", "not counted")
+    _write(tmp_path, "cover.jpg")
+    stamp = time.mktime((2026, 12, 13, 9, 30, 0, 0, 0, -1))
+    os.utime(newest, (stamp, stamp))
+    os.utime(tmp_path / "book.mp3", (stamp - 86400, stamp - 86400))
+    out = storage_probe.reading({"tts": {"reading_dir": str(tmp_path), "reading_warn_gb": 7}})
+    assert out == {"path": str(tmp_path), "exists": True, "state": "ok", "files": 2, "truncated": False, "unknown": [], "unknown_count": 0,
+                   "stores": {"reading_library": {"files": 2, "bytes": 8, "mtime": "2026-12-13 09:30"}}, "warn_gb": 7,
+                   "warn_bytes": 7 << 30}
+    assert "private-title" not in json.dumps(out) and "PRIVATE-TEXT" not in json.dumps(out)   # macOS 的临时目录本身在 /private 下
+    gone = storage_probe.reading({"tts": {"reading_dir": str(tmp_path / "nope")}})
+    assert (gone["exists"], gone["state"], gone["stores"], gone["warn_gb"]) == (False, "missing", {}, 5)
+    cfg = {"tts": {"reading_dir": str(tmp_path)}}
+    assert storage_probe.collect(cfg, config_dir=tmp_path / "cfg", home=tmp_path / "home")["reading"]["stores"]["reading_library"]["files"] == 2
+
+
+def _with_reading(used: int, *, warn_gb: int = 5, exists: bool = True) -> dict:
+    facts = samples.facts()
+    facts["storage"]["reading"] = {
+        "path": "D:\\Reading", "exists": exists, "state": "ok" if exists else "no_drive", "files": 3 if used else 0, "truncated": False,
+        "unknown": [], "unknown_count": 0, "warn_gb": warn_gb, "warn_bytes": warn_gb << 30,
+        "stores": {"reading_library": {"files": 3, "bytes": used, "mtime": "2026-12-13 09:30"}} if used else {}}
+    return facts
+
+
+def test_the_reading_library_has_its_own_tile_and_shows_how_much_it_holds():
+    graph = sources.build(_with_reading(3 << 30))
+    tile = _node(graph, "st_reading_free")
+    assert (tile["region"], tile["col"], tile["kind"], tile["state"]) == ("win", 1, "store", "ok")
+    assert _edge(graph, "pet", "st_reading_free")["line"] == "storage"
+    item = _item(tile, "朗读库")
+    assert item["detail"] == "3 个文件 · 3.0 GB · 2026-12-13 09:30" and item["state"] == "ok"
+    more = dict(item["more"])
+    assert more["在哪"].startswith("D:\\Reading → ") and more["谁在写"] == "reading_service"
+    assert more["丢了从哪恢复"].startswith("能重新生成") and "不自动删" in more["丢了从哪恢复"]
+    assert "朗读缓存" in [i["name"] for i in _node(graph, "st_fish_free")["items"]], "肥鱼自己管的那份在数据目录的磁贴里"
+    assert not [q for q in graph["quests"] if q["node"] == "st_reading_free"], "没超过提醒线：不催"
+
+
+def test_a_reading_library_over_the_threshold_is_a_warning_on_the_map_and_nothing_more():
+    graph = sources.build(_with_reading(6 << 30))
+    (quest,) = [q for q in graph["quests"] if q["node"] == "st_reading_free"]
+    assert quest["sev"] == "warn" and quest["text"] == "朗读库已经有 6.0 GB，超过了提醒线 5 GB：到 D:\\Reading 里自己清理（肥鱼不会替你删）"
+    assert "action" not in quest or not quest["action"], "只提醒：没有替用户清理的按钮"
+    assert _node(graph, "st_reading_free")["state"] == "warn"
+    assert not [q for q in sources.build(_with_reading(6 << 30, warn_gb=10))["quests"] if q["node"] == "st_reading_free"]
+
+
+def test_a_reading_folder_that_is_not_there_or_was_never_measured_still_draws():
+    absent = _node(sources.build(_with_reading(0, exists=False)), "st_reading_free")
+    assert _item(absent, "朗读库")["detail"] == "这台机器上没有" and _item(absent, "朗读库")["state"] == "off"
+    old = _node(sources.build(samples.facts()), "st_reading_free")                # 老的事实里没有这一段
+    assert _item(old, "朗读库")["detail"] == "" and "还没逐个文件核对" in json.dumps(old, ensure_ascii=False)
+
+
 # ───────────────────────── 版面声明 ─────────────────────────
 
 def test_every_store_has_somewhere_to_appear_on_the_map():

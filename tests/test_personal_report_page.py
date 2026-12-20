@@ -72,7 +72,8 @@ BRIEFING = pb.PersonalBriefing(ok=True, summary="先补周五的扫描。", mark
                                tokens_in=48210, tokens_out=1130, files_read=["INDEX.md", "5-Daily/2026-11-20.md"], pull_note="")
 COMPOSER = {"placeholder": "随手记：一句想法、一段摘抄、一个链接，也可以粘贴或拖进截图……Ctrl+Enter 记下", "label": "记下",
             "hint": "每条一个文件写进 AI-Base 的 0-Inbox/，不经 AI，立刻推送；AI 整理随后接上。", "status": "", "failed": False,
-            "images": {"label": "添加图片", "remove": "移除", "max": 4, "full": "一次最多 4 张图"},
+            "images": {"label": "添加图片", "remove": "移除", "max": 4, "full": "一次最多 4 张图",
+                       "bad": "图片读不出来，只收 PNG / JPEG / WebP / GIF。"},
             "action": {"name": "add_capture", "report": "personal_briefing"}}
 
 

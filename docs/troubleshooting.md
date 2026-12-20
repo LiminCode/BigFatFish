@@ -36,6 +36,7 @@
 |---|---|---|
 | 歌词取词 | `pet/music_lyric.py` | 走代理时三个源都要 20～40 秒，超过 8 秒超时。**代码里固定直连**（`_build_opener()` 用空的 `ProxyHandler`），唯一一处不跟随系统代理的 |
 | 语音合成（edge-tts） | `pet/voice_chime_service.py` | 直连和走代理都能用；海外网络需要代理，所以不绕过 |
+| 语音合成（MiniMax，选了才有） | `pet/minimax_tts.py` | 跟随系统代理，单次请求 30 秒超时。没成时这一句退回 edge-tts 并用气泡说一次原因（`MiniMax <错误码>: <说明>`）；`python -m pet.minimax_tts check` 能区分是密钥、余额还是网络 |
 | 本机服务：本地语音、DSH 联动、端口探活 | `127.0.0.1` | 代理把 localhost 也接管时全部失败。代理设置里必须保留 `localhost;127.*` 绕过 |
 | 对话、灵动岛连接图标 | 用户自己配的端点 | 取决于端点在哪；慢代理下一直等到超时，观感是「点了没反应」。连接图标红了先看悬停提示，区分是 Key 的问题还是网络的问题 |
 | 点击音效 | 不联网 | 与代理无关 |
@@ -92,6 +93,35 @@ localhost 绕过。已知没做：只有代理能出网的用户，歌词会取�
 - 从 Git Bash 起的 Python 访问不到 `\\wsl.localhost`（报 `WinError 3`）。要读共享的探针从 PowerShell 起。
 - 在 Windows 侧用 `code --remote wsl+<发行版> <路径>` 打开 WSL 目录不可靠（返回 0 却不开窗口）；
   改成在 WSL 里执行 `code .`。
+- **GUI 线程上不许读共享**。发行版「在运行」不等于会回话：虚拟机卡住时 `wsl --list --running` 照样列出它，
+  而对共享的 `open` / `isdir` 要等 90～110 秒才超时返回，`wsl.exe -e` 也不回。读共享放后台线程，两种做法：
+  - 当场要给出结果的（菜单里的清单）：GUI 线程限时等、等不到用旧结果，`vscode_workspaces.BoundedListing`；
+  - 点一下去做件事的（打开 WSL 里的文件夹、用 VS Code 打开、看目录在不在）：不等，做完再说，`pet/off_ui.OffUi`。
+    它一次只做一件，上一件没回来时当场说明而不排队——否则连点十下，WSL 一回话就十件一起发作。
+  - `os.startfile` 一个共享路径也算读共享。本机路径不用绕这一道。
+
+### 症状：右键肥鱼后整只鱼「未响应」一两分钟，之后自己恢复
+
+2026-12-02 遇到：右键菜单在 GUI 线程上读「VS Code 工作区」清单，其中有 WSL 里的工作区文件；WSL 虚拟机当时卡住。
+认法：
+
+- 日志里有 `tick 间隔 … max=9xxxx ms` 这种上万毫秒的一行，前后没有报错；卡住时进程几乎不占 CPU（在等，不是死循环）。
+- `py-spy dump --pid <pid>` 的主线程停在 `claude_session_jump._read_workspace_file` 的 `open` 上。
+- 在 PowerShell 里 `Test-Path \\wsl.localhost\<发行版>\home` 十秒不回（放进 `Start-Job` 里问，别直接问——会把自己的终端也卡住）。
+
+菜单这条路已经改成限时拿清单，日志里会留一行「清单 0.6 秒内没读完」。同一天排查出的另外三处（设置页
+「VS Code 工作区」的目录提示、「最近的对话」里用 VS Code 打开 / 打开文件夹、会话小鱼的「打开项目文件夹」）
+也都挪出了 GUI 线程。WSL 本身要恢复只能 `wsl --shutdown`（会结束里面所有会话，自己决定什么时候做）。
+
+**那次不是内存不够**。认法是看上一次启动的系统日志（重启 WSL 之后还在）：
+
+```
+wsl.exe -e journalctl -b -1 --no-pager | grep -E "UtilAcceptVsock|Out of memory|oom"
+```
+
+那次是从某一刻起每 30 秒一条 `UtilAcceptVsock: accept4 failed 110`（主机连进虚拟机超时），两小时约 510 条，
+没有一条 OOM；虚拟机自己一直在正常写日志，虚拟机进程只占 6 GB（上限 24 GB）。也就是主机和虚拟机之间的连接断了，
+里面的东西还活着。连接为什么断没查到。要是日志里是 OOM，那才是 `.wslconfig` 里 `memory` 的事。
 
 ## 无界面 `claude -p` 里的连接器：要登录的是 claude.ai 连接器，不是插件
 

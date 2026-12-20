@@ -18,6 +18,7 @@
 | `pet/voice_chime_quotes.py` | 内置台词库 `CHINESE_QUOTES` / `ENGLISH_QUOTES` |
 | `pet/voice_chime_service.py` | 调度服务；`_TTSWorker`（**所有**语音合成的唯一入口）；音色校验、缓存、播放 |
 | `pet/edge_tts_endpoint.py` | 合成端点握手被拒时换端点 |
+| `pet/minimax_tts.py`、`pet/tts_settings.py` | MiniMax 的 HTTP 客户端（`synthesize`）；配置键 `tts`：语音来源，和[长材料朗读](reading.md)的三项 |
 | `pet/voice_chime_settings.py` | 设置页「语音报时」，含内置库编辑框 |
 | `pet/speech_bubble_text.py`、`pet/speech_bubble.py` | 配图尺寸规则：`natural_image_size`、`image_display_edge` |
 | `pet/overlay_shell.py` | 自言自语宿主：配图目录复查、解码缓存（`self_talk_image_cache_edge_for_limit`） |
@@ -30,7 +31,7 @@
 |---|---|---|---|
 | 对话人设 | `config.json` 的 `chat.default_system_prompt`、`chat.about_user`；全局一份，**不随服务商切换** | 人设三选一（调用方给的 > 角色包自带的 > 设置页的），「关于我」总是追加在后面。影响对话窗、快速对话、灵动岛对话 | 是 |
 | 气泡台词模板 | `dialogue_mode`（`legacy` / `whale_maid` / `custom`）、`dialogue_phrases`；内置两套在 `pet/persona_presets/` | 固定文字 + 占位符。只管 Agent 联动气泡（开始 / 思考 / 活动 / 审批 / 提问 / 完成 / 出错 / 模型访问失败 / 桥接）与余额结果 | 否 |
-| 其他固定文字 | `self_talk_texts`（自言自语）、角色绑定的点击台词、语音报时 / 节日台词 | 各自直接读，**不看表达风格** | 否 |
+| 其他固定文字 | `self_talk_texts`（自言自语）、角色绑定的点击台词、语音报时 / 节日台词、会话「等你」的那一句（文案键 `session.callout.*`） | 各自直接读，**不看表达风格** | 否 |
 | 不走人设的 AI 任务 | 各自固定提示词：[公司侧](work-assistant.md)的工作简报 / Slack 关注 / 工作笔记，[个人侧](personal-assistant.md)的个人简报 | 与人设无关 | 是 |
 
 两套「性格」互不影响：选「鲸鱼娘女仆模式」不改对话口吻，改人设也不改气泡。设置页两处各有一节默认收起的说明写着这件事；
@@ -110,7 +111,9 @@ legacy / whale_maid : 内置预设[key]                        → 调用方传�
 
 ### 语音合成（edge-tts）
 
-整点报时、点击台词朗读、节日语音、设置页试听都经 `_TTSWorker`，修一处全部覆盖。`edge_tts` 只在合成线程里惰性导入（首次导入约 1.4 秒且常驻内存，而报时默认关），模块顶层只做 `find_spec` 探测。
+整点报时、点击台词朗读、节日语音、设置页试听、会话「等你」的口头提醒（2026-12-13，见[会话小鱼](session-fish.md)的「等你时念一句」）都经 `_TTSWorker`，修一处全部覆盖。
+这条通道进程里只有一条：正在合成或播放时新来的一句排在后面，排队深度是 1（后来的顶掉先来的）。
+要「立即出声」的调用方另有一对入口：`prepare(text)` 先把一句话合成进缓存（不出声、不排队、失败不冒泡），`speak_if_ready(text)` 只在缓存里已有、通道又空着时播，否则什么都不做——见[会话小鱼](session-fish.md)的「下一个」。`edge_tts` 只在合成线程里惰性导入（首次导入约 1.4 秒且常驻内存，而报时默认关），模块顶层只做 `find_spec` 探测。
 
 遇到过两类故障，表现都是「没声音 / 合成失败」，**都不是本机网络问题**：
 
@@ -122,6 +125,22 @@ legacy / whale_maid : 内置预设[key]                        → 调用方传�
    - 只看异常上的 HTTP 状态码，不匹配错误文字（文字是 aiohttp 拼的，会变）。超时、5xx、参数错误不换。
    - 默认端点能用时什么都不做；切换是双向的，哪边通用哪边。两个都不通时如实报失败，不留空文件。
    - 切换是进程级的、**不落盘**：重启后第一次合成会再撞一次旧端点（约 1 秒）。
+
+### 语音来源：edge-tts 或 MiniMax
+
+配置键 `tts`（`pet/tts_settings.py`），在配置全景「语音」里选；为什么有第二个来源见 [ADR 0024](adr/0024-speech-has-a-paid-source-and-a-free-fallback.md)。
+
+- **来源是整条通道的属性。** `VoiceChimeService._synthesis_target()` 给每一句算出缓存文件和后端；选了 MiniMax 时`_TTSWorker` 先调 `minimax_tts.synthesize()`（一次 HTTPS 请求，音频以十六进制放在响应体里），成了就写进缓存文件。
+- **没成就退回 edge-tts**，写进 edge-tts 自己的缓存文件，MiniMax 的缓存位不留东西——问题解决后同一句话会重新合成，不会一直播退回时的那份。退回的原因经 `take_fallback_notice()` 带回 GUI 线程，用既有的「同一条只弹一次」气泡说出来。
+- **缓存键**：edge-tts 的键不变（内容 + 音色 + 语速 + 音调）；别的来源再加上来源名和模型，同一句话两个来源各存各的。
+- **密钥**在系统钥匙串的 `connector/minimax`；`python -m pet.minimax_tts set-key` 设置（输入不回显），`check` 看哪个平台认它。国际站（`api.minimax.io`）和国内站（`api.minimax.cn`）的密钥互不通用，从密钥的样子分不出是哪边的。
+- **声音参数也在 `tts` 里**（2026-12-19 从设置窗口搬到页面）：`edge_voice`、`rate`、`pitch`、`volume`。旧的顶层键 `voice_chime_voice` / `rate` / `pitch` / `volume` 在加载时搬进来一次（`Config._migrate_voice_params`），之后只认新键；设置窗口「语音报时」原处留一行「搬走了」。
+- **两边共用的是语速和音量**（`rate` 百分比 → MiniMax 的 `speed`，夹在 0.5～2）。音调和 `edge_voice` 只对 edge-tts 生效；MiniMax 的音色另选（内置几个普通话音色，或手填 voice_id）。
+- **两个来源的状态**（`pet/tts_health.py`）：只记在内存里，重启就回到「没试过」。语音通道和朗读的每次真实结果都记一笔；页面上的「现在检查」（`POST /api/actions/check_voice`）真合成一个字——MiniMax 没有密钥就跳过，微软源用真合成而不是拉音色表（握手能过、合成被拒是两回事）。全景上试通过才是绿的。
+- **选了 MiniMax 不要求装 edge-tts**：没装时只是没有退路，MiniMax 没成就直接报合成失败。
+- **常见错误码**：1008 余额不足、2049 / 1004 密钥无效、1002 限流、2054 / 20132 音色不存在。`-1` 没有密钥、`-2` 网络不通、`-3` 文字为空或超过一次的上限（这三个是肥鱼自己的）。
+- `minimax_tts.py` 不依赖 Qt，也不知道语音通道。它的第二个调用方是[长材料朗读](reading.md)（2026-12-13，[ADR 0025](adr/0025-long-form-reading.md)）：`reading.chunks` 把长文本切成每段不到一万字符，`ReadingService` 逐段调 `synthesize(bitrate=64000)`；服务的异步接口没接。
+- **长材料朗读不走这条语音通道**，也不看上面这个来源选择：它总是用 MiniMax（同一组设置里的音色 / 模型 / 平台，语速固定 1.0、倍速在页面上调），没有密钥就明说，不退回 edge-tts；音频不进 `voice_chime_cache`，有自己的两处存放。`synthesize` 的 `bitrate` 默认仍是 128000，报时这类短句不受影响。
 
 ### 气泡配图
 

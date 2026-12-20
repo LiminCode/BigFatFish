@@ -9,8 +9,9 @@
 | `pet/claude_session_jump.py` | 找窗口、跳转、重开的全部逻辑（零 Qt）：`jump`、`resume_in_vscode`、`raise_desktop`、`opened_workspaces`、`workspace_from_storage`、`select_terminal_tab` |
 | `pet/claude_session_info.py` | 读运行清单 / transcript，给出 `SessionDetail`（`entrypoint`、`extra["start_cwd"]`、`extra["host_session"]`） |
 | `pet/claude_session_history.py` | 「最近的对话」的记录：`HistoryEntry.workspace` / `host_session`，`terminal_resume_argv` |
-| `pet/session_history_service.py` | 活着时后台认工作区（`WORKSPACE_RECHECK_S`）、`note_workspace`；`SessionHistoryActions`（列表里点一行） |
+| `pet/session_history_service.py` | 活着时后台认工作区（`WORKSPACE_RECHECK_S`）、`note_workspace`；`SessionHistoryActions`（列表里点一行；界面上只用 `run_later` / `activate_later`） |
 | `pet/session_pet_ui.py` | `SessionPetActions.resume_key`：冻结鱼按入口分流；`resume_label` 菜单文案 |
+| `pet/off_ui.py` | `OffUi`：会碰 WSL 共享的界面动作放后台线程、结果回界面线程，一次只做一件（为什么见 [排障](troubleshooting.md) 的 WSL 一节） |
 | `pet/vscode_workspaces.py` | 菜单「VS Code 工作区」：三个来源、合并排序、`activate`；WSL 发行版列表 |
 | `pet/settings_vscode.py` | 设置页「VS Code 工作区」一节（本机目录 + 每个发行版一行 + 条数） |
 | `pet/claude_launchers.py` | 「Claude Desktop」「Claude Code（WSL）」：找程序、拼命令行、拉起、摆新终端窗口（零 Qt） |
@@ -83,7 +84,11 @@ VS Code 所有窗口同属一个主进程，窗口只能靠标题分辨；而标
 - 按 `(wsl, target)` 去重后排序：**开着的**（保持 VS Code 清单里的顺序）→ **用户目录里的** → 其余按最后活动时间。用户目录单列一档，是因为开着的加最近的就能占满上限（默认 12，可设 3～30），把特意配的目录整个挤出去。
 - 同名条目加后缀：文件夹带父目录名，工作区文件标「工作区」。只改显示名。
 - 点一条：开着且标题正好对上一个窗口 → 聚焦；否则 `code [--remote wsl+<发行版>] <路径>`。WSL 条目不知道发行版时不猜，直接说明。
-- 条目在菜单弹出时现算（GUI 线程，约 30 ms，读 60 来个小文件），不常驻、不加定时器。点击在后台线程；结果信号的 `QObject` 挂在壳上长期存活，因为菜单门面随菜单建了又丢。
+- 条目在菜单弹出时现算（约 30 ms，读 60 来个小文件），不常驻、不加定时器。**读在后台线程，GUI 线程限时等**
+  （`BoundedListing`，`MENU_BUDGET_S` = 0.6 秒）：清单里有经 `\\wsl.localhost` 读的文件，WSL 不回话时一次读要等共享超时
+  （2026-12-02 实测 90～110 秒），原先直接在 GUI 线程读，右键一下整只鱼就「未响应」一两分钟。等不到就用上一次读成的
+  （刚启动还没读成过就是空的，本机的条目这时也不出）；上一次还卡在路上就不再起新线程，直接返回；迟到的结果留给下一次右键。
+  菜单门面只许调 `menu_entries`，不许直接调 `list_workspaces`（`tests/test_vscode_workspaces_bounded.py` 守着）。点击在后台线程；结果信号的 `QObject` 挂在壳上长期存活，因为菜单门面随菜单建了又丢。
 - 配置 `vscode_workspaces = {workspace_dir, wsl_dirs: {发行版: 目录}, menu_limit}`。WSL 目录按发行版分行填发行版里的原生路径；老值里的 `/home/…` 或 UNC 写法在 `normalize` 里搬进 `wsl_dirs`。保存时本机暂时没列出的发行版的目录原样保留。
 - 新版菜单用图标区分 WSL / 本机，开着的在图标右下角加绿点（`OPEN_BADGE_COLOR`）；旧版菜单无图标，用文字标记。只有提供这两个回调的宿主（overlay）出这一项。
 
@@ -119,6 +124,8 @@ VS Code 所有窗口同属一个主进程，窗口只能靠标题分辨；而标
 - 工作区文件 `*.code-workspace`：JSONC（注释、行尾逗号），`folders[].path`（相对工作区文件）或 `folders[].uri`。未命名工作区是 `%APPDATA%/Code/Workspaces/<id>/workspace.json`，窗口关掉即删。
 - `%APPDATA%/Code/User/workspaceStorage/<id>/workspace.json`：`folder`，或 `workspace`（字符串或 `{configPath}`）。
 - 同目录的 `state.vscdb`：sqlite，表 `ItemTable(key, value)`；键 `memento/workbench.parts.editor`（编辑器区标签页）与 `Anthropic.claude-code`（插件状态）的值里以子串出现会话 ID。文件修改时间被当作「最后用过」。
+- `storage_sessions()` 把这两行里出现的会话 ID 一次全读出来（哪个窗口、是不是存着的标签页），给[会话看板](session-board.md)用；
+  它只看 `workspace.json` 里的地址，不读工作区文件（不碰 WSL 共享）。
 - 全局 `state.vscdb` 里**没有** `history.recentlyOpenedPathsList`（2026-10-13 实测），所以「最近」才取状态目录的修改时间。
 - 窗口标题：按 ` - ` 分段，一段是 `名字`、`名字 [WSL: 发行版]` 或 `名字 (Workspace)`，另一段是当前标签页标题（过长截成 `前缀…`）。用户把 `window.title` 改得不带 `rootName` 时标题线索全失效。
 - `code` 命令：按文件夹 / 工作区文件去重；给多个文件夹开成一个未命名多文件夹窗口。`--remote wsl+… <工作区文件>` 这一种没有亲手验证过。

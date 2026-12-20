@@ -2,7 +2,7 @@
 
 > Windows 11 重启后留下虚拟桌面本身、名字和壁纸，却不记得哪个窗口在哪个桌面：重新打开的窗口全落在第一个桌面。
 > 肥鱼按用户写的规则把窗口放回去。让 Windows 自己重新打开程序是系统的事（设置 → 帐户 → 登录选项 →「自动保存我的可重启应用」），
-> 这个功能只管**放**。决定见 [ADR 0023](adr/0023-desktop-layout-vendors-a-csharp-helper.md)。
+> 这个功能只管**放**。决定见 [ADR 0027](adr/0027-desktop-layout-vendors-a-csharp-helper.md)。
 
 ## 模块
 

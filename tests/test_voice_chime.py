@@ -59,10 +59,6 @@ def test_default_chime_config_has_all_flat_keys():
         "voice_chime_enabled",
         "voice_chime_schedule",
         "voice_chime_custom_times",
-        "voice_chime_voice",
-        "voice_chime_rate",
-        "voice_chime_pitch",
-        "voice_chime_volume",
         "voice_chime_show_bubble",
         "voice_chime_show_quote",
         "voice_chime_custom_quotes_zh",
@@ -72,10 +68,6 @@ def test_default_chime_config_has_all_flat_keys():
     }
     assert cfg["voice_chime_schedule"] in SCHEDULE_KEYS
     assert cfg["voice_chime_enabled"] is False  # 默认关闭：主动打扰型功能，用户显式开启
-    assert cfg["voice_chime_voice"] == DEFAULT_VOICE
-    assert cfg["voice_chime_rate"] == DEFAULT_RATE
-    assert cfg["voice_chime_pitch"] == DEFAULT_PITCH
-    assert cfg["voice_chime_volume"] == DEFAULT_VOLUME
     assert cfg["voice_chime_show_bubble"] is DEFAULT_SHOW_BUBBLE
     assert cfg["voice_chime_show_quote"] is DEFAULT_SHOW_QUOTE
     assert cfg["voice_chime_custom_quotes_zh"] == ""  # 默认留空 → 回退内置中文库
@@ -206,8 +198,7 @@ def test_normalize_chime_config_cleans_partial_dict():
             "voice_chime_enabled": False,
             "voice_chime_schedule": "every_15",
             "voice_chime_custom_times": "9:00, 25:00",
-            "voice_chime_rate": "999",
-            "voice_chime_pitch": "abc",
+            "tts": {"rate": "999", "pitch": "abc"},
             "voice_chime_show_bubble": "false",
             "voice_chime_show_quote": "on",
             "voice_chime_custom_quotes_zh": "早呀\n\n  多喝水  \n早呀",

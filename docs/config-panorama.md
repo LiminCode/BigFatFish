@@ -5,7 +5,7 @@
 > 入口：右键菜单「配置全景」、岛的「模型连接」面板里的按钮、`python -m pet.panorama`。
 >
 > 从肥鱼里点开的页面由肥鱼进程里的**本机回环服务**提供（`http://127.0.0.1:<端口>/`），同时写一份自带数据的
-> 离线快照。页面现在仍然只读；它接下来要长成能读能写的主控制台，决定见
+> 离线快照。页面能改设置、做几个动作（修 hooks、同步、复习打分……），正按路线图长成主控制台，决定见
 > [ADR 0014](adr/0014-panorama-becomes-the-console.md)，步骤见[路线图](roadmap.md)。
 
 ## 模块
@@ -14,7 +14,7 @@
 |---|---|
 | `pet/panorama/claude_home_probe.py` | 探针：只读探一个 Claude Code 家目录（账号、模型、hooks、`CLAUDE.md` 受管块、项目记忆、插件、MCP）。**只用标准库** |
 | `pet/panorama/probes.py` | 探针：模型服务（`secret_tail`）、知识库克隆（`repo_info`）、`windows_side`、`wsl_side` |
-| `pet/panorama/storage_probe.py` | 存储探针：把数据目录和个人 Claude Code 家目录走一遍，每个文件归到[存储表](config-and-data.md)的哪一项；配置备份此刻的状态。只看文件名、大小、修改时间 |
+| `pet/panorama/storage_probe.py` | 存储探针：把数据目录和个人 Claude Code 家目录走一遍，每个文件归到[存储表](config-and-data.md)的哪一项；配置备份此刻的状态；朗读目录里的朗读库有多大（`reading`，不往里走）。只看文件名、大小、修改时间 |
 | `pet/panorama/store_walk.py` | 走目录、按存储表数文件的那段代码（`survey_tree`）。**只用标准库、不 import 肥鱼的模块**：这台机器上和 WSL 里跑的是同一段 |
 | `pet/panorama/wsl_file_agent.py` | 在 WSL 里替页面列文件、读文件的那一小段（`agent_main`）。**只用标准库**，由 `files.Reader` 喂给发行版里的 `python3 -` |
 | `pet/panorama/features.py` | 肥鱼的 AI 功能表 `FEATURES`，一行一项：走哪条线、生效的设置、写到哪 |
@@ -22,15 +22,16 @@
 | `pet/panorama/places.py` | 存储画在图上哪里：`PLACES`（一个地方 = 几个根 + 分区 + 列 + 谁往这里写）、`OWN_TILE`、`ALSO_ON` |
 | `pet/panorama/model.py` | 图模型 `Graph`：账号带 `ZONES`、层 `TIERS`、分区、列、节点、连线、待处理；状态取值校验。没有坐标 |
 | `pet/panorama/sources.py` | 来源：若干 `@source` 纯函数，把事实翻译成节点 / 连线 / 待处理；`build(facts)` |
-| `pet/panorama/page/` | 页面代码，两种交付方式共用：`shell.html`（外壳）、`app.css`，和一组原生模块——`util.js`（转义、图标、颜色）、`layout.js`（版面）、`roads.js`（走线）、`draw.js`（画）、`viewer.js`（文件查看面板）、`memory.js`（记忆一览面板）、`form.js`（设置表单）、`settings.js`（设置面板：开、关、跨重画存活）、`repair.js`（待处理里的「修复」）、`timeline.js`（右栏里的时间轴）、`interact.js`（追踪、详情、搜索、筛选）、`app.js`（`start(G)` 把四步串起来）、`client.js`（取令牌、带令牌的 fetch，两张页共用）、`boot.js`（入口：数据从哪来、等新数据、连接断了）；报告页自己的 `report.html` / `report.css` / `report.js`；`activity.css`（时间轴的样式，两张页共用） |
+| `pet/panorama/page/` | 页面代码，两种交付方式共用：`shell.html`（外壳）、`app.css`，和一组原生模块——`util.js`（转义、图标、颜色）、`layout.js`（版面）、`roads.js`（走线）、`draw.js`（画）、`viewer.js`（文件查看面板）、`memory.js`（记忆一览面板）、`form.js`（设置表单）、`settings.js`（设置面板：开、关、跨重画存活）、`repair.js`（待处理里的「修复」）、`timeline.js`（右栏里的时间轴）、`interact.js`（追踪、详情、搜索、筛选）、`app.js`（`start(G)` 把四步串起来）、`client.js`（取令牌、带令牌的 fetch、`api.blob` 取音频，各张页共用）、`player.js`（朗读的播放器：blob → `<audio>`、倍速，复习页和朗读页共用）、`boot.js`（入口：数据从哪来、等新数据、连接断了）；报告页自己的 `report.html` / `report.css` / `report.js`；`activity.css`（时间轴的样式，两张页共用） |
 | `pet/panorama/render.py` | 把图变成页面要的那份数据（`page_data` / `payload`）；`shell()` / `asset()` 给本机服务；`render()` / `write()` 出离线快照 |
 | `pet/panorama/service.py` | `PanoramaService`：应用里的后台两段采集与发布；持有本机服务 |
 | `pet/panorama/server.py` | 本机回环服务 `PanoramaServer` + 路由表 `Router`：生命周期、守门检查、分发。**只用标准库、不碰 Qt** |
 | `pet/panorama/feed.py` | 发布台 `Feed`：存最近一次发布的数据和它的编号，让「等新数据」的请求等到有为止。**只用标准库** |
-| `pet/panorama/routes.py` | `build_router`：登记有哪些网址（外壳、静态文件、`/api/ping`、`/api/graph` 及它的「等更新的」用法、`/api/files`、`/api/file`、`/api/settings/<组>`、`/api/audit`、`/api/actions/<动作>`、`/report/<名字>` + `/api/report/<名字>`） |
+| `pet/panorama/routes.py` | `build_router`：登记有哪些网址（外壳、静态文件、`/api/ping`、`/api/graph` 及它的「等更新的」用法、`/api/files`、`/api/file`、`/api/settings/<组>`、`/api/audit`、`/api/actions/<动作>`、`/report/<名字>` + `/api/report/<名字>`、`/api/audio/<标识>`） |
 | `pet/panorama/actions.py` | 页面动作的处理器：`repair_hooks`（装 hooks）、`generate_report`（报告页的「重新生成」） |
 | `pet/panorama/reports.py` | 报告页的数据：`work_briefing` / `personal_briefing(service_of, config)` 把各自服务的最近一份翻成页面要摆的字典；`split_sections`、`trace_sections` / `personal_details`、`generate_briefing`、`capture_composer` / `add_capture`（个人简报页顶部的随手记，可带图）、`organize_captures`（随手记磁贴的「现在整理」）、`open_obsidian` |
 | `pet/panorama/notes.py` | 笔记页的数据与动作：`work_notes(service_of, config)` / `slack_watch(notes_of, watch_of, config)` 把 `WorkNotesService`（和 Slack 关注的检查状态）翻成页面字典（provider 带 `page = "notes"`）；`note_action` 把页面的 `add / done / snooze / delete / resummarize / open_link / obsidian / folder / push` 分发到服务；`check_slack` 是 Slack 页「现在检查」的分发项 |
+| `pet/panorama/reading_page.py` | [长材料朗读](reading.md)在页面这一侧：朗读页的数据（`provider`，`off_gui`、`page = "reading"`）、复习卡上的「朗读」（`listen_card`）、动作 `reading`、取音频（`audio_reader`） |
 | `pet/panorama/markdown.py` | 简报那一小块 Markdown → HTML（零依赖，只认简报会写出来的子集；★ / bug 记号变成类名） |
 | `pet/panorama/settings_api.py` | 读、改一组设置的那段逻辑（`read` / `write`）：先重读、对版本、校验、落盘、记审计。不碰 Qt，拿活的 `Config` 干活 |
 | `pet/panorama/files.py` | 文件查看的那道门：`VIEWABLE` 名单、`Reader.listing` / `Reader.read`。**只用标准库、不碰 Qt** |
@@ -71,6 +72,44 @@
 - 线的画法就是状态：流动 = 通着（`live` 是这次亲自探到的，流得快）；琥珀闪 = 待处理；红线中间断开 = 坏了；灰点线 = 本机探测不到；
   很淡 = 功能没启用。节点 / 连线状态只能取 `NODE_STATES` / `EDGE_STATES` 里的值。
 - 一组 connector 按状态拆成「已连」和「待处理」两块磁贴，线才能一条流动、一条琥珀。
+- 磁贴的尺寸在 `layout.js` 的 `SZ`。账号、模型服务、GitHub 那几块（`big`）和 connector（`tall`）同为 206×82、图标在左，
+  同一行对得齐；高度正好放标题、副标题和两行字，所以来源给 `big` 的 `lines` 最多两行。
+- **页面按地图总宽缩放整张图**（`interact.js` 的 `fit`），所以多一列，所有字都会变小：同类的东西叠在一列里，不要一块占一列。
+- **云端按公司分列**，两侧一样，列的先后就是 `sources.FAMILY_COLUMNS`：个人侧是 Claude（账号 + 它的 connector）、Google（Antigravity、
+  Gemini）、模型服务、GitHub；公司侧是 Claude（账号 + 它的 connector）、Google（Antigravity 账号 + 它的 connector）、GitHub。
+  这一层的高度由最高的一列决定，全堆在一列里下面就空出一大片；加一家公司先看能不能补进矮的那一列。
+  **connector 是谁的，看它在谁的账号下面，标题上也写着**（「Claude connector」「Antigravity connector」）：同一个账号带里不止一个 AI
+  有 connector，不能只写「公司 connector」。标题只写是谁的——磁贴上标题只有 140 px，再接上「· 待处理」就被截掉；
+  状态在副标题（「已连 14 个」「4 失败 · 18 待授权」「7 探测不到」）、颜色和图标上。
+- **公司图标**：账号磁贴和本机的程序磁贴用公司的图标（`icon="claude" / "antigravity" / "gemini" / "github"`），模型服务按地址认
+  （`sources._BRAND_HOSTS`），认不出的用芯片。程序名下的文件磁贴留着功能图标（齿轮、书），不然一列全是同一个图标。
+  图标是 `util.js` 里自己画的单色简化版，没有搬官方素材；页面没有的图标名会退成圆点，测试守着。
+- **本机那一层按公司分节**（`sources.FAMILY_COLUMNS`）：一家公司一列，列头是公司名和图标（`g.column(..., caption=, icon=)`），
+  列里从上到下是程序 → 设置 → 规矩文件 → 记忆 → 项目与会话 → 扩展 → 落盘数据。列的先后和云端那一排一致，账号线才直着下来。
+  程序是 `std`，它名下的文件是矮一档的 `row`，详情里多一行「属于」——以后别家也有「项目记忆」时不会认错。
+  加一家公司 = `FAMILY_COLUMNS` 加一行、文案加 `panorama.family.<id>`、`util.js` 加同名图标，再把它的磁贴指到那一列。
+- **Antigravity 自己的配置**（`claude_home_probe.antigravity_config`，两侧都跑）跟在它的程序磁贴下面，顺序和 Claude 那一列一样：
+  设置（权限预设、自动执行、工作区外的文件、终端沙箱、插件）→ `GEMINI.md` → 项目与会话 → MCP → 插件。设置那一块一直有，别的有东西才画。
+  只带出枚举值和数量：主机名、信任的工作区路径、MCP 的命令和环境变量、项目文件的内容都不带，登录文件不碰。
+  权限那几个键没改过时不在文件里，照实写「权限没改过」，不当成「关」。Windows 上桌面版和 CLI 共用 `~/.gemini`，配置挂在桌面版下面。
+- **Antigravity 的 connector 是它的插件**（`sources._antigravity_plugins`，2026-12-20）。Antigravity 连外部服务不靠 MCP（`mcp_config.json`
+  实测是空的），靠插件：每个插件一个目录，带 `auth.json` 的要登录外部服务（Gmail、Drive 这类，各带一个本地命令行），不带的只有技能。
+  图上分两处：**本机**它那一列最后一块「插件」（`agy_plug_<侧>`，装了的全在里面：要登录 / 只有技能 / 已停用，和 Claude 的「插件」对应）；
+  **云端**它的账号下面是 connector 磁贴（`conn_agy_<侧>_ok` / `_rest`，和 Claude 的同一个 `_connector_tiles`），只收启用着、要登录的那几个，
+  每条下面是连到哪些域名、要了哪些权限（权限地址的最后一段）。
+  **登录状态只有磁盘上的记录可看**（`claude_home_probe.antigravity_plugin_logins`）：登录记录文件里只数条目名、只取旁边写着账号的那一项，
+  装令牌的字典不碰。记录的编号对不上是哪个插件的（试过插件名、客户端 ID、权限的各种拼法和常见摘要，都不是），所以整组一个说法：
+  记录够数 = 都「有登录记录」，磁贴和线是 `ok`（通，但没有亲自连一次，所以不是 Claude 那边的 `live`）；不够 = 都进「待处理」并出一条待处理，
+  写明几个要登录、存着几份；那份文件不在 = 登录存在别处（系统钥匙串）或从没登录，画成「探测不到」，不猜。
+  已知的不准：卸掉的插件留下的旧记录会被算进去。插件自带的 MCP 服务器（`agy` 的更新说明里提到会以 `<插件>_<服务器>` 的名字挂上）
+  这台机器上没有一个实例，格式没见过，所以没读。
+- **一列里换了主人要起个小标题**（节点的 `heading`）：肥鱼那一列放满了功能，它的落盘数据借 Google 列的下半段，上方写「肥鱼的数据」
+  （`places.Place.heading`）；三个知识库克隆在公司线那一列的底部，正对着上面的 GitHub，上方写「知识库克隆」。
+  贴底那一摞的第一块，标题放在本来就留着的 26 px 空当里，不另占高度。
+- **公司云端最高三行**（2026-12-20 改）：原来是 账号 | connector | GitHub、Antigravity 的账号叠在 Claude 账号下面，为的是省一行——
+  公司的 connector 常常是「已连」「待处理」两块，放到账号下面就是三行。Antigravity 有了自己的 connector 之后这个排法说不清哪块是谁的
+  （它的账号正好挨着 Claude 的「待处理」），所以改成和个人侧一样按公司分列，接受云端高一行（样例数据：整张图高 +56～92 px，
+  宽不变；没装 Antigravity 时反而少一列，窄 252 px）。
 
 ### 页面脚本是原生模块，离线快照把它们拼起来
 
@@ -120,6 +159,11 @@
 - 探针**不打开任何文件**（配置备份的簿记除外）；不跟符号链接和目录联接进去；一个目录最多数 50,000 个文件，
   数不完会说（`quest.truncated`）。用户的家目录不走，只看表里点了名的文件（`storage_probe.named`）。
 
+- **朗读目录**（存储表的根 `reading`，[长材料朗读](reading.md)）是肥鱼那一列里单独一块磁贴（`st_reading_free`，小标题「朗读目录」）：
+  探针（`storage_probe.reading`）只数直接放在里面的 mp3，不进 `inbox`、不报别的文件。朗读库超过设置里的提醒线
+  （`tts.reading_warn_gb`）时磁贴变琥珀、多一条待处理——**只有一句话，没有动作**：朗读库是用户特意生成的，清理由他自己到文件夹里做。
+  肥鱼自己管的那份（`reading_cache`）在数据目录「丢了不要紧」那块磁贴里。
+
 **存储表里加了一个新的根**：在 `places.PLACES` 里说它画在哪，否则 `tests/test_panorama_storage.py` 会红。
 
 ### 知识库克隆：不核对不许绿（2026-11-22）
@@ -151,7 +195,7 @@
 
 工作知识库（AI-Base-Memory）在这台机器上有三处，图上各一块磁贴，连线说的是谁写谁：
 
-- **WSL 克隆**（`vault_wsl`，WSL 那一格第 2 列）：公司侧 Claude 的家，它在这里随时提交、推送（蓝色记忆线从 WSL 的
+- **WSL 克隆**（`vault_wsl`，WSL 那一格「公用」那一列）：公司侧 Claude 的家，它在这里随时提交、推送（蓝色记忆线从 WSL 的
   Claude Code 进来，GitHub 线到公司那块）。状态规则和别的克隆一样（不核对不许绿），数据由 WSL 探针同一趟读回来
   （`claude_home_probe.clone_summary`，`probes.wsl_side` 传 `--clone=` / `--mirror-log=`）：Windows 上够不着那边的 `.git`。
   详情多一行「钩子目录」（`core.hooksPath`）。
@@ -170,6 +214,26 @@
 回 started / busy / empty / missing / failed）和「复习」（开复习页）。随手记的「查看」开个人简报页，因为输入框在那一页顶上。
 复习页（`/report/review`，2026-11-26）是第三种报告类页面：provider 带 `page = "review"`，外壳 `review.html`、模块 `review.js`
 （一次一张卡、空格看答案、1 / 2 / 3 打分），动作 `POST /api/actions/review {op: grade | flush}`。机制见[个人助理](personal-assistant.md)「随手记的复习」。
+会话看板（`/report/sessions`，2026-12-04）是第四种：provider 带 `page = "sessions"` 和 `off_gui`（要读对话记录、起 `wsl.exe`，和时间轴页一样
+不在界面线程上做），外壳 `sessions.html`、模块 `sessions.js`，动作 `POST /api/actions/session_board`。它不从全景图的磁贴进，从右键菜单进。
+朗读页（`/report/reading`，2026-12-13）是第五种：provider 带 `page = "reading"` 和 `off_gui`（要读收件箱里的文件、读钥匙串），外壳 `reading.html`、
+模块 `reading.js` + `player.js`，动作 `POST /api/actions/reading {op: start | cancel}`；从「语音」磁贴的「查看」进。机制见[长材料朗读](reading.md)。
+provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--app` 开成独立窗口（`app_window.py`），开不了退回默认浏览器；
+会话看板和工作简报这样标（2026-12-20 加了工作简报；个人简报、笔记页、复习页、朗读页照旧开标签页）。机制见[会话看板](session-board.md)。
+
+**三扇应用窗口，各有自己的图标**（2026-12-20）：会话看板（青）、全景图自己那一页（蓝，三块连着线的磁贴）、工作简报（橙，一段标题加三行字）。
+图标是 `page/` 下写死颜色的 SVG（`sessions-icon.svg` / `panorama-icon.svg` / `briefing-icon.svg`，`render.ASSETS` 里登记、公开、不要令牌），
+任务栏上靠底色分开。
+- **全景图那一页不是报告**，没有 provider：`service._open_main` 把本机服务的网址交给 `--app`，开不了退回默认浏览器；离线快照是一个文件，
+  只交给默认浏览器（快照里也没有图标那一行——`/panorama-icon.svg` 在文件那儿不存在）。图标照看者的键是 `MAIN_PAGE`（空串），
+  按 `render.window_title()` 找窗，有页面挂在 `/api/graph` 上等更新就算有人看着；页面载入 / 刷新由路由的 `loaded` 回调报上来
+  （不带编号要现成那份的那一下），和报告页的 `_page_loaded` 走同一条信号。
+- **报告外壳是几份报告共用的**（`report.html`：工作简报和个人简报），图标不能写死在文件里：`render.report_shell(page, icon=…)`
+  按 provider 的 `icon` 写进 `<head>`，只认 `ASSETS` 里登记的；外壳自己带了图标的（看板）不写第二遍。
+- **换图标、重建任务栏按钮、退出时还回去**都是看板那一套（`window_icon.py`），一扇窗一个照看者；一次查看实测中位 0.25～0.27 ms（542 个顶层窗口）。
+- **只换了 `open_page` 的调用方没有应用窗口**：`PanoramaService(open_page=…)` 不给 `open_app` 时，应用窗口那条路是关的（直接走 `open_page`）。
+  测试都只换 `open_page`；不这样，全景图一开，测试机上就真起一个 Chrome。应用自己两个都不给，走真的。
+
 没有页的功能也可以有 `Feature.more`（2026-11-30）：桌面布局磁贴的详情里是「保存当前布局」（`save_desktop_layout {update: true}`，先问）、
 「从当前窗口添加」（`save_desktop_layout {update: false}`）、「立即恢复」（`restore_desktop_layout`），回 started / busy / empty。
 `Feature.facts` 让功能在详情里多几行（cfg → `[(文案键, 参数)]`，`sources` 翻译成 `panorama.<键>_label` / `panorama.<键>`）：
@@ -329,8 +393,11 @@ sequenceDiagram
 已搬过来的组（2026-11-19）：工作简报、Slack 关注、工作笔记、个人助理、会话记忆蒸馏（两组），以及 `agent_link` 一个配置键分成的五组——
 本机联动 `link_win`、WSL 联动 `link_wsl`（公司带）、会话小鱼 `session_fish`、最近的对话 `session_history`、
 会话提示音 `link_sounds`（2026-11-21 从设置窗口「互动 · Agent 联动音效」搬来：总开关、四个时刻各自的开关和声音、音量、冷却；
-设置窗口原处留 `settings_moved.moved_row`；播放点 `AgentLinkManager._emit_sound` 每次读配置的当前值，存了就生效）。
+设置窗口原处留 `settings_moved.moved_row`；播放点 `AgentLinkManager._emit_sound` 每次读配置的当前值，存了就生效；
+2026-12-13 同组加了「等你时念一句」的开关和秒数、「发出指令后提示下一个在等的对话」的开关，都不挂在提示音总开关下，机制见[会话小鱼](session-fish.md)）。
+同日新增一组「语音合成来源」`tts`（来源下拉、MiniMax 的音色 / 模型 / 平台；它本来就不在设置窗口里，所以没有要删的旧控件），机制见[人设与语音](persona-and-voice.md)。
 搬一组，设置窗口里那一组的控件和保存代码同时删掉，原处留一行说明和一个按钮（ADR 0014：任何时刻一项设置只有一个编辑入口）。
+2026-12-19 这一组改名「语音」，并入从设置窗口搬来的 Edge 音色 / 语速 / 音调 / 音量；来源下拉旁有「试听」（`preview_voice`）。图上个人云端单独一列（`sources.SPEECH_COLUMN`，种类 `speech`，中性灰：账单是个人的，但给所有 AI 用）里多了两块来源磁贴 `voice_minimax` / `voice_edge`（`sources.voice_services`）：颜色照实——试通过才绿，没试过是灰的，选了 MiniMax 却没有密钥或上一次没成是红的；密钥只显示末 4 位，详情里有「现在检查」。
 
 `agent_link` 前四组在设置窗口里本来就没有控件（提示音效那一组有，2026-11-21 搬的时候删了控件和保存代码），删的是**右键菜单里的选值子菜单**：
 开关留在菜单（通道、每个会话一只小鱼、记录最近的对话），上限 / 保留天数 / 配色 / 字号 / 桂冠 / 行数换成一条「会话小鱼设置…」
@@ -588,18 +655,29 @@ flowchart LR
 | 3 | 带了 Origin 就必须是自己；写请求必须带 Origin | 403 | 跨站请求 |
 | 4 | 浏览器标了 `Sec-Fetch-Site`：接口只认 `same-origin`，静态外壳还认 `none` | 403 | 别的站嵌入、别的站发起的调用 |
 | 5 | 非公开路由要自定义请求头 `X-Panorama-Token`（常数时间比较）；放在查询串里不算 | 401 | 没拿到令牌的一切调用方 |
-| 6 | 写请求：`Content-Type` 是 JSON、有 `Content-Length`、不超过 1 MiB | 415 / 411 / 413 | 跨站表单提交、超大正文 |
+| 6 | 写请求：`Content-Type` 是 JSON、有 `Content-Length`、不超过 17 MiB | 415 / 411 / 413 | 跨站表单提交、超大正文 |
 
 - **只绑 `127.0.0.1`**；Windows 上设 `SO_EXCLUSIVEADDRUSE`，别的进程不能再绑同一个端口顶替。
 - **端口和令牌记在 `panorama-session.json`**（`server.load_session` / `save_session`，先写临时文件再替换），下次启动用回同一对：
   肥鱼重启后开着的标签页拿着手里的令牌就能重连。上次的端口被占了就换一个空的，令牌照旧；文件坏了、内容不像样（端口不在
   1024–65535、令牌不是 32–128 位的 urlsafe 字符）就换新的一对。网页读不到磁盘，所以记在那里不放宽任何一道门（ADR 0022）。
   不给 `session` 时（测试、命令行）每次随机端口、新令牌（`secrets.token_urlsafe(32)`）。
+- **浏览器不肯打开的端口从不使用**（`server.BLOCKED_PORTS`，Chromium 受限端口表里 1023 以上的 17 个）：用了的话 Chrome、Edge、
+  Qt WebEngine 里每张页都只剩 `ERR_UNSAFE_PORT`，服务端什么都收不到、日志里也看不出来。Windows 的动态端口段可以从 1024 起
+  （`netsh int ipv4 show dynamicport tcp`），系统随机分端口时就会分到它们：分到了占住不放、再要一个（`_bind_free`）；会话文件里
+  记着的是这种端口就扔掉端口、令牌照旧。Chromium 往表里加号时这里要跟着加。
 - 令牌放在页面网址的 `#` 片段里交给页面（`page_url()`）：片段不发给服务器、不进 Referer。页面读到后应立刻从地址栏抹掉，之后只放在请求头里。
+- **拒掉的请求也要把正文读完**（`_RequestHandler._discard_unread`）：守门在读正文之前就拒绝，带着没读的数据关连接，对端
+  收到的是连接重置，状态码和原因一起丢（Windows 上是 `ConnectionAbortedError`，页面上表现成断线而不是「令牌不对」「太大」）。
+  所以回完答复先关写端，再读走丢掉，最多 `DRAIN_LIMIT`（正文上限的两倍）、最久 `REQUEST_TIMEOUT`。比这还大的仍可能收到重置。
 - **「来自本机」不能当豁免**：服务只绑回环，所有请求本来就来自本机，包括浏览器里任何网页发的；按来源 IP 放行等于拆掉全部守门。
-- **不发任何 `Access-Control-*` 头**；响应带只许同源的内容策略（因此页面不能有内联脚本；唯一放开的是内联 `style`
-  属性，页面脚本靠它给磁贴定位——样式属性执行不了代码，外部资源又被挡着，带不走数据）、
+- **不发任何 `Access-Control-*` 头**；响应带只许同源的内容策略（因此页面不能有内联脚本；放开的只有三处：内联 `style`
+  属性，页面脚本靠它给磁贴定位；`data:` 图片，随手记粘贴的截图缩略图；`blob:` 音频，朗读的 mp3 带令牌取回来再交给
+  `<audio>`——三者都执行不了代码，外部资源又被挡着，带不走数据。`tests/test_panorama_server.py` 钉着整条策略）、
   `Cross-Origin-Resource-Policy: same-origin`（别的源连 no-cors 的不透明响应也拿不到）、`no-store`、`nosniff`、禁止被嵌入。
+- **二进制响应只有一种**：`GET /api/audio/<标识>`（`audio/mpeg`，朗读的 mp3）。和别的数据接口同一串检查、同样要令牌头；
+  标识在 `ReadingService` 的表里查（界面线程上一次字典查找），文件在请求线程上整个读进来，最多 64 MiB，没有 Range。
+  `<audio src>` 带不了令牌头，所以页面是 `fetch` → blob（见[长材料朗读](reading.md)）；**不要为了流式播放把令牌放进网址或 cookie**。
 - **路由表不映射文件系统**：路径只按登记的模板整条匹配；路径参数是一段、不含 `/ % \`、不以点开头。
   公开路由（`Router.static`）只放不含用户数据的外壳、脚本、样式，数据一律走要令牌的接口。
 - **不空闲自停**，跟着肥鱼起停（2026-11-27 之前是 15 分钟没请求就停，标签页放久了就断，见 ADR 0022）。
@@ -639,6 +717,10 @@ flowchart LR
   （假的「向服务要东西」同步返回）：问了哪两个网址、内容被转义、受管块的行带标记、读不到时说什么。
 - `tests/test_panorama_storage.py`：探针读临时目录里的真文件（归类、不认得的只报名字、封顶、缺目录）；图那一半喂虚构事实
   （三块磁贴怎么分、每一项恰好列一次、配置备份五种状态各自的磁贴和线、没登记的文件、WSL 一侧没核对时怎么画）。
+- `tests/test_panorama_reading.py`：朗读页的数据、复习卡上的「朗读」、动作，以及 `GET /api/audio/<标识>` 走真实的本机服务
+  （要令牌、不认网址里的令牌、没发过的和像路径的标识一律拿不到、太大回 413）。页面脚本在 `tests/test_panorama_reading_page.py`
+  和 `tests/test_panorama_review_page.py` 里跑：假环境里补了 `URL.createObjectURL` / `revokeObjectURL`、`<audio>` 的 `play` / `pause`、
+  `confirm()` 和回 `blob()` 的假 `fetch`，看播放器拿到的是不是取回来的那段字节、blob 网址有没有还。**合成一律是假函数，测试不调 MiniMax、不读钥匙串。**
 - `tests/test_panorama_server.py` 用真实的回环套接字测服务：`http.client` 能随意改 Host / Origin，正好冒充浏览器里的坏页面。
   上表每一行至少一条用例；会话文件（同端口同令牌、端口被占换端口、坏文件换新）各有一条。往路由表加接口不用重测守门，
   但**改 `_check` 的顺序或条件必须先改这里的拒绝矩阵**。
@@ -674,6 +756,15 @@ flowchart LR
 - **读 WSL 里的文件每次起一个 `wsl.exe`**，没有做常驻的代理：点「查看」是偶尔的事，0.1 秒可以接受，常驻进程要管生命周期。
 - 菜单项放根菜单而不是子菜单：一次右键就点得到，代价是根菜单又长一项（「工具与帮助」子菜单 2026-11-18 已删，ADR 0017；2026-11-21 起和
   四张内容页排在第一组）。旧版菜单模板（`pet/context_menus/legacy.py`）有意没加它（四张内容页旧版有）。
+- **Google 那一家（来源 `google_tools`）**：Antigravity CLI 的探针 `claude_home_probe.antigravity_cli` 在同一份家目录探针里，
+  所以 Windows 和 WSL 两侧用的是同一段代码，哪边装了哪边就有磁贴。账号从 `agy` 自己的运行日志里认，不读登录文件：登录文件在 = 通，
+  只有日志提过账号 = 探测不到（可能退出了，也可能登录在系统钥匙串里），都没有 = 断开并进待处理。
+  `~/.gemini/google_accounts.json` 是旧的 Gemini CLI 的，不拿来当 Antigravity 的账号。
+- **Antigravity 桌面版**（`probes.antigravity_desktop`）：邮箱是它界面设置里的上次登录名；登没登录看语言服务日志末尾 2 MB 里，
+  「没登录」的报错和登录后才有的 `loadCodeAssist` 请求谁在最后。登录着且知道是谁 = 通，没登录 = 断开并进待处理，别的 = 探测不到。
+- **Gemini 桌面版的账号靠对 ID 认**（`probes.gemini_desktop`）：它自己的明文文件里没有邮箱，只有账号数字 ID（`flags/<ID>.json`）。
+  拿 ID 去 Chrome 的 profile 列表里对邮箱，只带出对得上的。登录位说「至少 n 个」、认出来的不够 n 个，就还是「探测不到」并写明差几个。
+  不说哪个正在用：实测加第二个账号之后 `active_account.json` 没跟着变。会话存储（Cookie、Local Storage）是凭据，不读。
 - 个人账号的 connector 只能画成「探测不到」：它们挂在 claude.ai 账号上，磁盘上只有「连过哪些」，Windows 上
   `claude mcp list` 返回空。如实画成灰点线并写进待处理，不猜。
 
@@ -689,6 +780,25 @@ flowchart LR
   和手头的项目混在一起。VS Code 打开之前会把这个参数摘掉，不会变成路径的一部分。
 - 依据是 VS Code 源码 `src/vs/code/electron-main/app.ts` 里处理协议链接的那两个函数（`handleProtocolUrl`、
   `getWindowOpenableFromProtocolUrl`）；VS Code 改了这些规则就要跟着改。
+
+Antigravity CLI / Antigravity 桌面版 / Gemini 桌面版升级后先核对这些（2026-12-02 按 `agy` 1.5.22、Antigravity 2.37.0、Gemini 1.21.1 实测）：
+- 两侧：`~/.gemini/config/config.json` 的 `userSettings.permissionPreset` / `autoExecutionPolicy` / `nonWorkspaceFileAccessPolicy` /
+  `enableTerminalSandbox` 和 `plugins.<名字>.enabled`；`config/mcp_config.json` 的 `mcpServers`（实测是空文件）；`config/projects/*.json`（只数）；
+  `antigravity/` 和 `antigravity-cli/` 下的 `conversations/`、`brain/`（只数）；`antigravity-cli/settings.json` 的 `trustedWorkspaces`（只数）。
+  `~/.gemini/GEMINI.md` 是按 Gemini 系工具的惯例找的，这台机器上没有这个文件，没实测过 Antigravity 读不读它。
+- 插件（2026-12-20 按 `agy` 1.6.1 在 WSL 里实测，和 `agy plugin list --json` 对过是同一批）：`~/.gemini/config/plugins/<名字>/` 一个插件一个目录；
+  清单是 `plugin.json`（`displayName`、`version`），从别家搬来的在 `.antigravity-plugin/plugin.json`；`skills/<名字>/` 一个技能一个目录（只数）；
+  `auth.json` 的 `providers.<服务商>`：`type`、`domains`、`oauth2.scopes`（别的键不读）。来源是 `config.json` 的
+  `plugins.<名字>.installedFrom.marketplace`，搬来的看 `config/import_manifest.json` 的 `imports[].source`；停用是 `plugins.<名字>.enabled == false`。
+  登录记录在 `~/.config/antigravity/plugin-secrets.json`（日志里叫 file-based secret storage）：条目名 `<用户>/oauth2:<编号>@<n>`（值是令牌字典，不读）、
+  `…@<n>_IDENTITY`（值是登录的账号）。Windows 上这份记录在哪没实测过（那边没装要登录的插件），找不到就是「探测不到」。
+
+- `~/.gemini/antigravity-cli/log/cli-<年月日>_<时分秒>.log` 里的 `applyAuthResult: email=…, authMethod=…`（首次登录和之后的静默登录都写）；
+  `~/.gemini/bin/agy.version.json` 的 `version`；`~/.gemini/antigravity-cli/antigravity-oauth-token`（只看在不在）。
+- Windows：`%LOCALAPPDATA%/Google/Gemini/app-<版本>/`（取最大的版本号）；`%APPDATA%/gemini/settings.json` 的 `lastAccountUrl`（`…/u/<n>/app`，n 从 0 数）；
+  同目录 `flags/<账号数字 ID>.json`（只看文件名）；Chrome 的 `%LOCALAPPDATA%/Google/Chrome/User Data/Local State` 里 `profile.info_cache` 的 `gaia_id`、`user_name`。
+- Windows：`%LOCALAPPDATA%/Programs/antigravity/Antigravity.exe`（在不在）；`%APPDATA%/Antigravity/app_storage.json` 的 `agy.onboarding.lastLoginUsername`；
+  `logs/main.log` 的 `Starting app (v…)`；`logs/language_server.log` 的 `You are not logged into Antigravity` 和 `v1internal:loadCodeAssist`。
 
 Claude Code 升级后先核对 `claude_home_probe.py` 读的这些：
 
@@ -712,6 +822,9 @@ Claude Code 升级后先核对 `claude_home_probe.py` 读的这些：
 | 从肥鱼点开是空白、离线快照却正常 | 某个模块没在 `render.MODULES` 里登记（服务发不出去，浏览器控制台有 404），或 import 的名字对不上 |
 | 生成页面时报 `uses an import/export form the bundler does not handle` | 模块里用了拼不了的写法（默认导出、改名、`import *`、跨行）；改回整行具名导入 |
 | 磁贴全挤在左上角 | 内联 `style` 属性被挡了：内容策略里的 `style-src-attr 'unsafe-inline'` 被改掉了 |
+| 随手记粘贴的截图是破图 | `data:` 图片被挡了：内容策略里的 `img-src 'self' data:` 被改掉了 |
+| 复习卡 / 朗读页上有播放器却没声音，控制台说拒绝加载 `blob:` 媒体 | `blob:` 音频被挡了：内容策略里的 `media-src 'self' blob:` 被改掉了 |
+| 浏览器整页报 `ERR_UNSAFE_PORT` | 端口在浏览器的受限表里。肥鱼自己不会再用这种端口（`server.BLOCKED_PORTS`）；还出现说明浏览器的表比它新：删掉 `panorama-session.json` 重启肥鱼，再把那个号补进表里 |
 | 页面顶上红条「正在重连」 | 肥鱼退出了或正在重启；它回来后页面自己接上。一直不消失：上次的端口被别的程序占了（肥鱼换了端口），从肥鱼里再点一次「配置全景」 |
 | 页面顶上红条「接不上了」 | 令牌对不上（`panorama-session.json` 被删或坏了，肥鱼换了新令牌）；从肥鱼里再点一次「配置全景」 |
 | 点了之后打开的是 `file://` 的页面 | 本机服务没起来，退回了离线快照；看日志里「本机服务起不来」后面的异常 |

@@ -344,6 +344,10 @@ class SpriteMenuFacade:
         return _first_callable(self._hosts(), ("open_config_panorama",))
 
     @property
+    def on_open_reading_paste(self):
+        return _first_callable(self._hosts(), ("open_reading_paste",))
+
+    @property
     def on_voice_chime_now(self):
         return _first_callable(self._hosts(), ("trigger_voice_chime_now",))
 
@@ -579,6 +583,12 @@ class SpriteMenuFacade:
         if controller is not None:
             controller.open_window()
 
+    def open_session_board(self) -> None:
+        """「会话看板」：浏览器里的那张表——所有 Claude Code 对话，在页面上清点（完成 / 搁置 / 下一步 / 打开）。"""
+        controller = getattr(self._shell, "session_board", None)
+        if controller is not None:
+            controller.open_window()
+
     def open_memory_distill(self) -> None:
         """「会话记忆蒸馏」：独立流程页；宿主没接这个服务就什么都不做。"""
         controller = getattr(self._shell, "memory_distill", None)
@@ -606,10 +616,11 @@ class SpriteMenuFacade:
 
     # ---- VS Code 工作区（右键菜单子项；条目与点击见 pet/vscode_workspaces.py）----
     def vscode_workspace_entries(self) -> list:
-        from .vscode_workspaces import CONFIG_KEY, list_workspaces
+        # 限时拿：清单要读 WSL 里的文件，WSL 不回话时一次读要等一两分钟，菜单不能跟着等
+        from .vscode_workspaces import CONFIG_KEY, menu_entries
 
         try:
-            return list_workspaces(self.cfg.get(CONFIG_KEY))
+            return menu_entries(self.cfg.get(CONFIG_KEY))
         except Exception:  # noqa: BLE001 - VS Code 的记录读坏了只是列不出来，不能让菜单打不开
             logging.exception("VS Code 工作区：读取列表失败")
             return []

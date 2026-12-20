@@ -35,12 +35,14 @@ from PySide6.QtCore import QObject, QPoint, QRect, QTimer, Qt, Signal
 from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, QWidget
 
+from . import folder_picker
 from . import autostart as autostart_mod
 from .i18n import t
 from . import catalog
 from . import click_sound
 from . import overlay_instance_gate as overlay_gate_mod
 from . import self_talk_voice
+from . import tts_settings
 from . import slot_manager as slot_manager_mod
 from . import webm_clip as webm_clip_mod
 from .config import APP_DIR_NAME, Config, _default_base
@@ -473,6 +475,7 @@ class PetInstance:
             if not self.config.instance_id else None)
         win.on_open_todo_panel = self._slot_wrap(self.shell.open_todo_panel)
         win.on_open_config_panorama = self._slot_wrap(self.shell.open_config_panorama)
+        win.on_open_reading_paste = self._slot_wrap(self.shell.open_reading_paste)
         win.on_voice_chime_now = self._slot_wrap(self.shell.trigger_voice_chime_now)
         win.on_toggle_voice_chime = self._slot_wrap(self.shell.toggle_voice_chime)
         # 点击自言自语的朗读走同一条音频通道（AppShell 持有，进程内唯一）。
@@ -1314,12 +1317,14 @@ class AppShell:
         )
 
     def _chime_wanted(self) -> bool:
-        # 报时自身开启，或节日语音 / 点击自言自语朗读需要这条音频通道（三者共用
+        # 报时自身开启，或节日语音 / 点击自言自语朗读 / 会话「等你」的口头提醒需要这条音频通道（四者共用
         # 一套合成与播放，因此"通道是否存在"取决于其中之一是否需要）。
         return (
             bool(self.config.get("voice_chime_enabled", False))
             or self._festival_speak_wanted()
             or self._self_talk_speak_wanted()
+            or self.waiting_callout_settings()[0]
+            or self.waiting_next_enabled()
         )
 
     def _ensure_chime_service(self):
@@ -1408,6 +1413,124 @@ class AppShell:
             return False
         return True
 
+    # ------------------------------------------------------------ 会话「等你」的口头提醒（pet/waiting_callout.py）
+    def waiting_callout_settings(self) -> tuple[bool, float]:
+        """``(开没开, 等多少秒)``：``agent_link.waiting_callout_enabled / _seconds``，每次检查现读，存了就生效。"""
+        link = self.config.get("agent_link", {})
+        if not isinstance(link, dict):
+            return False, 30.0
+        try:
+            seconds = float(link.get("waiting_callout_seconds", 30.0))
+        except (TypeError, ValueError):
+            seconds = 30.0
+        return bool(link.get("waiting_callout_enabled", False)), seconds
+
+    def speak_waiting_callout(self, text: str = "") -> bool:
+        """把「哪个对话在等你」这一句送进报时服务的音频通道（只出声，不出气泡）。
+
+        通道可能是为这一句才懒创建的：没在运行就先 ``apply_config()`` 读一次用户选的音色 / 语速 / 音量
+        （与 ``speak_self_talk`` 同理）。返回 False = 文本为空或通道不可用。"""
+        stripped = str(text or "").strip()
+        if not stripped:
+            return False
+        try:
+            channel = self.ensure_audio_channel()
+            if channel is None:
+                return False
+            if not channel.is_running():
+                channel.apply_config()
+            return bool(channel.speak(stripped, log_tag="会话等你"))
+        except Exception:
+            logging.exception("会话等你：语音播报失败")
+            return False
+
+    def waiting_next_enabled(self) -> bool:
+        """「发出指令后提示下一个在等的对话」开没开（``agent_link.waiting_next_enabled``）。"""
+        link = self.config.get("agent_link", {})
+        return bool(link.get("waiting_next_enabled", False)) if isinstance(link, dict) else False
+
+    def prepare_waiting_sentence(self, sentence: str = "") -> bool:
+        """把一句「某某，等你回复」先合成进语音缓存（不出声），到用时才能立即念出来。"""
+        try:
+            channel = self.ensure_audio_channel()
+            if channel is None:
+                return False
+            if not channel.is_running():
+                channel.apply_config()
+            return bool(channel.prepare(sentence, log_tag="会话等你·预先合成"))
+        except Exception:
+            logging.exception("会话等你：预先合成失败")
+            return False
+
+    def push_next_waiting(self, row: dict, waited: float, sentence: str = "") -> bool:
+        """人刚发出一条指令，而 ``row`` 这个对话已经等了 ``waited`` 秒：冒一个气泡说下一个是它，点气泡跳过去。
+
+        ``sentence`` 是要念的那句；只有它的音频已经备好才念（立即出声），没备好、要闭嘴或为空就只有气泡。
+        返回有没有出声。"""
+        shell = getattr(self, "_overlay_shell", None)
+        if shell is None:
+            return False
+        from .waiting_callout import display_name, waited_text
+
+        key = (str(row.get("agent") or ""), str(row.get("sessionId") or ""))
+        text = waited_text(display_name(row), waited)
+
+        def jump() -> None:
+            actions = getattr(shell, "session_actions", None)
+            if actions is not None:
+                actions.jump_key(key)
+
+        try:
+            shell.show_bubble(text, 8000, on_click=jump)
+        except Exception:
+            logging.exception("会话等你：下一个的气泡没冒出来")
+        if not sentence or self._waiting_callout_muted():
+            return False
+        try:
+            channel = self.ensure_audio_channel()
+            if channel is None:
+                return False
+            if not channel.is_running():
+                channel.apply_config()
+            return bool(channel.speak_if_ready(sentence, log_tag="下一个在等的对话"))
+        except Exception:
+            logging.exception("会话等你：下一个的语音没念出来")
+            return False
+
+    def _waiting_callout_muted(self) -> bool:
+        """这会儿不该开口：肥鱼被隐藏了（与提示音同一条规矩），或者系统在勿扰 / 全屏（多半在开会、演示）。"""
+        shell = getattr(self, "_overlay_shell", None)
+        try:
+            if shell is not None and not shell.isVisible():
+                return True
+            from .platform_win import _fs_user_busy_state, quiet_hours_profile
+
+            return bool(_fs_user_busy_state()[0] or quiet_hours_profile())
+        except Exception:
+            logging.exception("会话等你：读勿扰 / 全屏状态失败，按不闭嘴处理")
+            return False
+
+    def _wire_waiting_callout(self) -> None:
+        """把口头提醒接到会话登记表上（overlay 拓扑才有登记表；没有就不建，绝不阻断启动）。"""
+        self.waiting_callout = None
+        registry = self._claude_session_registry()
+        changed = getattr(registry, "sessions_changed", None)
+        if changed is None or not callable(getattr(registry, "sessions", None)):
+            return
+        from .waiting_callout import WaitingCallout, is_away
+
+        self.waiting_callout = WaitingCallout(
+            sessions=registry.sessions, settings=self.waiting_callout_settings, speak=self.speak_waiting_callout,
+            away=is_away, muted=self._waiting_callout_muted, prepare=self.prepare_waiting_sentence,
+            nudge=self.push_next_waiting, nudge_enabled=self.waiting_next_enabled)
+        changed.connect(self.waiting_callout.sync)
+
+    def _sync_waiting_callout(self) -> None:
+        """设置落盘后：开关 / 秒数可能变了，重新决定定时器转不转。"""
+        callout = getattr(self, "waiting_callout", None)
+        if callout is not None:
+            callout.sync()
+
     def precache_self_talk_voice(self, reason: str = "") -> bool:
         """把还没有本地音频的点击台词（含点击动画绑定台词）交给后台补齐。
 
@@ -1443,6 +1566,12 @@ class AppShell:
             except Exception:
                 logging.exception("停止语音报时服务失败")
             self.voice_chime_service = None
+
+    def _preview_voice(self) -> bool:
+        """配置全景语音那一组的「试听」：按存着的设置念一句。通道没开着就为这一句建起来。"""
+        service = self.ensure_audio_channel()
+        service.apply_config()
+        return bool(service.speak(t("panorama.voice.preview_text"), log_tag="语音试听"))
 
     # ------------------------------------------------------------ 功能门控（节日提醒）
     def _festival_wanted(self) -> bool:
@@ -1518,6 +1647,7 @@ class AppShell:
         self._sync_todo_service()
         self._sync_chime_service()
         self._sync_festival_service()
+        self._sync_waiting_callout()
         # 外部配置变更也可能改了 agent_link（页面上的联动开关、自定义联动 Agent、右键菜单开关落盘后同样收敛到
         # 这里）。legacy 拓扑里各窗 refresh_pet_settings 链会调 manager.apply_config；overlay 拓扑没有 PetWindow
         #（instance.win 是 None），那条链走不到——2026-11-20 起在这里直接应用共享的联动管理器一次
@@ -1939,6 +2069,8 @@ class AppShell:
             if sessions_changed is not None:
                 sessions_changed.connect(self._on_claude_sessions_changed)
             self._wire_session_history()
+            self._wire_session_board()
+            self._wire_waiting_callout()
             self._start_message_log()
             # 点击自言自语的朗读走同一条音频通道（AppShell 持有，进程内唯一）；
             # overlay 拓扑没有 PetWindow 可注入（app.py:481 的 legacy 落点是
@@ -1953,6 +2085,7 @@ class AppShell:
             self._start_memory_distill()
             self._start_vault_sync()
             self._start_desktop_layout()
+            self._start_reading()
         else:
             self._create_ui_with_character_fallback(character_id)
         # 批5.2a：进程级共享全屏 watcher 在主窗就绪后启动（自省任一窗是否需要，
@@ -2945,6 +3078,78 @@ class AppShell:
             history.changed.connect(self._push_island_history)
         self._push_island_history()
 
+    # ------------------------------------------------------------ 会话看板（浏览器里的页，见 panorama/sessions.py）
+    SESSION_BOARD_SETTLE_MS = 2000
+
+    def _wire_session_board(self) -> None:
+        """壳上挂「会话看板」的入口（右键 / 托盘菜单的页面那一组靠它出现），会话有增减 / 换阶段时让开着的看板跟着变。
+        接不上只记日志：看板是旁路，不能挡住启动。只做登记，不建本机服务、不扫对话记录——那些等第一次打开页面。"""
+        shell = getattr(self, "_overlay_shell", None)
+        if shell is None:
+            return
+        try:
+            from .panorama.sessions import REPORT, BoardEntry
+
+            shell.session_board = BoardEntry(lambda: self._open_report(REPORT))
+            changed = getattr(self._claude_session_registry(), "sessions_changed", None)
+            if changed is not None:
+                # 一次提问会连着来好几条更新：攒两秒重做一次
+                timer = self._session_board_timer = QTimer(self.app)
+                timer.setSingleShot(True)
+                timer.setInterval(self.SESSION_BOARD_SETTLE_MS)
+                timer.timeout.connect(lambda: self._refresh_session_board())
+                changed.connect(lambda: timer.start())
+        except Exception:  # noqa: BLE001
+            logging.exception("会话看板：入口没接上")
+
+    def _session_board_decisions(self):
+        """会话看板上的决定（完成 / 搁置 / 一句下一步；第一次要用时才建、读盘）。只在界面线程上碰。"""
+        decisions = getattr(self, "_board_decisions", None)
+        if decisions is None:
+            from . import session_board
+
+            decisions = self._board_decisions = session_board.BoardDecisions(Path(self.config.dir) / session_board.BOARD_FILE)
+            decisions.load()
+        return decisions
+
+    def _session_board_context(self) -> dict:
+        """（界面线程）看板这一刻要的东西：主题、活着的会话、决定、「最近的对话」里记着的工作区、WSL 联动开没开。"""
+        from .panorama import reports as panorama_reports
+        from .panorama import sessions as panorama_sessions
+
+        agent_cfg = self.config.get("agent_link", {})
+        return {"theme": panorama_reports.theme(self.config),
+                "live": panorama_sessions.live_sessions(self._claude_session_registry()),
+                "decisions": self._session_board_decisions().snapshot(),
+                "workspaces": panorama_sessions.known_workspaces(self._session_history()),
+                "wsl": bool(isinstance(agent_cfg, dict) and agent_cfg.get("claude_wsl"))}
+
+    def _session_board_dismiss(self, key) -> None:
+        """看板上标了完成 / 搁置：那个会话的小鱼离场（它再干活时照常回来，和「关闭这只」同一个决定）。"""
+        pets = self._claude_session_registry()
+        if pets is not None:
+            pets.dismiss_key(tuple(key))        # 按键：没有鱼的会话也记，它不再算等你回复、重启后也不恢复
+
+    def _refresh_session_board(self, *, force: bool = False) -> None:
+        """看板的内容变了：在后台线程里重做那一页（它要读对话记录、起 wsl.exe，不能在界面线程上做）。
+        ``force`` 为假时只在有页面正挂着等更新（= 标签页在前台）时才做；藏着的标签页回到前台会自己来要。
+        从没开过看板就什么都不做（``refresh_report`` 自己判）。"""
+        service = getattr(self, "_panorama_service", None)
+        if service is None or not shiboken6.isValid(service):
+            return
+        from .panorama.sessions import REPORT
+
+        if not force and not service.report_watched(REPORT):
+            return
+
+        def run() -> None:
+            try:
+                service.refresh_report(REPORT)
+            except Exception:  # noqa: BLE001 - 界面线程忙、应用正在退出：这一次不重做，下一次变化再来
+                logging.debug("会话看板：重做页面失败", exc_info=True)
+
+        threading.Thread(target=run, daemon=True, name="pet-session-board").start()
+
     def _live_session_keys(self) -> set:
         registry = self._claude_session_registry()
         if registry is None:
@@ -3008,7 +3213,7 @@ class AppShell:
             jumped = jumper is not None and bool(jumper.jump_key(entry.key))
             self._say_island_history(t("history.status.jumping") if jumped else t("history.status.no_window"))
             return
-        self._say_island_history(self._history_actions().activate(entry))
+        self._history_actions().activate_later(entry, self._say_island_history)   # 可能要碰 WSL 共享：不在界面线程上等
 
     def _on_island_history_action(self, action: str, key) -> None:
         history = self._session_history()
@@ -3026,7 +3231,7 @@ class AppShell:
         if action in ("pin", "unpin"):
             history.set_pinned(entry.key, action == "pin")   # 列表自己的事：排序由数据层定，界面随 changed 刷新
             return
-        self._say_island_history(self._history_actions().run(action, entry))
+        self._history_actions().run_later(action, entry, self._say_island_history)
 
     def _on_island_history_toggled(self, is_open: bool) -> None:
         history = self._session_history()
@@ -3321,6 +3526,53 @@ class AppShell:
         except Exception:  # noqa: BLE001 - 可选服务，缺失不阻断启动
             logging.exception("桌面布局接线失败")
 
+    def _start_reading(self) -> None:
+        """长材料朗读（可选服务，2026-12-13，ADR 0025）：复习笔记和收件箱里的文件用 MiniMax 念成 mp3，在页面上听。
+        只在页面上点了才跑、一次一个，不定时。每个变化（开始、合成完一段、结束）：复习页在界面线程上重画，
+        朗读页要读收件箱里的文件，所以到后台线程上重做。不需要 WSL，也不靠个人助理。"""
+        if getattr(self, "_reading", None) is not None:
+            return
+        try:
+            from . import run_recording
+            from .reading_service import ReadingService
+
+            def refresh_reading_page(panorama) -> None:         # 后台线程上：朗读页的数据要读文件、读钥匙串
+                try:
+                    panorama.refresh_report("reading")
+                except Exception:  # noqa: BLE001 - 界面线程正忙之类：页面留着上一份，下一次变化再来
+                    logging.info("朗读页没能重画", exc_info=True)
+
+            def pages_changed() -> None:
+                if reading.source != "inbox":       # 念收件箱里的文件时复习页上什么都没变：不为每一段把笔记重读一遍
+                    self._publish_report("review")
+                panorama = getattr(self, "_panorama_service", None)
+                if panorama is not None and shiboken6.isValid(panorama):
+                    threading.Thread(target=refresh_reading_page, args=(panorama,), daemon=True, name="pet-reading-page").start()
+
+            reading = self._reading = ReadingService(self.config, parent=self.app)
+            reading.changed.connect(pages_changed)
+            self._record_runs(run_recording.READING, reading)
+        except Exception:  # noqa: BLE001 - 可选服务，缺失不阻断启动
+            logging.exception("长材料朗读接线失败")
+
+    def open_reading_paste(self) -> bool:
+        """「长文转语音」：在浏览器里打开朗读页，贴一段字的那一块在最上面。"""
+        try:
+            self._start_reading()                       # 幂等；朗读服务没起来过（单宠旧拓扑）就现在起
+            return getattr(self, "_reading", None) is not None and self._open_report("reading")
+        except Exception:  # noqa: BLE001 - 菜单项和页面按钮不许抛
+            logging.exception("长文转语音：朗读页打不开")
+            return False
+
+    def _choose_reading_folder(self, current: str) -> None:
+        """朗读页上的「选择…」：弹系统的选文件夹对话框，挑好了记下、页面自己换上。"""
+        def picked(folder: str) -> None:
+            service = getattr(self, "_reading", None)
+            if service is not None:
+                service.folder_picked(folder)
+
+        folder_picker.ask_folder(t("reading.paste.folder"), current, picked)
+
     def _start_vault_sync(self) -> None:
         """知识库定时同步（可选服务，2026-11-22）：每分钟看一眼该不该跑，开关默认关。不需要 WSL、不调模型。
         跑完之后：时间轴页开着就重画（后台线程上）；配置全景开着就重探本机一侧；要用户出手的结果冒一句气泡。"""
@@ -3568,7 +3820,8 @@ class AppShell:
         if entry is None:
             island.show_message_status(t("messages.status.gone"))
             return
-        island.show_message_status(self._history_actions().activate(entry))
+        self._history_actions().activate_later(
+            entry, lambda text: island.show_message_status(text) if shiboken6.isValid(island) else None)
 
     def _on_island_message_action(self, action: str, uid) -> None:
         log = self._message_log()
@@ -3658,7 +3911,8 @@ class AppShell:
             outcome = {run_recording.SLACK_WATCH: run_recording.slack_outcome,
                        run_recording.CAPTURE_ORGANIZE: run_recording.organize_outcome,
                        run_recording.CAPTURE_REVIEW: run_recording.review_outcome,
-                       run_recording.DESKTOP_LAYOUT: run_recording.desktop_layout_outcome}.get(job, run_recording.briefing_outcome)
+                       run_recording.DESKTOP_LAYOUT: run_recording.desktop_layout_outcome,
+                       run_recording.READING: run_recording.reading_outcome}.get(job, run_recording.briefing_outcome)
 
             def timeline_changed() -> None:
                 panorama = getattr(self, "_panorama_service", None)
@@ -3690,15 +3944,24 @@ class AppShell:
             from .panorama import actions as panorama_actions
             from .panorama import activity as panorama_activity
             from .panorama import notes as panorama_notes
+            from .panorama import reading_page as panorama_reading
             from .panorama import reports as panorama_reports
+            from .panorama import sessions as panorama_sessions
             from .panorama.service import PanoramaService
 
+            # 会话看板：扫描的缓存由页面数据和页面上的动作共用（动作要查「那一行此刻最后一句提问是哪一句」）
+            board_scanner = panorama_sessions.BoardScanner()
             briefing_service = lambda: getattr(getattr(self, "_work_briefing", None), "service", None)  # noqa: E731
             personal = lambda: getattr(self, "_personal", None)  # noqa: E731
             personal_service = lambda: getattr(personal(), "service", None)  # noqa: E731
             notes_service = lambda: getattr(getattr(self, "_work_notes", None), "service", None)  # noqa: E731
             slack_notes_service = lambda: getattr(getattr(self, "_slack_notes", None), "service", None)  # noqa: E731
             slack_watch_service = lambda: getattr(getattr(self, "_slack_watch", None), "service", None)  # noqa: E731
+            reading_service = lambda: getattr(self, "_reading", None)  # noqa: E731
+
+            def reading_audio(audio_id: str):           # 界面线程上：朗读服务的标识表里查一下，没接朗读就什么都没有
+                reading = reading_service()
+                return reading.audio_path(audio_id) if reading is not None else None
             # 页面上能核对 / 同步的克隆：名字 → 它此刻的目录（读配置，所以动作经 on_gui 来调）。现在只有个人知识库
             vault_repos = {"personal": lambda: personal_vault.normalize(self.config.get(personal_vault.CONFIG_KEY))["repo_dir"]}
             # 时间轴页：运行记录 + 个人知识库和工作知识库远端分支的提交。它要起 git，所以 provider 不在界面线程上做，只回来读目录和主题
@@ -3720,8 +3983,11 @@ class AppShell:
             #          「在 Obsidian 打开 AI-Base」在肥鱼里开 Obsidian（open_obsidian）。
             #          笔记页（notes.py）：工作笔记的列表 / 详情 / 记一条 / 完成 / 稍后 / 删除，动作走 note；
             #          Slack 关注页：检查状态条 + 「现在检查」（generate_report 的分发表里多一项）+ 存档列表（同一个 note 动作）。
+            #          朗读页（reading_page.py，ADR 0025）：收件箱、朗读库、占用；动作 reading 起 / 取消一次合成；复习卡上的「朗读」
+            #          走同一个动作。audio：GET /api/audio/<标识> 到朗读服务的表里查文件（界面线程上只查表，文件在请求线程上读）。
             service = self._panorama_service = PanoramaService(
                 self.config, health=self._panorama_health, apply=self._apply_external_config_change, parent=self.app,
+                audio=reading_audio,
                 actions={"repair_hooks": panorama_actions.repair_hooks(
                              lambda: getattr(getattr(self, "_shared", None), "agent_link", None),
                              lambda side: self._panorama_service.refresh(side)),
@@ -3730,6 +3996,12 @@ class AppShell:
                               panorama_reports.PERSONAL_BRIEFING: panorama_reports.generate_briefing(personal_service),
                               panorama_notes.SLACK_WATCH: panorama_notes.check_slack(slack_watch_service)}),
                          panorama_actions.PREVIEW_SOUND_ACTION: panorama_actions.preview_sound(lambda: self.config),
+                         panorama_actions.PREVIEW_VOICE_ACTION: panorama_actions.preview_voice(self._preview_voice),
+                         panorama_actions.OPEN_PASTE_ACTION: panorama_actions.open_reading_paste(self.open_reading_paste),
+                         panorama_actions.CHECK_VOICE_ACTION: panorama_actions.check_voice(
+                             lambda: tts_settings.normalize(self.config.get(tts_settings.CONFIG_KEY)),
+                             lambda work: self._panorama_service.on_gui(work),
+                             lambda side: self._panorama_service.refresh(side)),
                          panorama_actions.CHECK_REMOTE_ACTION: panorama_actions.check_remote(
                              vault_repos, lambda work: self._panorama_service.on_gui(work),
                              lambda side: self._panorama_service.refresh(side), journal=self._runs(), lock=self._vault_sync().lock,
@@ -3743,20 +4015,37 @@ class AppShell:
                          panorama_reports.ORGANIZE_ACTION: panorama_reports.organize_captures(
                              lambda: getattr(self, "_capture_organizer", None)),
                          panorama_reports.REVIEW_ACTION: panorama_reports.review_action(lambda: getattr(self, "_review", None)),
+                         panorama_reading.ACTION: panorama_reading.action(
+                             reading_service, choose_folder=self._choose_reading_folder,
+                             open_folder=folder_picker.open_folder),
                          panorama_reports.OBSIDIAN_ACTION: panorama_actions.generate_report(
                              {panorama_reports.PERSONAL_BRIEFING: panorama_reports.open_obsidian(personal)}),
                          panorama_notes.NOTE_ACTION: panorama_notes.note_action({panorama_notes.WORK_NOTES: notes_service,
                                                                                   panorama_notes.SLACK_WATCH: slack_notes_service}),
                          "save_desktop_layout": desktop_layout_ui.save_action(lambda: getattr(self, "desktop_layout", None)),
-                         "restore_desktop_layout": desktop_layout_ui.restore_action(lambda: getattr(self, "desktop_layout", None))},
+                         "restore_desktop_layout": desktop_layout_ui.restore_action(lambda: getattr(self, "desktop_layout", None)),
+                         # 会话看板上的动作：完成 / 搁置 / 继续 / 下一步 / 打开 / 重新扫描（panorama/sessions.py）
+                         panorama_sessions.ACTION: panorama_sessions.board_action(
+                             self._session_board_decisions, board_scanner,
+                             jump=panorama_sessions.opener(
+                                 self._claude_session_registry,
+                                 lambda: getattr(getattr(self, "_overlay_shell", None), "session_actions", None)),
+                             dismiss=self._session_board_dismiss, after=lambda: self._refresh_session_board(force=True))},
                 reports={panorama_activity.REPORT: panorama_activity.provider(
                              self._runs(), timeline_context, lambda work: self._panorama_service.on_gui(work)),
                          panorama_reports.WORK_BRIEFING: panorama_reports.work_briefing(briefing_service, self.config),
                          panorama_reports.PERSONAL_BRIEFING: panorama_reports.personal_briefing(
                              personal_service, self.config, review_of=lambda: getattr(self, "_review", None)),
-                         panorama_reports.REVIEW: panorama_reports.review_page(lambda: getattr(self, "_review", None), self.config),
+                         panorama_reports.REVIEW: panorama_reports.review_page(lambda: getattr(self, "_review", None), self.config,
+                                                                               reading_of=reading_service),
+                         panorama_reading.REPORT: panorama_reading.provider(
+                             reading_service, self.config, lambda work: self._panorama_service.on_gui(work)),
                          panorama_notes.WORK_NOTES: panorama_notes.work_notes(notes_service, self.config),
-                         panorama_notes.SLACK_WATCH: panorama_notes.slack_watch(slack_notes_service, slack_watch_service, self.config)})
+                         panorama_notes.SLACK_WATCH: panorama_notes.slack_watch(slack_notes_service, slack_watch_service, self.config),
+                         # 会话看板：所有 Claude Code 对话一张表。要读对话记录、起 wsl.exe，所以和时间轴页一样不在界面线程上做
+                         panorama_sessions.REPORT: panorama_sessions.provider(
+                             board_scanner, self._session_board_context, lambda work: self._panorama_service.on_gui(work),
+                             settle=panorama_sessions.settle_decisions(self._session_board_decisions))})
         return service
 
     def _open_report(self, name: str, *, note: str = "") -> bool:

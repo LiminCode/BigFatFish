@@ -379,7 +379,8 @@ _AGENT_LINK_GROUPS = {"link_win": ("claude", "cursor", "opencode", "custom_agent
                       "session_history": ("session_history", "session_history_rows", "session_history_days", "session_history_max"),
                       "link_sounds": ("sound_enabled", "sound_start_enabled", "sound_start_path", "sound_attention_enabled",
                                       "sound_attention_path", "sound_done_enabled", "sound_done_path", "sound_error_enabled",
-                                      "sound_error_path", "sound_volume", "sound_cooldown_seconds")}
+                                      "sound_error_path", "sound_volume", "sound_cooldown_seconds",
+                                      "waiting_callout_enabled", "waiting_callout_seconds", "waiting_next_enabled")}
 
 
 def test_agent_link_is_five_groups_on_one_config_key():
@@ -467,7 +468,7 @@ def test_link_sounds_is_the_fifth_agent_link_group_with_a_switch_a_sound_and_a_p
     by_id = {s.id: s for s in group.settings}
     assert list(by_id) == ["sound_enabled", "sound_start_enabled", "sound_start_path", "sound_attention_enabled", "sound_attention_path",
                            "sound_done_enabled", "sound_done_path", "sound_error_enabled", "sound_error_path", "sound_volume",
-                           "sound_cooldown_seconds"]
+                           "sound_cooldown_seconds", "waiting_callout_enabled", "waiting_callout_seconds", "waiting_next_enabled"]
     builtin = tuple(f"builtin:{sound_id}" for sound_id, _file in BUILTIN_AGENT_SOUNDS)
     for moment in ("start", "attention", "done", "error"):
         assert by_id[f"sound_{moment}_enabled"].control == "toggle" and by_id[f"sound_{moment}_enabled"].depends_on == "sound_enabled"
@@ -483,6 +484,26 @@ def test_link_sounds_is_the_fifth_agent_link_group_with_a_switch_a_sound_and_a_p
     for other in ("link_win", "link_wsl", "session_fish", "session_history"):
         assert "link_sounds" in st.group(other).not_editable["sound_enabled"]
     assert "sound_enabled" not in group.not_editable and "dsh" in group.not_editable
+
+
+def test_the_spoken_waiting_reminder_is_a_switch_and_a_wait_of_its_own_in_the_same_group():
+    """「等你时念一句」（2026-12-13）：一个开关 + 等多久；不挂在提示音总开关下——提示音关着也能单独用。"""
+    group = st.group("link_sounds")
+    by_id = {s.id: s for s in group.settings}
+    switch, wait = by_id["waiting_callout_enabled"], by_id["waiting_callout_seconds"]
+    assert switch.control == "toggle" and switch.depends_on == "", "独立于 sound_enabled"
+    assert wait.control == "number" and wait.bounds == (5.0, 600.0) and wait.unit == "settings.unit.seconds"
+    assert wait.depends_on == "waiting_callout_enabled"
+    defaults = st.defaults(group)
+    assert defaults["waiting_callout_enabled"] is False and defaults["waiting_callout_seconds"] == 30.0
+
+    final, errors = st.check_changes(group, {}, {"waiting_callout_enabled": True, "waiting_callout_seconds": 45})
+    assert errors == [] and final["waiting_callout_enabled"] is True and final["waiting_callout_seconds"] == 45.0
+    assert final["sound_enabled"] is False, "打开它不动提示音"
+    assert st.check_changes(group, {}, {"waiting_callout_seconds": 2}) == \
+        (None, [{"id": "waiting_callout_seconds", "code": "out_of_range"}])
+    for other in ("link_win", "link_wsl", "session_fish", "session_history"):
+        assert "link_sounds" in st.group(other).not_editable["waiting_callout_enabled"]
 
 
 def test_a_custom_sound_path_is_stored_as_typed_and_an_unknown_action_is_refused():

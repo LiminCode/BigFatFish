@@ -18,7 +18,7 @@ import weakref
 from pathlib import Path
 from typing import Callable
 
-from .. import personal_vault, vault_sync
+from .. import minimax_tts, personal_vault, tts_health, vault_sync
 from .. import settings_table as st
 from ..click_sound import play_sound, resolve_builtin_sound
 
@@ -36,6 +36,58 @@ SYNC_VAULT_ACTION = "sync_vault"
 OPEN_REPORT_ACTION = "open_report"
 #: 设置表里 ``Setting.action`` 写的名字：一项音效设置旁边的「试听」
 PREVIEW_SOUND_ACTION = "preview_sound"
+#: 语音那一组里的「试听」：按存着的设置念一句
+PREVIEW_VOICE_ACTION = "preview_voice"
+#: 语音来源磁贴上的「现在检查」
+CHECK_VOICE_ACTION = "check_voice"
+OPEN_PASTE_ACTION = "open_reading_paste"
+
+
+def preview_voice(speak: Callable[[], bool]) -> Callable[[object], dict]:
+    """「试听」语音：让肥鱼按**存着的**来源、音色、语速、音量念一句固定的话（``speak``，界面线程上调）。
+    下拉和数字一动就存，所以听到的就是页面上看到的。回 ``played`` / ``failed``。"""
+    def run(body) -> dict:
+        if not isinstance(body, dict) or body.get("group") != "tts":
+            raise ActionError(400, "bad_setting")
+        return {"group": "tts", "id": str(body.get("id") or ""), "state": "played" if speak() else "failed"}
+    return run
+
+
+def open_reading_paste(open_window: Callable[[], bool]) -> Callable[[object], dict]:
+    """「长文转语音」：在浏览器里打开朗读页（贴一段字的那一块）。要起服务，只在界面线程上跑。"""
+    def run(_body) -> dict:
+        return {"state": "opened" if open_window() else "failed"}
+    return run
+
+
+def check_voice(settings: Callable[[], dict], on_gui: Callable[[Callable[[], object]], object], refresh: Callable[[str], object], *,
+                key: Callable[[], str] | None = None, check_minimax: Callable | None = None,
+                check_edge: Callable | None = None) -> Callable[[object], dict]:
+    """「现在检查」：两个语音来源各合成一个字，记下通不通（``tts_health``），再重探本机一侧让磁贴改口。
+    ``settings()`` 给语音那一组此刻的设置（读配置，经 ``on_gui``）。**不在界面线程上跑**（要联网）。
+
+    MiniMax 那一下按字符计费（约万分之一美元），没有密钥就不试——磁贴上本来就写着没有密钥。回 ``checked`` / ``busy``。"""
+    running = threading.Lock()
+
+    def run(_body) -> dict:
+        if not running.acquire(blocking=False):
+            return {"state": "busy"}
+        try:
+            current = on_gui(settings)
+            secret = (key or minimax_tts.api_key)()
+            if secret:
+                (check_minimax or tts_health.check_minimax)(current, key=secret)
+            (check_edge or tts_health.check_edge)(current["edge_voice"])
+            try:
+                on_gui(lambda: refresh("win"))
+            except Exception:  # noqa: BLE001 - 重探没发起：页面留着旧图，下次打开会是新的
+                log.info("配置全景：检查语音来源之后没能重探本机一侧", exc_info=True)
+            return {"state": "checked"}
+        finally:
+            running.release()
+
+    run.off_gui = True
+    return run
 
 
 def preview_sound(config_of: Callable[[], object | None], play: Callable[..., object] = play_sound) -> Callable[[object], dict]:

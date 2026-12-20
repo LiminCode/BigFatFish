@@ -5,7 +5,7 @@
 
 1. 生命周期：只绑 ``127.0.0.1``；跟着肥鱼起停，不空闲自停。给了会话文件（``session``）就把端口和令牌记在里面，
    肥鱼重启后用回同一个端口、同一个令牌——开着的标签页自己重连得上；端口被别人占了就换一个空的，令牌照旧。
-   没给会话文件时端口由系统随机给、每次启动换一个令牌。
+   没给会话文件时端口由系统随机给、每次启动换一个令牌。浏览器不肯打开的端口（``BLOCKED_PORTS``）从不使用。
 2. 守门：每个请求先过同一串检查（见 ``PanoramaServer._check``），通过了才交给路由表里的处理函数。
 3. 路由表 ``Router``：一条 = (方法, 路径模板) → 处理函数。以后的接口（读图、读写设置、读写文件、动作）
    都往表里加，不改这里的守门逻辑。
@@ -33,6 +33,7 @@ import secrets
 import socket
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,6 +47,12 @@ MAX_BODY = 17 << 20                 # 写请求正文上限 17 MiB：随手记�
                                     # 设置和记忆文件都远小于它。只认本机回环、要令牌，正文读进内存一次就丢
 POLL_SECONDS = 2.0                  # 服务线程多久醒一次看「该不该停」；stop() 会敲门叫醒它，这个间隔只是兜底
 REQUEST_TIMEOUT = 10.0              # 一条连接最多占一个线程这么久（挡只连不发的慢连接）
+DRAIN_LIMIT = 2 * MAX_BODY          # 被拒的请求最多再读这么多丢掉（见 _discard_unread）；要大过 MAX_BODY，超限的那次也得拿到 413
+
+#: 浏览器不肯打开的端口（页面只剩一张 ERR_UNSAFE_PORT）里 1023 以上的全部：Chromium ``net/base/port_util.cc`` 的
+#: kRestrictedPorts，Chrome、Edge、Qt WebEngine 同一张表。Windows 的动态端口段从 1024 起时系统会分到它们。
+BLOCKED_PORTS = frozenset((1719, 1720, 1723, 2049, 3659, 4045, 5060, 5061, 6000, 6566,
+                           6665, 6666, 6667, 6668, 6669, 6697, 10080))
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 WRITE_METHODS = frozenset(METHODS) - {"GET"}
@@ -58,10 +65,12 @@ HARDENING_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
     "Cross-Origin-Resource-Policy": "same-origin",
-    # 脚本、样式表、图片、连接一律只许同源。唯一放开的是「内联 style 属性」：页面脚本用它给磁贴定位、
-    # 传颜色变量。样式属性执行不了代码，而外部资源已被 default-src 挡住，所以它也带不走数据。
-    "Content-Security-Policy": ("default-src 'self'; style-src-attr 'unsafe-inline'; base-uri 'none'; "
-                                "form-action 'none'; frame-ancestors 'none'"),
+    # 脚本、样式表、图片、连接一律只许同源。放开的只有三处：「内联 style 属性」——页面脚本用它给磁贴定位、
+    # 传颜色变量；「data: 图片」——随手记粘贴的截图在页面里读成 data: 网址来显示缩略图、在画布上缩小；
+    # 「blob: 音频」——朗读的 mp3 要带令牌头才取得到，<audio src> 带不了头，所以页面 fetch 回来再当 blob: 网址播。
+    # 三者都执行不了代码、也不发请求，外部资源仍被挡住，所以带不走数据。
+    "Content-Security-Policy": ("default-src 'self'; img-src 'self' data:; media-src 'self' blob:; "
+                                "style-src-attr 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
 }
 
 _SEGMENT = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"          # 路径参数：一段，不含 / % \，不能以点开头（所以不会是 ..）
@@ -197,6 +206,20 @@ class _Httpd(ThreadingHTTPServer):
         log.debug("配置全景服务：连接出错", exc_info=True)
 
 
+def _bind_free(handler: type[BaseHTTPRequestHandler]) -> _Httpd:
+    """让系统挑一个浏览器肯打开的空端口。分到挡掉的号先占着不放（系统就不会又给同一个），挑完一起关。"""
+    rejected: list[_Httpd] = []
+    try:
+        while True:
+            httpd = _Httpd((HOST, 0), handler)
+            if httpd.server_address[1] not in BLOCKED_PORTS:
+                return httpd
+            rejected.append(httpd)
+    finally:
+        for unwanted in rejected:
+            unwanted.server_close()
+
+
 class PanoramaServer:
     """``start()`` 起服务并返回根网址；``stop()`` 停。两者都可重复调用，线程安全。
 
@@ -256,12 +279,15 @@ class PanoramaServer:
             remembered = load_session(self._session) if self._session is not None else None
             httpd = None
             if remembered is not None:
-                try:
-                    httpd = _Httpd((HOST, remembered[0]), Handler)
-                except OSError:                     # 上次的端口被别的程序占了：换一个空的，令牌照旧
-                    log.info("配置全景服务：上次的端口 %d 被占了，换一个", remembered[0])
+                if remembered[0] in BLOCKED_PORTS:  # 旧版本记下的打不开的端口：扔掉端口，令牌照旧
+                    log.info("配置全景服务：上次的端口 %d 浏览器不肯打开，换一个", remembered[0])
+                else:
+                    try:
+                        httpd = _Httpd((HOST, remembered[0]), Handler)
+                    except OSError:                 # 上次的端口被别的程序占了：换一个空的，令牌照旧
+                        log.info("配置全景服务：上次的端口 %d 被占了，换一个", remembered[0])
             if httpd is None:
-                httpd = _Httpd((HOST, 0), Handler)
+                httpd = _bind_free(Handler)
             httpd.timeout = self._poll
             halt = threading.Event()
             self._httpd, self._halt = httpd, halt
@@ -372,8 +398,35 @@ class _RequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"                   # 一问一答就关连接：没有连接复用要管
 
     def _respond(self) -> None:
-        response = self.server_ref.handle(self.command, self.path, self.headers, self.rfile.read, self.server)
+        self._consumed = 0
+        response = self.server_ref.handle(self.command, self.path, self.headers, self._read_body, self.server)
         self._send(response)
+        self._discard_unread()
+
+    def _read_body(self, length: int) -> bytes:
+        data = self.rfile.read(length)
+        self._consumed = len(data)
+        return data
+
+    def _discard_unread(self) -> None:
+        """守门拒掉的请求正文还没读。带着没读的数据关连接，对端收到的是连接重置，刚发的答复跟着丢（Windows 上
+        最明显），所以读走丢掉再关。先关写端，对端立刻看到答复结束；丢弃有大小和时间上限。"""
+        try:
+            left = min(int(self.headers.get("Content-Length", "0")), DRAIN_LIMIT) - self._consumed
+        except ValueError:
+            return
+        if left <= 0:
+            return
+        deadline = time.monotonic() + self.timeout
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            while left > 0 and time.monotonic() < deadline:
+                chunk = self.rfile.read1(min(left, 1 << 16))
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except OSError:
+            log.debug("配置全景服务：丢弃正文时对端断开或超时", exc_info=True)
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _respond
     do_OPTIONS = do_HEAD = do_TRACE = do_CONNECT = _respond     # 都会在守门里得到 405

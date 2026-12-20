@@ -410,6 +410,25 @@ def test_the_composer_takes_pasted_images_shows_them_and_posts_them_with_the_tex
     assert _page(engine, [_ok(_payload(composer=COMPOSER, available=False)), '{"hang": true}'])["dom"]["composerHidden"] is True
 
 
+def test_a_big_picture_that_cannot_be_shrunk_is_reported_and_frees_its_slot(engine):
+    """大截图（> 2.5 MB）要先在画布上缩小；图读不出来（坏图、被浏览器挡了）时不能一声不吭地卡住——
+    说一声，并把它占着的名额还回来，后面再贴的图照收。"""
+    broken = """
+var FileReader = function () {};
+FileReader.prototype.readAsDataURL = function (f) { this.result = 'data:' + f.type + ';base64,' + f.b64; this.onload(); };
+document.createElement = function () { var img = {}; Object.defineProperty(img, 'src', {set: function () { img.onerror(); }}); return img; };
+var file = function (type, b64, size) { return {type: type, size: size, b64: b64}; };
+var item = function (f) { return {kind: 'file', type: f.type, getAsFile: function () { return f; }}; };
+clicks.text_paste({clipboardData: {items: [item(file('image/png', 'BIG1', 9000000))]}, preventDefault: function () {}});
+clicks.text_paste({clipboardData: {items: [item(file('image/png', 'BIG2', 9000000))]}, preventDefault: function () {}});
+clicks.text_paste({clipboardData: {items: [item(file('image/png', 'SMALL', 12))]}, preventDefault: function () {}});
+"""
+    rules = {**PICTURES, "images": {**PICTURES["images"], "max": 1, "bad": "图片读不出来"}}
+    dom = _page(engine, [_ok(_payload(composer=rules)), '{"hang": true}'], broken)["dom"]
+    assert dom["tray"].count("<img") == 1 and "SMALL" in dom["tray"], "读不出来的大图不占名额，上限 1 张时小图仍收得进"
+    assert dom["cstatus"] == "图片读不出来" and dom["cstatusClass"] == "cstatus bad"
+
+
 def test_busy_empty_unavailable_and_error_states(engine):
     busy = _page(engine, [_ok(_payload(html="", summary="", busy=True)), '{"hang": true}'])["dom"]
     assert busy["body"] == '<p class="note">忙</p>' and busy["status"] == "忙" and busy["buttonDisabled"] is True and busy["summaryHidden"] is True
@@ -450,3 +469,13 @@ def test_the_regenerate_button_posts_and_leaves_the_redraw_to_the_started_signal
     assert failed["buttonDisabled"] is False and failed["status"] == "没能发起，看肥鱼的日志。"
     lost = _page(engine, [_ok(_payload()), '{"hang": true}'], click)["dom"]
     assert lost["buttonDisabled"] is False and lost["status"] == "连不上肥鱼。"
+
+
+# ───────────────────────── 版面 ─────────────────────────
+
+def test_the_content_takes_the_whole_grid_when_there_is_no_sidebar():
+    """没有分区时（时间轴页、空的、用不了的）左栏藏起来，右栏不能掉进给左栏的 240px 那一列。"""
+    shell = render.PAGE_DIR.joinpath("report.html").read_text(encoding="utf-8")
+    assert re.search(r'id="side" hidden>.*?</aside>\s*<div class="content">', shell, re.S), "规则靠两者相邻"
+    css = render.asset("report.css").decode("utf-8")
+    assert re.search(r"\.side\[hidden\]\s*\+\s*\.content\s*\{[^}]*grid-column:\s*1\s*/\s*-1", css)

@@ -79,6 +79,20 @@ def test_standing_says_what_happens_to_each_store_if_the_disk_dies():
     assert {store.id for store in ds.gaps()} == {i for i, s in by_id.items() if s == "local"}
 
 
+def test_reading_audio_is_two_stores_with_two_capacity_rules():
+    """长材料朗读（ADR 0025）：肥鱼自己生成的归自己管（数据目录里的缓存）；用户特意生成的在朗读目录里、是一个新的根。
+    两样都能从原文重新合成，所以恢复来源都是「能重新生成」——但朗读库那一项的说明里得写明它从不自动删。"""
+    by_id = {store.id: store for store in ds.STORES}
+    cache, library = by_id["reading_cache"], by_id["reading_library"]
+    assert (cache.root, cache.kind, cache.restore.source, ds.standing(cache)) == ("data", "cache", "rebuild", "free")
+    assert (library.root, library.kind, library.restore.source, ds.standing(library)) == ("reading", "cache", "rebuild", "free")
+    assert "reading" in ds.ROOTS and cache.writers == library.writers == ("reading_service",)
+    assert ds.match("reading", "第三章 习惯.mp3").id == "reading_library" and ds.match("reading", "第三章 习惯.mp3.part").id == "reading_library"
+    assert ds.match("reading", "inbox/第三章 习惯.md") is None, "收件箱里是用户自己放的原文，不是肥鱼落盘的数据"
+    for language, words in (("zh", "不自动删"), ("en", "never deletes")):
+        assert words in i18n.table(language)["stores.reading_library.why"], language
+
+
 @pytest.mark.parametrize("language", ["zh", "en"])
 def test_every_store_and_root_is_described_in_both_languages(language):
     """表里只有标识；每一项叫什么、里面是什么、为什么是这个恢复来源，在字表里，两种语言都得有。"""
@@ -132,6 +146,7 @@ def test_not_stores_entries_are_all_still_in_the_code_and_explained():
     ("sessions/abc123.json", "chat_sessions"), ("message-log.json", "message_log"),
     ("knowledge-base/current/notes/a.md", "knowledge_base_copy"), ("voice_chime_cache/ab/cd.mp3", "voice_cache"),
     ("panorama/panorama.html", "panorama_snapshot"), ("run-journal/2026-11.jsonl", "run_journal"),
+    ("reading_cache/0a1b2c3d.mp3", "reading_cache"), ("reading_cache/0a1b2c3d.mp3.part", "reading_cache"),
 ])
 def test_names_seen_in_a_real_data_directory_are_recognised(name, expected):
     store = ds.match("data", name)

@@ -95,7 +95,7 @@ SOFTWARE.
 - **Author**: Markus Scholtes
 - **License**: MIT License（全文在 `tools/virtual_desktop/LICENSE`）
 - **Used by**: `pet/desktop_layout_backend.py`（桌面布局：挪窗口、钉窗口、建桌面、改桌面名）
-- **怎么用**：只放源码，不放二进制；第一次用时由 Windows 自带的 .NET Framework `csc.exe` 编译到用户的数据目录。见 `tools/virtual_desktop/README.md`、ADR 0023。
+- **怎么用**：只放源码，不放二进制；第一次用时由 Windows 自带的 .NET Framework `csc.exe` 编译到用户的数据目录。见 `tools/virtual_desktop/README.md`、ADR 0027。
 
 ---
 

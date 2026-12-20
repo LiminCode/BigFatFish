@@ -140,8 +140,6 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "voice_chime_custom_quotes_zh",
         "voice_chime_custom_times",
         "voice_chime_enabled",
-        "voice_chime_pitch",
-        "voice_chime_rate",
         "voice_chime_schedule",
         "voice_chime_show_bubble",
         "voice_chime_show_quote",
@@ -152,6 +150,7 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "work_notes",
         "personal",
         "vault_sync",
+        "tts",  # 2026-12-13 语音从哪合成
         "capture",  # 2026-11-25 随手记的整理任务
         "desktop_layout",  # 2026-11-30 桌面布局：窗口放哪个虚拟桌面
         "memory_distill",
@@ -171,8 +170,6 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "voice_chime_builtin_quotes_zh",
         "voice_chime_custom_quotes_en",
         "voice_chime_custom_quotes_zh",
-        "voice_chime_voice",
-        "voice_chime_volume",
     }
 )
 

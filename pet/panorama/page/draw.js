@@ -20,7 +20,10 @@ html += G.regions.map(r => { const a = Z[r.zone].accent;
 html += (G.groups || []).map(g => { const m = G.nodes.filter(n => n.group === g.id); if (!m.length) return '';
   const x0 = Math.min(...m.map(n => n.x)) - 10, y0 = Math.min(...m.map(n => n.y)) - 10, x1 = Math.max(...m.map(n => n.x + n.w)) + 10, y1 = Math.max(...m.map(n => n.y + n.h)) + 10;
   return `<div class="frame" style="left:${x0}px;top:${y0}px;width:${x1 - x0}px;height:${y1 - y0}px"></div>`; }).join('');
-G.regions.forEach(r => r.cols.forEach(c => { if (c.caption) html += `<div class="cap" style="left:${c.x + 2}px;top:${r.y + PADT + 8}px">${esc(c.caption)}</div>`; }));
+/* 列头：带图标的是一家公司的列头。小节标题（heading）贴在它那块磁贴上方 */
+G.regions.forEach(r => r.cols.forEach(c => { if (c.caption) html += `<div class="cap${c.icon ? ' fam' : ''}" style="left:${c.x + 2}px;top:${r.y + PADT + (c.icon ? 5 : 8)}px">` +
+  (c.icon ? `<svg viewBox="0 0 24 24">${ICONS[c.icon] || ICONS.dot}</svg>` : '') + `${esc(c.caption)}</div>`; }));
+G.nodes.forEach(n => { if (n.heading) html += `<div class="cap" style="left:${n.x + 2}px;top:${n.y - 18}px">${esc(n.heading)}</div>`; });
 if (G.zones.length > 1 && G.meta.bridge) { const z = G.zones[0], t = G.tiers[G.tiers.length - 1];
   html += `<div class="bridge" style="left:${z.x + z.w}px;top:${t.y + 6}px;width:${BRIDGE}px">${esc(G.meta.bridge)}<i>› › ›</i></div>`; }
 html += `<svg class="roads" width="${W}" height="${H}">` + E.map((e, i) => { const p = e.pts, d = e.d, end = p[p.length - 1];

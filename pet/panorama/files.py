@@ -43,7 +43,7 @@ VIEWABLE = (
     "config", "config_slots", "claude_settings", "claude_json",
     # 人和 AI 写的内容
     "claude_md", "claude_memory", "claude_skills", "distill_entries", "distill_entries_work", "distill_proposals",
-    "chat_sessions", "todo_items", "message_log",
+    "chat_sessions", "todo_items", "message_log", "session_board",
     # 簿记
     "session_history", "config_backup_state", "distill_state", "assistant_state", "work_state",
     # 运行记录：种类是日志，但一次运行只有一行元数据（没有正文），量小；瀑布流页做出来之前在这里看

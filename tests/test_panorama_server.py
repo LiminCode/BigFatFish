@@ -9,6 +9,7 @@ from __future__ import annotations
 import http.client
 import json
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -197,6 +198,70 @@ def test_a_broken_session_file_is_replaced_with_a_fresh_one(tmp_path, content):
         instance.stop()
 
 
+# ---------------------------------------------------------------- 浏览器不肯连的端口
+
+#: Chromium ``net/base/port_util.cc`` 的 kRestrictedPorts 里 1023 以上的全部。在这里照抄一份，不引用产品常量。
+BROWSER_BLOCKED = (1719, 1720, 1723, 2049, 3659, 4045, 5060, 5061, 6000, 6566,
+                   6665, 6666, 6667, 6668, 6669, 6697, 10080)
+
+
+@pytest.fixture
+def os_ports(monkeypatch):
+    """把「系统分端口」这一层换成可控的：``assign`` 里排着的号在「随便给一个」时依次给出；指名要一个挡掉的号也
+    当场绑得上。套接字照旧是真的（绑在别的空端口上），只有报给服务的号是编的——不赌本机哪个端口空着。"""
+    real = srv._Httpd.server_bind
+    state = SimpleNamespace(assign=[], asked=[], sockets=[])
+
+    def server_bind(httpd):
+        asked = httpd.server_address[1]
+        state.asked.append(asked)
+        state.sockets.append(httpd.socket)
+        pretend = None
+        if asked in BROWSER_BLOCKED:
+            pretend = asked
+        elif asked == 0 and state.assign:
+            pretend = state.assign.pop(0)
+        if pretend is not None:
+            httpd.server_address = (srv.HOST, 0)
+        real(httpd)
+        if pretend is not None:
+            httpd.server_address = (srv.HOST, pretend)
+
+    monkeypatch.setattr(srv._Httpd, "server_bind", server_bind)
+    return state
+
+
+def test_a_browser_blocked_port_from_the_os_is_never_served(tmp_path, os_ports):
+    """系统的动态端口段从 1024 起时会分到浏览器不肯打开的端口（页面只剩 ERR_UNSAFE_PORT）：换到能用的为止。"""
+    session = tmp_path / "panorama-session.json"
+    os_ports.assign = list(BROWSER_BLOCKED)                 # 最坏情况：整张表挨个分一遍
+    instance = srv.PanoramaServer(_router(), poll_seconds=0.02, session=session)
+    instance.start()
+    try:
+        assert instance.port not in BROWSER_BLOCKED
+        assert _call(instance)[0] == 200
+        assert json.loads(session.read_text("utf-8"))["port"] == instance.port
+        assert [sock.fileno() for sock in os_ports.sockets[:-1]] == [-1] * len(BROWSER_BLOCKED)    # 不要的都关了
+    finally:
+        instance.stop()
+
+
+@pytest.mark.parametrize("blocked", BROWSER_BLOCKED)
+def test_a_remembered_blocked_port_is_dropped_and_the_token_kept(tmp_path, os_ports, blocked):
+    """会话文件里已经记着一个打不开的端口（旧版本留下的）：不能每次启动都接着用它。"""
+    session = tmp_path / "panorama-session.json"
+    session.write_text(json.dumps({"port": blocked, "token": "t" * 43}), "utf-8")
+    instance = srv.PanoramaServer(_router(), poll_seconds=0.02, session=session)
+    instance.start()
+    try:
+        assert instance.port not in BROWSER_BLOCKED
+        assert blocked not in os_ports.asked                # 连绑都不去绑
+        assert instance.token == "t" * 43
+        assert json.loads(session.read_text("utf-8")) == {"port": instance.port, "token": "t" * 43}
+    finally:
+        instance.stop()
+
+
 def test_without_a_session_file_every_start_still_gets_a_new_token(tmp_path):
     instance = srv.PanoramaServer(_router(), poll_seconds=0.02)
     instance.start()
@@ -302,6 +367,38 @@ def test_write_without_a_length_is_rejected(server):
     assert status == 411
 
 
+#: 比回环套接字缓冲区大得多：服务端不把它读走，客户端就一定还在发
+LARGE = b"x" * (8 << 20)
+
+
+@pytest.mark.parametrize("status, path, extra, body", [
+    (401, "/api/echo", {"token": "wrong"}, LARGE),
+    (403, "/api/echo", {"origin": None}, LARGE),
+    (404, "/api/nope", {}, LARGE),
+    (415, "/api/echo", {"headers": {"Content-Type": "text/plain"}}, LARGE),
+    (413, "/api/echo", {}, b"x" * (srv.MAX_BODY + 1)),
+], ids=["bad_token", "no_origin", "unknown_path", "not_json", "too_large"])
+def test_a_rejected_write_still_gets_its_answer(server, status, path, extra, body):
+    """不等正文读完就拒绝：关连接时还有没读的数据，对端收到的是连接重置，拒绝原因丢了（Windows 上是
+    ``ConnectionAbortedError``）。多发几次，碰运气读得完的那一次说明不了什么。"""
+    kwargs = {"origin": server.base_url, **extra}
+    for _ in range(5):
+        assert _call(server, "POST", path, body=body, **kwargs)[0] == status
+
+
+def test_a_rejected_write_whose_body_never_comes_is_answered_and_closed_at_once(server):
+    """声明了正文却一直不发的连接：答复照样马上给，服务端这一侧也马上关写端。"""
+    import socket
+
+    with socket.create_connection(("127.0.0.1", server.port), timeout=5) as client:     # 小于 REQUEST_TIMEOUT
+        client.sendall(f"POST /api/echo HTTP/1.1\r\nHost: 127.0.0.1:{server.port}\r\n"
+                       f"Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n".encode("ascii"))
+        received = b""
+        while chunk := client.recv(4096):
+            received += chunk
+    assert received.startswith(b"HTTP/1.0 403")
+
+
 @pytest.mark.parametrize("method", ["OPTIONS", "HEAD", "TRACE", "DELETE"])
 def test_methods_without_a_route_are_refused(server, method):
     status, headers, _body = _call(server, method, origin=server.base_url)
@@ -338,13 +435,18 @@ def test_every_response_carries_the_hardening_headers_and_no_cors(server):
         assert "python" not in headers.get("server", "").lower()
 
 
-def test_content_policy_relaxes_inline_style_attributes_and_nothing_else():
-    """页面脚本靠内联 style 属性给磁贴定位；脚本、样式表、图片、连接仍然只许同源。"""
+def test_content_policy_relaxes_inline_style_attributes_data_images_and_blob_audio_and_nothing_else():
+    """页面脚本靠内联 style 属性给磁贴定位；随手记粘贴的截图在页面里读成 data: 网址来显示缩略图、缩小；
+    朗读的 mp3 要带令牌头才取得到，页面取回来当 blob: 网址交给 <audio>。脚本、样式表、连接仍然只许同源，图片和音频也不许外站。"""
     policy = srv.HARDENING_HEADERS["Content-Security-Policy"]
     directives = dict(part.strip().split(" ", 1) for part in policy.split(";"))
     assert directives["default-src"] == "'self'"
     assert directives["style-src-attr"] == "'unsafe-inline'"
-    assert policy.count("unsafe") == 1 and "script-src" not in directives and "*" not in policy
+    assert directives["img-src"] == "'self' data:", "不放行 data: 的话，粘贴的截图缩略图是破图、大图缩不了"
+    assert directives["media-src"] == "'self' blob:", "不放行 blob: 的话，朗读页和复习卡上的播放器没有声音"
+    assert set(directives) == {"default-src", "img-src", "media-src", "style-src-attr", "base-uri", "form-action", "frame-ancestors"}
+    assert policy.count("unsafe") == 1 and policy.count("blob:") == 1 and policy.count("data:") == 1
+    assert "script-src" not in directives and "connect-src" not in directives and "*" not in policy and "http" not in policy
 
 
 def test_server_module_stays_stdlib_only():

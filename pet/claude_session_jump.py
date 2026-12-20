@@ -437,6 +437,76 @@ def workspace_from_storage(session_id: str, *, wsl: bool, distro: str = "",
     return {}
 
 
+_STATE_SESSION_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _storage_label(folder: Path) -> str:
+    """一个状态库目录是哪个窗口的：文件夹名，或工作区文件名（去掉后缀）；未命名的工作区是 ``Untitled``；认不出是空。
+    只看 ``workspace.json`` 里的地址，不去读工作区文件（WSL 里的要碰共享）。"""
+    try:
+        meta = json.loads((folder / "workspace.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    uri = (meta.get("folder") or meta.get("workspace")) if isinstance(meta, dict) else None
+    if isinstance(uri, dict):
+        uri = uri.get("configPath")
+    parsed = _split_uri(uri) if isinstance(uri, str) else None
+    if parsed is None:
+        return ""
+    name = posixpath.basename(_norm(parsed[2]))
+    if name.endswith(_WORKSPACE_SUFFIX):
+        return name[:-len(_WORKSPACE_SUFFIX)]
+    return "Untitled" if name == "workspace.json" else name
+
+
+def storage_sessions(*, appdata: str | os.PathLike | None = None, now: float | None = None,
+                     lookback_s: float = _STORAGE_LOOKBACK_S) -> dict[str, dict]:
+    """VS Code 各个窗口的状态库里提到的 Claude 会话：``{会话ID: {"label", "open", "stamp"}}``（会话看板用）。
+
+    ``open``：它是那个窗口存着的一个标签页（窗口关着也算——下次打开那个窗口，标签页还在）；假 = 只在插件的状态里出现过。
+    同一个会话被几个窗口提到：标签页压过插件状态，再取落盘时间新的。值里出现的别的 UUID 也会进来，调用方只按自己
+    认识的会话 ID 查。阻塞：每个状态库读两行（整份约几十毫秒），放后台线程里调。"""
+    base = appdata if appdata is not None else os.environ.get("APPDATA")
+    if not base:
+        return {}
+    now = time.time() if now is None else now
+    found: dict[str, dict] = {}
+    for name in _VSCODE_DATA_DIRS:
+        try:
+            folders = list((Path(base) / name / "User" / "workspaceStorage").iterdir())
+        except OSError:
+            continue
+        for folder in folders:
+            db = folder / "state.vscdb"
+            try:
+                stamp = db.stat().st_mtime
+            except OSError:
+                continue
+            if now - stamp > lookback_s:
+                continue
+            try:
+                connection = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=1.0)
+                try:
+                    rows = connection.execute("SELECT key, value FROM ItemTable WHERE key IN (?, ?)", _STATE_KEYS).fetchall()
+                finally:
+                    connection.close()
+            except sqlite3.Error:
+                continue
+            label = None
+            for key, value in rows:
+                if isinstance(value, bytes):
+                    value = value.decode("utf-8", "replace")
+                is_tab = key == _STATE_KEYS[0]
+                for session_id in set(_STATE_SESSION_RE.findall(str(value or ""))):
+                    known = found.get(session_id)
+                    if known is not None and (known["open"], known["stamp"]) >= (is_tab, stamp):
+                        continue
+                    if label is None:
+                        label = _storage_label(folder)
+                    found[session_id] = {"label": label, "open": is_tab, "stamp": stamp}
+    return found
+
+
 def _storage_workspace(folder: Path, *, wsl: bool, distro: str,
                        read_text: Callable[[str, str], str | None]) -> dict:
     """一个状态库目录的 ``workspace.json`` → 它那个窗口开的工作区（``workspace_record`` 的形状）；

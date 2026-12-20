@@ -151,13 +151,14 @@ class _Recorder:
     def __init__(self) -> None:
         self.activated, self.ran, self.jumped = [], [], []
 
-    def activate(self, entry) -> str:
+    # 壳只许用不等的那一对入口（那句话经 done 回来）：会等的 run / activate 这里故意不给
+    def activate_later(self, entry, done) -> None:
         self.activated.append(entry.key)
-        return "已在终端里恢复"
+        done("已在终端里恢复")
 
-    def run(self, action, entry) -> str:
+    def run_later(self, action, entry, done) -> None:
         self.ran.append((action, entry.key))
-        return "路径已复制"
+        done("路径已复制")
 
     def jump_key(self, key) -> bool:
         self.jumped.append(tuple(key))

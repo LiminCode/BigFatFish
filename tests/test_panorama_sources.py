@@ -243,15 +243,17 @@ def _page(report: str) -> dict:
     return {"name": "open_report", "words": "open_page", "ask": False, "body": {"report": report}, "icon": "eye"}
 
 
-FEATURE_PAGES = {"f_briefing": "work_briefing", "f_assistant": "personal_briefing", "f_notes": "work_notes", "f_slack": "slack_watch"}
+FEATURE_PAGES = {"f_briefing": "work_briefing", "f_assistant": "personal_briefing", "f_notes": "work_notes", "f_slack": "slack_watch",
+                 "f_tts": "reading"}        # 语音合成来源的「查看」开朗读页（长材料朗读，ADR 0025）
 
 
 def test_features_with_a_page_of_their_own_open_it_from_their_face():
-    """工作简报、个人助理、工作笔记、Slack 关注各有一张浏览器页：磁贴正面一个「查看」，详情里也有；知识库同步的页就是时间轴。"""
+    """工作简报、个人助理、工作笔记、Slack 关注、语音合成（朗读页）各有一张浏览器页：磁贴正面一个「查看」，详情里也有；知识库同步的页就是时间轴。"""
     graph = sources.build(samples.facts())
     for node_id, report in FEATURE_PAGES.items():
         tile = _node(graph, node_id)
-        assert tile["face"] == _page(report) and tile["actions"] == [_page(report)], node_id
+        more = [{"name": "open_reading_paste", "words": "voice_paste", "ask": False, "body": {}}] if node_id == "f_tts" else []
+        assert tile["face"] == _page(report) and tile["actions"] == [_page(report), *more], node_id
     sync = _node(graph, "f_vault_sync")
     assert sync["face"] == TIMELINE and sync["actions"] == [TIMELINE], "同步的运行记录就在时间轴上：在右栏里看"
     with_face = {n["id"] for n in graph["nodes"] if n["id"].startswith("f_") and n.get("face")}
@@ -271,8 +273,8 @@ def test_the_capture_tile_opens_the_page_with_the_box_and_can_organize_now():
 
 
 def test_every_feature_page_is_a_report_the_service_serves():
-    from pet.panorama import activity, notes, reports
-    served = {activity.REPORT, reports.WORK_BRIEFING, reports.PERSONAL_BRIEFING, notes.WORK_NOTES, notes.SLACK_WATCH}
+    from pet.panorama import activity, notes, reading_page, reports
+    served = {activity.REPORT, reports.WORK_BRIEFING, reports.PERSONAL_BRIEFING, notes.WORK_NOTES, notes.SLACK_WATCH, reading_page.REPORT}
     pages = {feature.report for feature in features.FEATURES if feature.report}
     assert pages == served, "功能表里登记的页面名，必须是应用登记给服务的报告名（app.py 里 reports=）"
 

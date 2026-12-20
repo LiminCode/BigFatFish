@@ -58,9 +58,11 @@ ACTION_LABELS = {
     "agent_link": "Agent 联动",
     "desktop_layout": "桌面布局",
     "work_briefing": "工作简报", "personal_briefing": "个人简报", "work_notes": "工作笔记", "slack_watch": "Slack 关注",
+    "session_board": "会话看板",
     "memory_distill": "会话记忆蒸馏",
     "todo_panel": "待办提醒",
     "config_panorama": "配置全景",
+    "reading_paste": "长文转语音",
     "modern_settings": "肥鱼设置", "quit": "退出",
 }
 
@@ -84,9 +86,11 @@ ACTION_ICONS = {
     "agent_link": "automation",
     "desktop_layout": "screen",
     "work_briefing": "briefing", "personal_briefing": "person", "work_notes": "note", "slack_watch": "slack",
+    "session_board": "multi_select",
     "memory_distill": "automation",
     "todo_panel": "todo",
     "config_panorama": "globe",
+    "reading_paste": "chat",
     "modern_settings": "settings", "quit": "quit",
     "voice_chime_now": "chat", "voice_chime_toggle": "chat",
     "festival_now": "todo", "festival_toggle": "todo",
@@ -149,6 +153,10 @@ def _build_todo_panel(menu, pet):
 
 def _build_config_panorama(menu, pet):
     return add_action(menu, t("menu.registry.config_panorama"), "globe", pet.on_open_config_panorama, close_on_trigger=True)
+
+
+def _build_reading_paste(menu, pet):
+    return add_action(menu, t("menu.registry.reading_paste"), "chat", pet.on_open_reading_paste, close_on_trigger=True)
 
 
 def _build_voice_chime_now(menu, pet):
@@ -248,7 +256,8 @@ class MenuActionRegistry:
             **{action_id: MenuActionSpec(
                    (lambda menu, pet, action_id=action_id: add_page_entry(menu, pet, action_id)),
                    (lambda pet, action_id=action_id: page_available(pet, action_id)))
-               for action_id in ("work_briefing", "personal_briefing", "work_notes", "slack_watch", "memory_distill")},
+               for action_id in ("work_briefing", "personal_briefing", "work_notes", "slack_watch", "session_board",
+                                 "memory_distill")},
             "modern_settings": MenuActionSpec(
                 _build_settings, _callback_available("on_open_modern_settings")
             ),
@@ -257,6 +266,9 @@ class MenuActionRegistry:
             ),
             "config_panorama": MenuActionSpec(
                 _build_config_panorama, _callback_available("on_open_config_panorama")
+            ),
+            "reading_paste": MenuActionSpec(
+                _build_reading_paste, _callback_available("on_open_reading_paste")
             ),
             "voice_chime_now": MenuActionSpec(
                 _build_voice_chime_now, _callback_available("on_voice_chime_now")
