@@ -8,6 +8,7 @@ import {memory} from './memory.js';
 import {settingsPanel} from './settings.js';
 import {actionButton, runAction} from './repair.js';
 import {timelinePanel} from './timeline.js';
+import {motionGate} from './motion.js';
 
 /* 详情里列表的状态放在模块里（不随重画丢）：哪些条目展开着（磁贴 id + 条目名）、每块磁贴的筛选词、「全部展开」。
    「全部展开」和右栏宽度还存 localStorage——只是这个浏览器的便利，不进配置。 */
@@ -15,6 +16,9 @@ const expanded = new Set(), filters = new Map();
 const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
                set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 隐私窗口等 */ } }};
 let expandAll = store.get('panorama-rows') === 'all';
+/* 动效闸门，整页一个（不随重画重建）：线只在图刚画出来 / 数据刚变 / 人在页面上动的那一小段时间里流，之后停成静止画面；
+   顶栏「动效：开 / 关」的选择也记在这个浏览器里，模块一装载就照着摆好——选了「关」的，图还没画就是静止的（见 motion.js）。 */
+const motion = motionGate(document, {store, key: 'panorama-motion'});
 
 export function interact(M, E, map, kept, api) {
 const {G, R, N, W, H} = M;
@@ -108,7 +112,7 @@ document.getElementById('lines').innerHTML = Object.entries(G.lines).map(([k, l]
 document.getElementById('lines').addEventListener('click', ev => { const c = ev.target.closest('[data-line]'); if (!c) return;
   pickLine(c.dataset.line === lineOn ? null : c.dataset.line); }, on);
 document.getElementById('q').addEventListener('input', ev => search(ev.target.value), on);
-document.getElementById('motion').addEventListener('click', ev => { const still = document.body.classList.toggle('still'); ev.target.textContent = still ? S.motion_off : S.motion_on; }, on);
+document.getElementById('motion').addEventListener('click', ev => { ev.target.textContent = motion.setStill(!motion.still()) ? S.motion_off : S.motion_on; }, on);
 const sample = (st, text) => `<span><svg width="54" height="12"><g class="edge st-${st}" style="--lc:#3fc9bb"><path class="rail" d="${st === 'broken' ? 'M2 6H20M34 6H52' : 'M2 6H52'}"/><path class="flow" d="M2 6H52"/>${st === 'broken' ? '<g class="cut" transform="translate(27 6) scale(.7)"><circle r="7.5"/><path d="M-3 -3L3 3M3 -3L-3 3"/></g>' : ''}</g></svg>${text}</span>`;
 document.getElementById('legend').innerHTML = ['live', 'ok', 'warn', 'broken', 'unknown', 'off'].map(st => sample(st, esc(ESTATE[st]))).join('');
 function fit() { const st = document.getElementById('stage'), s = Math.max(.45, Math.min(1.3, st.clientWidth / W));
@@ -126,7 +130,8 @@ if (gutter) { gutter.title = S.gutter_tip || ''; const saved = store.get('panora
   gutter.addEventListener('dblclick', () => setAside(380, true), on); }
 document.getElementById('title').textContent = S.title;
 document.getElementById('q').placeholder = S.search_placeholder;
-document.getElementById('motion').textContent = document.body.classList.contains('still') ? S.motion_off : S.motion_on;
+document.getElementById('motion').textContent = motion.still() ? S.motion_off : S.motion_on;
+document.getElementById('motion').title = S.motion_tip || '';
 document.getElementById('memory-open').textContent = S.memory_button;
 document.getElementById('memory-open').addEventListener('click', () => memo.open(), on);
 document.getElementById('quests-title').textContent = S.quests_title;
@@ -139,6 +144,7 @@ detail(null);
 if (kept && kept.selected && N[kept.selected]) select(kept.selected);
 else if (kept && kept.lineOn && G.lines[kept.lineOn]) pickLine(kept.lineOn);
 else if (kept && kept.query) { document.getElementById('q').value = kept.query; search(kept.query); }
+motion.wake();      /* 每画一次（第一次、数据变了原地重画）都放一段动效 */
 /* 翻到某一组设置：选中管它的那块磁贴，打开它的设置面板（设置窗口里「到配置全景里改」经网址传来） */
 function openSettings(group) { const n = G.nodes.find(m => m.settings === group);
   if (!n || !api) return false;

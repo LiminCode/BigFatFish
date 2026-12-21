@@ -461,7 +461,7 @@ var click = function (where, op, key, extra) {
 };
 var search = function (text) { document.getElementById('search').value = text; handlers['search:input'](); };
 var delays = [];
-setTimeout = function (fn, ms) { timers.push(fn); delays.push(ms); };
+setTimeout = function (fn, ms) { if (_calmTimer(fn, ms)) return; timers.push(fn); delays.push(ms); };
 """
 
 A, B, C, D = (f"{WSL}:{SID[i]}" for i in range(4))

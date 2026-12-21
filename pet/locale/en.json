@@ -2242,6 +2242,7 @@
   "panorama.ui.search_placeholder": "Search: Notion, CLAUDE.md, effort…",
   "panorama.ui.motion_on": "Motion: on",
   "panorama.ui.motion_off": "Motion: off",
+  "panorama.ui.motion_tip": "On: the lines flow for about 12 seconds when the map is drawn, when its data changes, or while you use the mouse or keyboard on the page, then hold still (an always-open page costs no CPU). Off: always still. The choice is remembered in this browser.",
   "panorama.ui.help_title": "How to read this map",
   "panorama.ui.help_text": "Click any tile: everything it uses, and everything that uses it, stays lit; the rest dims.\n\nA flowing line is a working path, and the fast ones were checked just now. Blinking amber needs your attention. A red line with a gap is broken. Grey dots cannot be checked from this machine. A faint line belongs to a feature that is off.\n\nThe route buttons above show one kind of line. Search matches names, including connector names.",
   "panorama.ui.quests_title": "To do",

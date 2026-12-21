@@ -230,5 +230,12 @@ footer{color:var(--faint);font-size:12px;padding:0 16px 18px}
 @keyframes drift{to{background-position:100% 0}}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}}
 @keyframes nudge{50%{transform:translateX(5px)}}
+/* 动效什么时候放（motion.js 的闸门）：图刚画出来、数据刚变、人在页面上动鼠标 / 键盘时放一小段，之后 body.calm——上面那些一直循环的
+   动画全停。这张页面是常开着的：让它们一直转要占掉将近一个核（渲染进程 + 显卡进程），停了不到 1%。停掉以后线还是那种虚线、
+   点还是那个颜色，状态不靠动来认。两个例外：磁贴的入场动画（rise）只放一次，停了再放会让整张图在每次醒来时重新升一遍，所以
+   calm 不碰 .tile 自己；云是 38 秒一趟的慢漂，停回原位看得到它跳一下，改成原地暂停。
+   body.still 是用户自己关掉的（顶栏「动效：关」，记在这个浏览器里）：全停，入场动画也不放。 */
+body.calm *:not(.tile):not(.p-cloud),body.calm *::after{animation:none!important}
+body.calm .region.p-cloud{animation-play-state:paused}
 body.still *,body.still *::after{animation:none!important}
 @media (prefers-reduced-motion:reduce){*,*::after{animation:none!important}}
