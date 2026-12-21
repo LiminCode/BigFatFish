@@ -430,50 +430,35 @@ def test_modern_settings_finished_delegates_to_shell_apply_chain(tmp_path):
 
 # ------------------------------------------- 6. standalone 试听 / runtime 避让
 
-def test_standalone_preview_uses_local_channel(tmp_path, monkeypatch):
-    """standalone 试听改走本地通道；进程内实例不挂 on_festival_now。"""
+def test_the_settings_process_no_longer_hosts_a_local_audio_channel(tmp_path):
+    """语音报时、节日提醒搬到配置全景后（2026-12-20），试听由主进程办：设置进程里不再有本地音频宿主，
+    也不再给对话框挂 on_festival_now。"""
+    import sys
+
     import pet.modern_settings_dialog as settings_mod
     import pet.settings_standalone as standalone_mod
 
     _qapp()
-    seen = []
-    monkeypatch.setattr(standalone_mod, "preview_voice_chime", lambda dialog, text="": seen.append(("chime", text)))
-    monkeypatch.setattr(standalone_mod, "preview_festival", lambda dialog: seen.append(("festival", "")))
     dialog = settings_mod.ModernSettingsDialog(Config(base=tmp_path), include_ai=False, standalone=True)
-    inproc = settings_mod.ModernSettingsDialog(Config(base=tmp_path / "inproc"), include_ai=False)
     try:
         assert dialog.standalone is True
-        assert inproc.standalone is False
-        dialog.voice_chime_page.preview_requested.emit("")
-        assert seen == [("chime", "")]
-        assert callable(getattr(dialog, "on_festival_now", None))
-        dialog.on_festival_now()
-        assert seen[-1] == ("festival", "")
-        # 进程内实例没有该属性：节日页向上查找仍会穿过对话框落到 PetWindow
-        assert not hasattr(inproc, "on_festival_now")
+        assert not hasattr(dialog, "_standalone_host") and not hasattr(dialog, "on_festival_now")
+        assert not hasattr(dialog, "voice_chime_page") and not hasattr(dialog, "festival_page")
+        for gone in ("preview_voice_chime", "preview_festival", "install_standalone_hooks", "show_transient_notice"):
+            assert not hasattr(standalone_mod, gone), gone
+        assert callable(standalone_mod.standalone_pet_geometry)
     finally:
         dialog.deleteLater()
-        inproc.deleteLater()
+    probe = ("import sys; from PySide6.QtWidgets import QApplication; app = QApplication([]); "
+             "from pet.config import Config; from pet.modern_settings_dialog import ModernSettingsDialog; "
+             f"d = ModernSettingsDialog(Config(base=r'{tmp_path / 'probe'}'), include_ai=False, standalone=True); "
+             "print(sorted(m for m in sys.modules if m in ('pet.voice_chime_service', 'pet.festival_service', 'pet.festival', 'pet.app')))")
+    import os
+    import subprocess
 
-
-def test_standalone_festival_preview_shows_notice_without_speech(tmp_path, monkeypatch):
-    """节日试听本地演示：文案经宿主 system_notify 可见；语音默认关不触发合成。"""
-    import pet.settings_standalone as standalone_mod
-    from pet.modern_settings_dialog import ModernSettingsDialog
-
-    _qapp()
-    notices = []
-    monkeypatch.setattr(standalone_mod, "show_transient_notice", lambda text: notices.append(text))
-    config = Config(base=tmp_path)
-    config.set("festival_reminder_speak", False)
-    dialog = ModernSettingsDialog(config, include_ai=False, standalone=True)
-    try:
-        assert callable(dialog.on_festival_now)
-        dialog.on_festival_now()
-        assert notices, "节日试听必须给出可见文案（standalone 不许静默失效）"
-        assert dialog._standalone_host._chime is None, "语音关时不该建音频通道"
-    finally:
-        dialog.deleteLater()
+    done = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          cwd=Path(__file__).resolve().parents[1], env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+    assert done.returncode == 0 and done.stdout.strip().splitlines()[-1] == "[]", done.stdout[-300:] + done.stderr[-600:]
 
 
 def test_standalone_runtime_marker_drives_move_away(tmp_path):
@@ -550,20 +535,17 @@ def test_settings_process_isolation_survives_reload(tmp_path):
 
 
 def test_settings_standalone_module_does_not_import_heavy_modules():
-    """pet.settings_standalone 顶层不得 import voice_chime_service / pet.app。
+    """pet.settings_standalone 任何一层都不得 import voice_chime_service / festival_service / pet.app。
 
-    试听/节日服务必须留给点击时惰性 import，否则独立设置进程启动就白付
-    edge-tts/QtMultimedia 的导入成本（违反"standalone 启动只许懒加载"）。
+    以前试听的本地宿主允许在函数里惰性 import 它们；宿主删了以后（试听搬到主进程），这个模块里一行都不该再有。
     """
     path = Path(__file__).resolve().parents[1] / "pet" / "settings_standalone.py"
     for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         stripped = line.strip()
-        if line[:1].isspace():
-            continue  # 函数内惰性 import 合法（这正是本用例要守的形态）
         if not (stripped.startswith("import ") or stripped.startswith("from ")):
             continue
-        assert "voice_chime_service" not in stripped, f"settings_standalone.py:{lineno} 顶层 import 回潮"
-        assert "pet.app" not in stripped, f"settings_standalone.py:{lineno} 顶层 import 回潮"
+        for heavy in ("voice_chime_service", "festival_service", "pet.app", ".app "):
+            assert heavy not in stripped, f"settings_standalone.py:{lineno} import 回潮：{stripped}"
 
 
 # ------------------------------------------------- 7. D12「退出子肥鱼」指令分流

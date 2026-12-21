@@ -229,6 +229,49 @@ def clean_custom_quotes(value) -> tuple[str, ...]:
     return tuple(quotes)
 
 
+def clean_times_text(value, default: str = "") -> str:
+    """「自定义时间点」那段字**存下去**的样子（运行时用的集合仍由 :func:`clean_custom_times` 从它解析）。
+
+    每一段都是合法的 HH:MM：原样留着，只去首尾空白——用户打的「8:30, 12:00」不改写成别的。有不合法的段：只留合法的那些，
+    写成规范样子（两位小时、升序、逗号分隔）。设置表的写入校验靠这一点：页面交来的和这里给出的不一样，就是有一段
+    没被认下来，整次不存（``settings_table.check_changes`` 的 ``rejected``），而不是悄悄丢掉那一段。
+    空的、或一段都不剩时是 ``default``。
+    """
+    text = value.strip() if isinstance(value, str) else ""
+    if not text:
+        return default
+    parts = [part for part in re.split(r"[,，;；\s]+", text) if part]
+    if all(_CUSTOM_RE.match(part) for part in parts):
+        return text
+    return ", ".join(sorted(clean_custom_times(text))) or default
+
+
+def clean_quotes_text(value) -> str:
+    """台词框里的那段字存下去的样子：换行统一成 ``\\n``、去首尾空白，别的不动（逐行去重和截断在用的时候做，
+    见 :func:`clean_custom_quotes`）。不是字符串就是空。"""
+    return re.sub(r"\r\n|\r", "\n", value).strip() if isinstance(value, str) else ""
+
+
+def normalize_settings(raw) -> dict:
+    """设置表用（``pet/settings_table.py`` 的 ``voice_chime`` 组）：语音报时的 9 个顶层配置键，读、默认值、写入校验都是它。
+
+    键就是配置里的顶层键，值是存下去的样子。和 :func:`normalize_chime_config`（运行时的读法：时间点解析成集合、
+    台词拆成元组，还带上声音参数）是两回事——那个给服务用，这个给页面和写入用。声音参数在 ``tts`` 那一组。
+    """
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "voice_chime_enabled": clean_flag(raw.get("voice_chime_enabled"), False),
+        "voice_chime_schedule": clean_schedule(raw.get("voice_chime_schedule")),
+        "voice_chime_custom_times": clean_times_text(raw.get("voice_chime_custom_times")),
+        "voice_chime_show_bubble": clean_flag(raw.get("voice_chime_show_bubble"), DEFAULT_SHOW_BUBBLE),
+        "voice_chime_show_quote": clean_flag(raw.get("voice_chime_show_quote"), DEFAULT_SHOW_QUOTE),
+        "voice_chime_custom_quotes_zh": clean_quotes_text(raw.get("voice_chime_custom_quotes_zh")),
+        "voice_chime_custom_quotes_en": clean_quotes_text(raw.get("voice_chime_custom_quotes_en")),
+        "voice_chime_builtin_quotes_zh": clean_quotes_text(raw.get("voice_chime_builtin_quotes_zh")),
+        "voice_chime_builtin_quotes_en": clean_quotes_text(raw.get("voice_chime_builtin_quotes_en")),
+    }
+
+
 def clean_rate(value) -> int:
     """清洗语速偏移（%）：钳制到 [-100, 100]。"""
     try:

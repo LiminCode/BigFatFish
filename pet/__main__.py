@@ -38,8 +38,7 @@ def _exec_settings(app, config, *, include_ai: bool = True, initial_page: str = 
         return 0
     from .modern_settings_dialog import ModernSettingsDialog
 
-    # parent=None + standalone=True：没有肥鱼窗口可依附，试听/避让由
-    # pet.settings_standalone 提供进程内最小宿主。
+    # parent=None + standalone=True：没有肥鱼窗口可依附，避让肥鱼位置靠 pet.settings_standalone 读 runtime 状态文件。
     dialog_kwargs = {"include_ai": include_ai, "standalone": True}
     if initial_page:
         dialog_kwargs["initial_page"] = initial_page

@@ -14,6 +14,8 @@
 | `pet/settings_widgets.py` | 共享控件：`tilt_transform` / `TiltButton` / `TiltItemDelegate`、`ToggleSwitch`、`ModernSelect`、`ProviderList`、`SettingsTabContainer`（手风琴）、`SETTINGS_DOMAIN_NAV` |
 | `pet/settings_<主题>.py` | 各功能自己的设置行（`settings_tray.py`、`settings_language.py`、`settings_music.py` …），主文件只留几行接线 |
 | `pet/settings_focus.py` | 设置已开着时按锁文件的 pid 找到那扇窗并调到前台 |
+| `pet/settings_moved.py` | `moved_row`：搬到配置全景的那一组在原处留的一行跳转；行上带搜索别名（那一组每一项的标题），搜旧名字会落到这一行 |
+| `pet/settings_standalone.py` | 设置进程没有肥鱼窗口可读几何：读 runtime 状态文件避让肥鱼。原来的本地试听宿主 2026-12-20 随语音两组搬走删了 |
 | `pet/chat/ai_settings_page.py` | AI 页：模型服务列表、API Key、连接测试 |
 | `pet/tray_icon.py` | 自定义托盘图标的读取与裁剪（托盘、灵动岛头像共用 `fit_icon_pixmap`） |
 | `pet/menu_layout.py` | 菜单布局树：校验、把新版默认项并进用户编排、解析成可渲染的节点 |
@@ -219,6 +221,19 @@
   「保存当前布局」「立即恢复」是右键菜单「桌面布局 ▸」和磁贴上的动作，不是设置。机制见[桌面布局](desktop-layout.md)。
   语音 `tts`（2026-12-13，12-19 改名）——来源（Edge / MiniMax）、两边的声音参数、MiniMax 模型 / 区域、朗读目录与两个容量数字。机制见
   [台词、人设与语音](persona-and-voice.md)和[长材料朗读](reading.md)。
+  语音报时 `voice_chime`、节日提醒 `festival`（2026-12-20 从设置窗口「语音」搬来，那一页从此只有三行跳转）——见下面「平铺的组」。
+- **平铺的组（`Group(..., flat=True)`，2026-12-20）**：一组设置不在某个顶层键下的字典里，而是每一项就是 config.json 的一个
+  顶层键（`id` = 键名，`config_key` 留空）。设置窗口里余下的域（常规、通知、桌面组件、互动、肥鱼）几乎全是这种键；
+  有了它，搬一个域**不用先做配置迁移**——键名不变，读这些键的功能代码一行不动，旧配置原样可用。
+  - 读：`settings_table.stored(group, config)` 把这一组自己的顶层键凑成一个字典交给 `normalize`（键的名单 = `normalize({})` 给出的那些）；
+    写：`settings_table.store(group, config, 新值, 改了的项)` 只 `config.set` 改了的那几个顶层键——同组里没改的、别的顶层键一个字不碰
+    （设置窗口是另一个进程，它刚存的别的键不会被盖掉）。别处不用知道一组是哪种存法：`settings_api` 和动作只调这两个函数。
+  - 它的 `normalize` 收、给的都是「顶层键 → 存下去的值」，要单独写一个（`voice_chime.normalize_settings`、
+    `festival_settings.normalize_settings`），不要拿运行时那个把值解析成集合 / 元组的读法来充数。
+  - 功能磁贴要写明 `Feature.settings_group`（没有「那一个配置键」可以按键找）。
+  - 守卫：`tests/test_settings_flat_groups.py`——每个平铺的键都是 `Config` 白名单里的键、表里的默认值等于配置的默认值；
+    没有哪个顶层键在两组里都能改；写入只动改了的键。
+  - `depends_on` 只能指一个开关：「自定义时间点只在频率选了自定义时才用」这种依赖下拉的关系表达不了，写在那一项的说明里。
   **一组在设置窗口里本来就没有控件、只在右键菜单里的**（会话小鱼那几项），搬的是菜单：开关留在菜单，选值的子菜单换成一条
   「会话小鱼设置…」跳到页面。`dsh` 在五组里都是 `not_editable`（DSH 菜单项已下线）；
   提示音那一组每个时刻两项——开关、「用哪个声音」（`choice_or_text`：内置几个用 `labels` 配文字，自填就是音频文件路径）——

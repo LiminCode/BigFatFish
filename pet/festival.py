@@ -80,30 +80,27 @@ except ImportError:  # pragma: no cover
 # clean_custom_quotes（多行文本去控制字符/去重保序/单条截断）。
 from .voice_chime import clean_custom_quotes, clean_custom_times, clean_flag
 
-# —— 提醒方式（二选一）——
-MODE_TIMES = "times"
-MODE_CUSTOM = "custom"
-MODE_KEYS: tuple[str, ...] = (MODE_TIMES, MODE_CUSTOM)
-MODE_LABELS: dict[str, str] = {
-    MODE_TIMES: "按提醒次数",
-    MODE_CUSTOM: "自定义提醒时间",
-}
-DEFAULT_MODE = MODE_TIMES
-
-# —— 提醒次数（MODE_TIMES）——
-DEFAULT_COUNT = 2
-MIN_COUNT = 1
-MAX_COUNT = 6
-
-# —— 自定义时间点（MODE_CUSTOM）——
-DEFAULT_TIMES = "09:00"
+# 提醒方式、次数范围、默认时间点和它们的清洗在 pet/festival_settings.py（设置表也要用，那个模块不带节日文案表）；
+# 这里照旧能取到，调用方不用改。
+from .festival_settings import (  # noqa: F401 - 一部分只是留给调用方从这里取
+    DEFAULT_COUNT,
+    DEFAULT_MODE,
+    DEFAULT_SHOW_QUOTE,
+    DEFAULT_TIMES,
+    MAX_COUNT,
+    MIN_COUNT,
+    MODE_CUSTOM,
+    MODE_KEYS,
+    MODE_LABELS,
+    MODE_TIMES,
+    clean_count,
+    clean_mode,
+)
 
 # 次数模式的分布窗口：把 count 次提醒均匀铺在 09:00–21:00。
 # count=1 -> 09:00；2 -> 09:00/21:00；3 -> 09:00/15:00/21:00。
 _WINDOW_START_MINUTE = 9 * 60
 _WINDOW_END_MINUTE = 21 * 60
-
-DEFAULT_SHOW_QUOTE = True
 
 #: 手动「今日节日」入口在当天无任何命中时的提示文案（自动提醒不会用它：
 #: 自动路径下无命中直接不打扰，只有用户主动点击才需要给出明确回应）。
@@ -113,21 +110,6 @@ NO_FESTIVAL_TEXT = "今天没有特别的节日或节气。"
 def _fmt_minutes(minutes: int) -> str:
     minutes = max(0, min(23 * 60 + 59, int(minutes)))
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
-
-
-def clean_mode(value) -> str:
-    """清洗提醒方式；非法回落「按提醒次数」。"""
-    text = str(value or "").strip()
-    return text if text in MODE_KEYS else DEFAULT_MODE
-
-
-def clean_count(value) -> int:
-    """清洗提醒次数：非整数或非法值回落默认，结果钳制在 [MIN_COUNT, MAX_COUNT]。"""
-    try:
-        number = int(str(value).strip())
-    except (TypeError, ValueError):
-        return DEFAULT_COUNT
-    return max(MIN_COUNT, min(MAX_COUNT, number))
 
 
 def normalize_festival_config(config) -> dict:
