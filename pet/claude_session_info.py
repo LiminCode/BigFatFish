@@ -408,19 +408,32 @@ def _folder_name(cwd: str) -> str:
     return text.replace("\\", "/").rsplit("/", 1)[-1] if text else ""
 
 
+def registry_title(entry: dict) -> str:
+    """运行清单条目里能当标题的名字：用户起的（``user``）、Claude Code 按对话起的（``auto``）、桌面版给的
+    （不写 ``nameSource``，就是侧栏上那个名字）都算；``derived``（项目名-两位十六进制）是拼出来的，不算——
+    老版本不写 ``nameSource`` 时按样子认。"""
+    name = str(entry.get("name") or "").strip()
+    if not name or entry.get("nameSource") == "derived":
+        return ""
+    folder = _folder_name(str(entry.get("cwd") or ""))
+    if folder and re.fullmatch(re.escape(folder) + r"-[0-9a-f]{2}", name, re.IGNORECASE):
+        return ""
+    return _clean(name, 80)
+
+
 def adoptable_sessions(registry: dict[str, dict], *, alive: Callable[[dict], bool | None],
                        home: Path | None = None, local: bool = True) -> dict[str, dict]:
     """运行清单 → 可认领的会话 ``{sessionId: {"phase", "title", "project", "cwd", "transcript", "entrypoint",
     "host_session"}}``。进程明确已死的不要；判断不了的照认（条目是 Claude Code 自己写的）。
-    标题只取用户起的名字（``nameSource == "user"``），自动拼的（项目名-两位十六进制）不算。"""
+    标题见 ``registry_title``：拼出来的（项目名-两位十六进制）不算。"""
     found: dict[str, dict] = {}
     for sid, entry in registry.items():
         if alive(entry) is False:
             continue
-        name, host = str(entry.get("name") or ""), str(entry.get("hostSessionId") or "")
+        host = str(entry.get("hostSessionId") or "")
         found[sid] = {
             "phase": REGISTRY_PHASES.get(str(entry.get("status") or ""), "resting"),
-            "title": _clean(name, 80) if entry.get("nameSource") == "user" and name else "",
+            "title": registry_title(entry),
             "project": _folder_name(str(entry.get("cwd") or "")),
             "cwd": str(entry.get("cwd") or ""),
             "transcript": find_transcript(sid, home) if local else "",

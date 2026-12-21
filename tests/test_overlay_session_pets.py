@@ -760,6 +760,31 @@ def test_the_run_list_never_overrides_what_the_live_channel_reports(shell, runni
     assert fish.caption.endswith("工作中") and not running.is_frozen(key)
 
 
+def test_a_turn_reported_without_a_title_keeps_the_name_it_already_had(shell, running):
+    """hook 在回合边界从记录里截标题，截不到时报空串：那不是「没名字了」，已知的名字留着。"""
+    key = ("claude", "named-1111-aaaa")
+    running.on_session_update("claude", _update(key[1], phase="working", title="语音设置迁移", project="quiet-lake"))
+    running.on_session_update("claude", _update(key[1], phase="review", title="", project="quiet-lake"))
+    assert {row["sessionId"]: row["title"] for row in running.sessions()}[key[1]] == "语音设置迁移"
+
+
+def test_a_channel_session_without_a_title_takes_the_name_from_the_run_list_at_once(shell, running):
+    """桌面版起的对话，记录里可能一直没有 aiTitle / customTitle：hook 报空标题，于是小鱼和语音都退回工作区
+    文件夹名。运行清单里有桌面版侧栏上的那个名字——当场去读，不等一分钟一次的核对。"""
+    key = ("claude", "desk-2222-bbbb")
+    running.live[key] = _registry_item("working", title="修登录页的布局")
+    running.on_session_update("claude", _update(key[1], phase="working", title="", project="frosty-wilson-4d049a"))
+    row = {row["sessionId"]: row for row in running.sessions()}[key[1]]
+    assert row["title"] == "修登录页的布局"
+    assert _session_pets(shell)[0].caption.startswith("修登录页的布局")
+
+    reads = []
+    running._registry = lambda: reads.append(1) or dict(running.live)
+    for phase in ("review", "working", "review"):
+        running.on_session_update("claude", _update(key[1], phase=phase, title="", project="frosty-wilson-4d049a"))
+    assert reads == [], "有名字了就不再读清单"
+
+
 def test_the_shell_feeds_the_fish_the_local_run_list(shell, monkeypatch):
     """The shell's controller reads the local run list (conftest stubs it empty, so tests never read
     this machine's ``~/.claude/sessions``)."""

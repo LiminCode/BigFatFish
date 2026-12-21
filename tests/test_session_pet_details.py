@@ -653,6 +653,28 @@ def test_registry_sessions_turn_live_entries_into_adoptable_sessions(tmp_path):
     assert found["s-wait"]["phase"] == "waiting" and found["s-wait"]["project"] == "Work"
 
 
+def test_registry_names_count_unless_claude_code_derived_them_from_the_folder(tmp_path):
+    """桌面版和 Claude Code 自己起的名字（``nameSource`` 为 ``auto`` 或不写）就是侧栏上那个名字，要认；
+    只有 ``derived``（项目名-两位十六进制）是拼出来的。2026-12-20 实测：桌面版的对话全被认成没名字，
+    语音里念的是工作区文件夹名（``frosty-wilson-4d049a``）。"""
+    reg = tmp_path / ".claude" / "sessions"
+    reg.mkdir(parents=True)
+    rows = {
+        "auto": {"name": "Fix login loop", "nameSource": "auto"},
+        "desk": {"name": "修登录页的布局"},
+        "user": {"name": "语音设置迁移", "nameSource": "user"},
+        "derived": {"name": "webshop-47", "nameSource": "derived"},
+        "looks-derived": {"name": "Work-3f"},            # 老版本不写 nameSource：按样子认
+    }
+    for i, (sid, extra) in enumerate(rows.items()):
+        entry = {"pid": i + 1, "sessionId": sid, "cwd": r"C:\Users\me\Work", "status": "idle", "updatedAt": 5, **extra}
+        (reg / f"{i}.json").write_text(json.dumps(entry), encoding="utf-8")
+    found = si.local_registry_sessions(home=tmp_path, alive=lambda entry: True)
+    assert {sid: found[sid]["title"] for sid in rows} == {
+        "auto": "Fix login loop", "desk": "修登录页的布局", "user": "语音设置迁移",
+        "derived": "", "looks-derived": ""}
+
+
 def test_wsl_registry_sessions_come_from_the_same_script(monkeypatch):
     out = ("@@distro Ubuntu\n"
            '@@reg 100 {"pid": 7, "sessionId": "w1", "cwd": "/home/me/corp", "status": "idle", "procStart": "100", "entrypoint": "cli", "updatedAt": 1}\n'
