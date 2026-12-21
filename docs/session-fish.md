@@ -185,7 +185,7 @@ flowchart LR
   `nameSource` 为 `derived` 的 `name`（「目录名-两位十六进制」）不当标题。
 - **hook 报空标题不抹掉已知名字**；一直没有名字（桌面版起的对话，记录里常常没有 `ai-title` / `custom-title`）就读一次本机运行清单，
   用 `claude_session_info.registry_title`：`user`、`auto`、不写 `nameSource`（桌面版侧栏上那个名字）都算，`derived` 和长得像「目录名-两位十六进制」的不算。
-  同一个会话 30 秒内只读一次（约 2 ms），一分钟一次的核对也顺手补。2026-12-20 之前认领只认 `user`，桌面版的对话头顶和语音里都是工作区文件夹名（`frosty-wilson-4d049a`）。
+  只读清单、不查进程不找记录文件（`overlay_shell._local_run_list_names`，实测 0.6 ms；完整认领读法 15 ms），同一个会话 30 秒内只读一次，一分钟一次的核对也顺手补。2026-12-20 之前认领只认 `user`，桌面版的对话头顶和语音里都是工作区文件夹名（`frosty-wilson-4d049a`）。
 - 会话空闲时改的名字 hook 要下一轮才报；点开详情卡读到不一致时用 `retitle` 回写头顶。不为此定时读清单（WSL 每次要起 `wsl.exe`，为低频事件付常驻开销）。
 - hook 脚本落在数据目录，监视器每次启动重写，本机与 WSL 共用一份：改脚本不需要重新注入 hooks。
 

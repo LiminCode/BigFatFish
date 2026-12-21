@@ -60,7 +60,8 @@ class SessionPetController(QObject):
                  decisions: SessionFishDecisions | None = None, keep_days: Callable[[], int] = lambda: 3,
                  clock: Callable[[], float] = time.time,
                  registry: Callable[[], dict] | None = None,
-                 awaited: Callable[[tuple, dict], float] | None = None) -> None:
+                 awaited: Callable[[tuple, dict], float] | None = None,
+                 run_list_names: Callable[[], dict] | None = None) -> None:
         super().__init__(parent)
         self._shell = shell
         self._enabled = enabled
@@ -70,6 +71,9 @@ class SessionPetController(QObject):
         # 的形状）。冻结 = 进程不在了：清单说它还开着就不能冻结——联动通道关着（没人喂更新）时由这里
         # 按清单把它认领成活的（用户 2026-11-14：重启后正在用的对话显示「冻结」）。None = 不核对。
         self._registry = registry
+        # 只要名字时的轻量读法 ``{(agent, sessionId): 名字}``：不查进程、不找记录文件（本机实测 0.6 ms，
+        # 完整的认领读法 15 ms）。没给就从 ``registry`` 里取。
+        self._run_list_names = run_list_names
         # 按清单认领一个休息中的会话时问一次它的记录：最后说话的是 Claude → 最后那条记录的时刻，不是 → 0
         # （``session_board.awaiting_since_local``）。只在第一次认领时问：一次读记录尾部，本机实测约 1 ms。
         self.awaited = awaited if awaited is not None else _record_awaited
@@ -501,20 +505,22 @@ class SessionPetController(QObject):
     TITLE_PROBE_S = 30.0
 
     def _run_list_title(self, key: tuple[str, str]) -> str:
-        """联动通道报来的会话没有标题：读一次运行清单（本机约 2 ms），用桌面版 / Claude Code 给它起的名字。
+        """联动通道报来的会话没有标题：读一次运行清单（本机约 0.6 ms），用桌面版 / Claude Code 给它起的名字。
         同一个会话 ``TITLE_PROBE_S`` 秒内只读一次，找不到就等下一次。"""
-        if self._registry is None:
+        if self._registry is None and self._run_list_names is None:
             return ""
         now = self._clock()
         if now - self._title_probes.get(key, -self.TITLE_PROBE_S) < self.TITLE_PROBE_S:
             return ""
         self._title_probes[key] = now
         try:
-            item = dict(self._registry() or {}).get(key) or {}
+            if self._run_list_names is not None:
+                title = str(dict(self._run_list_names() or {}).get(key) or "")
+            else:
+                title = str((dict(self._registry() or {}).get(key) or {}).get("title") or "")
         except Exception:  # noqa: BLE001 - 读不了清单只是少一个名字
             log.debug("会话小鱼：读取运行清单里的名字失败", exc_info=True)
             return ""
-        title = str(item.get("title") or "")
         if title:
             log.info("会话名取自运行清单 agent=%s session=%s", key[0], key[1][:8])
         return title

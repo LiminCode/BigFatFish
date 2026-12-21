@@ -675,6 +675,11 @@ def test_a_frozen_conversation_that_comes_back_alive_thaws(shell, persistent):
     assert len(_session_pets(shell)) == 1 and _session_pets(shell)[0].caption.endswith("冻结"), "进程没了：回到冻结，不是消失"
 
 
+from pet import overlay_shell as _overlay_shell_module  # noqa: E402
+
+_REAL_RUN_LIST_NAMES = _overlay_shell_module._local_run_list_names     # conftest 每个测试里把它换成空清单
+
+
 DESK_HOST = "local_1cf14c8e-3cd8-4542-8f62-c850603ec392"
 
 
@@ -794,6 +799,22 @@ def test_the_shell_feeds_the_fish_the_local_run_list(shell, monkeypatch):
     monkeypatch.setattr(overlay_shell, "_local_run_list",
                         lambda: {("claude", "9f597df0"): _registry_item("waiting")})
     assert shell.session_pets._registry() == {("claude", "9f597df0"): _registry_item("waiting")}
+    assert shell.session_pets._run_list_names() == {}, "补名字的轻量读法同样被替身成空清单"
+
+
+def test_the_light_name_reader_reads_only_the_run_list(tmp_path, monkeypatch):
+    """补名字只读 ``~/.claude/sessions``：名字按 ``registry_title`` 的规矩，键和会话小鱼的一样。"""
+    import json
+
+    from pet import claude_session_info
+
+    reg = tmp_path / "sessions"
+    reg.mkdir()
+    for pid, sid, name, source in ((1, "s1", "修登录页的布局", None), (2, "s2", "x-3f", "derived")):
+        entry = {"pid": pid, "sessionId": sid, "name": name, "cwd": "C:\\w\\x", **({"nameSource": source} if source else {})}
+        (reg / f"{pid}.json").write_text(json.dumps(entry), encoding="utf-8")
+    monkeypatch.setattr(claude_session_info, "registry_dir", lambda home=None: reg)
+    assert _REAL_RUN_LIST_NAMES() == {("claude", "s1"): "修登录页的布局", ("claude", "s2"): ""}
 
 
 def test_closing_a_fish_is_remembered_across_restarts_until_the_session_is_active_again(shell, persistent, tmp_path):
