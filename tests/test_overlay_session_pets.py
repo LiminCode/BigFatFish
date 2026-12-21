@@ -675,6 +675,11 @@ def test_a_frozen_conversation_that_comes_back_alive_thaws(shell, persistent):
     assert len(_session_pets(shell)) == 1 and _session_pets(shell)[0].caption.endswith("冻结"), "进程没了：回到冻结，不是消失"
 
 
+from pet import overlay_shell as _overlay_shell_module  # noqa: E402
+
+_REAL_RUN_LIST_NAMES = _overlay_shell_module._local_run_list_names     # conftest 每个测试里把它换成空清单
+
+
 DESK_HOST = "local_1cf14c8e-3cd8-4542-8f62-c850603ec392"
 
 
@@ -760,6 +765,31 @@ def test_the_run_list_never_overrides_what_the_live_channel_reports(shell, runni
     assert fish.caption.endswith("工作中") and not running.is_frozen(key)
 
 
+def test_a_turn_reported_without_a_title_keeps_the_name_it_already_had(shell, running):
+    """hook 在回合边界从记录里截标题，截不到时报空串：那不是「没名字了」，已知的名字留着。"""
+    key = ("claude", "named-1111-aaaa")
+    running.on_session_update("claude", _update(key[1], phase="working", title="语音设置迁移", project="quiet-lake"))
+    running.on_session_update("claude", _update(key[1], phase="review", title="", project="quiet-lake"))
+    assert {row["sessionId"]: row["title"] for row in running.sessions()}[key[1]] == "语音设置迁移"
+
+
+def test_a_channel_session_without_a_title_takes_the_name_from_the_run_list_at_once(shell, running):
+    """桌面版起的对话，记录里可能一直没有 aiTitle / customTitle：hook 报空标题，于是小鱼和语音都退回工作区
+    文件夹名。运行清单里有桌面版侧栏上的那个名字——当场去读，不等一分钟一次的核对。"""
+    key = ("claude", "desk-2222-bbbb")
+    running.live[key] = _registry_item("working", title="修登录页的布局")
+    running.on_session_update("claude", _update(key[1], phase="working", title="", project="frosty-wilson-4d049a"))
+    row = {row["sessionId"]: row for row in running.sessions()}[key[1]]
+    assert row["title"] == "修登录页的布局"
+    assert _session_pets(shell)[0].caption.startswith("修登录页的布局")
+
+    reads = []
+    running._registry = lambda: reads.append(1) or dict(running.live)
+    for phase in ("review", "working", "review"):
+        running.on_session_update("claude", _update(key[1], phase=phase, title="", project="frosty-wilson-4d049a"))
+    assert reads == [], "有名字了就不再读清单"
+
+
 def test_the_shell_feeds_the_fish_the_local_run_list(shell, monkeypatch):
     """The shell's controller reads the local run list (conftest stubs it empty, so tests never read
     this machine's ``~/.claude/sessions``)."""
@@ -769,6 +799,22 @@ def test_the_shell_feeds_the_fish_the_local_run_list(shell, monkeypatch):
     monkeypatch.setattr(overlay_shell, "_local_run_list",
                         lambda: {("claude", "9f597df0"): _registry_item("waiting")})
     assert shell.session_pets._registry() == {("claude", "9f597df0"): _registry_item("waiting")}
+    assert shell.session_pets._run_list_names() == {}, "补名字的轻量读法同样被替身成空清单"
+
+
+def test_the_light_name_reader_reads_only_the_run_list(tmp_path, monkeypatch):
+    """补名字只读 ``~/.claude/sessions``：名字按 ``registry_title`` 的规矩，键和会话小鱼的一样。"""
+    import json
+
+    from pet import claude_session_info
+
+    reg = tmp_path / "sessions"
+    reg.mkdir()
+    for pid, sid, name, source in ((1, "s1", "修登录页的布局", None), (2, "s2", "x-3f", "derived")):
+        entry = {"pid": pid, "sessionId": sid, "name": name, "cwd": "C:\\w\\x", **({"nameSource": source} if source else {})}
+        (reg / f"{pid}.json").write_text(json.dumps(entry), encoding="utf-8")
+    monkeypatch.setattr(claude_session_info, "registry_dir", lambda home=None: reg)
+    assert _REAL_RUN_LIST_NAMES() == {("claude", "s1"): "修登录页的布局", ("claude", "s2"): ""}
 
 
 def test_closing_a_fish_is_remembered_across_restarts_until_the_session_is_active_again(shell, persistent, tmp_path):

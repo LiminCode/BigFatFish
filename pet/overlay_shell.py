@@ -1029,7 +1029,7 @@ class OverlayShell(QObject):
             self, enabled=self._session_pets_enabled,
             decisions=SessionFishDecisions(Path(decisions_dir) / DECISIONS_FILE if decisions_dir else None),
             keep_days=lambda: self._agent_link_value("session_fish_keep_days", 3),
-            registry=lambda: _local_run_list())
+            registry=lambda: _local_run_list(), run_list_names=lambda: _local_run_list_names())
         # 会话小鱼的交互面（详情卡 / 专属右键菜单 / 跳转）
         from .session_pet_ui import SessionPetActions
         self.session_actions = SessionPetActions(
@@ -5143,6 +5143,13 @@ class OverlayShell(QObject):
                     logging.exception("overlay: 会话结束停止素材库 clip 失败")
         if self.overlay is not None:
             self.overlay.stop()
+
+
+def _local_run_list_names() -> dict:
+    """本机运行清单里每个会话能当标题的名字，按会话小鱼的键（只读清单，不查进程、不找记录文件）。"""
+    from . import claude_session_info as si
+
+    return {("claude", sid): si.registry_title(entry) for sid, entry in si.read_registry(si.registry_dir()).items()}
 
 
 def _local_run_list() -> dict:

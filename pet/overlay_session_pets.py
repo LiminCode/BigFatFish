@@ -60,7 +60,8 @@ class SessionPetController(QObject):
                  decisions: SessionFishDecisions | None = None, keep_days: Callable[[], int] = lambda: 3,
                  clock: Callable[[], float] = time.time,
                  registry: Callable[[], dict] | None = None,
-                 awaited: Callable[[tuple, dict], float] | None = None) -> None:
+                 awaited: Callable[[tuple, dict], float] | None = None,
+                 run_list_names: Callable[[], dict] | None = None) -> None:
         super().__init__(parent)
         self._shell = shell
         self._enabled = enabled
@@ -70,10 +71,14 @@ class SessionPetController(QObject):
         # 的形状）。冻结 = 进程不在了：清单说它还开着就不能冻结——联动通道关着（没人喂更新）时由这里
         # 按清单把它认领成活的（用户 2026-11-14：重启后正在用的对话显示「冻结」）。None = 不核对。
         self._registry = registry
+        # 只要名字时的轻量读法 ``{(agent, sessionId): 名字}``：不查进程、不找记录文件（本机实测 0.6 ms，
+        # 完整的认领读法 15 ms）。没给就从 ``registry`` 里取。
+        self._run_list_names = run_list_names
         # 按清单认领一个休息中的会话时问一次它的记录：最后说话的是 Claude → 最后那条记录的时刻，不是 → 0
         # （``session_board.awaiting_since_local``）。只在第一次认领时问：一次读记录尾部，本机实测约 1 ms。
         self.awaited = awaited if awaited is not None else _record_awaited
         self._self_adopted: dict[tuple[str, str], dict] = {}     # 按清单认领的会话 → 上一次给的更新
+        self._title_probes: dict[tuple[str, str], float] = {}    # 没名字的会话上一次去清单里找名字的时刻
         self._syncing = False
         # 用户的「关闭这只」决定（落盘、跨重启；会话再活跃就作废）
         self._decisions = decisions if decisions is not None else SessionFishDecisions(None)
@@ -337,7 +342,9 @@ class SessionPetController(QObject):
                     self._apply_update(key[0], {"sessionId": key[1], "phase": "gone"})
             for key, item in live.items():
                 if key in self._sessions and key not in self._self_adopted:
-                    continue                     # 通道在喂它
+                    if not self._sessions[key].get("title") and item.get("title"):
+                        self.retitle(key, str(item["title"]))   # 通道没报出名字：用清单里的（桌面版侧栏上那个）
+                    continue                     # 阶段和离场归通道
                 update = {"sessionId": key[1], "adopted": "1",
                           **{name: str(item.get(name) or "") for name in
                              ("phase", "title", "project", "cwd", "transcript", "entrypoint", "host_session")}}
@@ -494,6 +501,30 @@ class SessionPetController(QObject):
             log.info("认领的会话记录里最后说话的是 Claude，等用户回话 agent=%s session=%s", key[0], key[1][:8])
         return "review" if key in self._unseen else "resting"
 
+    #: 一个没名字的会话多久才再去运行清单里找一次名字（秒）：CLI 起的对话可能一直没有
+    TITLE_PROBE_S = 30.0
+
+    def _run_list_title(self, key: tuple[str, str]) -> str:
+        """联动通道报来的会话没有标题：读一次运行清单（本机约 0.6 ms），用桌面版 / Claude Code 给它起的名字。
+        同一个会话 ``TITLE_PROBE_S`` 秒内只读一次，找不到就等下一次。"""
+        if self._registry is None and self._run_list_names is None:
+            return ""
+        now = self._clock()
+        if now - self._title_probes.get(key, -self.TITLE_PROBE_S) < self.TITLE_PROBE_S:
+            return ""
+        self._title_probes[key] = now
+        try:
+            if self._run_list_names is not None:
+                title = str(dict(self._run_list_names() or {}).get(key) or "")
+            else:
+                title = str((dict(self._registry() or {}).get(key) or {}).get("title") or "")
+        except Exception:  # noqa: BLE001 - 读不了清单只是少一个名字
+            log.debug("会话小鱼：读取运行清单里的名字失败", exc_info=True)
+            return ""
+        if title:
+            log.info("会话名取自运行清单 agent=%s session=%s", key[0], key[1][:8])
+        return title
+
     @Slot(str, object)
     def on_session_update(self, agent_key, update) -> None:
         """联动通道的逐会话更新：从此这个会话归通道管（运行清单不再替它认领 / 换阶段）。"""
@@ -511,6 +542,7 @@ class SessionPetController(QObject):
         if phase == "gone":
             changed = self._sessions.pop(key, None) is not None
             self._extras.pop(key, None)
+            self._title_probes.pop(key, None)
             self._unseen.discard(key)
             self._quiet.discard(key)
             self._adopted.discard(key)
@@ -528,8 +560,10 @@ class SessionPetController(QObject):
             elif previous_info is None:
                 self._adopted.add(key)
             phase = self._presented_phase(key, phase, previous_phase, awaited)
-            info = {"sessionId": key[1], "phase": phase,
-                    "title": str(update.get("title") or ""), "project": str(update.get("project") or "")}
+            # hook 截不到标题时报空串：那不是「没名字了」，已知的留着；一直没有就去运行清单里找桌面版给的名字
+            title = (str(update.get("title") or "") or (previous_info or {}).get("title", "")
+                     or ("" if update.get("adopted") else self._run_list_title(key)))
+            info = {"sessionId": key[1], "phase": phase, "title": title, "project": str(update.get("project") or "")}
             changed = previous_info != info or was_quiet != (key in self._quiet)
             self._sessions[key] = info
             extras = self._extras.setdefault(key, {})

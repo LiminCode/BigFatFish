@@ -71,15 +71,17 @@ class _World:
 
 # ---------------------------------------------------------------- 什么时候念
 
-def test_a_session_left_waiting_is_called_out_once():
-    """答完 30 秒人没回来 → 念一句对话名 + 等什么；这一次「等你」只念一次，念完定时器停。"""
+def test_a_session_left_waiting_is_called_out_within_seconds_once():
+    """答完了、人没在看 → 几秒内念一句对话名 + 等什么（不是等满设置的秒数）；这一次「等你」只念一次，念完定时器停。
+
+    2026-12-20 实测：每次都在回合结束后 35 秒才念（固定等 30 秒 + 5 秒一跳的轮询），用户说「不能及时报告」。"""
     world = _World()
     world.set(_s(title="改登录"))
     assert world.callout.is_armed()
 
-    world.after(29)
-    assert world.spoken == [], "还没到时间"
-    world.after(1)
+    world.after(wc.GRACE - 0.5)
+    assert world.spoken == [], "留几秒：同时答完的合成一句、那句话也来得及备好"
+    world.after(0.5)
     assert world.spoken == ["改登录，等你回复"]
 
     world.after(300)
@@ -90,36 +92,40 @@ def test_a_session_left_waiting_is_called_out_once():
 def test_an_approval_prompt_says_it_is_waiting_for_approval():
     world = _World()
     world.set(_s(phase="waiting", title="迁移数据库"))
-    world.after(30)
+    world.after(wc.GRACE)
     assert world.spoken == ["迁移数据库，等你批准"]
 
 
 def test_nothing_is_said_while_the_human_is_still_there_and_it_catches_them_leaving_later():
-    """人还在（在读回答）→ 不念，但留着；之后滑走了，下一次检查就念。在场的阈值就是设置的那个秒数。"""
+    """人还在 agent 窗口前（在读回答，或者在跟另一个对话说话）→ 不念，但留着，隔一会儿再看一眼；
+    之后滑走了（换到别的窗口，或者键鼠闲满设置的秒数），下一次检查就念。设置的秒数只管「多久算走开」。"""
     world = _World()
     world.away = False
     world.set(_s())
 
-    world.after(30)
-    world.after(30)
+    world.after(wc.GRACE)
     assert world.spoken == [] and world.callout.is_armed()
-    assert world.away_limits == [30.0, 30.0]
+    assert world.callout.next_check_ms() == int(wc.RECHECK * 1000), "到点了只是人在：很快再看一眼，不等 5 秒一跳"
+    world.after(wc.RECHECK)
+    assert world.spoken == [] and world.away_limits == [30.0, 30.0]
 
     world.away = True
-    world.after(5)
+    world.after(wc.RECHECK)
     assert world.spoken == ["改登录，等你回复"]
 
 
 def test_replying_in_time_cancels_it_and_the_next_finish_starts_over():
     world = _World()
+    world.away = False                        # 用户在窗口前读回答
     world.set(_s())
     world.after(20)
-    world.set(_s(phase="working"))            # 用户回了，agent 又开始干活
+    world.set(_s(phase="working"))            # 他回了，agent 又开始干活
+    world.away = True
     world.after(60)
     assert world.spoken == [] and not world.callout.is_armed()
 
     world.set(_s())                           # 又答完了：重新计时
-    world.after(29)
+    world.after(wc.GRACE - 1)
     assert world.spoken == []
     world.after(1)
     assert world.spoken == ["改登录，等你回复"]
@@ -137,14 +143,16 @@ def test_a_quiet_wait_is_never_called_out_and_starts_when_its_row_says():
     """清单里带 ``quiet`` 的等待（按记录恢复出来的、用户去看过的）不念；恢复出来的从行里给的时刻算起。"""
     world = _World()
     world.set({**_s("A"), "quiet": True, "since": world.now - 5000}, _s("B", title="查日志"))
-    world.after(30)
+    world.after(wc.GRACE)
     assert world.spoken == ["查日志，等你回复"], "只念不安静的那个"
-    assert world.callout._waits[("claude", "A")].since == world.now - 30 - 5000
+    assert world.callout._waits[("claude", "A")].since == world.now - wc.GRACE - 5000
 
     later = _World()
+    later.away = False
     later.set(_s("A"))
     later.after(10)
     later.set({**_s("A"), "quiet": True, "since": later.now - 10})        # 等到一半，用户去看了一眼
+    later.away = True
     later.after(60)
     assert later.spoken == [] and not later.callout.is_armed()
 
@@ -179,12 +187,14 @@ def test_the_bubble_says_how_long_in_minutes_hours_or_days():
 def test_several_waiting_sessions_become_one_sentence():
     """同时到点的合成一句，不排着队一个个念；之后新来的仍然单独念。"""
     world = _World()
+    world.set(_s("A", title="甲"))
+    world.now += 1.5                          # 乙晚一秒半答完：还在同一个窗口里
     world.set(_s("A", title="甲"), _s("B", phase="waiting", title="乙"))
-    world.after(30)
+    world.after(wc.GRACE)
     assert world.spoken == ["2 个对话在等你"]
 
     world.set(_s("A", title="甲"), _s("B", phase="waiting", title="乙"), _s("C", title="丙"))
-    world.after(30)
+    world.after(wc.GRACE)
     assert world.spoken == ["2 个对话在等你", "丙，等你回复"]
 
 
@@ -219,24 +229,60 @@ def test_switching_it_off_stops_the_ticking_at_the_next_check():
     world = _World()
     world.set(_s())
     world.enabled = False
-    world.after(30)
+    world.after(wc.GRACE)
     assert world.spoken == [] and not world.callout.is_armed()
 
 
-def test_the_wait_is_the_configured_number_of_seconds():
+def test_the_configured_seconds_are_how_long_without_input_counts_as_away():
+    """设置的秒数不再是「答完先等多久」：它只交给在场探测，当「多久没碰键鼠算走开」的门槛。"""
     world = _World(seconds=120.0)
     world.set(_s())
-    world.after(119)
-    assert world.spoken == []
+    world.after(wc.GRACE)
+    assert world.spoken == ["改登录，等你回复"] and world.away_limits == [120.0]
+
+
+def test_the_timer_is_set_for_the_moment_something_is_due_and_stops_when_nothing_is():
+    """不再 5 秒一跳：新的等待 → 定时器定在它到点的那一刻；没有要念、要备的就不转。"""
+    world = _World()
+    world.prepare_ok = True
+    world.set(_s())
+    assert world.callout.next_check_ms() == int(wc.GRACE * 1000)
     world.after(1)
-    assert world.spoken == ["改登录，等你回复"]
+    assert world.callout.next_check_ms() == int((wc.GRACE - 1) * 1000), "定在剩下的那一截上"
+    world.after(wc.GRACE - 1)
+    assert world.spoken and world.callout.next_check_ms() is None
+
+
+def test_the_real_timer_speaks_without_waiting_for_a_tick(monkeypatch):
+    """真实事件循环 + 真实时钟：答完到念出来不超过到点时刻多少（旧实现要 30 秒 + 最多 5 秒）。"""
+    from PySide6.QtCore import QEventLoop, QTimer
+
+    monkeypatch.setattr(wc, "GRACE", 0.2)
+    import time as _time
+
+    spoken: list[tuple[str, float]] = []
+    loop = QEventLoop()
+
+    def speak(text):
+        spoken.append((text, _time.monotonic()))
+        loop.quit()
+        return True
+
+    callout = wc.WaitingCallout(sessions=lambda: [_s()], settings=lambda: (True, 30.0), speak=speak,
+                                away=lambda _limit: True, clock=_time.time)
+    started = _time.monotonic()
+    callout.sync()
+    QTimer.singleShot(10_000, loop.quit)            # 宽预算：慢机器上也不赌时序
+    loop.exec()
+    assert spoken and spoken[0][0] == "改登录，等你回复"
+    assert spoken[0][1] - started < 3.0, "到点就念，不是下一个 5 秒的整点"
 
 
 def test_a_failed_speak_is_not_retried_every_tick():
-    """语音通道不可用（没装 edge-tts 之类）：试一次就算，别每 5 秒撞一回。"""
+    """语音通道不可用（没装 edge-tts 之类）：试一次就算，别每次检查都撞一回。"""
     world = _World(speak_ok=False)
     world.set(_s())
-    world.after(30)
+    world.after(wc.GRACE)
     world.after(30)
     assert world.spoken == ["改登录，等你回复"] and not world.callout.is_armed()
 
@@ -255,16 +301,30 @@ def test_a_new_wait_has_its_sentence_prepared_once_so_it_can_be_spoken_instantly
     assert world.prepared == ["改登录，等你回复", "改登录页面，等你回复"]
 
 
-def test_a_busy_voice_channel_is_asked_again_at_the_next_check():
-    world = _World()
+def test_a_busy_voice_channel_is_asked_again_shortly():
+    world = _World(enabled=False)
+    world.next_on = True
     world.prepare_ok = False
     world.set(_s())
-    world.after(5)
+    assert world.callout.next_check_ms() == int(wc.PREPARE_RETRY * 1000), "通道在忙：很快再问，不等 5 秒一跳"
+    world.after(wc.PREPARE_RETRY)
     assert world.prepared == ["改登录，等你回复"] * 2
     world.prepare_ok = True
-    world.after(5)
-    world.after(5)
+    world.after(wc.PREPARE_RETRY)
+    assert world.callout.next_check_ms() is None
+    world.after(wc.PREPARE_RETRY)
     assert world.prepared == ["改登录，等你回复"] * 3, "备好了就不再问"
+
+
+def test_a_fresh_finish_is_prepared_before_the_backlog_of_restored_waits():
+    """启动时恢复出一串等你回复（安静的、几天前的）；这时刚答完的那个要先备好——几秒后就要念它。"""
+    world = _World()
+    world.prepare_ok = False                      # 通道一次只接一句：每次检查只问到第一句
+    old = [{**_s(f"R{i}", title=f"旧{i}"), "quiet": True, "since": world.now - 9000 + i} for i in range(5)]
+    world.set(*old)
+    world.prepared.clear()
+    world.set(*old, _s("N", title="新的"))
+    assert world.prepared == ["新的，等你回复"]
 
 
 def test_nothing_is_prepared_while_both_features_are_off():
@@ -358,19 +418,19 @@ def test_nobody_else_waiting_or_the_feature_off_means_no_nudge():
 def test_an_untitled_session_is_named_by_its_folder_then_generically_never_by_its_id():
     world = _World()
     world.set(_s(title="", project="web"))
-    world.after(30)
+    world.after(wc.GRACE)
     assert world.spoken == ["web，等你回复"]
 
     other = _World()
     other.set(_s(sid="0f3a9c1e-77", title="", project=""))
-    other.after(30)
+    other.after(wc.GRACE)
     assert other.spoken == ["有个对话，等你回复"], "十六进制的会话号念出来没人听得懂"
 
 
 def test_a_long_title_is_cut_for_speech():
     world = _World()
     world.set(_s(title="很" * 200))
-    world.after(30)
+    world.after(wc.GRACE)
     (sentence,) = world.spoken
     assert sentence == "很" * wc.NAME_MAX + "，等你回复"
 
