@@ -1418,7 +1418,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
                for tokens in METRO_TOKENS.values())
     section_titles = [label.text() for label in dialog.findChildren(settings_mod.QLabel, "sectionTitle")]
     assert {
-        "应用启动", "窗口与系统", "动画与移动", "点击反馈", "自言自语",
+        "应用启动", "语言、窗口与系统", "动画与移动", "点击反馈", "自言自语",
         "显示", "菜单外观", "对话窗口", "内容与布局",
         "模型与连接",
         # 「语音」总域只收 TTS 类设置（2026-09-17 定稿口径）：语音报时 + 节日提醒
@@ -1447,7 +1447,6 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert "font-size: 30px" in stylesheet          # Metro 页标题
     assert "min-height: 20px" in stylesheet
     dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData(0.85))
-    dialog.on_top_check.setChecked(False)
     dialog.no_move_check.setChecked(True)
     dialog.drag_physics_check.setChecked(True)
     dialog.autostart_check.setChecked(True)
@@ -1482,9 +1481,6 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     ai_page = [name for name, _icon in settings_mod.SETTINGS_DOMAIN_NAV].index("AI 与对话")
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_chat_ui_style")) == ai_page
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_api_url")) == ai_page
-    if settings_mod.sys.platform != "win32":
-        assert dialog.auto_hide_fullscreen_check is None
-        assert dialog.stream_capture_check is None
     assert "台词风格" not in [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
     expression_row = dialog.findChild(settings_mod.SettingRow, "settingRow_dialogue_mode")
     assert expression_row is not None
@@ -1520,7 +1516,6 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     dialog.ai_page.model.setText("deepseek-test")
     dialog._save()
     assert config.get("scale") == 0.85
-    assert config.get("on_top") is False
     assert config.get("no_move") is True
     assert config.get("drag_physics") is True
     assert config.get("playback_speed") == 1.5
@@ -2524,22 +2519,12 @@ def test_color_picker_uses_stable_painted_swatch_instead_of_border_hack():
     app.processEvents()
 
 
-def test_dock_icon_visibility_defaults_on_and_is_saved_by_modern_settings(tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
+def test_dock_icon_visibility_defaults_on(tmp_path):
+    """默认显示 Dock 图标。改它在配置全景的 general 组里（2026-12-20 从设置窗口搬走），
+    存得进、读得回见 tests/test_settings_general_group.py。"""
     from pet.config import Config
 
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.sys, "platform", "darwin")
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    config = Config(tmp_path)
-    assert config.get("show_dock_icon") is True
-    dialog = settings_mod.ModernSettingsDialog(config, include_ai=False)
-    dialog.dock_icon_check.setChecked(False)
-    dialog._save()
-    assert config.get("show_dock_icon") is False
-    app.processEvents()
+    assert Config(tmp_path).get("show_dock_icon") is True
 
 
 def test_product_copy_has_no_external_brand_reference():

@@ -62,12 +62,8 @@ from .speech_bubble_text import (
 from .i18n import maybe_t, t
 
 
-#: 「直播捕获兼容」基础文案（描述能力本身）；legacy 拓扑逐字用它。
-#: （存文案键，用时 t()：模块导入时界面语言可能还没定）
-STREAM_CAPTURE_HINT = "settings.pet.stream_capture_hint"
-#: overlay 拓扑：该键无任何消费者（不建 PetWindow，壳上也无运行期入口），
-#: 重启同样不生效——如实说明不支持（配合置灰控件）。
-STREAM_CAPTURE_OVERLAY_HINT = "settings.pet.stream_capture_overlay_extra"   # 接在基础文案后面
+# 「直播捕获兼容」「窗口置顶」「全屏时自动隐藏」「光标隐藏时自动穿透」「显示 Dock 图标」2026-12-20 搬到配置全景
+#（设置表的 general 组）：控件和按拓扑分流的说明都不在这里了。overlay 拓扑下直播捕获兼容没有消费者，页面上那一项不画。
 
 #: 「省电模式」（idle_low_fps_enabled）文案，按拓扑分流：
 #: overlay 下该键唯一作用是关掉后台动画预热（``app.py`` 建库与
@@ -78,15 +74,12 @@ IDLE_LOW_FPS_LEGACY_HINT = "settings.pet.idle_low_fps_legacy_hint"
 
 #: overlay 单合成窗下物理上只能整窗生效的窗口级键（一窗多宠）：一套窗旗标
 #: （置顶 / 鼠标穿透 / 光标隐藏穿透 / 全屏隐藏）、一个窗口透明度、一份锁位与
-#: 拖拽修饰钳制。
+#: 拖拽修饰钳制。置顶、光标隐藏穿透、全屏隐藏 2026-12-20 搬到配置全景（general 组，改的就是主配置），这里只剩还在这扇窗里的。
 OVERLAY_WINDOW_SCOPE_IDS = (
-    "on_top",
     "mouse_through",
     "pet_opacity",
     "lock_position",
     "shift_drag",
-    "cursor_hidden_passthrough",
-    "auto_hide_fullscreen",
 )
 
 #: 子宠设置页对这些键的补充说明。
@@ -100,25 +93,8 @@ def _is_overlay_topology() -> bool:
     return overlay_settings_command.is_overlay_topology()
 
 
-def stream_capture_hint() -> str:
-    """「直播捕获兼容」说明文案（按渲染拓扑分流，T4 / PHASE4_DESIGN.md:80-82）。
-
-    捕获依赖 PetWindow 的窗旗标（``window_screen.py`` 的
-    set_stream_capture_mode），overlay 拓扑不构造 PetWindow，壳上也没有运行期
-    入口——该键在 overlay 下**无任何消费者，重启同样不生效**，故如实说明不支持
-    并在 ``build_pet_controls`` 里置灰控件。legacy 拓扑文案逐字不变（运行期即时
-    生效）。
-
-    文案落在本模块（控件本体也在这里）而不是 ``modern_settings_dialog``：
-    后者的行数预算只随实测校准，能不加行就不加。
-    """
-    if _is_overlay_topology():
-        return t(STREAM_CAPTURE_HINT) + t(STREAM_CAPTURE_OVERLAY_HINT)
-    return t(STREAM_CAPTURE_HINT)
-
-
 def idle_low_fps_hint() -> str:
-    """「省电模式」说明文案（按渲染拓扑分流，同 ``stream_capture_hint``）。"""
+    """「省电模式」说明文案（按渲染拓扑分流）。"""
     if _is_overlay_topology():
         return t(IDLE_LOW_FPS_OVERLAY_HINT)
     return t(IDLE_LOW_FPS_LEGACY_HINT)
@@ -188,17 +164,10 @@ def build_pet_controls(host) -> None:
         host.clear_spawned_pets_btn.setEnabled(False)
         host.clear_spawned_pets_btn.setToolTip(t("settings.pet.change_main_fish_settings"))
 
-    host.on_top_check = ToggleSwitch(host)
-    host.on_top_check.setChecked(bool(host.config.get("on_top", True)))
     host.no_move_check = ToggleSwitch(host)
     host.no_move_check.setChecked(bool(host.config.get("no_move", False)))
     host.mouse_through_check = ToggleSwitch(host)
     host.mouse_through_check.setChecked(bool(host.config.get("mouse_through", False)))
-    # Windows 专属的光标隐藏穿透仅在 Windows 创建，避免非 Windows 未入布局时游离到窗口左上角。
-    host.cursor_hidden_passthrough_check = None
-    if sys.platform == "win32":
-        host.cursor_hidden_passthrough_check = ToggleSwitch(host)
-        host.cursor_hidden_passthrough_check.setChecked(bool(host.config.get("cursor_hidden_passthrough", True)))
     host.drag_physics_check = ToggleSwitch(host)
     host.drag_physics_check.setChecked(bool(host.config.get("drag_physics", False)))
     # 「单进程多开」开关不再创建（拓扑收口 Phase A：设置页隐藏；
@@ -262,10 +231,6 @@ def build_pet_controls(host) -> None:
     if host.config.instance_id:
         host.autostart_check.setEnabled(False)
         host.autostart_check.setToolTip(t("settings.pet.only_main_fish_can_set"))
-    host.dock_icon_check = None
-    if sys.platform == "darwin":
-        host.dock_icon_check = ToggleSwitch(host)
-        host.dock_icon_check.setChecked(bool(host.config.get("show_dock_icon", True)))
 
     # 点击音效控件群
     host.click_sound_check = ToggleSwitch(host)
@@ -302,8 +267,8 @@ def build_pet_controls(host) -> None:
     host.music_lyric_check = ToggleSwitch(host)
     host.music_lyric_check.setChecked(bool(host.config.get("music_lyric_enabled", False)))
     # 浏览器媒体会话开关只在 Windows 创建：SMTC 是 Windows 专属能力，非 Windows
-    # 建了也没效果（违反 settings 门禁「永久不支持的能力不创建控件」）。与
-    # cursor_hidden_passthrough_check 同一处置——控件与设置行一起条件创建。
+    # 建了也没效果（违反 settings 门禁「永久不支持的能力不创建控件」）——
+    # 控件与设置行一起条件创建。
     host.music_browser_media_check = None
     if sys.platform == "win32":
         host.music_browser_media_check = ToggleSwitch(host)
@@ -324,18 +289,6 @@ def build_pet_controls(host) -> None:
     host.golden_spin_direct_check.setChecked(bool(host.config.get("golden_spin_direct", False)))
     host.edge_probe_check = ToggleSwitch(host)
     host.edge_probe_check.setChecked(bool(host.config.get("edge_probe_enabled", False)))
-    host.auto_hide_fullscreen_check = None
-    host.stream_capture_check = None
-    if sys.platform == "win32":
-        host.auto_hide_fullscreen_check = ToggleSwitch(host)
-        host.auto_hide_fullscreen_check.setChecked(bool(host.config.get("auto_hide_fullscreen", True)))
-        host.stream_capture_check = ToggleSwitch(host)
-        host.stream_capture_check.setChecked(bool(host.config.get("stream_capture_mode", False)))
-        if _is_overlay_topology():
-            # overlay 无消费者（不建 PetWindow，壳上无 set_stream_capture_mode）：
-            # 置灰 + 如实说明，避免用户以为勾上就能被 OBS 枚举。
-            host.stream_capture_check.setEnabled(False)
-            host.stream_capture_check.setToolTip(stream_capture_hint())
 
     host.speed_select = ModernSelect(host, width=112)
     current_speed = float(host.config.get("playback_speed", 1.0))

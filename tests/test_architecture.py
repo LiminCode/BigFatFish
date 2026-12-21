@@ -264,7 +264,7 @@ def test_pure_logic_modules_do_not_import_qt():
     # 导入它；线程和信号在 reading_service 那一层。
     for name in (
         "collision.py", "physics.py",
-        "festival_calendar.py", "festival_data.py", "festival.py", "festival_settings.py",
+        "festival_calendar.py", "festival_data.py", "festival.py", "festival_settings.py", "general_settings.py",
         "festival_quotes_cn.py", "festival_quotes_west.py",
         "festival_quotes_west_movie.py", "festival_quotes_west_game.py",
         "festival_quotes_west_song.py", "overlay_settings_command.py", "reading.py",

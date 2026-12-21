@@ -34,7 +34,10 @@
   值是空串时只显示文字（个人助理的「跟 AI 对话一致」就是存空串）；
 - ``action``：这一项旁边放一个动作按钮（``ACTIONS`` 里的一个名字，页面 ``POST /api/actions/<名字>``，带上组、项和此刻的值）。
   ``preview_sound`` 试听一项音效设置选中的声音，``preview_voice`` 按存着的声音设置念一句，``preview_chime`` 现在报一次时，
-  ``preview_festival`` 现在提醒一次今日节日。动作不是改设置，处理器在 ``pet/panorama/actions.py``。
+  ``preview_festival`` 现在提醒一次今日节日。动作不是改设置，处理器在 ``pet/panorama/actions.py``；
+- ``available``：这一项在这台机器上有没有（2026-12-20，「常规」那一组：全屏时隐藏只有 Windows 有，Dock 图标只有 macOS 有，
+  直播捕获兼容在单窗口渲染下没有消费者）。是个不带参数的函数；说没有的项页面上不画（``shown``），硬写报 ``unavailable``。
+  整组用不了是另一回事，那是 ``Group.available``——整组都在，只是灰着并写明原因。
 
 文字不在这里：标题和说明在字表里，键由 ``title_key`` / ``hint_key`` 给出（默认 ``settings.<组>.<id>`` 和它加 ``_hint``；
 从 Qt 设置窗口搬过来的那些直接沿用原来的键，不抄第二份）。
@@ -53,6 +56,8 @@ from . import capture_organize as co
 from . import claude_hooks
 from . import desktop_layout as dlay
 from . import festival_settings as fest
+from . import general_settings as gs
+from . import i18n
 from . import memory_distill as md
 from .click_sound import BUILTIN_AGENT_SOUNDS      # 导入时不碰 Qt（QtMultimedia 在它里面是惰性的）
 from . import session_card_themes as sct
@@ -90,6 +95,7 @@ class Setting:
     labels: tuple = ()                      # 下拉选项上显示的文字：((值, 文案键), ...)
     fields: tuple = ()                      # records 的列：((字段 id, 文案键), ...)；值是这些字段组成的字典的列表
     action: str = ""                        # 旁边的动作按钮（ACTIONS 之一）；空 = 没有
+    available: Callable[[], bool] | None = None     # 这台机器上有没有这一项；None = 都有
 
     @property
     def commit_policy(self) -> str:
@@ -208,6 +214,21 @@ def is_available(group: Group) -> bool:
         return False
 
 
+def usable(setting: Setting) -> bool:
+    """这一项在这台机器上有没有。条件自己出错按没有算，不往外抛。"""
+    if setting.available is None:
+        return True
+    try:
+        return bool(setting.available())
+    except Exception:  # noqa: BLE001 - 探测条件失败不该让读设置的接口报错
+        return False
+
+
+def shown(group: Group) -> tuple[Setting, ...]:
+    """这一组在这台机器上有的那些项（页面画的、设置窗口的搜索别名用的）。值和版本仍按整组算，见 ``values`` / ``version``。"""
+    return tuple(setting for setting in group.settings if usable(setting))
+
+
 # ───────────────────────── 校验一次改动 ─────────────────────────
 
 def _type_error(setting: Setting, value: Any) -> str:
@@ -232,7 +253,8 @@ def _type_error(setting: Setting, value: Any) -> str:
 def check_changes(group: Group, raw: Any, changes: Any) -> tuple[dict | None, list[dict]]:
     """页面提交的改动 ``{项: 新值}`` 能不能存。能：返回（整组的新值，``[]``）；不能：返回（``None``，错误清单）。
 
-    错误清单一项一条 ``{"id", "code"}``：``unknown`` 表里没有这一项；``type`` 类型不对；``not_a_choice`` 不在可选值里；
+    错误清单一项一条 ``{"id", "code"}``：``unknown`` 表里没有这一项；``unavailable`` 这台机器上没有这一项；
+    ``type`` 类型不对；``not_a_choice`` 不在可选值里；
     ``out_of_range`` 数字超出声明的上下限；``rejected`` 功能自己的校验不认。只要有一条错误，整次改动都不存。
 
     **``rejected`` 是这里最要紧的一条。** 功能的 ``normalize`` 遇到不合法的值不报错，而是悄悄换成默认值（时间写错 → 09:00，
@@ -248,7 +270,7 @@ def check_changes(group: Group, raw: Any, changes: Any) -> tuple[dict | None, li
     passed: list[str] = []
     for key, value in changes.items():
         setting = by_id.get(key) if isinstance(key, str) else None
-        code = "unknown" if setting is None else _type_error(setting, value)
+        code = "unknown" if setting is None else _type_error(setting, value) if usable(setting) else "unavailable"
         if code:
             errors.append({"id": str(key), "code": code})
             continue
@@ -448,6 +470,18 @@ def _agent_link_group(group_id: str, zone: str, settings: tuple, title_key: str,
                  not_editable=_agent_link_not_editable(group_id), **extra)
 
 
+def _on(*platforms: str) -> Callable[[], bool]:
+    return lambda: sys.platform in platforms
+
+
+def _stream_capture_usable() -> bool:
+    """直播捕获兼容靠的是每宠独立窗口（PetWindow）的窗旗标：只有 Windows、只有 legacy 拓扑有人读这个键。
+    单窗口渲染（overlay，默认）下它没有任何消费者，重启也不生效，所以那里不画这一项。"""
+    from . import overlay_settings_command          # 惰性：只在问到这一项时才要
+
+    return sys.platform == "win32" and not overlay_settings_command.is_overlay_topology()
+
+
 GROUPS: tuple[Group, ...] = (
     # 工作简报：到点让 WSL 里公司账号的 Claude Code 只读地汇总几个来源。模型名和 effort 会拼进 shell 命令、
     # 提示词会交给带工具的 AI：这一组的每一项写入都要过 work_briefing.normalize 的白名单。
@@ -565,6 +599,25 @@ GROUPS: tuple[Group, ...] = (
     ), title_key="settings.tts.section",
           not_editable={"paste_dir": "朗读页「长文转语音」里选，记的是上次的目录",
                         "paste_model": "朗读页「长文转语音」里选，记的是上次的模型"}),
+    # 语言、窗口与系统（2026-12-20 从设置窗口「常规」搬来）：平铺的组，7 个顶层键，键名和读它们的地方都没动。
+    # 这是第一组带「这台机器上有没有」的：三项只有 Windows 有，一项只有 macOS 有（available）。存了就生效——应用链里
+    # overlay 壳重应用窗口能力和托盘图标、主进程换界面语言；页面自己的文字要刷新一次才换。托盘图标填图片的完整路径
+    #（页面没有文件选择框）；路径用不了不拒，运行时回到角色头像，和设置窗口原来一样。
+    Group("general", "general", "", "personal", gs.normalize_settings, (
+        Setting(i18n.CONFIG_KEY, "choice", choices=i18n.LANGUAGES,
+                labels=tuple((code, f"settings.general.language_{code}") for code in i18n.LANGUAGES),
+                text="settings.language.language", hint="settings.language.hint"),
+        Setting("on_top", "toggle", text="settings.dlg.always_top", hint="settings.dlg.keep_fish_above_other_windows"),
+        Setting("auto_hide_fullscreen", "toggle", available=_on("win32"), text="settings.dlg.hide_full_screen",
+                hint="settings.dlg.hide_fish_automatically_while_full"),
+        Setting("cursor_hidden_passthrough", "toggle", available=_on("win32"), text="settings.dlg.click_through_when_cursor_hidden",
+                hint="settings.dlg.when_windows_hides_cursor_fish"),
+        Setting("stream_capture_mode", "toggle", available=_stream_capture_usable, text="settings.dlg.stream_capture_compatibility",
+                hint="settings.pet.stream_capture_hint"),
+        Setting("show_dock_icon", "toggle", available=_on("darwin"), text="settings.dlg.show_dock_icon",
+                hint="settings.dlg.show_fish_app_macos_dock"),
+        Setting(gs.TRAY_ICON_KEY, "text", text="settings.tray.tray_icon", hint="settings.tray.hint"),
+    ), title_key="settings.general.section", flat=True),
     # 语音报时（2026-12-20 从设置窗口「语音」搬来）：到点念一句时间，可带一句台词 / 歌词。**平铺的组**——9 项就是配置里的
     # 9 个顶层键，键名和读它们的服务都没动。总开关旁边的「试听」现在报一次（不看总开关）。内置台词库是带 builtin 的长文本：
     # 留空 = 用代码里的那一份（以后版本加了新句子跟着有），页面上显示出来能改，「恢复内置」一键还原。

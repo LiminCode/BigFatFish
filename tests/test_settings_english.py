@@ -94,7 +94,7 @@ def test_the_chinese_settings_window_is_unchanged(tmp_path, monkeypatch):
         assert dialog.windowTitle() == "肥鱼设置"
         from pet.settings_widgets import SettingRow
 
-        assert dialog.findChild(SettingRow, "settingRow_on_top").label.text() == "窗口置顶"
+        assert dialog.findChild(SettingRow, "settingRow_no_move").label.text() == "不移动"
     finally:
         _close(dialog)
 
@@ -120,8 +120,8 @@ def test_rows_hints_and_buttons_speak_english(tmp_path, monkeypatch):
             assert found is not None, key
             return found
 
-        assert row("on_top").label.text() == "Always on top"
-        assert row("on_top").hint_label.text() == "Keep the fish above other windows."
+        assert row("no_move").label.text() == "Stay put"
+        assert row("no_move").hint_label.text() == "Pause the fish's automatic wandering on the desktop."
         assert "Config panorama" in row("slack_watch_moved").hint_label.text()
         assert "Work notes" in row("work_notes_moved").hint_label.text()
         assert "Personal assistant" in row("personal_moved").hint_label.text()
@@ -129,7 +129,7 @@ def test_rows_hints_and_buttons_speak_english(tmp_path, monkeypatch):
         assert "Spoken time" in row("voice_chime_moved").hint_label.text()
         assert "Festival reminders" in row("festival_moved").hint_label.text()
         assert row("vscode_menu_limit").hint_label.text().startswith("Most items the menu lists")
-        assert row("tray_icon").hint_label.text().startswith("The icon shown in the notification area")
+        assert "Language, window and system" in row("general_moved").hint_label.text()
         assert dialog.save_button.text() == "Save"
         from pet.settings_widgets import ModernSelect
 
@@ -161,9 +161,9 @@ def test_no_button_is_capped_narrower_than_its_english_text(tmp_path, monkeypatc
 def test_search_works_on_english_labels(tmp_path, monkeypatch):
     dialog = _dialog(tmp_path, monkeypatch, "en")
     try:
-        dialog.search_edit.setText("Always on top")
+        dialog.search_edit.setText("Stay put")
         app.processEvents()
-        assert dialog.search_status.text().endswith("· Always on top")
+        assert dialog.search_status.text().endswith("· Stay put")
         dialog.search_edit.setText("zzzz-nothing")
         assert dialog.search_status.text() == "No matching settings"
     finally:
@@ -184,11 +184,10 @@ def test_static_tables_follow_the_language():
     assert i18n.maybe_t(IMAGE_NAME_FILTER).startswith("Image files (")
     assert i18n.maybe_t(AUDIO_NAME_FILTER).startswith("Audio files (")
     assert i18n.maybe_t("Custom (*.x)") == "Custom (*.x)", "传现成文字原样返回"
-    assert pc.stream_capture_hint().startswith("Lets tools such as OBS")
+    assert pc.idle_low_fps_hint()
     i18n.set_language("zh")
     assert dlg.dialogue_label("done.success") == "任务完成"
     assert domain_label("自动化与联动") == "自动化与联动"
-    assert pc.stream_capture_hint().startswith("让 OBS 等工具能够枚举并捕获肥鱼窗口。")
 
 
 def test_every_settings_key_keeps_its_placeholders_in_english():
