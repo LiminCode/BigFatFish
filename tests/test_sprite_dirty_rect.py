@@ -151,3 +151,69 @@ def test_frame_changed_repaints_without_tick():
     clip.frameChanged.emit(1)
 
     _assert_region_covers(overlay, sprite.rect())
+
+
+def test_frame_reported_on_arrival_is_not_reported_again_by_the_next_tick():
+    """一帧只报一次脏：帧到达已经直驱重绘，下一个 tick 不得把同一帧再报一遍。
+
+    重复上报 = 每帧两次 paintEvent + 两次整窗提交（13 只鱼实测多占约 5% 单核）。
+    """
+    overlay = RecordingOverlay()
+    sprite, clip = _make_sprite()
+    overlay.add_sprite(sprite)
+    overlay._on_tick(dt=1 / 60)
+    overlay.reset()
+
+    clip.frame = 1
+    clip.frameChanged.emit(1)
+    _assert_region_covers(overlay, sprite.rect())
+    overlay.reset()
+
+    overlay._on_tick(dt=1 / 60)       # 没有位移、没有新帧
+
+    assert overlay.updated.isEmpty(), (
+        f"同一帧被 tick 重复上报：{overlay.updated.boundingRect()}")
+
+
+def test_next_frame_after_a_tick_is_still_reported():
+    """去重不能把后续帧也吞掉：tick 之后到达的新帧照常直驱重绘。"""
+    overlay = RecordingOverlay()
+    sprite, clip = _make_sprite()
+    overlay.add_sprite(sprite)
+    overlay._on_tick(dt=1 / 60)
+    for frame in (1, 2):
+        overlay.reset()
+        clip.frame = frame
+        clip.frameChanged.emit(frame)
+        _assert_region_covers(overlay, sprite.rect())
+        overlay._on_tick(dt=1 / 60)
+
+
+def test_frame_arrival_without_a_consumer_is_left_for_advance():
+    """没挂脏回调的 sprite（不在 overlay 里）：帧到达仍由 advance 上报，不丢帧。"""
+    sprite, clip = _make_sprite()
+    sprite.advance(1 / 60)            # 消费 bind_clip 的首帧脏
+    assert sprite.advance(1 / 60) is None
+
+    clip.frame = 1
+    clip.frameChanged.emit(1)
+
+    assert sprite.advance(1 / 60) is not None
+
+
+def test_move_between_frame_arrival_and_tick_still_clears_the_old_rect():
+    """帧到达后、tick 之前又被移动：旧位置和新位置都必须被报到（V-3 不回退）。"""
+    overlay = RecordingOverlay()
+    sprite, clip = _make_sprite()
+    overlay.add_sprite(sprite)
+    overlay._on_tick(dt=1 / 60)
+    overlay.reset()
+
+    old_rect = sprite.rect()
+    clip.frame = 1
+    clip.frameChanged.emit(1)
+    sprite.set_pos(sprite.pos + QPointF(60, 40))
+    overlay._on_tick(dt=1 / 60)
+
+    _assert_region_covers(overlay, old_rect)
+    _assert_region_covers(overlay, sprite.rect())

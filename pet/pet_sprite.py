@@ -874,8 +874,16 @@ class PetSprite(QObject):
             setter(float(self.playback_speed))
 
     def _on_frame_changed(self, _frame: int) -> None:
-        self._frame_dirty = True
-        # V-4：帧到达直驱重绘，不经过 tick——tick 降档后动画帧率不随之掉
+        if self._dirty_cb is None:
+            # 没有直驱消费方（不在 overlay 里）：留给 advance() 上报，不丢帧
+            self._frame_dirty = True
+            return
+        # V-4：帧到达直驱重绘，不经过 tick——tick 降档后动画帧率不随之掉。
+        # 这一帧在这里已经报过脏，所以清掉 _frame_dirty：留着它，下一个 tick 的
+        # advance() 会把同一块矩形再报一遍 = 每帧两次 paintEvent 加两次窗口提交
+        # （13 只鱼实测多占约 5% 单核）。tick 之外的位移不靠这个标记：advance()
+        # 比的是 _last_reported_rect，旧位置照样被报到。
+        self._frame_dirty = False
         rect = self.paint_bounds()
         self._notify_dirty(rect, rect)
 
