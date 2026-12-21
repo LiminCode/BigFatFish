@@ -12,7 +12,7 @@
 | `pet/theme_tokens.py` | `METRO_TOKENS`（明 / 暗两张令牌表，**唯一的一份**）；`tokens_css()` 把它变成给[配置全景](config-panorama.md)网页的 CSS 变量。不 import Qt |
 | `pet/settings_theme_qss.py` | `metro_stylesheet(dark)`：用令牌表填出设置页的 QSS；仍可从这里 import `METRO_TOKENS` |
 | `pet/settings_widgets.py` | 共享控件：`tilt_transform` / `TiltButton` / `TiltItemDelegate`、`ToggleSwitch`、`ModernSelect`、`ProviderList`、`SettingsTabContainer`（手风琴）、`SETTINGS_DOMAIN_NAV` |
-| `pet/settings_<主题>.py` | 各功能自己的设置行（`settings_tray.py`、`settings_language.py`、`settings_music.py` …），主文件只留几行接线 |
+| `pet/settings_<主题>.py` | 各功能自己的设置行（`settings_music.py`、`settings_island_icon.py` …），主文件只留几行接线 |
 | `pet/settings_focus.py` | 设置已开着时按锁文件的 pid 找到那扇窗并调到前台 |
 | `pet/settings_moved.py` | `moved_row`：搬到配置全景的那一组在原处留的一行跳转；行上带搜索别名（那一组每一项的标题），搜旧名字会落到这一行 |
 | `pet/settings_standalone.py` | 设置进程没有肥鱼窗口可读几何：读 runtime 状态文件避让肥鱼。原来的本地试听宿主 2026-12-20 随语音两组搬走删了 |
@@ -222,6 +222,18 @@
   语音 `tts`（2026-12-13，12-19 改名）——来源（Edge / MiniMax）、两边的声音参数、MiniMax 模型 / 区域、朗读目录与两个容量数字。机制见
   [台词、人设与语音](persona-and-voice.md)和[长材料朗读](reading.md)。
   语音报时 `voice_chime`、节日提醒 `festival`（2026-12-20 从设置窗口「语音」搬来，那一页从此只有三行跳转）——见下面「平铺的组」。
+  语言、窗口与系统 `general`（2026-12-20 从「常规」搬来：界面语言、置顶、全屏时隐藏、光标隐藏时穿透、直播捕获兼容、Dock 图标、
+  托盘图标；「常规」页还剩开机自启和配置备份）——见下面「这台机器上没有的项」。
+- **这台机器上没有的项（`Setting(..., available=函数)`，2026-12-20）**：同一组里有的项只在某种机器上有——全屏时隐藏、光标隐藏时
+  穿透只有 Windows 有，Dock 图标只有 macOS 有，直播捕获兼容只有 Windows 的 legacy 拓扑有人读（单窗口渲染下没有消费者）。
+  给那一项声明 `available`（不带参数的函数，出错按没有算）：`settings_table.shown(group)` 是这台机器上有的那些，页面只画它们，
+  设置窗口跳转行的搜索别名也只收它们；硬写一个没有的项报 `unavailable`，整次不存。**值、默认值、版本仍按整组算**
+  （`normalize` 给出所有键），所以同一份配置换个平台看，版本不变，不会因为少画两项就判页面过期。
+  它和 `Group.available` 不是一回事：整组用不了时整组都在，灰着并写明原因；单项没有就是不画。守卫：`tests/test_settings_general_group.py`。
+  - 路径类的设置（托盘图标）在页面上是文本框，填完整路径：页面没有文件选择框。设置表不碰文件，路径用不了不拒，
+    运行时自己回落（托盘回到角色头像），说明里写明。
+  - 子宠的设置页（`config-slot-N.json`）上也不再有置顶、全屏时隐藏、光标隐藏时穿透：单窗口渲染下这三项读的本来就是主配置，
+    跳转行带去的也是主配置那一组。
 - **平铺的组（`Group(..., flat=True)`，2026-12-20）**：一组设置不在某个顶层键下的字典里，而是每一项就是 config.json 的一个
   顶层键（`id` = 键名，`config_key` 留空）。设置窗口里余下的域（常规、通知、桌面组件、互动、肥鱼）几乎全是这种键；
   有了它，搬一个域**不用先做配置迁移**——键名不变，读这些键的功能代码一行不动，旧配置原样可用。

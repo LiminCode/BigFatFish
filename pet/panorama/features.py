@@ -114,6 +114,11 @@ def _voice_chime(cfg):
     return _settings(s["voice_chime_enabled"], when=s["voice_chime_schedule"])
 
 
+def _general(_cfg):
+    """语言、窗口与系统：没有总开关，一直算开着。磁贴只是通到这一组设置的门。"""
+    return _settings(True)
+
+
 def _festival(cfg):
     """节日提醒只看总开关。读的是顶层键本身，不为这一行把节日文案表带进来（``festival_settings`` 是轻的那一半）。"""
     return _settings(cfg.get("festival_reminder_enabled") is True)
@@ -219,6 +224,7 @@ FEATURES: tuple[Feature, ...] = (
     # 详情里「config.json →」后面写的是这一组键的前缀。出声走上面那块语音磁贴选的来源。
     Feature("voice_chime", "link", "clock", "voice_chime_*", _voice_chime, settings_group="voice_chime", note="voice_chime"),
     Feature("festival", "link", "bell", "festival_*", _festival, settings_group="festival", note="festival"),
+    Feature("general", "link", "gear", "ui_language / on_top / tray_icon …", _general, settings_group="general", note="general"),
     Feature("link_wsl", "link", "link", "agent_link.claude_wsl", _link("claude_wsl", sys.platform == "win32"),
             settings_group="link_wsl", writes=(("set_wsl", "config", _always),), note="link_wsl"),
     # 设置已经搬到配置全景（settings_table 里登记了这个键）：磁贴上是「设置」按钮，不再指向设置窗口的哪一页

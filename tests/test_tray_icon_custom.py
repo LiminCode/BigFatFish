@@ -133,52 +133,36 @@ def test_the_custom_image_waits_for_nothing(tmp_path):
         shell._delete_runtime_marker()
 
 
-# ---------------------------------------------------------------- 设置页
+# ---------------------------------------------------------------- 设置：配置全景的 general 组（2026-12-20 从设置窗口搬来）
 
-def _dialog(tmp_path, monkeypatch):
-    from pet import modern_settings_dialog as settings_mod
+def test_the_page_setting_persists_a_trimmed_path_and_clearing_it_goes_back_to_the_character(tmp_path):
+    from pet import settings_audit
     from pet.config import Config
+    from pet.panorama import settings_api
 
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
+    audit = settings_audit.AuditLog(tmp_path / "settings-audit.jsonl")
     config = Config(tmp_path)
-    return config, settings_mod, settings_mod.ModernSettingsDialog(config, include_ai=False)
-
-
-def test_settings_offer_a_tray_icon_picker_that_persists(tmp_path, monkeypatch):
-    from pet.config import Config
-
-    config, settings_mod, dialog = _dialog(tmp_path, monkeypatch)
     image = _image_file(tmp_path)
-    try:
-        assert config.get("tray_icon") == "", "默认不指定：用角色头像"
-        row = dialog.findChild(settings_mod.SettingRow, "settingRow_tray_icon")
-        assert row is not None and dialog.tray_icon_picker.text() == ""
-        dialog.tray_icon_picker.setText(f"  {image}  ")
-        dialog._save()
-    finally:
-        dialog.deleteLater()
-
+    described = settings_api.read(config, "general")
+    row = next(item for item in described["settings"] if item["id"] == "tray_icon")
+    assert (row["control"], row["value"], row["commit"]) == ("text", "", "on_finish"), "默认不指定：用角色头像"
+    out = settings_api.write(config, "general", {"base": described["version"], "changes": {"tray_icon": f"  {image}  "}}, audit=audit)
     assert Config(tmp_path).get("tray_icon") == str(image)
-    _config, settings_mod, reopened = _dialog(tmp_path, monkeypatch)
-    try:
-        assert reopened.tray_icon_picker.text() == str(image)
-        reopened.tray_icon_picker.setText("")
-        reopened._save()
-    finally:
-        reopened.deleteLater()
+    settings_api.write(config, "general", {"base": out["version"], "changes": {"tray_icon": ""}}, audit=audit)
     assert Config(tmp_path).get("tray_icon") == ""
 
 
-def test_the_picker_says_so_when_the_chosen_file_is_not_a_usable_image(tmp_path, monkeypatch):
-    _config, settings_mod, dialog = _dialog(tmp_path, monkeypatch)
-    try:
-        row = dialog.findChild(settings_mod.SettingRow, "settingRow_tray_icon")
-        default_hint = row.hint_label.text()
-        dialog.tray_icon_picker.setText(str(tmp_path / "missing.png"))
-        assert "用不了" in row.hint_label.text() and "默认" in row.hint_label.text()
-        dialog.tray_icon_picker.setText(str(_image_file(tmp_path)))
-        assert row.hint_label.text() == default_hint
-        dialog.tray_icon_picker.setText("")
-        assert row.hint_label.text() == default_hint
-    finally:
-        dialog.deleteLater()
+def test_a_path_that_is_not_a_usable_image_is_stored_and_the_tray_keeps_the_character(tmp_path):
+    """页面不去看文件在不在（设置表不碰文件）：存得进，运行时取不到图就回到角色头像，和设置窗口原来一样；说明里写着。"""
+    from pet import i18n, settings_audit
+    from pet.config import Config
+    from pet.panorama import settings_api
+
+    config = Config(tmp_path)
+    described = settings_api.read(config, "general")
+    missing = str(tmp_path / "missing.png")
+    settings_api.write(config, "general", {"base": described["version"], "changes": {"tray_icon": missing}},
+                       audit=settings_audit.AuditLog(tmp_path / "settings-audit.jsonl"))
+    assert config.get("tray_icon") == missing and tray_icon.load_custom_pixmap(missing) is None
+    hint = next(item for item in described["settings"] if item["id"] == "tray_icon")["hint"]
+    assert "完整路径" in hint and "继续用角色头像" in hint and i18n.current_language() == "zh"

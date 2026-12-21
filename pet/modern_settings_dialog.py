@@ -162,8 +162,6 @@ from . import settings_interaction
 from . import settings_music
 from . import settings_pet_controls
 from . import settings_save
-from . import settings_language
-from . import settings_tray
 from . import settings_island_icon, settings_island_name, settings_config_backup
 from . import (
     settings_help, settings_memory_distill, settings_notifications, settings_personal, settings_slack_watch,
@@ -354,35 +352,9 @@ class ModernSettingsDialog(QDialog):
         launch_rows = [
             SettingRow("autostart", t("settings.dlg.start_at_sign"), autostart_desc, self.autostart_check),
         ]
-        if sys.platform == "darwin":
-            launch_rows.append(
-                SettingRow(
-                    "dock_icon",
-                    t("settings.dlg.show_dock_icon"),
-                    t("settings.dlg.show_fish_app_macos_dock"),
-                    self.dock_icon_check,
-                )
-            )
-        general_layout.addWidget(SettingsSection(t("settings.dlg.language"), settings_language.language_rows(self), general_content))
+        # 语言、窗口与系统（置顶、全屏时隐藏、光标隐藏时穿透、直播捕获兼容、Dock 图标、托盘图标）2026-12-20 搬到配置全景：
+        # 设置表的 general 组。这里的控件和保存都删了，原处留一行跳转（下面按域重排时放进「常规」）。
         general_layout.addWidget(SettingsSection(t("settings.dlg.startup"), launch_rows, general_content))
-        window_rows = [
-            SettingRow("on_top", t("settings.dlg.always_top"), t("settings.dlg.keep_fish_above_other_windows"), self.on_top_check),
-        ]
-        if sys.platform == "win32":
-            window_rows.extend(
-                [
-                    SettingRow("auto_hide_fullscreen", t("settings.dlg.hide_full_screen"), t("settings.dlg.hide_fish_automatically_while_full"), self.auto_hide_fullscreen_check),
-                    SettingRow(
-                        "cursor_hidden_passthrough",
-                        t("settings.dlg.click_through_when_cursor_hidden"),
-                        t("settings.dlg.when_windows_hides_cursor_fish"),
-                        self.cursor_hidden_passthrough_check,
-                    ),
-                    SettingRow("stream_capture", t("settings.dlg.stream_capture_compatibility"), settings_pet_controls.stream_capture_hint(), self.stream_capture_check),
-                ]
-            )
-        window_rows.extend(settings_tray.tray_icon_rows(self))
-        general_layout.addWidget(SettingsSection(t("settings.dlg.window_system"), window_rows, general_content))
         # 配置备份到自己的私有 GitHub 仓库 / 从那里恢复（2026-11-14，蓝屏清零配置之后）
         general_layout.addWidget(settings_config_backup.config_backup_section(self, general_content))
         # 拓扑收口：「单进程多开」实验开关已从设置页移除，4.4b 起配置键
@@ -1170,9 +1142,8 @@ class ModernSettingsDialog(QDialog):
 
         general = page_content(
             [
-                (t("settings.dlg.language"), claim("ui_language")),
+                (t("settings.general.section"), [moved_row(self, "general")]),
                 (t("settings.dlg.startup"), claim("autostart")),
-                (t("settings.dlg.window_system"), claim("dock_icon", "on_top", "auto_hide_fullscreen", "cursor_hidden_passthrough", "stream_capture", "tray_icon")),
                 (t("settings.config_backup.section"), claim("config_backup_auto", "config_backup_repo", "config_backup_path", "config_backup_actions")),
                 # 「多开」分组已随拓扑收口 Phase A 隐藏（见上方注释）
             ]
@@ -1540,9 +1511,6 @@ class ModernSettingsDialog(QDialog):
         self.config.set("spawn_smaller_than_main", self.spawn_smaller_check.isChecked())
         self.config.set("spawn_scale", float(self.spawn_scale_combo.currentData()))
         self.config.set("spawn_inherit_dynamic_island", self.spawn_inherit_dynamic_island_check.isChecked())
-        self.config.set("on_top", self.on_top_check.isChecked())
-        if self.dock_icon_check is not None:
-            self.config.set("show_dock_icon", self.dock_icon_check.isChecked())
         self.config.set("no_move", self.no_move_check.isChecked())
         self.config.set("mouse_through", self.mouse_through_check.isChecked())
         self.config.set("drag_physics", self.drag_physics_check.isChecked())
@@ -1622,14 +1590,10 @@ class ModernSettingsDialog(QDialog):
         self.config.set("golden_spin_on_click", self.golden_spin_click_check.isChecked())
         self.config.set("golden_spin_direct", self.golden_spin_direct_check.isChecked())
         self.config.set("edge_probe_enabled", self.edge_probe_check.isChecked())
-        if self.auto_hide_fullscreen_check is not None:
-            self.config.set("auto_hide_fullscreen", self.auto_hide_fullscreen_check.isChecked())
         # 「单进程多开」键不落盘控件值：开关已隐藏（拓扑收口 Phase A），
         # 配置字典里加载的原值随 config.save() 原样回写（兼容保留）。
-        if self.cursor_hidden_passthrough_check is not None:
-            self.config.set("cursor_hidden_passthrough", self.cursor_hidden_passthrough_check.isChecked())
-        if self.stream_capture_check is not None:
-            self.config.set("stream_capture_mode", self.stream_capture_check.isChecked())
+        # 语言、置顶、全屏时隐藏、光标隐藏时穿透、直播捕获兼容、Dock 图标、托盘图标不在这里存了：搬到了配置全景
+        #（general 组），这扇窗保存时不碰那几个键。
         self.config.set("playback_speed", float(self.speed_select.currentData()))
         self.config.set("animation_gap_seconds", self.gap_spin.value())
         self.config.set("idle_low_fps_enabled", self.idle_low_fps_check.isChecked())
@@ -1706,8 +1670,6 @@ class ModernSettingsDialog(QDialog):
         )
         if self.ai_page is not None:
             self.ai_page.save()
-        settings_tray.save_tray_icon_setting(self)
-        settings_language.save_language_setting(self)
         settings_vscode.save_workspace_settings(self)
         settings_notifications.save_notification_settings(self)
         # 工作简报、Slack 关注、工作笔记、个人助理、会话记忆蒸馏不在这里存了：设置搬到了配置全景（那几节只剩跳转），

@@ -310,27 +310,21 @@ def test_modern_select_reuses_one_popup_without_accumulating_children(tmp_path, 
     app.processEvents()
 
 
-def test_dock_icon_row_platform_gated(tmp_path, monkeypatch):
-    """「显示 Dock 图标」是 macOS 专属选项，其他平台不应显示。"""
+def test_dock_icon_setting_is_platform_gated(tmp_path, monkeypatch):
+    """「显示 Dock 图标」是 macOS 专属选项，其他平台不应显示。2026-12-20 起它在配置全景的 general 组里，
+    设置窗口两个平台上都没有这一行；平台门是设置表里那一项的 available。"""
     import sys
 
-    import pet.modern_settings_dialog as settings_mod
-    from PySide6.QtWidgets import QApplication
-
+    from pet import settings_table
     from pet.config import Config
+    from pet.panorama import settings_api
 
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(sys, "platform", "win32")
     config = Config(tmp_path)
-    dialog = settings_mod.ModernSettingsDialog(config, include_ai=True)
-    assert dialog.findChild(settings_mod.SettingRow, "settingRow_dock_icon") is None
-    dialog.close()
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert "show_dock_icon" not in [row["id"] for row in settings_api.read(config, "general")["settings"]]
     monkeypatch.setattr(sys, "platform", "darwin")
-    dialog2 = settings_mod.ModernSettingsDialog(config, include_ai=True)
-    assert dialog2.findChild(settings_mod.SettingRow, "settingRow_dock_icon") is not None
-    dialog2.close()
-    app.processEvents()
+    assert "show_dock_icon" in [row["id"] for row in settings_api.read(config, "general")["settings"]]
+    assert "show_dock_icon" in [s.id for s in settings_table.shown(settings_table.group("general"))]
 
 
 @pytest.mark.skipif(
@@ -607,18 +601,11 @@ def test_windows_settings_has_no_orphan_macos_dock_toggle(tmp_path, monkeypatch)
     config.set("show_dock_icon", False)
     dialog = settings_mod.ModernSettingsDialog(config, include_ai=False)
 
-    assert dialog.dock_icon_check is None
     assert not any(
         isinstance(child, settings_mod.ToggleSwitch)
         for child in dialog.children()
     ), "所有开关都必须被设置行接管，不能游离在窗口左上角"
-    assert dialog.findChild(
-        settings_mod.SettingRow, "settingRow_auto_hide_fullscreen"
-    ) is not None
-    assert dialog.findChild(
-        settings_mod.SettingRow, "settingRow_stream_capture"
-    ) is not None
-
+    # Dock 图标这一项 2026-12-20 搬到配置全景（general 组）：这扇窗保存时不许把它写回去
     dialog._save()
     assert config.get("show_dock_icon") is False
     app.processEvents()
@@ -636,7 +623,6 @@ def test_linux_settings_has_no_orphan_windows_cursor_passthrough_toggle(tmp_path
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=False)
 
-    assert dialog.cursor_hidden_passthrough_check is None
     assert not any(
         isinstance(child, settings_mod.ToggleSwitch)
         for child in dialog.children()

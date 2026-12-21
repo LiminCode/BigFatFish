@@ -133,30 +133,21 @@ def test_switching_language_re_renders_the_open_island(tmp_path):
         island.close()
 
 
-# ---------------------------------------------------------------- 设置页：常规 → 语言 / Language
+# ---------------------------------------------------------------- 配置全景：语言、窗口与系统 → 界面语言
 
-def test_the_language_setting_lives_on_the_general_page_and_persists(tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QLabel, QStackedWidget
+def test_the_language_setting_lives_in_the_general_group_and_persists(tmp_path):
+    """界面语言 2026-12-20 从设置窗口「常规」搬到配置全景的 general 组：页面上是一个两项的下拉，存了重启也读得回。"""
+    from pet import settings_audit
+    from pet.panorama import settings_api
 
-    from pet import modern_settings_dialog as settings_mod
-
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=False)
+    config = Config(tmp_path)
     try:
-        row = dialog.findChild(settings_mod.SettingRow, "settingRow_ui_language")
-        assert row is not None
-        widget, page = row, None
-        while widget is not None:
-            if isinstance(widget.parent(), QStackedWidget):
-                page = widget
-            widget = widget.parent()
-        assert dialog.sidebar.item(page.parent().indexOf(page)).text() == "常规", "没被认领的行会掉进「待分类」"
-        first = page.findChildren(settings_mod.SettingsSection)[0]
-        assert [label.text() for label in first.findChildren(QLabel)][0] == "语言 / Language"
-        assert dialog.ui_language_select.currentData() == "zh"
-        dialog.ui_language_select.setCurrentIndex(dialog.ui_language_select.findData("en"))
-        dialog._save()
+        described = settings_api.read(config, "general")
+        row = described["settings"][0]
+        assert (row["id"], row["control"], row["value"], row["choices"]) == ("ui_language", "choice", "zh", ["zh", "en"])
+        assert row["title"] == "界面语言 (Language)" and row["labels"] == ["中文", "English"]
+        settings_api.write(config, "general", {"base": described["version"], "changes": {"ui_language": "en"}},
+                           audit=settings_audit.AuditLog(tmp_path / "settings-audit.jsonl"))
+        assert Config(tmp_path).get("ui_language") == "en"
     finally:
-        dialog.deleteLater()
-    assert Config(tmp_path).get("ui_language") == "en"
-    i18n.set_language("zh")
+        i18n.set_language("zh")

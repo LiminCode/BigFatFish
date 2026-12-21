@@ -31,18 +31,16 @@ from PySide6.QtWidgets import QApplication
 app = QApplication.instance() or QApplication([])
 
 #: overlay 单合成窗下只能整窗生效的窗口级键（T3）。
+# 置顶、光标隐藏时穿透、全屏时隐藏 2026-12-20 搬到配置全景（general 组）：那里改的就是主配置，本来就是整窗生效，
+# 子宠设置页上不再有这三行，也就不用补说明。
 WINDOW_SCOPE_IDS = (
-    "on_top",
     "mouse_through",
     "pet_opacity",
     "lock_position",
     "shift_drag",
-    "cursor_hidden_passthrough",
-    "auto_hide_fullscreen",
 )
 
 SCOPE_NOTE = "对所有肥鱼生效"
-LEGACY_STREAM_CAPTURE_HINT = "让 OBS 等工具能够枚举并捕获肥鱼窗口。"
 
 
 def _dialog(tmp_path, monkeypatch, *, topology: str = "overlay", instance_id: str = "",
@@ -106,46 +104,9 @@ def test_idle_low_fps_copy_keeps_legacy_frame_reduction(tmp_path, monkeypatch):
 
 
 # --------------------------------------------------------------------------
-# T2 直播捕获兼容
+# T2 直播捕获兼容：2026-12-20 搬到配置全景（general 组）。overlay 下没有消费者 → 页面上不画这一项、硬写也拒；
+# legacy 下照常能改。见 tests/test_settings_general_group.py（「页面只画这台机器上有的」那几条）。
 # --------------------------------------------------------------------------
-def test_stream_capture_disabled_with_truthful_copy_under_overlay(overlay_dialog):
-    """overlay：无消费者 → 控件置灰，文案不再说「重启后生效」。"""
-    hint = _hint(overlay_dialog, "stream_capture")
-    assert overlay_dialog.stream_capture_check.isEnabled() is False
-    assert "暂不支持" in hint
-    assert "重启" not in hint
-
-
-def test_disabled_stream_capture_ignores_clicks_but_legacy_toggle_works(tmp_path, monkeypatch):
-    """置灰必须真禁用；legacy 对照组证明点击确实送达（否则断言是空转）。"""
-    for name in ("overlay", "legacy"):
-        (tmp_path / name).mkdir()
-    overlay = _dialog(tmp_path / "overlay", monkeypatch, topology="overlay")
-    legacy = _dialog(tmp_path / "legacy", monkeypatch, topology="legacy")
-    try:
-        overlay.show()
-        legacy.show()
-        app.processEvents()
-        QTest.mouseClick(overlay.stream_capture_check, Qt.MouseButton.LeftButton)
-        QTest.mouseClick(legacy.stream_capture_check, Qt.MouseButton.LeftButton)
-        app.processEvents()
-        assert overlay.stream_capture_check.isChecked() is False  # 置灰：点不动
-        assert legacy.stream_capture_check.isChecked() is True    # 对照：点得动
-    finally:
-        _close(overlay)
-        _close(legacy)
-
-
-def test_stream_capture_unchanged_under_legacy(tmp_path, monkeypatch):
-    """legacy：PetWindow 运行期可切窗旗标 → 控件可用、文案逐字不变。"""
-    dialog = _dialog(tmp_path, monkeypatch, topology="legacy")
-    try:
-        hint = _hint(dialog, "stream_capture")
-        enabled = dialog.stream_capture_check.isEnabled()
-    finally:
-        _close(dialog)
-    assert enabled is True
-    assert hint == LEGACY_STREAM_CAPTURE_HINT
 
 
 # --------------------------------------------------------------------------

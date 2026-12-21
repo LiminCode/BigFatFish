@@ -20,42 +20,8 @@ from tests.test_overlay_dead_switches import _make_shell
 
 app = QApplication.instance() or QApplication([])
 
-LEGACY_HINT = "让 OBS 等工具能够枚举并捕获肥鱼窗口。"
-
-
-def _stream_capture_hint(tmp_path, monkeypatch, topology: str) -> str:
-    """按拓扑构建设置页，取「直播捕获兼容」行的说明文本。"""
-    import pet.modern_settings_dialog as settings_mod
-    from pet.config import Config
-
-    monkeypatch.setattr(settings_mod.sys, "platform", "win32")
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", topology)
-    dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=False)
-    try:
-        row = dialog.findChild(settings_mod.SettingRow,
-                               "settingRow_stream_capture")
-        assert row is not None, "Windows 设置页必须有直播捕获兼容行"
-        return row.hint_label.text()
-    finally:
-        dialog.close()
-        dialog.deleteLater()
-        app.processEvents()
-
-
-def test_stream_capture_copy_says_unsupported_under_overlay_topology(tmp_path, monkeypatch):
-    """overlay 拓扑：文案如实说明单窗模式不支持（不再声称「重启后生效」）。"""
-    hint = _stream_capture_hint(tmp_path, monkeypatch, "overlay")
-    assert "暂不支持" in hint
-    assert "重启" not in hint
-    assert "让 OBS 等工具能够枚举并捕获肥鱼窗口" in hint
-
-
-def test_stream_capture_copy_unchanged_under_legacy_topology(tmp_path, monkeypatch):
-    """legacy 拓扑：文案逐字不变（运行期切换仍有效，不该提示重启）。"""
-    hint = _stream_capture_hint(tmp_path, monkeypatch, "legacy")
-    assert hint == LEGACY_HINT
-    assert "重启" not in hint
+# 文案那两条（overlay 下如实说不支持、legacy 下逐字不变）随这一项 2026-12-20 搬到配置全景一起撤了：
+# overlay 下页面干脆不画它，见 tests/test_settings_general_group.py。
 
 
 def test_overlay_topology_has_no_runtime_capture_switch(tmp_path, monkeypatch):

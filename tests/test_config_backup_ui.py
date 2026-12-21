@@ -97,12 +97,12 @@ def test_back_up_now_saves_the_form_first_then_uploads_it(tmp_path, monkeypatch)
     dialog = _dialog(Config(base=tmp_path), monkeypatch)
     try:
         dialog.config_backup_repo.setText(REPO)
-        dialog.on_top_check.setChecked(not dialog.on_top_check.isChecked())
-        wanted = dialog.on_top_check.isChecked()
+        dialog.no_move_check.setChecked(not dialog.no_move_check.isChecked())
+        wanted = dialog.no_move_check.isChecked()
         assert ui.run_backup(dialog)
         app.processEvents()
         uploaded = json.loads(hub.files[cb.DEFAULT_PATH])
-        assert uploaded["on_top"] is wanted, "the upload carries what the form shows"
+        assert uploaded["no_move"] is wanted, "the upload carries what the form shows"
         assert uploaded["config_backup"]["repo"] == REPO
         assert "acme/handbook" in dialog.config_backup_status.text()
         assert dialog.config_backup_now.isEnabled()
@@ -135,9 +135,9 @@ def test_a_failed_backup_shows_why_and_reenables_the_buttons(tmp_path, monkeypat
 
 def test_restore_replaces_the_config_and_closes_without_saving_the_old_form(tmp_path, monkeypatch):
     config = Config(base=tmp_path)
-    config.set("on_top", True)
+    config.set("no_move", True)
     config.save()
-    remote = dict(config.data, on_top=False)
+    remote = dict(config.data, no_move=False)
     _inline(monkeypatch, FakeGitHub({cb.DEFAULT_PATH: json.dumps(remote).encode()}))
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
@@ -146,14 +146,14 @@ def test_restore_replaces_the_config_and_closes_without_saving_the_old_form(tmp_
     dialog.saved.connect(lambda: saved.append(True))
     dialog.show()
     dialog.config_backup_repo.setText(REPO)
-    assert dialog.on_top_check.isChecked() is True
+    assert dialog.no_move_check.isChecked() is True
     assert ui.run_restore(dialog)
     app.processEvents()
     import shiboken6
 
     assert not shiboken6.isValid(dialog) or not dialog.isVisible(), "settings closes after a restore"
     assert saved, "the in-process host is told to apply the restored config"
-    assert Config(base=tmp_path).get("on_top") is False, "closing must not write the stale form back"
+    assert Config(base=tmp_path).get("no_move") is False, "closing must not write the stale form back"
     assert config.path.with_name("config.json.before-restore").is_file()
     if shiboken6.isValid(dialog):
         dialog.deleteLater()

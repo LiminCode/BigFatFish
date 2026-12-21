@@ -910,6 +910,61 @@ def test_voice_chime_and_festival_moved_to_panorama_leave_one_jump_row_each(tmp_
         app.processEvents()
 
 
+def test_language_and_window_settings_moved_to_panorama_leave_one_jump_row(tmp_path, monkeypatch):
+    """语言、窗口与系统 2026-12-20 搬到配置全景（general 组）：「常规」域里这几项的控件一个不剩，留一行跳转；
+    这扇窗保存时不再写那 7 个顶层键；照旧名字搜（「窗口置顶」「托盘图标」）落到跳转行上。开机自启、配置备份还在这里。"""
+    from PySide6.QtWidgets import QApplication
+
+    from pet import modern_settings_dialog as settings_mod
+    from pet import overlay_settings_command as command
+    from pet import settings_table
+    from pet.config import Config
+    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
+    config = Config(tmp_path)
+    dialog = ModernSettingsDialog(config, include_ai=True)
+    try:
+        labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
+        general_page = dialog.pages.widget(labels.index("常规"))
+        names = {row.objectName() for row in dialog.findChildren(SettingRow)}
+        gone = {"ui_language", "on_top", "auto_hide_fullscreen", "cursor_hidden_passthrough", "stream_capture", "dock_icon",
+                "tray_icon"}
+        assert not {f"settingRow_{key}" for key in gone} & names
+        for attribute in ("ui_language_select", "on_top_check", "auto_hide_fullscreen_check", "cursor_hidden_passthrough_check",
+                          "stream_capture_check", "dock_icon_check", "tray_icon_picker"):
+            assert not hasattr(dialog, attribute), attribute
+        row = dialog.findChild(SettingRow, "settingRow_general_moved")
+        assert row is not None and general_page.isAncestorOf(row) and "语言、窗口与系统" in row.hint_label.text()
+        for kept in ("settingRow_autostart", "settingRow_config_backup_auto"):
+            assert general_page.isAncestorOf(dialog.findChild(SettingRow, kept)), kept
+        sent = []
+        monkeypatch.setattr(command, "write_command", lambda directory, name, **extra: sent.append((name, extra)) or True)
+        dialog.general_open_panorama.click()
+        assert sent == [(command.CMD_OPEN_PANORAMA, {"focus": "general"})]
+
+        for query in ("窗口置顶", "托盘图标", "全屏时自动隐藏"):
+            dialog.search_edit.setText(query)
+            app.processEvents()
+            assert dialog.sidebar.currentItem().text() == "常规", query
+            assert [r.objectName() for r in dialog._search_matches] == ["settingRow_general_moved"], query
+        dialog.search_edit.setText("界面语言")          # 别的域里也有带「语言」的行，这里只要求跳转行在命中里
+        app.processEvents()
+        assert "settingRow_general_moved" in [r.objectName() for r in dialog._search_matches]
+        dialog.search_edit.setText("")
+
+        owned = list(settings_table.group("general").normalize({}))
+        written = []
+        original = config.set
+        monkeypatch.setattr(config, "set", lambda key, value: (written.append(key), original(key, value))[1])
+        assert dialog._write_config()
+        assert written and not set(written) & set(owned)
+    finally:
+        dialog.reject()
+        app.processEvents()
+
+
 def test_searching_a_moved_voice_setting_by_its_old_name_lands_on_the_jump_row(tmp_path, monkeypatch):
     """搜「报时频率」这类搬走了的设置名：跳到「语音」域里那一组的跳转行（搜索别名 = 那一组每一项的标题）。"""
     from PySide6.QtWidgets import QApplication
