@@ -10,9 +10,11 @@
 - ``sync()`` 接会话登记表的 ``sessions_changed``。阶段是「等你批准 / 等你回复」的会话各记一次等待，从第一次看见
   算起；阶段一变（回复了、会话没了）这次等待就作废，下一次答完重新算。清单里带 ``quiet`` 的等待（按对话记录恢复出来的、
   用户去看过的）**不念**，但照样是「下一个」的候选；恢复出来的从清单给的时刻算起，所以它排在等得最久的位置上。
-- **念一句**：只有存在「还没念过的等待」时才转一个 5 秒的定时器。``check()`` 里对到点的那些：先问要不要闭嘴
-  （肥鱼隐藏 / 系统勿扰，此时留着不丢），再问人在不在（``is_away``），人不在才念。每次等待只念一次；
-  同时到点的合成一句（「3 个对话在等你」）。
+- **念一句**：一次等待开始 ``GRACE`` 秒后到点（留这几秒：同时答完的合成一句「3 个对话在等你」，那句话也来得及备好）。
+  到点先问要不要闭嘴（肥鱼隐藏 / 系统勿扰，此时留着不丢），再问人在不在（``is_away``：前台不是能看到对话的窗口，
+  或者键鼠闲满设置的秒数），人不在才念；人在就每 ``RECHECK`` 秒再看一眼。每次等待只念一次。
+- **定时器是单发的**，定在下一件事到点的那一刻（下一个等待到点 / 隔一会儿再看人在不在 / 通道忙时再问预先合成）；
+  没有要念、要备的就不转。2026-12-20 之前是「等满设置的秒数 + 5 秒一跳」，实测每次答完 35 秒才念。
 - **下一个**：``sync()`` 里看到某个会话从「休息 / 等你回复」变成「工作中」（= 人刚给它发了指令），而别的会话
   还在等，就把等得最久、还没提过的那个交给 ``nudge``（壳：冒一个能点的气泡，那句话备好了就同时念出来）。
   每次等待只提一次；批准一次工具调用不算发指令。
@@ -37,6 +39,12 @@ log = logging.getLogger(__name__)
 
 #: 念出来的对话名最多这么多个字符：标题再长，念到这里也够认出是哪个了
 NAME_MAX = 40
+#: 答完到念的最短间隔（秒）：同时答完的几个合成一句；预先合成一句约 1–2 秒，这几秒里正好备好
+GRACE = 3.0
+#: 到点了但这会儿不该念（人在 agent 窗口前、勿扰）：隔这么久再看一眼（两次系统调用，几十微秒）
+RECHECK = 2.0
+#: 语音通道忙、没接预先合成：隔这么久再问
+PREPARE_RETRY = 2.0
 #: 语音通道一直不接（没装合成依赖之类）时，一次等待最多问这么多回就不再问
 PREPARE_TRIES = 6
 #: 这几个阶段变成「工作中」算人刚发了指令；「等你批准 → 工作中」是批准了一次工具调用，不算
@@ -111,7 +119,6 @@ class WaitingCallout(QObject):
     """见模块说明。注入点：会话清单、设置（开没开、等多久）、发声、人在不在、要不要闭嘴；
     可选的三个：``prepare``（预先合成一句）、``nudge``（把下一个推到面前，返回有没有出声）、``nudge_enabled``。"""
 
-    TICK_MS = 5_000
     PHASES = ("waiting", "review")
 
     def __init__(self, *, sessions: Callable[[], list[dict]], settings: Callable[[], tuple[bool, float]],
@@ -135,13 +142,18 @@ class WaitingCallout(QObject):
         self._rows: dict[tuple[str, str], dict] = {}
         self._phases: dict[tuple[str, str], str] = {}
         self._primed = False        # 第一次 sync 只记下现状：肥鱼启动时本来就在干活的会话不是「刚发了指令」
+        self._held = False          # 上一次检查时有到点的，但这会儿不该念
         self._timer = QTimer(self)
-        self._timer.setInterval(self.TICK_MS)
+        self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.check)
 
     def is_armed(self) -> bool:
         """定时器在不在转（= 还有没念过的等待，或者还有没备好的句子）。"""
         return bool(self._timer.isActive())
+
+    def next_check_ms(self) -> int | None:
+        """下一次检查在多少毫秒之后；定时器没转返回 None。"""
+        return int(self._timer.interval()) if self._timer.isActive() else None
 
     def sync(self) -> None:
         """会话清单变了（或设置变了）：对一遍谁在等、谁刚被发了指令，决定定时器转不转。"""
@@ -183,44 +195,68 @@ class WaitingCallout(QObject):
         """定时器的落点：补备还没备好的句子；到点、不用闭嘴、人又不在 → 念一句。"""
         enabled, seconds = self._settings()
         self._prepare_pending()
+        self._held = False
         if not enabled:
             self._arm()
             return
         now = self._clock()
-        due = [key for key, wait in self._waits.items() if not wait.said and not wait.quiet and now - wait.since >= seconds]
-        if not due or self._muted() or not self._away(seconds):
+        due = [key for key, wait in self._waits.items() if self._pending(wait) and now - wait.since >= GRACE]
+        if not due:
+            self._arm()
+            return
+        if self._muted() or not self._away(seconds):
+            self._held = True
             self._arm()
             return
         text = self._sentence(due)
         for key in due:
-            self._waits[key].said = True        # 先记下再发声：通道坏了也只试这一次，不每 5 秒撞一回
+            self._waits[key].said = True        # 先记下再发声：通道坏了也只试这一次，不每次检查都撞一回
         try:
             spoken = bool(self._speak(text))
         except Exception:
             log.exception("会话等你：语音播报出错")
             spoken = False
-        log.info("会话等你：%d 个会话到点，%s", len(due), "已念" if spoken else "语音通道没接住")
+        log.info("会话等你：念 %s，答完 %.1f 秒，%s", ",".join(key[1][:8] for key in due),
+                 now - min(self._waits[key].since for key in due), "已念" if spoken else "语音通道没接住")
         self._arm()
 
     # ------------------------------------------------------------ 内部
+    @staticmethod
+    def _pending(wait: _Wait) -> bool:
+        """还要念的等待：没念过、也不是安静的。"""
+        return not wait.said and not wait.quiet
+
+    def _next_delay(self) -> float | None:
+        """下一次检查在几秒之后；None = 没有要念、要备的。"""
+        delays = []
+        if self._settings()[0]:
+            now = self._clock()
+            for wait in self._waits.values():
+                if self._pending(wait):
+                    left = wait.since + GRACE - now
+                    delays.append(left if left > 0 else (RECHECK if self._held else 0.0))
+        if self._needs_prepare():
+            delays.append(PREPARE_RETRY)
+        return min(delays) if delays else None
+
     def _arm(self) -> None:
-        enabled, _seconds = self._settings()
-        wanted = ((bool(enabled) and any(not wait.said and not wait.quiet for wait in self._waits.values()))
-                  or self._needs_prepare())
-        if wanted and not self._timer.isActive():
-            self._timer.start()
-        elif not wanted and self._timer.isActive():
+        delay = self._next_delay()
+        if delay is None:
             self._timer.stop()
+        else:
+            self._timer.start(max(0, int(delay * 1000)))
 
     def _preparing(self) -> bool:
         return self._prepare is not None and (bool(self._settings()[0]) or bool(self._nudge_enabled()))
 
     def _unprepared(self) -> list[tuple[tuple[str, str], _Wait, str]]:
+        """还没备好的句子，先备要念的（刚答完的，几秒后就要用），再按等得久的在前（「下一个」先提它）。"""
         out = []
         for key, wait in self._waits.items():
             sentence = self._sentence([key])
             if wait.prepared != sentence and wait.prepare_tries < PREPARE_TRIES:
                 out.append((key, wait, sentence))
+        out.sort(key=lambda item: (not self._pending(item[1]), item[1].since))
         return out
 
     def _needs_prepare(self) -> bool:

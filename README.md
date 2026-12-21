@@ -86,8 +86,8 @@ The interface follows **Settings → General → Language** (中文 / English).
 A label only helps if you are looking. Both of these are off by default; turn them on in the config panorama under
 **Session sounds**.
 
-- **Say it when a conversation is waiting:** Claude finished or stopped for approval, and you haven't come back in
-  half a minute (no keyboard or mouse input, or another window in front). One spoken sentence names the
+- **Say it when a conversation is waiting:** Claude finished or stopped for approval, and you aren't looking (another
+  window in front, or no keyboard or mouse input for half a minute). Within seconds, one spoken sentence names the
   conversation. Once per wait; silent in Do Not Disturb, full screen, or while the fish is hidden.
 - **Next one:** the moment you send a prompt to one conversation, a bubble names the conversation that has waited
   longest and for how long. Click it to jump there.
