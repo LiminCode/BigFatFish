@@ -114,6 +114,30 @@ def test_motion_off_is_remembered_and_turns_the_gate_off(engine):
     assert out["plain"] is False and out["plainOff"] is True, "没给存的地方（看板）：照样能关，只是不记"
 
 
+def test_with_a_beat_it_stops_on_a_whole_beat_so_the_last_frame_is_the_resting_look(engine):
+    out = _gate(engine, """
+        var gate = motionGate(document, {beat: 4000}), out = {wall: gate.runningFor() === clock};
+        gate.wake(); out.atStart = gate.runningFor();
+        clock += 5000; gate.wake(); out.later = gate.runningFor();
+        clock += 7000; ring();
+        clock += 5000; ring(); out.offBeat = look();
+        clock += 3600; ring(); out.late = look();
+        gate.wake(); out.restarted = gate.runningFor();
+        clock += 12040; ring(); out.onBeat = look();
+        clock += 100; gate.wake(); clock += 3000; gate.wake(); clock += 9000; ring(); clock += 3000; ring(); out.waiting = look();
+        clock += 500; gate.wake(); out.poked = look();
+        clock += 500; ring(); out.stillUp = look();
+        return JSON.stringify(out);""")
+    assert out["wall"] is True and out["atStart"] == 0 and out["later"] == 5000, "runningFor：动效从（重新）开始到现在多久——页面拿它对节拍"
+    assert out["offBeat"] == {"cls": [], "alarms": [3000]}, "17 秒到点，离上一个整拍 1 秒：再等 3 秒到 20 秒那一拍（动画回到起点 = 静止的样子）"
+    assert out["late"] == {"cls": ["calm"], "alarms": []}, "只等这一次：闹钟来晚了（被降频的后台页面）也不再等下一拍"
+    assert out["restarted"] == 0, "从静止里醒来：动画从头起，拍子也从这一刻重新数"
+    assert out["onBeat"] == {"cls": ["calm"], "alarms": []}, "没人打断的一段正好是 3 拍：闹钟晚到几十毫秒算踩在拍上，直接停"
+    assert out["waiting"] == {"cls": [], "alarms": [1000]}
+    assert out["poked"] == {"cls": [], "alarms": [1000]} and out["stillUp"] == {"cls": [], "alarms": [11500]}, \
+        "等整拍的那 1 秒里又有动静：不停了，从那一下起接着放满 12 秒"
+
+
 # ───────────────────────── 会话看板 ─────────────────────────
 
 BOARD = CLOCK + """
@@ -130,16 +154,21 @@ def _board(engine, responses: list[str], steps: str) -> dict:
 def test_the_board_breathes_for_a_while_after_new_data_or_a_pointer_move_and_then_stands_still(engine):
     out = _board(engine, [_payload(_report()), NOTHING_NEW, _payload(_report(), revision=2), HANG], """
         out.painted = look(); out.synced = synced.slice();
-        clock += 12000; ring(); out.quiet = look();
-        clock += 600; _docListeners.pointermove({screenX: 3, screenY: 4}); out.moved = look(); out.resynced = synced.slice();
-        clock += 12000; ring(); out.quietAgain = look().cls;
+        clock += 5000; search(''); out.repainted = synced.slice(1);
+        clock += 7000; ring(); out.quiet = look();
+        clock += 600; _docListeners.pointermove({screenX: 3, screenY: 4}); out.moved = look(); out.resynced = synced.slice(2);
+        clock += 6000; _docListeners.pointermove({screenX: 9, screenY: 9});
+        clock += 6000; ring(); clock += 6000; ring(); out.offBeat = look();
+        clock += 2000; ring(); out.quietAgain = look().cls;
         tick(); out.fresh = look(); out.requests = requests.length;""")
     assert out["painted"] == {"cls": [], "alarms": [AWAKE_MS]}, "来了一份数据：放一段"
-    assert out["synced"] == [f"--sync=-{1700000000000 % AWAKE_MS}ms"]
+    assert out["synced"] == ["--sync=0ms"], "拍子从动效开始的那一刻数起：第一帧是每个动画的起点"
+    assert out["repainted"] == ["--sync=-5000ms"], "放到一半重画（打字搜索）：新的行接着这一拍，不跳回开头"
     assert out["quiet"] == {"cls": ["calm"], "alarms": []}, "没人动、数据没变：停成静止画面"
     assert out["moved"] == {"cls": [], "alarms": [AWAKE_MS]}, "鼠标在页面上动了"
-    assert out["resynced"][1:] == [f"--sync=-{(1700000000000 + 12600) % AWAKE_MS}ms"], \
-        "从静止里醒来：动画是从头起的，按此刻重对一次节拍（不然下一次重画会跳拍）"
+    assert out["resynced"] == ["--sync=0ms"], "从静止里醒来：动画是从头起的，拍子也从这一刻重新数（静止的样子 = 每个动画的起点，接得上）"
+    assert out["offBeat"] == {"cls": [], "alarms": [2000]}, \
+        "到点时离醒来 18 秒，呼吸（4 秒一口气）正在半路：等 2 秒到整拍再停——那一刻它回到最亮，和静止的样子一样"
     assert out["quietAgain"] == ["calm"]
     assert out["fresh"]["cls"] == [] and out["fresh"]["alarms"] == [AWAKE_MS] and out["requests"] == 4, "数据变了（新的一份）：又放一段"
 
@@ -238,5 +267,14 @@ def test_every_effect_on_the_board_stops_when_the_page_is_calm():
               for selector in selectors.split(",")}
     assert hidden == {"body.calm .fx-top", "body.calm .fx-bottom", "body.calm .fx-right"}, \
         "在跑的行边框上那三条光：不动的时候收起来（停在半路的一截光像坏了），只剩左边的绿色条"
-    assert "transition:opacity" in {selector.strip(): body for selector, body in rules}[".fx"], "停下来是淡过去的，不是跳一下"
+    assert "transition:opacity" in {selector.strip(): body for selector, body in rules}[".fx"], "三条光是淡出去、淡回来的"
+    # 呼吸和星星淡不了（动画被摘掉时浏览器直接跳到静止的值）：靠「每个动画的起点 = 静止的样子」+ 闸门停在整拍上（sessions.js 给 4 秒）
+    plain = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    starts = {name: re.search(r"@keyframes %s\{(?:0%%[^{]*|from)\{([^}]*)\}" % name, plain).group(1)
+              for name in re.findall(r"@keyframes ([\w-]+)\{", plain)}
+    assert starts["breath-edge"] == starts["breath-fill"] == "opacity:1", "呼吸从最亮起：静止时这两层就是不透明的"
+    assert starts["star-twinkle"] == "transform:scale(1) rotate(0deg);opacity:1" and "translateX(0)" in starts["run-x"] and "translateY(0)" in starts["run-y"]
+    periods = [float(seconds) for seconds in re.findall(r"animation:[\w-]+ ([\d.]+)s ", plain)]
+    assert len(periods) == 8 and all((4 / seconds).is_integer() for seconds in periods), "每 4 秒所有动画同时回到起点：闸门就停在这种时刻"
+    assert "LONGEST_CYCLE_MS = 4000" in (PAGE / "sessions.js").read_text(encoding="utf-8")
     assert "body.calm" not in "".join(selector for selector, _body in rules if "row" in selector), "底色、色条、框是静态样式：停了以后几种行照样分得开"

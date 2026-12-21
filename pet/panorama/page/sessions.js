@@ -271,12 +271,15 @@ export function sectionHtml(section, rows, S, view) {
   var THEME_KEY = 'sessions-theme', themePick = readTheme(local(THEME_KEY));   /* 这张看板自己选的明暗；空 = 跟肥鱼的主题 */
   var nextUp = '';               /* 此刻标着「下一个」的那一行的键（筛出来的里面等得最久的）；没有就是空 */
   var FLOW_BEAT_MS = 12000;      /* sessions.css 里几个动画的周期（4s、2s）都整除它 */
-  /* 告诉样式表「这一拍走到哪了」（负的 animation-delay）：新画出来的行、从静止里醒来的行都接着这个拍子，不各走各的 */
+  var LONGEST_CYCLE_MS = 4000;   /* 其中最长的那个：每过这么久，所有动画同时回到起点（= 静止的样子） */
+  /* 告诉样式表「这一拍走到哪了」（负的 animation-delay）：新画出来的行、从静止里醒来的行都接着同一个拍子，不各走各的。
+     拍子从动效（重新）开始的那一刻数起（motion.runningFor）：醒来的第一帧是每个动画的起点，和静止的样子接得上 */
   function beat() {
     var board = el('board');
-    if (board.style && board.style.setProperty) board.style.setProperty('--sync', -(Date.now() % FLOW_BEAT_MS) + 'ms');
+    if (board.style && board.style.setProperty) board.style.setProperty('--sync', -(motion.runningFor() % FLOW_BEAT_MS) + 'ms');
   }
-  var motion = motionGate(document, {onWake: beat});   /* 呼吸和流动只放一小段，之后静止（见 motion.js） */
+  /* 呼吸和流动只放一小段，之后静止；静下来的那一刻落在整拍上（见 motion.js） */
+  var motion = motionGate(document, {onWake: beat, beat: LONGEST_CYCLE_MS});
 
   function local(key, write) {   /* 本机记着的筛选和明暗；存不了（隐私模式、没有 localStorage）就只在这一页里 */
     try {

@@ -13,25 +13,41 @@
    指针没挪地方的 pointermove 不算：页面自己重画、指针底下换了元素时浏览器会补发一个——算进去的话，一只停在页面上的鼠标
    就能让动效永远停不下来。
 
-   onWake 只在「从静止里醒来」时调（先于摘掉 calm）：停掉的动画醒来是从头起的，页面要在这时重对节拍（看板的 --sync）。 */
+   停和醒要接得上（看板用；浏览器在动画被摘掉的那一刻不会从当时的值淡过去，是直接跳到静止的样子）：
+   - 页面把每个循环动画的起点做成静止的样子（看板的呼吸从最亮起、流动从原位起），并告诉闸门最长的周期 beat；
+   - 动效（重新）开始的那一刻记作 started：第一次 wake()、以及每次从静止里醒来。runningFor() 是从那一刻到现在过了多久，
+     页面拿它对节拍（看板的 --sync）——所以醒来的那一帧正好是每个动画的起点，和静止的样子接得上；
+   - 到点要停时再等到 started 之后的下一个整拍才加 calm：那一刻每个动画又回到起点。只等这一次，闹钟来晚了也不再等
+     （被浏览器降频的后台页面不会因此一直等下去）；离整拍不到 BEAT_SLACK_MS 就算踩在拍上。
+   onWake 只在「从静止里醒来」时调（started 已经记好，calm 还没摘）：页面在这时重对节拍。 */
 export const AWAKE_MS = 12000;
+const BEAT_SLACK_MS = 150;
 
 export function motionGate(doc, options) {
   var opts = options || {}, body = doc.body, until = 0, armed = false, calmed = false, lastX = null, lastY = null;
+  var started = 0, onBeat = false;
   var still = !!opts.store && opts.store.get(opts.key) === 'off';
   if (still) body.classList.add('still');
 
   function arm(ms) { armed = true; setTimeout(calmDown, ms); }
-  function calmDown() {            /* 闹钟到点：期间又有过动静就接着等到新的时刻，没有就停 */
+  function calmDown() {            /* 闹钟到点：期间又有过动静就接着等到新的时刻，没有就停（有 beat 的先等到整拍） */
     armed = false;
-    var left = until - Date.now();
+    var now = Date.now(), left = until - now;
+    if (left <= 0 && opts.beat && !onBeat) {
+      onBeat = true;
+      var into = (now - started) % opts.beat;
+      if (into >= BEAT_SLACK_MS) left = opts.beat - into;
+    }
     if (left > 0) { arm(left); return; }
     calmed = true;
     body.classList.add('calm');
   }
   function wake() {
     if (still) return;
-    until = Date.now() + AWAKE_MS;
+    var now = Date.now();
+    until = now + AWAKE_MS;
+    onBeat = false;
+    if (calmed || !started) started = now;
     if (calmed) {
       calmed = false;
       if (opts.onWake) opts.onWake();
@@ -52,6 +68,7 @@ export function motionGate(doc, options) {
 
   return {
     wake: wake,
+    runningFor: function () { return Date.now() - started; },     /* 动效从（重新）开始到现在过了多久 */
     still: function () { return still; },
     setStill: function (value) {     /* 返回现在是不是静止 */
       still = !!value;

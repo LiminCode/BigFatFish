@@ -117,14 +117,16 @@ main{padding-top:16px;padding-bottom:56px}
    收藏的对话标题是金色的渐变字（中间一段高光）；标了完成 / 搁置的不上色——那两栏的标题本来就是淡的。 */
 .star{display:inline-block;color:var(--star);font-size:22px;line-height:1;
   text-shadow:0 0 6px color-mix(in srgb,var(--star) 75%,transparent),0 0 14px color-mix(in srgb,var(--star) 45%,transparent);
-  transition:transform .6s,opacity .6s;animation:star-twinkle 2s ease-in-out var(--sync,0s) infinite}
-@keyframes star-twinkle{0%,100%{transform:scale(.9) rotate(-8deg);opacity:.75}50%{transform:scale(1.2) rotate(8deg);opacity:1}}
+  animation:star-twinkle 2s ease-in-out var(--sync,0s) infinite}
+@keyframes star-twinkle{0%,100%{transform:scale(1) rotate(0deg);opacity:1}25%{transform:scale(1.2) rotate(8deg);opacity:1}75%{transform:scale(.9) rotate(-8deg);opacity:.75}}
 .row.fav:not(.st-done):not(.st-parked) .name{background:linear-gradient(100deg,var(--star),var(--star-hi) 50%,var(--star));
   -webkit-background-clip:text;background-clip:text;color:transparent}
 .nx{background:var(--next);color:var(--on-fill);font-size:12px;font-weight:600;line-height:1.6;padding:0 7px;white-space:nowrap}
-/* 边亮得早、暗得晚，整片晚一步跟上：看上去是从边往中间漫 */
-@keyframes breath-edge{0%,100%{opacity:.3}40%{opacity:1}}
-@keyframes breath-fill{0%,12%,100%{opacity:0}55%{opacity:1}}
+/* 边先暗、先亮，整片晚一步跟上（暗下去晚 15%、亮起来晚 12%），两层同时到最亮：看上去是从边往中间漫。
+   每个动画都从静止的样子起步（呼吸从最亮、流动从原位、星星从不转不缩）：动效是放一段停一段的（见文件末尾的 body.calm），
+   起点 = 静止的样子，醒来的第一帧和停下的那一帧才都接得上。 */
+@keyframes breath-edge{0%,100%{opacity:1}60%{opacity:.3}}
+@keyframes breath-fill{0%,15%,100%{opacity:1}60%,72%{opacity:0}}
 /* 三条线都比行长（高）出一段渐变，挪一段正好接上；渐变从右端（上端）铺起，光头在每段的 92% 处 */
 .fx-top,.fx-bottom{left:-480px;width:calc(100% + 480px);height:2px;background:linear-gradient(90deg,transparent 30%,var(--run) 92%,transparent) right/480px 100% repeat-x}
 .fx-top{top:0;animation:run-x 4s linear var(--sync,0s) infinite}
@@ -192,8 +194,10 @@ main{padding-top:16px;padding-bottom:56px}
 @media (max-width:720px){.top{position:static}.wrap{padding:0 14px}.row{flex-wrap:wrap}.side{flex-direction:row;align-items:center;width:100%;justify-content:space-between;padding-left:26px}.acts{opacity:1}}
 /* 常开不占显卡（motion.js 的闸门）：数据没变、也没人在页面上动的时候 body 带 calm——呼吸、流动、星星都停。
    停下来的样子和下面「不要动效」的一样：等你的行是淡琥珀底 + 一圈琥珀的光（.fx-edge / .fx-fill 停在最亮），「下一个」是紫底 + 紫框，
-   在跑的行只剩左边的绿色条——边框上那三条光收起来（停在半路的一截光像坏了）。停和收都是淡过去的（.fx / .star 上的 transition：
-   动画摘掉的那一刻，从当时的透明度过渡到静止的值）。选择器前面多一个 body：比 .next .fx-edge 这种两段的更具体，一条就压得住。 */
+   在跑的行只剩左边的绿色条——边框上那三条光淡出去（.fx 上的 transition；停在半路的一截光像坏了）。
+   呼吸和星星不靠 transition：动画被摘掉的那一刻浏览器直接跳到静止的值，不会从当时的值淡过去。所以闸门把「停」放在整拍上
+   （sessions.js 给它最长的周期 4 秒）——那一刻每个动画正好在起点，也就是静止的样子，跳不跳看不出来。
+   选择器前面多一个 body：比 .next .fx-edge 这种两段的更具体，一条就压得住。 */
 body.calm .fx-edge,body.calm .fx-fill,body.calm .fx-top,body.calm .fx-bottom,body.calm .fx-right,body.calm .star{animation:none}
 body.calm .fx-top,body.calm .fx-bottom,body.calm .fx-right{opacity:0}
 /* 不要动效：呼吸和流动都停。等你的行剩淡琥珀底 + 边上一圈琥珀的光，「下一个」剩紫底 + 紫框 + 记号，在跑的行只剩左边的绿色条。
