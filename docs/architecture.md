@@ -11,8 +11,8 @@
 | 服务 | 调度、线程、IO、播放：`voice_chime_service.py`、`agent_link.py`、`todo_reminder.py`、各 `*_service.py` | Qt 惰性导入；不继承 `QObject` 的服务由 `AppShell` 持有引用，否则会被回收 |
 | 界面 | 窗口、设置、菜单、气泡、岛：`overlay_shell.py`、`modern_settings_dialog.py`、`context_menus/`、`island*.py` | 跨线程只经 queued 信号回 GUI 线程 |
 
-新功能按这三层各放一个模块（参照 `voice_chime.py` / `voice_chime_service.py` / `voice_chime_settings.py`），
-纯逻辑层先写先测。
+新功能按这三层各放一个模块（参照 `voice_chime.py` / `voice_chime_service.py`；设置不再写 Qt 页面，在
+`settings_table.py` 里声明一组，见[设置与右键菜单](settings-and-menu.md)的「设置变更门禁」），纯逻辑层先写先测。
 
 ## 红线（`tests/test_architecture.py` 守着）
 

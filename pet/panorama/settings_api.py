@@ -79,7 +79,7 @@ def describe(group: st.Group, raw) -> dict:
 
 def read(config, group_id: str) -> dict:
     group = _group(group_id)
-    return describe(group, config.get(group.config_key))
+    return describe(group, st.stored(group, config))
 
 
 def write(config, group_id: str, body, *, audit, source: str = "page") -> dict:
@@ -89,7 +89,7 @@ def write(config, group_id: str, body, *, audit, source: str = "page") -> dict:
             or not body["changes"]:
         raise SettingsError(400, "bad_request")
     config.reload()                                         # 先吸收盘上别的进程存下的改动
-    raw = config.get(group.config_key)
+    raw = st.stored(group, config)
     if body["base"] != st.version(group, raw):
         raise SettingsError(409, "stale", current=describe(group, raw))
     if not st.is_available(group):
@@ -101,9 +101,9 @@ def write(config, group_id: str, body, *, audit, source: str = "page") -> dict:
     changed = [key for key in body["changes"] if before[key] != after[key]]
     if changed:
         previous = copy.deepcopy(raw)
-        config.set(group.config_key, new_raw)
+        st.store(group, config, new_raw, changed)           # 平铺的组只动改了的那几个顶层键
         if not config.save():
-            config.set(group.config_key, previous)          # 没存上：内存里的值退回去，免得运行中的功能用上没落盘的设置
+            st.store(group, config, previous, changed)      # 没存上：内存里的值退回去，免得运行中的功能用上没落盘的设置
             raise SettingsError(500, "save_failed")
         audit.append([{"group": group.id, "setting": key, "old": before[key], "new": after[key], "source": source} for key in changed])
-    return {"changed": changed, **describe(group, config.get(group.config_key))}
+    return {"changed": changed, **describe(group, st.stored(group, config))}

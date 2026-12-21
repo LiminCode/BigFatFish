@@ -753,17 +753,7 @@ class ModernSettingsDialog(QDialog):
         # widget to a QScrollArea: that creates a second Qt ownership path when
         # its rows are reparented into the shared card system.
 
-        # 语音报时设置页（行在 _rebuild_domain_navigation 中拾入「语音」总域）
-        from .voice_chime_settings import VoiceChimeSettingsPage
-
-        self.voice_chime_page = VoiceChimeSettingsPage(self.config, self)
-        self.voice_chime_page.preview_requested.connect(self._on_voice_chime_preview)
-
-        # 节日提醒设置页（行在 _rebuild_domain_navigation 中拾入「语音」总域）
-        from .festival_settings import FestivalSettingsPage
-
-        self.festival_page = FestivalSettingsPage(self.config, self)
-
+        # 「语音」域的三组（声音、语音报时、节日提醒）都搬到配置全景了：行在 _rebuild_domain_navigation 里现建，只是跳转
         self._rebuild_domain_navigation()
         self.sidebar.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.sidebar.setCurrentRow(0)
@@ -805,13 +795,6 @@ class ModernSettingsDialog(QDialog):
         settings_pet_controls._apply_dialogue_scope_rows(self)
         # 行全部就位后标注窗口级键的生效范围（overlay 一窗多宠：只有子宠页需要）
         settings_pet_controls._apply_window_scope_rows(self)
-        if self.standalone:
-            # 独立进程本地宿主：试听改本地播放、节日试听本地演示、无 parent 时
-            # 读 runtime 状态文件避让肥鱼。逻辑全在 pet/settings_standalone.py，
-            # 这里只做接线（本文件有行数预算）。
-            from .settings_standalone import install_standalone_hooks
-
-            install_standalone_hooks(self)
 
     def _sync_menu_action_states(self, *_args) -> None:
         enabled = set(self.menu_available_actions)
@@ -1304,10 +1287,6 @@ class ModernSettingsDialog(QDialog):
             self.ai_page.setParent(self)
             self.ai_page.hide()
 
-        voice_chime_rows = list(self.voice_chime_page.findChildren(SettingRow))
-        claimed.update(voice_chime_rows)
-        festival_rows = list(self.festival_page.findChildren(SettingRow))
-        claimed.update(festival_rows)
         dialogue_rows = claim_prefix("dialogue_")
         automation = page_content(
             [
@@ -1385,15 +1364,14 @@ class ModernSettingsDialog(QDialog):
         )):
             briefing_layout.insertWidget(index, widget)
 
-        # 「语音」总域（2026-09-17 定稿口径）：只收鱼开口说话（TTS）类设置——
-        # 语音报时整组 + 节日提醒 12 行（原「自动化与联动」域，带 speak/TTS 播报
-        # 能力）。音效类回各自功能分组：点击音效 4 行回「互动 · 点击反馈」、
-        # 碰撞音效 2 行回「肥鱼」碰撞组；Agent 提示音效搬到了配置全景，原处那一行
-        # 「搬到配置全景了」留在 Agent 联动折叠框内。
+        # 「语音」总域：鱼开口说话（TTS）类设置。三组都搬到配置全景了（声音 2026-12-19，语音报时、节日提醒 2026-12-20；
+        # ADR 0014），这里每组只剩一行跳过去的按钮。行是这里现建的，不在 all_rows 里，也就不会掉进「待分类」。
+        # 音效类不属此域：点击音效在「互动 · 点击反馈」、碰撞音效在「肥鱼」碰撞组，Agent 提示音效的跳转行在 Agent 联动折叠框内。
         voice = page_content(
             [
-                (t("settings.dlg.spoken_time"), voice_chime_rows),
-                (t("settings.dlg.festival_reminders"), festival_rows),
+                (t("settings.tts.section"), [moved_row(self, "tts")]),
+                (t("settings.dlg.spoken_time"), [moved_row(self, "voice_chime")]),
+                (t("settings.dlg.festival_reminders"), [moved_row(self, "festival")]),
             ]
         )
 
@@ -1441,7 +1419,8 @@ class ModernSettingsDialog(QDialog):
             self._search_index = -1
             self.search_status.hide()
             return
-        matches = [row for row in self._search_rows if query in f"{row.label.text()} {row.hint_label.text()} {row.objectName()}".lower()]
+        matches = [row for row in self._search_rows if query in
+                   f"{row.label.text()} {row.hint_label.text()} {row.objectName()} {row.property('searchAliases') or ''}".lower()]
         if not matches:
             self._search_matches = []
             self._search_index = -1
@@ -1689,12 +1668,7 @@ class ModernSettingsDialog(QDialog):
         # agent_link 这个键这扇窗不再写（2026-11-21 起最后一组——提示音效——也搬到了配置全景；ADR 0014：一项设置一个编辑入口）
         self.config.set("todo_reminder_enabled", self.todo_reminder_check.isChecked())
         self.config.set("todo_reminder_lead_minutes", int(self.todo_reminder_lead_spin.value()))
-        # 语音报时设置页写回（仅写 voice_chime_* 11 键）
-        if self.voice_chime_page is not None:
-            self.voice_chime_page.apply_to_config()
-        # 节日提醒设置页写回（仅写 festival_reminder_* / festival_custom_* 10 键）
-        if self.festival_page is not None:
-            self.festival_page.apply_to_config()
+        # voice_chime_* / festival_* 这扇窗不再写（2026-12-20 搬到配置全景；ADR 0014：一项设置一个编辑入口）
         self.config.set(
             "context_menu_appearance",
             {
@@ -1751,23 +1725,6 @@ class ModernSettingsDialog(QDialog):
                 t("settings.dlg.settings_couldn_t_written_disk") + str(self.config.path),
             )
         return ok
-
-    def _on_voice_chime_preview(self, text: str) -> None:
-        """语音报时设置页「试听」：透传父级 AppShell 的手动报时入口。
-
-        父级（PetWindow / 对话框宿主）通过 on_voice_chime_now 暴露该能力；
-        未接线时静默忽略（仅设置界面无副作用）。
-        """
-        if self.standalone:
-            # 独立进程没有父级 AppShell：改走本地合成+播放通道（懒 import，
-            # 启动路径不加载 voice_chime_service/edge-tts）。
-            from .settings_standalone import preview_voice_chime
-
-            preview_voice_chime(self, text)
-            return
-        cb = getattr(self.parent(), "on_voice_chime_now", None)
-        if callable(cb):
-            cb(text)
 
     def reject(self) -> None:  # noqa: N802 - Qt API
         """Esc 路径与关闭按钮一致：保存设置并应用开机自启。"""

@@ -688,82 +688,39 @@ def test_missing_audio_channel_degrades_to_bubble_only(tmp_path):
     assert len(app.win.bubbles) == 1
 
 
-# ---------------------------------------------------------------- 设置页「立即试听」
-def _page(tmp_path):
-    from PySide6.QtWidgets import QApplication
+# ---------------------------------------------------------------- 配置全景上的「试听」
+# 2026-12-20 起节日提醒的设置在配置全景上改（设置表的 festival 组），总开关旁边的「试听」是页面上的动作
+# preview_festival：主进程里直接调 AppShell.trigger_festival_now。设置窗口那一页和它的按钮都删了。
 
+def test_the_page_preview_reaches_the_real_service_and_speaks_with_the_saved_settings(tmp_path):
+    """页面上的动作 -> 真实服务 remind_now -> 气泡；存着的设置开了语音播报就同时出声。总开关关着也照办。"""
     from pet.config import Config
-    from pet.festival_settings import FestivalSettingsPage
+    from pet.panorama import actions
 
-    QApplication.instance() or QApplication([])
-    return FestivalSettingsPage(Config(base=tmp_path))
-
-
-def test_settings_page_has_preview_row_with_button(tmp_path):
-    from pet.modern_settings_dialog import SettingRow
-
-    page = _page(tmp_path)
-    rows = {r.objectName() for r in page.findChildren(SettingRow)}
-    assert "settingRow_festival_preview" in rows
-    assert page.preview_btn.text() == "立即试听"
-
-
-def test_preview_click_emits_signal_and_writes_config(tmp_path):
-    page = _page(tmp_path)
-    seen: list[int] = []
-    page.preview_requested.connect(lambda: seen.append(1))
-    page.speak_check.setChecked(True)
-
-    page.preview_btn.click()
-
-    assert seen == [1], "试听应发出信号（供宿主/测试观察）"
-    assert page.config.get("festival_reminder_speak") is True, "试听前必须先落盘当前控件值"
-
-
-def test_preview_click_is_safe_without_any_host(tmp_path):
-    """没有宿主回调（独立构造/宿主未接线）时点击不得抛异常。"""
-    page = _page(tmp_path)
-    assert page._resolve_preview_callback() is None
-    page.preview_btn.click()  # 不得抛
-
-
-def test_preview_click_reaches_host_callback_end_to_end(tmp_path):
-    """按钮 -> 向上解析宿主回调 -> 真实服务 remind_now -> 气泡，整条链路打通。"""
-    from PySide6.QtWidgets import QWidget
-
-    page = _page(tmp_path)
+    cfg = Config(base=tmp_path)
+    cfg.set("festival_reminder_enabled", False)
+    cfg.set("festival_reminder_speak", True)
     channel = _Channel()
-    # 必须改**控件**而不是 config：点击会先 apply_to_config()，用控件值覆盖 config
-    # （这正是"先落盘再触发"的语义，直接改 config 会被冲掉）。
-    page.enabled_check.setChecked(True)
-    page.speak_check.setChecked(True)
-    service, app = _service(page.config, channel)
-    service.apply_config()
+    service, app = _service(cfg, channel)
+    handler = actions.preview_now("festival", service.remind_now)
 
-    host = QWidget()
-    host.on_festival_now = service.remind_now  # 模拟 AppShell 给窗口赋的入口
-    page.setParent(host)
+    out = handler({"group": "festival", "id": "festival_reminder_enabled", "value": False})
 
-    page.preview_btn.click()
-
+    assert out == {"group": "festival", "id": "festival_reminder_enabled", "state": "played"}
     assert app.win.bubbles, "试听必须产生气泡"
     assert channel.spoken == app.win.bubbles, "开启语音播报时试听应同时出声"
 
 
-def test_preview_resolution_survives_an_extra_parent_layer(tmp_path):
-    """向上解析必须容忍多一层包装（页面被 reparent 到中间容器时不失效）。"""
-    from PySide6.QtWidgets import QWidget
+def test_the_page_preview_only_answers_its_own_group():
+    from pet.panorama import actions
 
-    page = _page(tmp_path)
     called: list[int] = []
-    host = QWidget()
-    host.on_festival_now = lambda: called.append(1)
-    middle = QWidget(host)      # 中间多一层
-    page.setParent(middle)
-
-    page.preview_btn.click()
-
-    assert called == [1]
+    handler = actions.preview_now("festival", lambda: called.append(1))
+    for body in ({"group": "voice_chime"}, {"group": "tts", "id": "provider"}, {}, None, "festival"):
+        with pytest.raises(actions.ActionError) as refused:
+            handler(body)
+        assert (refused.value.status, refused.value.code) == (400, "bad_setting")
+    assert called == []
 
 
 def test_appshell_trigger_festival_now_reaches_service(tmp_path):
@@ -788,30 +745,3 @@ def test_appshell_trigger_festival_now_reaches_service(tmp_path):
 
     assert shell.festival_service is not None, "试听应懒创建服务（无视总开关）"
     shell._on_about_to_quit()
-
-
-def test_preview_rows_are_collected_into_domain_sections(tmp_path):
-    """试听行必须被域收集机制收进某个 SettingsSection（否则打包版里按钮会不见）。
-
-    历史事故：设置页里**没包在 SettingRow 内**的控件（含页面根布局里的按钮）不会
-    被 `_rebuild_domain_navigation` 收集，页面被移出 pages 后按钮直接消失——当时
-    的表现是"打包版看不到立即试听"。这里用**真实对话框**断言试听行确实落进了域卡片，
-    同时覆盖语音报时与节日提醒两个按钮（后者是本次新增）。
-    """
-    from PySide6.QtWidgets import QApplication
-
-    from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog
-    from pet.settings_widgets import SettingsSection
-
-    QApplication.instance() or QApplication([])
-    dialog = ModernSettingsDialog(Config(base=tmp_path), include_ai=False)
-    try:
-        sections = dialog.findChildren(SettingsSection)
-        for target in ("settingRow_festival_preview", "settingRow_voice_chime_preview"):
-            holders = [
-                s for s in sections if any(r.objectName() == target for r in s.rows)
-            ]
-            assert holders, f"{target} 未被任何域卡片收集（历史事故：打包版不可见）"
-    finally:
-        dialog.close()

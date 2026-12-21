@@ -143,8 +143,9 @@ def test_the_sections_do_not_make_the_map_wider_or_the_local_row_taller(engine):
     out = _run(engine, sources.build(facts))
     # 公司云端也按公司分列之后（Claude 的 connector 到了 Claude 账号下面）：没装 Antigravity 时少一列、云端多一行 connector（92）
     # 桌面布局是后加的一块功能磁贴（44 + 间距 10）：本机那一列多一块，整张图跟着高 54
-    assert out["width"] == before["width"] - 252 and out["height"] <= before["height"] + 36 + 92 + 54, \
-        "最多高出一行列头、一行 connector 和一块功能磁贴"
+    # 语音报时、节日提醒（2026-12-20 从设置窗口搬来）又是两块：再高 54 × 2。宽度不变——页面按总宽缩放，高了只是多滚一点
+    assert out["width"] == before["width"] - 252 and out["height"] <= before["height"] + 36 + 92 + 54 * 3, \
+        "最多高出一行列头、一行 connector 和三块功能磁贴"
     widths = {region["id"]: len({n["col"] for n in sources.build(_everything())["nodes"] if n["region"] == region["id"]})
               for region in sources.build(_everything())["regions"]}
     assert widths["win"] == 4 and widths["wsl"] == 3 and widths["cloud_work"] == 3 and widths["cloud_personal"] == 4 + ("voice" in _everything())

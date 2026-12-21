@@ -10,6 +10,13 @@
 **搬一组设置到页面上 = 在 ``GROUPS`` 里加一个 ``Group``。** 读和校验不另写：一律走那个功能自己的 ``normalize``，
 所以表里的默认值就是 ``normalize({})`` 的结果，页面上看到的就是功能实际生效的值。
 
+一组设置在配置里有两种存法（``stored`` / ``store`` 替调用方分开处理，别处不用知道是哪一种）：
+
+- **一个顶层键下的字典**（``config_key``）：``work_briefing``、``agent_link``、``tts`` 这些。项的 ``id`` 是字典里的位置；
+- **平铺**（``flat=True``，2026-12-20）：每一项就是 config.json 的一个顶层键，``id`` 就是键名（``voice_chime_enabled``）。
+  设置窗口里余下的域几乎都是这种。读的时候把这一组的键凑成一个字典交给 ``normalize``；写的时候只动改了的那几个键，
+  别的顶层键、同组里没改的键一个字不碰。它的 ``normalize`` 收、给的都是「顶层键 → 值」。
+
 一项设置要声明的东西对应 ``docs/settings-and-menu.md`` 里「准入记录」要求的字段：
 
 - ``id``：组内标识，也是它在那一组配置字典里的位置；点号表示下一层（``sources.jira``）；
@@ -26,7 +33,8 @@
 - ``labels``：只给下拉用——``((可选值, 文案键), ...)``，选项上显示的文字。没写的选项照原样显示值；写了的显示「文字 · 值」，
   值是空串时只显示文字（个人助理的「跟 AI 对话一致」就是存空串）；
 - ``action``：这一项旁边放一个动作按钮（``ACTIONS`` 里的一个名字，页面 ``POST /api/actions/<名字>``，带上组、项和此刻的值）。
-  现在只有 ``preview_sound``：试听一项音效设置选中的声音。动作不是改设置，处理器在 ``pet/panorama/actions.py``。
+  ``preview_sound`` 试听一项音效设置选中的声音，``preview_voice`` 按存着的声音设置念一句，``preview_chime`` 现在报一次时，
+  ``preview_festival`` 现在提醒一次今日节日。动作不是改设置，处理器在 ``pet/panorama/actions.py``。
 
 文字不在这里：标题和说明在字表里，键由 ``title_key`` / ``hint_key`` 给出（默认 ``settings.<组>.<id>`` 和它加 ``_hint``；
 从 Qt 设置窗口搬过来的那些直接沿用原来的键，不抄第二份）。
@@ -44,6 +52,7 @@ from typing import Any, Callable
 from . import capture_organize as co
 from . import claude_hooks
 from . import desktop_layout as dlay
+from . import festival_settings as fest
 from . import memory_distill as md
 from .click_sound import BUILTIN_AGENT_SOUNDS      # 导入时不碰 Qt（QtMultimedia 在它里面是惰性的）
 from . import session_card_themes as sct
@@ -52,6 +61,7 @@ from . import minimax_tts
 from . import slack_watch as sw
 from . import tts_settings as tts
 from . import vault_sync as vs
+from . import voice_chime as vc
 from . import work_briefing as wb
 from . import work_notes as wn
 from .voice_chime import VOICE_OPTIONS
@@ -60,7 +70,7 @@ ZONES = ("personal", "work")                # 这一组设置管的是哪个账�
 CONTROLS = ("toggle", "choice", "choice_or_text", "number", "text", "long_text", "lines", "records")
 COMMITS = ("immediate", "on_finish", "confirm")
 DISCLOSURES = ("primary", "advanced")
-ACTIONS = ("preview_sound", "preview_voice")   # 一项设置旁边能放的动作按钮
+ACTIONS = ("preview_sound", "preview_voice", "preview_chime", "preview_festival")   # 一项设置旁边能放的动作按钮
 _TEXT_CONTROLS = ("text", "long_text")
 
 
@@ -90,7 +100,7 @@ class Setting:
 class Group:
     id: str
     domain: str                             # 归哪个能力域（和 Qt 设置窗口的域同名）
-    config_key: str                         # 这一组存在 config.json 的哪个顶层键下
+    config_key: str                         # 这一组存在 config.json 的哪个顶层键下；平铺的组（flat）是空串
     zone: str
     normalize: Callable[[Any], dict]        # 那个功能自己的归一化：读、默认值、校验都靠它
     settings: tuple[Setting, ...]
@@ -98,6 +108,7 @@ class Group:
     available: Callable[[], bool] | None = None     # 这台机器上用不用得了；None = 总能用
     unavailable_text: str = ""              # 用不了时的说明（文案键）
     not_editable: dict = field(default_factory=dict)    # normalize 给出、但有意不放到页面上改的键 → 为什么
+    flat: bool = False                      # 平铺：每一项是 config.json 的一个顶层键（id = 键名），见模块说明
 
 
 def title_key(group: Group, setting: Setting) -> str:
@@ -142,6 +153,27 @@ def set_path(value: dict, path: str, item: Any) -> dict:
         current = current[part]
     current[parts[-1]] = item
     return out
+
+
+# ───────────────────────── 这一组在配置里存着的东西 ─────────────────────────
+
+def stored(group: Group, config) -> Any:
+    """这一组在配置里存着的原样（``config`` 只要有 ``get``），交给 ``values`` / ``version`` / ``check_changes`` 的那个 ``raw``。
+    平铺的组：把它自己的顶层键凑成一个字典（键的名单 = 它的 ``normalize`` 给出的那些），别的顶层键不进来。"""
+    if not group.flat:
+        return config.get(group.config_key)
+    return {key: config.get(key) for key in group.normalize({})}
+
+
+def store(group: Group, config, raw: dict, keys=None) -> None:
+    """把 ``check_changes`` 给出的整组新值放进配置（``config.set``，不落盘）。``keys`` 是这次真的变了的项。
+    字典存法的组整块换掉那一个键；平铺的组只动 ``keys`` 里的顶层键（不给 = 这一组全部），没改的原样留着。"""
+    if not group.flat:
+        config.set(group.config_key, raw)
+        return
+    for key in (group.normalize({}) if keys is None else keys):
+        if key in raw:
+            config.set(key, raw[key])
 
 
 # ───────────────────────── 读一组设置 ─────────────────────────
@@ -252,8 +284,8 @@ def group(group_id: str) -> Group:
 
 def group_for_config_key(config_key: str) -> str:
     """配置里这个顶层键下的设置已经搬到页面上了吗：搬了返回那一组的 id，没搬是空串。
-    配置全景的功能磁贴靠它决定出「设置」按钮，还是写「去设置窗口哪一页」。"""
-    return next((item.id for item in GROUPS if item.config_key == config_key), "")
+    配置全景的功能磁贴靠它决定出「设置」按钮，还是写「去设置窗口哪一页」。平铺的组没有这样一个键，磁贴自己写明是哪一组。"""
+    return next((item.id for item in GROUPS if config_key and item.config_key == config_key), "")
 
 
 # ───────────────────────── 自检 ─────────────────────────
@@ -281,8 +313,12 @@ def validate(groups: tuple[Group, ...] | None = None) -> None:
         if item.id in seen_groups:
             raise bad("duplicate group id")
         seen_groups.add(item.id)
-        if item.zone not in ZONES or not item.config_key or not item.settings:
-            raise bad("zone, config_key and settings are required")
+        if item.zone not in ZONES or not item.settings:
+            raise bad("zone and settings are required")
+        if bool(item.config_key) == item.flat:
+            raise bad("a group is stored either under one config_key or flat (top-level keys, no config_key), not both or neither")
+        if item.flat and any("." in setting.id for setting in item.settings):
+            raise bad("a flat group's setting ids are top-level config keys and cannot contain a dot")
         produced = flatten(item.normalize({}))
         by_id: dict[str, Setting] = {}
         for setting in item.settings:
@@ -529,6 +565,58 @@ GROUPS: tuple[Group, ...] = (
     ), title_key="settings.tts.section",
           not_editable={"paste_dir": "朗读页「长文转语音」里选，记的是上次的目录",
                         "paste_model": "朗读页「长文转语音」里选，记的是上次的模型"}),
+    # 语音报时（2026-12-20 从设置窗口「语音」搬来）：到点念一句时间，可带一句台词 / 歌词。**平铺的组**——9 项就是配置里的
+    # 9 个顶层键，键名和读它们的服务都没动。总开关旁边的「试听」现在报一次（不看总开关）。内置台词库是带 builtin 的长文本：
+    # 留空 = 用代码里的那一份（以后版本加了新句子跟着有），页面上显示出来能改，「恢复内置」一键还原。
+    # 自定义时间点只在频率选了「自定义」时用：它依赖的是一个下拉而不是开关，depends_on 表达不了，说明里写着。
+    Group("voice_chime", "voice", "", "personal", vc.normalize_settings, (
+        Setting("voice_chime_enabled", "toggle", action="preview_chime", text="settings.voice.enable_spoken_time",
+                hint="settings.voice.when_time_announced_aloud_schedule"),
+        Setting("voice_chime_schedule", "choice", choices=vc.SCHEDULE_KEYS,
+                labels=tuple((key, f"settings.voice.schedule_{key}") for key in vc.SCHEDULE_KEYS),
+                text="settings.voice.announcement_frequency", hint="settings.voice.hour_every_30_min_every"),
+        Setting("voice_chime_custom_times", "text", text="settings.voice.custom_times",
+                hint="settings.voice.only_used_custom_times_mode"),
+        Setting("voice_chime_show_bubble", "toggle", text="settings.voice.announcement_bubble",
+                hint="settings.voice.show_announcement_text_line_lyric"),
+        Setting("voice_chime_show_quote", "toggle", text="settings.voice.lines_lyrics",
+                hint="settings.voice.add_line_lyric_each_announcement"),
+        Setting("voice_chime_builtin_quotes_zh", "long_text", builtin=lambda _effective: vc.builtin_quotes_text("zh"),
+                text="settings.voice.builtin_lines_lyrics_chinese", hint="settings.voice.builtin_lines_hint_zh"),
+        Setting("voice_chime_custom_quotes_zh", "long_text", text="settings.voice.custom_lines_lyrics_chinese",
+                hint="settings.voice.one_per_line_if_filled"),
+        Setting("voice_chime_builtin_quotes_en", "long_text", builtin=lambda _effective: vc.builtin_quotes_text("en"),
+                text="settings.voice.builtin_lines_lyrics_english", hint="settings.voice.builtin_lines_hint_en"),
+        Setting("voice_chime_custom_quotes_en", "long_text", text="settings.voice.custom_lines_lyrics_english",
+                hint="settings.voice.one_per_line_same_rules"),
+    ), title_key="settings.dlg.spoken_time", flat=True),
+    # 节日提醒（同一天搬来，同样平铺）：节日 / 节气当天冒一句，可以念出来（用的是语音那一组的声音）。总开关旁边的「试听」
+    # 现在提醒一次今日节日。次数 1~6 照抄 festival_settings 的夹值；自定义时间清空会被退回 09:00，所以清空算 rejected。
+    Group("festival", "voice", "", "personal", fest.normalize_settings, (
+        Setting("festival_reminder_enabled", "toggle", action="preview_festival", text="settings.festival.enable_festival_reminders",
+                hint="settings.festival.festival_solar_term_day_fish"),
+        Setting("festival_reminder_cn", "toggle", text="settings.festival.chinese_festivals",
+                hint="settings.festival.spring_festival_lantern_festival_dragon"),
+        Setting("festival_reminder_solar_terms", "toggle", text="settings.festival.x_24_solar_terms",
+                hint="settings.festival.start_spring_rain_water_awakening"),
+        Setting("festival_reminder_west", "toggle", text="settings.festival.western_holidays",
+                hint="settings.festival.valentine_day_april_fools_day"),
+        Setting("festival_reminder_speak", "toggle", text="settings.festival.read_aloud",
+                hint="settings.festival.read_festival_reminder_aloud_voice"),
+        Setting("festival_reminder_mode", "choice", choices=fest.MODE_KEYS,
+                labels=tuple((key, f"settings.festival.mode_{key}") for key in fest.MODE_KEYS),
+                text="settings.festival.reminder_mode", hint="settings.festival.by_count_spreads_number_below"),
+        Setting("festival_reminder_count", "number", bounds=(fest.MIN_COUNT, fest.MAX_COUNT), unit="settings.unit.times",
+                text="settings.festival.reminders_per_day", hint="settings.festival.how_many_reminders_per_day"),
+        Setting("festival_reminder_times", "text", text="settings.festival.custom_reminder_times",
+                hint="settings.festival.only_used_custom_times_mode"),
+        Setting("festival_reminder_show_quote", "toggle", text="settings.festival.add_line",
+                hint="settings.festival.add_poem_saying_classic_quote"),
+        Setting("festival_custom_quotes_cn", "long_text", text="settings.festival.custom_chinese_lines",
+                hint="settings.festival.one_per_line_appended_built_2"),
+        Setting("festival_custom_quotes_west", "long_text", text="settings.festival.custom_western_lines",
+                hint="settings.festival.one_per_line_appended_built_3"),
+    ), title_key="settings.dlg.festival_reminders", flat=True),
     # 会话记忆蒸馏：一个配置键（memory_distill）分两组，和配置全景上的两块磁贴一一对应。
     # 个人侧这组还管抽取（总开关、扫不扫 WSL、保留几天、哪些目录算公司）：抽取在 Windows 这边跑，不靠 WSL。
     # 个人侧的模型存空串 = 跟 AI 对话一致；公司侧的模型名拼进 shell 命令（claude -p --model），过 normalize 的白名单。

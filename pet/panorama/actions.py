@@ -41,6 +41,9 @@ PREVIEW_VOICE_ACTION = "preview_voice"
 #: 语音来源磁贴上的「现在检查」
 CHECK_VOICE_ACTION = "check_voice"
 OPEN_PASTE_ACTION = "open_reading_paste"
+#: 语音报时、节日提醒两组总开关旁边的「试听」：现在报一次 / 现在提醒一次
+PREVIEW_CHIME_ACTION = "preview_chime"
+PREVIEW_FESTIVAL_ACTION = "preview_festival"
 
 
 def preview_voice(speak: Callable[[], bool]) -> Callable[[object], dict]:
@@ -50,6 +53,18 @@ def preview_voice(speak: Callable[[], bool]) -> Callable[[object], dict]:
         if not isinstance(body, dict) or body.get("group") != "tts":
             raise ActionError(400, "bad_setting")
         return {"group": "tts", "id": str(body.get("id") or ""), "state": "played" if speak() else "failed"}
+    return run
+
+
+def preview_now(group_id: str, trigger: Callable[[], object]) -> Callable[[object], dict]:
+    """一组设置总开关旁边的「试听」：请肥鱼**现在**做一次——报一次时（``preview_chime``）、提醒一次今日节日
+    （``preview_festival``）。``trigger`` 在界面线程上调，按存着的设置办，不看那一组的总开关（和右键菜单里那两项同一个入口）。
+    只认自己那一组发来的请求，别的 400。回 ``played``；``trigger`` 抛了由服务翻成 500。"""
+    def run(body) -> dict:
+        if not isinstance(body, dict) or body.get("group") != group_id:
+            raise ActionError(400, "bad_setting")
+        trigger()
+        return {"group": group_id, "id": str(body.get("id") or ""), "state": "played"}
     return run
 
 
@@ -110,7 +125,7 @@ def preview_sound(config_of: Callable[[], object | None], play: Callable[..., ob
         config = config_of()
         if config is None:
             raise ActionError(503, "no_config")
-        values = st.values(group, config.get(group.config_key))
+        values = st.values(group, st.stored(group, config))
         value = body.get("value", values[setting.id])
         if not isinstance(value, str):
             raise ActionError(400, "bad_value")

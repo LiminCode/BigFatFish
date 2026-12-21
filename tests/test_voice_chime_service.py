@@ -273,34 +273,33 @@ def test_is_running_tracks_timer_state(tmp_path, monkeypatch):
 # ------------------------------------------------------------ 设置页
 
 
-def test_settings_page_opens_with_invalid_persisted_values(tmp_path):
-    """非法持久化值不得让设置页打不开（不能把用户挡在设置界面外）。"""
-    from pet.voice_chime_settings import VoiceChimeSettingsPage
+def test_an_invalid_persisted_schedule_reads_as_hourly_on_the_page(tmp_path):
+    """非法持久化值不得让这一组读不出来（不能把用户挡在设置外）：页面上看到的是功能实际会用的整点。"""
+    from pet.panorama import settings_api
 
-    _qapp()
     cfg = Config(base=tmp_path)
     cfg.set("voice_chime_schedule", "no-such-mode")
 
-    page = VoiceChimeSettingsPage(cfg)
+    rows = {row["id"]: row for row in settings_api.read(cfg, "voice_chime")["settings"]}
 
-    assert page.schedule_select.currentData() == "hourly"
+    assert rows["voice_chime_schedule"]["value"] == "hourly"
 
 
-def test_settings_page_keeps_schedule_and_leaves_the_voice_parameters_to_the_panorama(tmp_path):
-    """设置页写回 → 落盘 → 重新加载。音色 / 语速 / 音调 / 音量搬到了配置全景，这一页保存时不许碰它们。"""
-    from pet.voice_chime_settings import VoiceChimeSettingsPage
+def test_a_page_write_keeps_the_schedule_and_leaves_the_voice_parameters_alone(tmp_path):
+    """页面写入 → 落盘 → 重新加载。音色 / 语速 / 音调 / 音量在语音那一组（tts 键），这一组写入时不许碰它们。"""
+    from pet import settings_audit
+    from pet import settings_table as st
+    from pet.panorama import settings_api
 
-    _qapp()
     cfg = Config(base=tmp_path)
     cfg.set("tts", {"edge_voice": "zh-CN-YunxiNeural", "rate": 15, "pitch": -10, "volume": 65})
-    page = VoiceChimeSettingsPage(cfg)
-    assert not hasattr(page, "voice_select") and not hasattr(page, "rate_spin")
-    assert page.tts_open_panorama is not None
-    page.enabled_check.setChecked(True)
-    page.schedule_select.setCurrentData("custom")
-    page.custom_edit.setText("08:30, 12:00")
-    page.apply_to_config()
-    cfg.save()
+    assert cfg.save()
+    group = st.group("voice_chime")
+    assert not {s.id for s in group.settings} & {"edge_voice", "rate", "pitch", "volume", "tts"}
+    base = settings_api.read(cfg, "voice_chime")["version"]
+    settings_api.write(cfg, "voice_chime", {"base": base, "changes": {
+        "voice_chime_enabled": True, "voice_chime_schedule": "custom", "voice_chime_custom_times": "08:30, 12:00"}},
+        audit=settings_audit.AuditLog(tmp_path / "audit.jsonl"))
 
     reloaded = Config(base=tmp_path)
     assert reloaded.get("voice_chime_enabled") is True

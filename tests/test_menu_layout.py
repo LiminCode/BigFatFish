@@ -858,7 +858,7 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     assert owner("menu_theme") == "菜单"
     assert owner("dynamic_island_enabled") == "桌面组件"
     assert owner("api_url") == "AI 与对话"
-    assert owner("voice_chime_enabled") == "语音"
+    assert owner("voice_chime_moved") == "语音"
     assert owner("music_lyric") == "肥鱼"
     assert "待分类（开发期）" not in [
         label.text() for label in dialog.findChildren(settings_mod.QLabel)
@@ -867,57 +867,51 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     app.processEvents()
 
 
-def test_voice_chime_rows_live_only_in_their_own_sidebar_domain(tmp_path, monkeypatch):
-    """「语音报时」自 2026-09-17 起收在「语音」总域：voice_chime_* 行只落在该域，
-    automation 页不再持有。
-
-    历史事故：设置页里没包进 SettingRow 的控件不会被域收集机制搬运，页面移出
-    pages 后直接消失——这里把「立即试听」按钮所在行也一起断言。
-    """
+def test_voice_chime_and_festival_moved_to_panorama_leave_one_jump_row_each(tmp_path, monkeypatch):
+    """语音报时、节日提醒 2026-12-20 搬到配置全景（ADR 0014：一项设置一个编辑入口）：设置窗口里这两组的控件
+    一个不剩，「语音」域里各留一行「搬到配置全景了」，按钮经指令通道请主进程打开配置全景并翻到那一组；
+    这扇窗保存时不再写 voice_chime_* / festival_* 的任何一个键（页面刚改的值不会被盖回去）。"""
     from PySide6.QtWidgets import QApplication
 
     from pet import modern_settings_dialog as settings_mod
+    from pet import overlay_settings_command as command
+    from pet import settings_table
     from pet.config import Config
     from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
+    config = Config(tmp_path)
+    dialog = ModernSettingsDialog(config, include_ai=True)
     try:
         labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-        assert "语音" in labels
-        chime_page = dialog.pages.widget(labels.index("语音"))
-        automation_page = dialog.pages.widget(labels.index("自动化与联动"))
+        voice_page = dialog.pages.widget(labels.index("语音"))
+        names = {row.objectName() for row in dialog.findChildren(SettingRow)}
+        assert {n for n in names if n.startswith(("settingRow_voice_chime", "settingRow_festival"))} == \
+            {"settingRow_voice_chime_moved", "settingRow_festival_moved"}
+        assert not hasattr(dialog, "voice_chime_page") and not hasattr(dialog, "festival_page")
+        sent = []
+        monkeypatch.setattr(command, "write_command", lambda directory, name, **extra: sent.append((name, extra)) or True)
+        for group_id in ("tts", "voice_chime", "festival"):
+            row = dialog.findChild(SettingRow, f"settingRow_{group_id}_moved")
+            assert row is not None and voice_page.isAncestorOf(row), group_id
+            getattr(dialog, f"{group_id}_open_panorama").click()
+        assert sent == [(command.CMD_OPEN_PANORAMA, {"focus": group_id}) for group_id in ("tts", "voice_chime", "festival")]
 
-        rows = [
-            row for row in dialog.findChildren(SettingRow)
-            if row.objectName().startswith("settingRow_voice_chime_")
-        ]
-        assert rows, "语音报时设置行必须存在"
-        for row in rows:
-            assert chime_page.isAncestorOf(row), f"{row.objectName()} 不在「语音」域"
-            assert not automation_page.isAncestorOf(row), (
-                f"{row.objectName()} 仍残留在「自动化与联动」域"
-            )
-
-        preview_row = dialog.findChild(SettingRow, "settingRow_voice_chime_preview")
-        assert preview_row is not None, "「立即试听」必须在 SettingRow 内才不会被域收集漏掉"
-        assert chime_page.isAncestorOf(preview_row)
-        assert chime_page.isAncestorOf(dialog.voice_chime_page.preview_btn)
-        assert dialog.voice_chime_page.preview_btn.isVisibleTo(chime_page), (
-            "试听按钮在新域里必须可见（历史事故：打包版不可见）"
-        )
-        previews: list[str] = []
-        dialog.voice_chime_page.preview_requested.connect(previews.append)
-        dialog.voice_chime_page.preview_btn.click()
-        assert previews == [""], "搬家后「立即试听」仍须照常发信号（功能不变）"
+        # 另一头（页面）刚把这两组改了：这扇窗保存时不许把它们写回自己打开时的旧值
+        owned = [key for group_id in ("voice_chime", "festival") for key in settings_table.group(group_id).normalize({})]
+        written = []
+        original = config.set
+        monkeypatch.setattr(config, "set", lambda key, value: (written.append(key), original(key, value))[1])
+        assert dialog._write_config()
+        assert written and not set(written) & set(owned)
     finally:
         dialog.reject()
         app.processEvents()
 
 
-def test_voice_chime_search_jumps_to_its_own_sidebar_domain(tmp_path, monkeypatch):
-    """搜索命中语音报时行时，侧边栏应跳到「语音」总域。"""
+def test_searching_a_moved_voice_setting_by_its_old_name_lands_on_the_jump_row(tmp_path, monkeypatch):
+    """搜「报时频率」这类搬走了的设置名：跳到「语音」域里那一组的跳转行（搜索别名 = 那一组每一项的标题）。"""
     from PySide6.QtWidgets import QApplication
 
     from pet import modern_settings_dialog as settings_mod
@@ -928,10 +922,13 @@ def test_voice_chime_search_jumps_to_its_own_sidebar_domain(tmp_path, monkeypatc
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     try:
-        dialog.search_edit.setText("报时频率")
-        app.processEvents()
-        assert dialog.sidebar.currentItem().text() == "语音"
-        assert dialog.search_status.text() == "1/1 · 报时频率"
+        for query, row_name in (("报时频率", "settingRow_voice_chime_moved"), ("提醒方式", "settingRow_festival_moved"),
+                                ("语速", "settingRow_tts_moved")):
+            dialog.search_edit.setText(query)
+            app.processEvents()
+            assert dialog.sidebar.currentItem().text() == "语音", query
+            assert [row.objectName() for row in dialog._search_matches] == [row_name], query
+        assert dialog.search_status.text() == "1/1 · 设置在哪"
     finally:
         dialog.reject()
         app.processEvents()
@@ -961,8 +958,8 @@ def _section_title(section) -> str:
 
 
 def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
-    """「语音」域按 2026-09-17 定稿口径只收鱼开口说话（TTS）类设置：
-    语音报时组 + 节日提醒组（节日提醒原在「自动化与联动」域，但带 speak/TTS 播报）。
+    """「语音」域按 2026-09-17 定稿口径只收鱼开口说话（TTS）类设置：声音、语音报时、节日提醒三组——
+    2026-12-20 起三组都在配置全景上改，这里每组只剩一行跳转。
 
     音效类不属此域：点击音效回「互动 · 点击反馈」、碰撞音效回「肥鱼」碰撞组
     （见下面两个用例），Agent 提示音效仍留在 Agent 联动折叠框。
@@ -982,26 +979,19 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
         automation_page = dialog.pages.widget(labels.index("自动化与联动"))
 
         all_rows = dialog.findChildren(SettingRow)
-        chime_rows = [r for r in all_rows if r.objectName().startswith("settingRow_voice_chime_")]
-        festival_rows = [r for r in all_rows if r.objectName().startswith("settingRow_festival")]
-        # 语音报时页的行（音色参数已搬到配置全景）：锁「整组都在、
-        # 一个不漏」，行本身不动，只是被域收集机制 reparent 进「语音」域。
-        assert len(chime_rows) == 10, "语音报时整组 10 行（含两份内置台词库）都必须在「语音」域"
-        # 音色 / 语速 / 音调 / 音量搬到了配置全景：原地只留一行「搬走了」+ 打开按钮。
-        moved = dialog.findChild(SettingRow, "settingRow_tts_moved")
-        assert moved is not None and voice_page.isAncestorOf(moved)
-        assert len(festival_rows) == 12, "节日提醒 12 行整体移入「语音」域"
-        for item in chime_rows + festival_rows:
+        moved = [r for r in all_rows if r.objectName() in ("settingRow_tts_moved", "settingRow_voice_chime_moved",
+                                                          "settingRow_festival_moved")]
+        assert len(moved) == 3
+        for item in moved:
             assert voice_page.isAncestorOf(item), f"{item.objectName()} 必须在「语音」域"
-            assert not automation_page.isAncestorOf(item), (
-                f"{item.objectName()} 仍残留在「自动化与联动」域"
-            )
+            assert not automation_page.isAncestorOf(item), f"{item.objectName()} 仍残留在「自动化与联动」域"
+        assert set(voice_page.findChildren(SettingRow)) == set(moved), "「语音」域里除了三行跳转没有别的行"
 
         section_titles = [
             label.text()
             for label in voice_page.findChildren(settings_mod.QLabel, "sectionTitle")
         ]
-        assert section_titles == ["语音报时", "节日提醒"]
+        assert section_titles == ["语音", "语音报时", "节日提醒"]
 
         # 音效类三组都不在「语音」域（各自回原功能分组，行本身仍照常存在）。
         for setting_id in (
@@ -1157,7 +1147,7 @@ def test_agent_sound_settings_moved_to_panorama_leave_one_jump_row_in_agent_link
 
 def test_sound_and_festival_search_jump_to_owning_domains(tmp_path, monkeypatch):
     """搜索按「语音」定稿口径跳域：点击音效 → 互动、碰撞音效 → 肥鱼、
-    节日提醒 / 语音报时 → 语音、Agent 提示音 → 自动化与联动。"""
+    节日提醒 / 语音报时 → 语音（搬到配置全景后命中的是那一组的跳转行）、Agent 提示音 → 自动化与联动。"""
     from PySide6.QtWidgets import QApplication
 
     from pet import modern_settings_dialog as settings_mod
@@ -1179,7 +1169,7 @@ def test_sound_and_festival_search_jump_to_owning_domains(tmp_path, monkeypatch)
             ("碰撞音量", "肥鱼", False),
             ("报时频率", "语音", True),
             ("节日提醒", "语音", True),
-            ("立即试听", "语音", True),
+            ("提醒次数", "语音", True),
             ("link_sounds_moved", "自动化与联动", True),
         )
         for query, domain, should_be_visible in cases:

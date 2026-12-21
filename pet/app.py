@@ -3997,6 +3997,11 @@ class AppShell:
                               panorama_notes.SLACK_WATCH: panorama_notes.check_slack(slack_watch_service)}),
                          panorama_actions.PREVIEW_SOUND_ACTION: panorama_actions.preview_sound(lambda: self.config),
                          panorama_actions.PREVIEW_VOICE_ACTION: panorama_actions.preview_voice(self._preview_voice),
+                         # 语音报时 / 节日提醒两组总开关旁边的「试听」：和右键菜单「立即报时」「今日节日」同一个入口
+                         panorama_actions.PREVIEW_CHIME_ACTION: panorama_actions.preview_now(
+                             "voice_chime", lambda: self.trigger_voice_chime_now()),
+                         panorama_actions.PREVIEW_FESTIVAL_ACTION: panorama_actions.preview_now(
+                             "festival", lambda: self.trigger_festival_now()),
                          panorama_actions.OPEN_PASTE_ACTION: panorama_actions.open_reading_paste(self.open_reading_paste),
                          panorama_actions.CHECK_VOICE_ACTION: panorama_actions.check_voice(
                              lambda: tts_settings.normalize(self.config.get(tts_settings.CONFIG_KEY)),
