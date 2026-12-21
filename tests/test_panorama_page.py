@@ -32,6 +32,10 @@ var document = {getElementById: function (id) { return _els[id] || (_els[id] = _
   querySelectorAll: function () { return []; }, body: _el(), documentElement: {lang: ''}, title: '', visibilityState: 'visible',
   addEventListener: function (type, fn) { _docListeners[type] = fn; }};
 var addEventListener = function () { _listeners++; }, navigator = {};
+// 动效闸门（motion.js）的闹钟（回调叫 calmDown）单放在 _calm 里：数 timers 的测试不用管它，要它到点的测试自己取
+var _calm = [];
+function _calmTimer(fn, ms) { if (!fn || fn.name !== 'calmDown') return false; _calm.push({fn: fn, ms: ms}); return true; }
+var setTimeout = function (fn, ms) { _calmTimer(fn, ms); };
 function AbortController() { this.signal = {}; this.abort = function () { _aborted++; }; }
 """
 
@@ -42,7 +46,7 @@ var requests = [], openedSettings = [], lastApi = null;
 var sessionStorage = {getItem: function (k) { return k in store ? store[k] : null; }, setItem: function (k, v) { store[k] = v; }};
 var history = {replaceState: function (a, b, url) { replaced.push(url); location.hash = ''; }};
 var location = {hash: '', pathname: '/', reload: function () { reloads++; }};
-var setTimeout = function (fn) { timers.push(fn); }, setInterval = function (fn) { intervals.push(fn); };
+var setTimeout = function (fn, ms) { if (!_calmTimer(fn, ms)) timers.push(fn); }, setInterval = function (fn) { intervals.push(fn); };
 function settled(value, failed) {
   return {then: function (ok, err) {
     var handler = failed ? err : ok;

@@ -47,7 +47,7 @@ REVIEW_SCRIPT_TAG = '<script type="module" src="/review.js"></script>'
 #: 会话看板（``/report/sessions``，见 ``sessions.py``）：所有对话一张表、在页面上清点，同一条数据路、自己的外壳和模块。
 SESSIONS_SHELL = "sessions.html"
 SESSIONS_STYLES = ("tokens.css", "sessions.css")
-SESSIONS_MODULES = ("util.js", "client.js", "sessions.js")
+SESSIONS_MODULES = ("util.js", "client.js", "motion.js", "sessions.js")     # motion.js：动效闸门，和配置全景共用
 SESSIONS_SCRIPT_TAG = '<script type="module" src="/sessions.js"></script>'
 #: 朗读页（``/report/reading``，见 ``reading_page.py``）：收件箱、朗读库、占用；播放器（``player.js``）和复习页共用。
 READING_SHELL = "reading.html"
@@ -62,7 +62,7 @@ PAGE_SHELLS = {"report": (REPORT_SHELL, REPORT_SCRIPT_TAG), "notes": (NOTES_SHEL
 #: 本机服务把它们一个个发出去，浏览器按 import 自己装配；离线快照没法这样（``file://`` 页面加载不了模块），
 #: 所以 ``bundle()`` 按这个顺序把它们拼成一段普通脚本。加模块就在这里登记。
 MODULES = ("util.js", "layout.js", "roads.js", "draw.js", "viewer.js", "memory.js", "form.js", "settings.js", "repair.js",
-           "timeline.js", "interact.js", "app.js", "client.js", "boot.js")
+           "timeline.js", "motion.js", "interact.js", "app.js", "client.js", "boot.js")
 #: 本机服务发的静态文件：名字 → 内容类型。**都不含用户数据**，所以不要令牌。
 ASSETS = {**{name: "text/css; charset=utf-8"
              for name in STYLES + REPORT_STYLES + NOTES_STYLES + REVIEW_STYLES + SESSIONS_STYLES + READING_STYLES},
@@ -77,7 +77,7 @@ ICON_LINK = '<link rel="icon" type="image/svg+xml" href="/%s">'
 _IMPORT_LINE = re.compile(r"^import \{\w+(?:, \w+)*\} from '\./[a-z]+\.js';\n", re.M)
 _EXPORT_PREFIX = re.compile(r"^export (?=(?:function|const) )", re.M)
 _LEFTOVER = re.compile(r"^\s*(?:import|export)\b", re.M)
-PAGE_KEYS = ("title", "search_placeholder", "motion_on", "motion_off", "help_title", "help_text", "quests_title", "no_quests",
+PAGE_KEYS = ("title", "search_placeholder", "motion_on", "motion_off", "motion_tip", "help_title", "help_text", "quests_title", "no_quests",
              "uses", "used_by", "open_vscode", "copy_path", "copied", "settings_at", "settings_hint", "footer", "pending",
              "lost", "view", "view_needs_service", "viewer_close", "viewer_loading", "viewer_failed", "viewer_empty",
              "viewer_truncated", "viewer_managed", "viewer_more", "viewer_binary", "memory_button", "memory_title", "memory_global",

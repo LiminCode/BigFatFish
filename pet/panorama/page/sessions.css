@@ -96,11 +96,12 @@ main{padding-top:16px;padding-bottom:56px}
    只动 transform / opacity（合成器上跑：不重排、不重画）。重画换了新元素时靠 --sync（负的延迟，sessions.js 重画时写）
    接着上一拍走，不跳回开头；延迟写在 animation 简写里——单写 animation-delay 会被后面规则的简写盖回 0。
    连续地动，不用 steps()：试过限成每秒 30 步省显卡，真屏幕上看得出一格一格（docs/session-board.md 有两种的数字）。
-   底色、色条、框都是静态样式：停掉动效（文件末尾的 prefers-reduced-motion）后几种照样分得开。 */
+   底色、色条、框都是静态样式：停掉动效（文件末尾的 body.calm 和 prefers-reduced-motion）后几种照样分得开。
+   这些效果不是一直放：来了新的一份、或者人在页面上动的那一小段时间里放，之后 body.calm 把它们停成静止画面（见文件末尾）。 */
 .row.flow,.row.run{overflow:hidden;overflow:clip}
 .row.flow{background:color-mix(in srgb,var(--warn) 7%,var(--m-tile))}
 .row.flow:hover{background:color-mix(in srgb,var(--warn) 7%,var(--m-tile-hover))}
-.fx{position:absolute;pointer-events:none}
+.fx{position:absolute;pointer-events:none;transition:opacity .6s}
 .fx-edge{left:0;top:0;right:0;bottom:0;box-shadow:inset 0 0 26px color-mix(in srgb,var(--warn) 55%,transparent);
   animation:breath-edge 4s ease-in-out var(--sync,0s) infinite}
 .fx-fill{left:0;top:0;right:0;bottom:0;background:color-mix(in srgb,var(--warn) 15%,transparent);
@@ -117,13 +118,15 @@ main{padding-top:16px;padding-bottom:56px}
 .star{display:inline-block;color:var(--star);font-size:22px;line-height:1;
   text-shadow:0 0 6px color-mix(in srgb,var(--star) 75%,transparent),0 0 14px color-mix(in srgb,var(--star) 45%,transparent);
   animation:star-twinkle 2s ease-in-out var(--sync,0s) infinite}
-@keyframes star-twinkle{0%,100%{transform:scale(.9) rotate(-8deg);opacity:.75}50%{transform:scale(1.2) rotate(8deg);opacity:1}}
+@keyframes star-twinkle{0%,100%{transform:scale(1) rotate(0deg);opacity:1}25%{transform:scale(1.2) rotate(8deg);opacity:1}75%{transform:scale(.9) rotate(-8deg);opacity:.75}}
 .row.fav:not(.st-done):not(.st-parked) .name{background:linear-gradient(100deg,var(--star),var(--star-hi) 50%,var(--star));
   -webkit-background-clip:text;background-clip:text;color:transparent}
 .nx{background:var(--next);color:var(--on-fill);font-size:12px;font-weight:600;line-height:1.6;padding:0 7px;white-space:nowrap}
-/* 边亮得早、暗得晚，整片晚一步跟上：看上去是从边往中间漫 */
-@keyframes breath-edge{0%,100%{opacity:.3}40%{opacity:1}}
-@keyframes breath-fill{0%,12%,100%{opacity:0}55%{opacity:1}}
+/* 边先暗、先亮，整片晚一步跟上（暗下去晚 15%、亮起来晚 12%），两层同时到最亮：看上去是从边往中间漫。
+   每个动画都从静止的样子起步（呼吸从最亮、流动从原位、星星从不转不缩）：动效是放一段停一段的（见文件末尾的 body.calm），
+   起点 = 静止的样子，醒来的第一帧和停下的那一帧才都接得上。 */
+@keyframes breath-edge{0%,100%{opacity:1}60%{opacity:.3}}
+@keyframes breath-fill{0%,15%,100%{opacity:1}60%,72%{opacity:0}}
 /* 三条线都比行长（高）出一段渐变，挪一段正好接上；渐变从右端（上端）铺起，光头在每段的 92% 处 */
 .fx-top,.fx-bottom{left:-480px;width:calc(100% + 480px);height:2px;background:linear-gradient(90deg,transparent 30%,var(--run) 92%,transparent) right/480px 100% repeat-x}
 .fx-top{top:0;animation:run-x 4s linear var(--sync,0s) infinite}
@@ -189,6 +192,14 @@ main{padding-top:16px;padding-bottom:56px}
 .more code{font:12.5px/1.5 "Cascadia Mono",Consolas,monospace;color:var(--m-text);background:var(--m-page);padding:1px 7px;overflow-wrap:anywhere;white-space:pre-wrap}
 .more .size{color:var(--m-muted);font-size:12px}
 @media (max-width:720px){.top{position:static}.wrap{padding:0 14px}.row{flex-wrap:wrap}.side{flex-direction:row;align-items:center;width:100%;justify-content:space-between;padding-left:26px}.acts{opacity:1}}
+/* 常开不占显卡（motion.js 的闸门）：数据没变、也没人在页面上动的时候 body 带 calm——呼吸、流动、星星都停。
+   停下来的样子和下面「不要动效」的一样：等你的行是淡琥珀底 + 一圈琥珀的光（.fx-edge / .fx-fill 停在最亮），「下一个」是紫底 + 紫框，
+   在跑的行只剩左边的绿色条——边框上那三条光淡出去（.fx 上的 transition；停在半路的一截光像坏了）。
+   呼吸和星星不靠 transition：动画被摘掉的那一刻浏览器直接跳到静止的值，不会从当时的值淡过去。所以闸门把「停」放在整拍上
+   （sessions.js 给它最长的周期 4 秒）——那一刻每个动画正好在起点，也就是静止的样子，跳不跳看不出来。
+   选择器前面多一个 body：比 .next .fx-edge 这种两段的更具体，一条就压得住。 */
+body.calm .fx-edge,body.calm .fx-fill,body.calm .fx-top,body.calm .fx-bottom,body.calm .fx-right,body.calm .star{animation:none}
+body.calm .fx-top,body.calm .fx-bottom,body.calm .fx-right{opacity:0}
 /* 不要动效：呼吸和流动都停。等你的行剩淡琥珀底 + 边上一圈琥珀的光，「下一个」剩紫底 + 紫框 + 记号，在跑的行只剩左边的绿色条。
    带动画的规则要按原样的选择器一条条点名：只写 .fx-edge 的话，更具体的 .next .fx-edge 还在动 */
 @media (prefers-reduced-motion:reduce){.row,.acts{transition:none}

@@ -5,11 +5,13 @@
    筛选还记在本机（localStorage），重开页面照旧。看板自己的深色 / 浅色也记在那里（顶上的钮）：没点过就跟服务给的（肥鱼「外观」里的主题），
    点过的算数，只管这一张页面。
    「等你」那一栏里有 Claude 停着等人的行（row.wait > 0）整片颜色在呼吸，其中等得最久的一行是「下一个」（nextKey）；在干活的行边框上有光在走。
-   效果全在 sessions.css 里，这里只给行加类名和几个空元素。顶上的「下一个 ↓」点了才滚过去——重画、来新数据都不替人滚屏。
+   效果全在 sessions.css 里，这里只给行加类名和几个空元素。它们不是一直动：来了新的一份、或者人在页面上动鼠标 / 键盘时放一小段，
+   之后停成静止画面（motion.js 的闸门；常开着的看板不该一直占着显卡）。顶上的「下一个 ↓」点了才滚过去——重画、来新数据都不替人滚屏。
    改东西一律 POST /api/actions/session_board {op, keys | key, days?, text?, on?}：done / park / keep / note / fav / jump / rescan。
    页面不自己改表，等服务的新数据。 */
 import {esc, ago, ICONS} from './util.js';
 import {takeToken, makeApi, follow, banner} from './client.js';
+import {motionGate} from './motion.js';
 
 /* 看板自己的图标（24×24 线描，描边跟字色走）：阶段、来源、WSL、标签页、详情各项。认不出的不画 */
 var BOARD_ICONS = {
@@ -269,6 +271,15 @@ export function sectionHtml(section, rows, S, view) {
   var THEME_KEY = 'sessions-theme', themePick = readTheme(local(THEME_KEY));   /* 这张看板自己选的明暗；空 = 跟肥鱼的主题 */
   var nextUp = '';               /* 此刻标着「下一个」的那一行的键（筛出来的里面等得最久的）；没有就是空 */
   var FLOW_BEAT_MS = 12000;      /* sessions.css 里几个动画的周期（4s、2s）都整除它 */
+  var LONGEST_CYCLE_MS = 4000;   /* 其中最长的那个：每过这么久，所有动画同时回到起点（= 静止的样子） */
+  /* 告诉样式表「这一拍走到哪了」（负的 animation-delay）：新画出来的行、从静止里醒来的行都接着同一个拍子，不各走各的。
+     拍子从动效（重新）开始的那一刻数起（motion.runningFor）：醒来的第一帧是每个动画的起点，和静止的样子接得上 */
+  function beat() {
+    var board = el('board');
+    if (board.style && board.style.setProperty) board.style.setProperty('--sync', -(motion.runningFor() % FLOW_BEAT_MS) + 'ms');
+  }
+  /* 呼吸和流动只放一小段，之后静止；静下来的那一刻落在整拍上（见 motion.js） */
+  var motion = motionGate(document, {onWake: beat, beat: LONGEST_CYCLE_MS});
 
   function local(key, write) {   /* 本机记着的筛选和明暗；存不了（隐私模式、没有 localStorage）就只在这一页里 */
     try {
@@ -322,11 +333,10 @@ export function sectionHtml(section, rows, S, view) {
       html += sectionHtml(section, rows, S, {folded: !!folded[section.id] && !finding, open: open, parking: parking, editing: editing,
         draft: draft, park: R.park || [], next: nextUp});
     });
-    /* 重画会把每一行换成新的元素，动画跟着从头来：告诉样式表「这一拍走到哪了」（负的 animation-delay），新的行接着流，不跳回开头。
-       只在重画时写这一个值；流动本身没有脚本、没有定时器 */
-    var board = el('board');
-    if (board.style && board.style.setProperty) board.style.setProperty('--sync', -(Date.now() % FLOW_BEAT_MS) + 'ms');
-    board.innerHTML = html;
+    /* 重画会把每一行换成新的元素，动画跟着从头来：先对一次拍（beat），新的行接着流，不跳回开头。
+       只在重画和从静止里醒来时写这一个值；流动本身没有脚本 */
+    beat();
+    el('board').innerHTML = html;
     el('next').hidden = !nextUp;
     el('empty').hidden = count > 0;
     el('empty').textContent = filtering ? (S.sessions_no_match || '') : (S.sessions_empty || '');
@@ -345,6 +355,7 @@ export function sectionHtml(section, rows, S, view) {
     R = data.report || {};
     S = data.strings || {};
     document.documentElement.lang = data.page.lang;
+    motion.wake();               /* 来了新的一份：呼吸和流动放一段 */
     applyTheme();
     document.title = data.page.title;
     el('title').textContent = R.title || '';
