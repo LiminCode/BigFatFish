@@ -20,6 +20,8 @@
   --tile-shadow:0 4px 12px rgba(40,55,70,.24);--glow:#000;--managed:#1f86b8;
   --p1:#d93025;--p2:#b85a00;--src-jira:#3b7dc4;--src-pr:#7a62b8;--src-calendar:#2f8f86}
 *{box-sizing:border-box}
+/* 整页就一屏高：左边地图、右边侧栏各管各的滚轮，页面自己不滚（窗口实在太矮时才滚） */
+html,body{height:100%}body{display:flex;flex-direction:column}body>*{flex:none}
 html,body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif}
 header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--rule);position:sticky;top:0;background:var(--bg);z-index:5}
 header h1{font-size:18px;font-weight:600;margin:0}
@@ -33,13 +35,21 @@ header input:focus{outline:2px solid var(--m-accent);outline-offset:-1px}
 .chip i{display:inline-block;width:18px;height:3px}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;color:var(--muted);font-size:12px;padding:6px 16px 0}
 .legend span{display:inline-flex;align-items:center;gap:6px}
-.layout{display:grid;grid-template-columns:minmax(0,1fr) 8px var(--aside-w,380px);gap:0 6px;padding:10px 16px 14px;align-items:start}
+.layout{flex:1;min-height:380px;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr) 8px var(--aside-w,380px);gap:0 6px;padding:10px 16px}
 /* 两列之间的把手：拖动改 --aside-w（interact.js），悬停 / 拖动时亮一条 */
-.gutter{align-self:stretch;min-height:200px;cursor:col-resize;position:sticky;top:60px;border-left:2px solid transparent;margin-left:3px;transition:border-color .12s}
+.gutter{cursor:col-resize;border-left:2px solid transparent;margin-left:3px;transition:border-color .12s}
 .gutter:hover,.gutter.drag{border-color:var(--m-accent)}
-@media (max-width:1280px){.layout{grid-template-columns:minmax(0,1fr)}.gutter{display:none}}
-.stage{overflow:auto;background:var(--stage)}
-.map{position:relative;transform-origin:0 0}
+@media (max-width:1280px){.layout{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,3fr) minmax(0,2fr);gap:10px 0;min-height:600px}.gutter{display:none}}
+@media (max-width:1280px) and (orientation:portrait){.layout{grid-template-rows:minmax(0,1fr) minmax(0,1fr)}}      /* 竖屏：地图本来就矮，多给侧栏一点 */
+.stage{position:relative;overflow:clip;background:var(--stage);touch-action:none;user-select:none}
+.stage.roomy{cursor:grab}.stage.drag,.stage.drag *{cursor:grabbing!important}
+.map{position:absolute;left:0;top:0;transform-origin:0 0}
+.stage.glide .map{transition:transform .18s ease-out}
+/* 缩放的按钮：浮在地图右下角 */
+.zoom{position:absolute;right:12px;bottom:12px;z-index:3;display:flex;align-items:center;background:var(--sheet);border:1px solid var(--sheet-edge);box-shadow:var(--tile-shadow);cursor:default}
+.zoom button{min-width:30px;height:28px;padding:0 9px;border:0;background:none;color:var(--text);font:inherit;font-size:13px;cursor:pointer}
+.zoom button:hover:not(:disabled){background:var(--chip-hover)}.zoom button:disabled{color:var(--faint);cursor:default}
+.zoom b{min-width:44px;text-align:center;font-size:12px;font-weight:600;color:var(--muted)}
 .band{--zc:var(--zc-d);background:var(--bf-d);position:absolute;border-top:3px solid var(--zc)}
 .band>b{position:absolute;left:14px;top:8px;font-size:13px;font-weight:600;color:var(--zc);letter-spacing:.2em}
 :root[data-theme="light"] .band{--zc:var(--zc-l);background:var(--bf-l)}
@@ -122,10 +132,11 @@ svg.roads{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 .map.focus .edge:not(.on){opacity:.05}
 .map.focus .edge.on .rail{opacity:.6}
 .map.focus .frame,.map.focus .cap{opacity:.5}
-aside{display:flex;flex-direction:column;gap:14px;position:sticky;top:60px}
+aside{display:flex;flex-direction:column;gap:14px;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+aside>*{flex:none}
 .card{background:var(--panel);padding:14px 16px}
 /* 右栏里的时间轴（timeline.js）：占详情那张卡的位置，自己滚动；表格列比整页窄一档 */
-.card.tl{--m-tile-hover:var(--chip-on);display:flex;flex-direction:column;max-height:calc(100vh - 90px)}.card.tl[hidden]{display:none}
+.card.tl{--m-tile-hover:var(--chip-on);display:flex;flex-direction:column;max-height:100%}.card.tl[hidden]{display:none}
 .tlhead{display:flex;align-items:center;gap:8px}.tlhead h2{margin:0 auto 0 0}
 .tl .tlmeta{margin:6px 0 4px;font-size:12px;color:var(--muted)}
 .tl .tlbody{flex:1;min-height:0;overflow:auto;margin-right:-8px;padding-right:8px}
@@ -248,7 +259,7 @@ aside{display:flex;flex-direction:column;gap:14px;position:sticky;top:60px}
 .hint{color:var(--muted);font-size:12px}
 .pending{margin:8px 16px 0;padding:6px 12px;background:var(--note-warn);color:var(--warn);font-size:12.5px;animation:blink 1.6s ease-in-out infinite}
 .pending.lost{background:var(--note-bad);color:var(--bad);animation:none}
-footer{color:var(--faint);font-size:12px;padding:0 16px 18px}
+footer{color:var(--faint);font-size:12px;padding:0 16px 10px}
 @keyframes flow{to{stroke-dashoffset:-22}}
 @keyframes blink{50%{opacity:.25}}
 @keyframes throb{50%{opacity:.45}}
@@ -268,3 +279,4 @@ body.calm *:not(.tile):not(.p-cloud),body.calm *::after{animation:none!important
 body.calm .region.p-cloud{animation-play-state:paused}
 body.still *,body.still *::after{animation:none!important}
 @media (prefers-reduced-motion:reduce){*,*::after{animation:none!important}}
+@media (prefers-reduced-motion:reduce){.stage.glide .map{transition:none}}

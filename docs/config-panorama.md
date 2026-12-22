@@ -22,7 +22,7 @@
 | `pet/panorama/places.py` | 存储画在图上哪里：`PLACES`（一个地方 = 几个根 + 分区 + 列 + 谁往这里写）、`OWN_TILE`、`ALSO_ON` |
 | `pet/panorama/model.py` | 图模型 `Graph`：账号带 `ZONES`、层 `TIERS`、分区、列、节点、连线、待处理；状态取值校验。没有坐标 |
 | `pet/panorama/sources.py` | 来源：若干 `@source` 纯函数，把事实翻译成节点 / 连线 / 待处理；`build(facts)` |
-| `pet/panorama/page/` | 页面代码，两种交付方式共用：`shell.html`（外壳）、`app.css`，和一组原生模块——`util.js`（转义、图标、颜色）、`layout.js`（版面）、`roads.js`（走线）、`draw.js`（画）、`viewer.js`（文件查看面板）、`memory.js`（记忆一览面板）、`form.js`（设置表单）、`settings.js`（设置面板：开、关、跨重画存活）、`repair.js`（待处理里的「修复」）、`timeline.js`（右栏里的时间轴）、`motion.js`（动效闸门：循环的动画只放一小段，会话看板也用它）、`interact.js`（追踪、详情、搜索、筛选）、`app.js`（`start(G)` 把四步串起来）、`client.js`（取令牌、带令牌的 fetch、`api.blob` 取音频，各张页共用）、`player.js`（朗读的播放器：blob → `<audio>`、倍速，复习页和朗读页共用）、`boot.js`（入口：数据从哪来、等新数据、连接断了）；报告页自己的 `report.html` / `report.css` / `report.js`；`activity.css`（时间轴的样式，两张页共用） |
+| `pet/panorama/page/` | 页面代码，两种交付方式共用：`shell.html`（外壳）、`app.css`，和一组原生模块——`util.js`（转义、图标、颜色）、`layout.js`（版面）、`roads.js`（走线）、`draw.js`（画）、`viewer.js`（文件查看面板）、`memory.js`（记忆一览面板）、`form.js`（设置表单）、`settings.js`（设置面板：开、关、跨重画存活）、`repair.js`（待处理里的「修复」）、`timeline.js`（右栏里的时间轴）、`motion.js`（动效闸门：循环的动画只放一小段，会话看板也用它）、`zoom.js`（地图的缩放和拖动）、`interact.js`（追踪、详情、搜索、筛选）、`app.js`（`start(G)` 把四步串起来）、`client.js`（取令牌、带令牌的 fetch、`api.blob` 取音频，各张页共用）、`player.js`（朗读的播放器：blob → `<audio>`、倍速，复习页和朗读页共用）、`boot.js`（入口：数据从哪来、等新数据、连接断了）；报告页自己的 `report.html` / `report.css` / `report.js`；`activity.css`（时间轴的样式，两张页共用） |
 | `pet/panorama/render.py` | 把图变成页面要的那份数据（`page_data` / `payload`）；`shell()` / `asset()` 给本机服务；`render()` / `write()` 出离线快照 |
 | `pet/panorama/service.py` | `PanoramaService`：应用里的后台两段采集与发布；持有本机服务 |
 | `pet/panorama/server.py` | 本机回环服务 `PanoramaServer` + 路由表 `Router`：生命周期、守门检查、分发。**只用标准库、不碰 Qt** |
@@ -94,7 +94,13 @@
     贵是因为这些动画（`stroke-dashoffset`、`box-shadow`、`background-position`）都要主线程每帧重画，不是合成器上的 `transform` / `opacity`。
 - 磁贴的尺寸在 `layout.js` 的 `SZ`。账号、模型服务、GitHub 那几块（`big`）和 connector（`tall`）同为 206×82、图标在左，
   同一行对得齐；高度正好放标题、副标题和两行字，所以来源给 `big` 的 `lines` 最多两行。
-- **页面按地图总宽缩放整张图**（`interact.js` 的 `fit`），所以多一列，所有字都会变小：同类的东西叠在一列里，不要一块占一列。
+- **地图能单独缩放、拖动**（`zoom.js`，2026-12-22）：滚轮以指针为中心缩放，放大后按住拖动，右下角有 − / 倍数 / + / 复位。只改 `.map` 的
+  `transform`，不重画。没缩放过 = 整张图放进左栏、居中（最多 1.3 倍），也是能缩到的最小；缩放过记「倍数 + 左栏正中对着地图上的哪一点」，
+  存 `localStorage` 的 `panorama-view`，重画、改窗口大小、下次打开都还看着同一处。拖动挪够 4px 才算，拖完补的那次点击吞掉，不会误选磁贴。
+  选中的磁贴或弹出的面板有一部分在视野外时自动挪进来（`reveal`），看得见的不动。
+- **没缩放时整张图缩到放得下**，所以多一列、多一行，所有字都会变小：同类的东西叠在一列里，不要一块占一列。
+- **左右两栏各管各的滚轮**：整页就一屏高，页面自己不滚；右栏（`#side`）自己上下滚，滚到头也不会带动别的。点了磁贴、待处理、「用到」里的跳转，
+  右栏回到最上面（详情在那儿）；数据更新重画不动它。窄于 1280px 时上面地图、下面侧栏，规矩一样。
 - **云端按公司分列**，两侧一样，列的先后就是 `sources.FAMILY_COLUMNS`：个人侧是 Claude（账号 + 它的 connector）、Google（Antigravity、
   Gemini）、模型服务、GitHub；公司侧是 Claude（账号 + 它的 connector）、Google（Antigravity 账号 + 它的 connector）、GitHub。
   这一层的高度由最高的一列决定，全堆在一列里下面就空出一大片；加一家公司先看能不能补进矮的那一列。
@@ -303,7 +309,7 @@ provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--
 - **相对时间**：事实和说明里长得像 `YYYY-MM-DD HH:MM(:SS)` 的值，后面补「· N 分钟 / 小时 / 天前」（`util.ago`，不到 1 分钟是
   「刚刚」，未来时间不补），按画的那一刻算——数据更新会重画，所以不另起定时器。
 - **右栏能拖宽**：两列之间有一条把手（`#gutter`），拖动改 CSS 变量 `--aside-w`（`util.clampAside`：300–720px，默认 380），松手存
-  `localStorage`，双击复原；地图随之 `fit()` 重算缩放。窄于 1280px 的单栏版面把手藏起。离线快照同一套外壳，也能用。
+  `localStorage`，双击复原；地图跟着重算。窄于 1280px 的单栏版面把手藏起。离线快照同一套外壳，也能用。
 
 ### 工作空间（「项目与会话」磁贴）
 

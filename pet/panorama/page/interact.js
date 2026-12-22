@@ -10,6 +10,7 @@ import {actionButton, runAction} from './repair.js';
 import {timelinePanel} from './timeline.js';
 import {motionGate} from './motion.js';
 import {themeSwitch} from './theme.js';
+import {camera} from './zoom.js';
 
 /* 详情里列表的状态放在模块里（不随重画丢）：哪些条目展开着（磁贴 id + 条目名）、每块磁贴的筛选词、「全部展开」。
    「全部展开」和右栏宽度还存 localStorage——只是这个浏览器的便利，不进配置。 */
@@ -21,17 +22,20 @@ let expandAll = store.get('panorama-rows') === 'all';
    顶栏「动效：开 / 关」的选择也记在这个浏览器里，模块一装载就照着摆好——选了「关」的，图还没画就是静止的（见 motion.js）。 */
 const motion = motionGate(document, {store, key: 'panorama-motion'});
 const theme = themeSwitch(document, store, 'panorama-theme');      /* 明暗：同样整页一个 */
+const cam = camera(document, store, 'panorama-view');      /* 地图的缩放和拖动：同样整页一个（见 zoom.js） */
 
 export function interact(M, E, map, kept, api) {
-const {G, R, N, W, H} = M;
+const {G, R, N, W, H, flies} = M;
 const S = G.strings, STATE = S.state, ESTATE = S.edge_state;
 const off = new AbortController(), on = {signal: off.signal};
 const files = viewer(api, S, on);
 const memo = memory(G, S, on, api ? files.open : null);
 const panel = settingsPanel(api, S);      /* 整页只有一个，重画时拿到的还是它（见 settings.js） */
 const tl = timelinePanel(api, S);        /* 右栏里的时间轴：同样整页一个，跨重画开着（见 timeline.js） */
+/* 右栏自己滚动；点了什么要看详情时回到最上面，详情在那儿 */
+const toTop = () => { document.getElementById('side').scrollTop = 0; };
 /* 动作按钮：show=panel 的在右栏里看，不发；别的照旧发。用户自己点了磁贴 / 跳到某块磁贴（pick）就把详情放回来 */
-const press = act => act.disabled ? undefined : act.dataset.show === 'panel' ? tl.openFrom(act) : runAction(api, S, act);
+const press = act => act.disabled ? undefined : act.dataset.show === 'panel' ? (toTop(), tl.openFrom(act)) : runAction(api, S, act);
 const pick = id => { if (id) tl.close(); select(N[id] ? id : null); };
 /* 「查看」按钮：从肥鱼打开的页面才有服务可问；离线快照里按钮是灰的，悬停说明为什么 */
 const viewBtn = (store, title, cls) => `<button class="${cls}" data-view="${esc(store)}" data-title="${esc(title)}"${api ? '' : ` disabled title="${esc(S.view_needs_service)}"`}>${esc(S.view)}</button>`;
@@ -58,7 +62,8 @@ function select(id) { selected = id; lineOn = null; document.getElementById('q')
   seeds.forEach(k => { const t = trace(k); t.ns.forEach(x => ns.add(x)); t.es.forEach(x => es.add(x)); });
   /* 会展开的磁贴和它的子磁贴没有连线，没有什么可追踪：只描边，不把整张图压暗 */
   if (n.folder || n.parent) paint(null, null); else paint(ns, es);
-  detail(id); }
+  detail(id);
+  if (drawn) { toTop(); cam.reveal(flies.find(f => f.id === folderOf(id)) || n); } }      /* 从右栏跳过去的可能在视野外面 */
 function detail(id) { const box = document.getElementById('detail');
   if (!id) { box.innerHTML = `<h2>${esc(S.help_title)}</h2><p class="hint">${esc(S.help_text).split('\n').join('<br>')}</p>`; return; }
   const n = N[id], k = G.kinds[n.kind] || {}, out = E.filter(e => e.from === id), inn = E.filter(e => e.to === id), src = n.source || {};
@@ -133,13 +138,12 @@ document.getElementById('q').addEventListener('input', ev => search(ev.target.va
 document.getElementById('motion').addEventListener('click', ev => { ev.target.textContent = motion.setStill(!motion.still()) ? S.motion_off : S.motion_on; }, on);
 const sample = (st, text) => `<span><svg width="54" height="12"><g class="edge st-${st}" style="--lc:#3fc9bb"><path class="rail" d="${st === 'broken' ? 'M2 6H20M34 6H52' : 'M2 6H52'}"/><path class="flow" d="M2 6H52"/>${st === 'broken' ? '<g class="cut" transform="translate(27 6) scale(.7)"><circle r="7.5"/><path d="M-3 -3L3 3M3 -3L-3 3"/></g>' : ''}</g></svg>${text}</span>`;
 document.getElementById('legend').innerHTML = ['live', 'ok', 'warn', 'broken', 'unknown', 'off'].map(st => sample(st, esc(ESTATE[st]))).join('');
-function fit() { const st = document.getElementById('stage'), s = Math.max(.45, Math.min(1.3, st.clientWidth / W));
-  map.style.transform = `scale(${s})`; st.style.height = Math.ceil(H * s) + 14 + 'px'; }
-addEventListener('resize', fit, on); fit();
-/* 右栏宽度：拖两列之间的把手改 --aside-w，松手存起来，双击复原；地图跟着重算缩放。单栏（窄屏）时把手藏着。 */
+cam.map(W, H, S);
+addEventListener('resize', cam.fit, on);
+/* 右栏宽度：拖两列之间的把手改 --aside-w，松手存起来，双击复原；地图跟着重算。单栏（窄屏）时把手藏着。 */
 const gutter = document.getElementById('gutter'), rootStyle = document.documentElement && document.documentElement.style;
 function setAside(px, persist) { if (!rootStyle || !rootStyle.setProperty) return; const w = clampAside(px); rootStyle.setProperty('--aside-w', w + 'px');
-  if (persist) store.set('panorama-aside', String(w)); fit(); }
+  if (persist) store.set('panorama-aside', String(w)); cam.fit(); }
 if (gutter) { gutter.title = S.gutter_tip || ''; const saved = store.get('panorama-aside'); if (saved) setAside(saved);
   gutter.addEventListener('pointerdown', ev => { ev.preventDefault(); gutter.classList.add('drag'); let last = null;
     const move = e => { last = clampAside(innerWidth - e.clientX - 16); setAside(last); };
