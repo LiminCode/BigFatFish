@@ -44,6 +44,7 @@ export function rgb(h, s, v) { const f = k => { const x = (k + h / 60) % 6; retu
   return `rgb(${f(5)},${f(3)},${f(1)})`; }
 export const soften = (hex, ks = .6, kv = .8) => { const [h, s, v] = hsv(hex); return rgb(h, s * ks, v * kv); };
 export const tint = (hex, kv) => { const [h, s] = hsv(hex); return rgb(h, Math.min(s, .55) * .5, kv); };
+export const pale = (hex, ks, kv) => { const [h, s] = hsv(hex); return rgb(h, Math.min(s, 1) * ks, kv); };
 
 /* 「3 小时前」：值长得像 YYYY-MM-DD HH:MM(:SS) 才算，别的给空串；now 可注入（测试）。不到 1 分钟是「刚刚」。 */
 export function ago(value, S, now) {

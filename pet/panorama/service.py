@@ -30,7 +30,7 @@ from PySide6.QtCore import QObject, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication
 
-from . import SESSION_FILE, features, probes, render, settings_api, sources
+from . import SESSION_FILE, features, probes, render, reports, settings_api, sources
 from .actions import ActionError
 from .feed import Feed
 from .settings_api import Busy
@@ -117,6 +117,7 @@ class PanoramaService(QObject):
         self._open_app = open_app or (_open_in_app_window if open_page is None else (lambda url: False))
         self._spawn = spawn or _spawn_thread
         self._server = server                   # 第一次要开页面时才创建（见 _page_target）
+        self._theme = "dark"                    # 肥鱼的明暗：只在界面线程上读（要问系统调色板），发布时带给页面
         self._feed = Feed()                     # 发布台：采集线程往上放，本机服务的请求线程来取、来等
         self._generation = 0
         self._busy = False
@@ -214,6 +215,7 @@ class PanoramaService(QObject):
             cfg = copy.deepcopy(self._config.data)
             cfg_path, out_dir = Path(self._config.path), self.page_path.parent
             health = tuple(self._health())
+            self._theme = reports.theme(self._config)
         except Exception:  # noqa: BLE001 - 配置读坏了也不能让菜单项抛异常
             log.exception("配置全景：读取配置失败")
             return False
@@ -280,7 +282,7 @@ class PanoramaService(QObject):
         先写文件后发布：页面看到新的 ``revision`` 时，快照也已经是新的了。发布会叫醒页面挂着的「等新数据」请求。
         """
         path = str(self._write(facts, out_dir))
-        self._feed.publish(lambda revision: render.payload(sources.build(facts), revision=revision))
+        self._feed.publish(lambda revision: render.payload(sources.build(facts), revision=revision, theme=self._theme))
         self._last_published = (dict(facts), Path(out_dir))
         return path
 
@@ -388,6 +390,7 @@ class PanoramaService(QObject):
         try:
             cfg = copy.deepcopy(self._config.data)
             cfg_path, health = Path(self._config.path), tuple(self._health())
+            self._theme = reports.theme(self._config)
         except Exception:  # noqa: BLE001
             log.exception("配置全景：读取配置失败")
             return False
@@ -437,6 +440,7 @@ class PanoramaService(QObject):
             return
         facts, out_dir = last
         try:
+            self._theme = reports.theme(self._config)
             fresh = {**facts, "features": features.read_all(copy.deepcopy(self._config.data))}
             self._publish(fresh, out_dir)
         except Exception:  # noqa: BLE001 - 重画失败不影响已经存好的设置
