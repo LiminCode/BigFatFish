@@ -253,10 +253,7 @@ def _read(name: str) -> str:
 
 
 def test_pure_logic_modules_do_not_import_qt():
-    # 节日提醒的纯逻辑/纯数据模块同样必须零 Qt（2026-09-16 加入，随功能一起
-    # 把"纯逻辑层零 Qt"从约定升级为机器化守卫；festival_service 不在本列——它属服务层，本就不受此约束）。
-    # 2026-12-20 加入 festival_settings：节日提醒搬到配置全景后它不再是设置窗口的一页，只剩设置的默认值和清洗，
-    # 设置表（要在没有 Qt 的进程里导入）直接用它。
+    # statutory_holidays（放假日查询，余额的峰谷计价用）和 general_settings（设置表在没有 Qt 的进程里直接用它）同样零 Qt。
     # 2026-09-23 加入 overlay_settings_command：D12 指令通道的写/读/消费与拓扑门
     # 必须零 Qt——独立设置进程（pet/__main__.py --settings）禁止导入 pet.app/
     # overlay_shell，env 读取的唯一实现只能落在两侧都能 import 的轻模块里。
@@ -264,10 +261,7 @@ def test_pure_logic_modules_do_not_import_qt():
     # 导入它；线程和信号在 reading_service 那一层。
     for name in (
         "collision.py", "physics.py",
-        "festival_calendar.py", "festival_data.py", "festival.py", "festival_settings.py", "general_settings.py",
-        "festival_quotes_cn.py", "festival_quotes_west.py",
-        "festival_quotes_west_movie.py", "festival_quotes_west_game.py",
-        "festival_quotes_west_song.py", "overlay_settings_command.py", "reading.py",
+        "statutory_holidays.py", "general_settings.py", "overlay_settings_command.py", "reading.py",
     ):
         src = _read(name)
         assert "PySide6" not in src, f"{name} 引入了 Qt 依赖，破坏纯函数层定位"

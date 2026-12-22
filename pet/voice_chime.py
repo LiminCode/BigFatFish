@@ -459,8 +459,8 @@ def chime_index_in_day(now: datetime, cfg: dict) -> int:
 def quote_pool(cfg: dict) -> tuple[str, ...]:
     """这次报时生效的库：内置库（用户在设置页改过就用改过的）+ 自定义追加，去重保序。
 
-    音色以 zh 开头用中文那套，否则用英文那套。自定义是**追加**而不是替换（用户 2026-10-21；
-    节日提醒的 ``festival.quote_pool`` 同样如此）：内置库是逐条选过的，用户加几句自己的不该
+    音色以 zh 开头用中文那套，否则用英文那套。自定义是**追加**而不是替换（用户 2026-10-21）：
+    内置库是逐条选过的，用户加几句自己的不该
     被迫丢掉它们；想删内置里的某句，直接在设置页的内置库编辑框里删。
     """
     chinese = str(cfg.get("voice", DEFAULT_VOICE)).lower().startswith("zh")

@@ -21,7 +21,7 @@ OverlayShell + 被点 sprite + 行为控制器，使**两套建造器原样复�
     on_open_chat / on_open_chat_settings                      → PetInstance.open_chat*
     on_open_modern_settings                                   → OverlayShell.open_settings_for
     on_show_balance / on_open_todo_panel /
-    on_voice_chime_* / on_festival_*                          → AppShell（进程级服务）
+    on_voice_chime_*                                          → AppShell（进程级服务）
     toggle_agent_link                                         → agent_link_manager（共享 manager）
     trigger_golden_spin / rename_character                    → 壳的 sprite 等价实现（作用被点 sprite）
     install_music_lyric / _music_lyric                        → 壳的音乐（歌词）宿主
@@ -101,7 +101,7 @@ class SpriteMenuFacade:
 
     @property
     def _app_shell(self):
-        """AppShell（app.py）：余额/更新/待办/报时/节日/设置进程等进程级服务。"""
+        """AppShell（app.py）：余额/更新/待办/报时/设置进程等进程级服务。"""
         return getattr(self._instance, "shell", None)
 
     def _hosts(self) -> tuple:
@@ -354,14 +354,6 @@ class SpriteMenuFacade:
     @property
     def on_toggle_voice_chime(self):
         return _first_callable(self._hosts(), ("toggle_voice_chime",))
-
-    @property
-    def on_festival_now(self):
-        return _first_callable(self._hosts(), ("trigger_festival_now",))
-
-    @property
-    def on_toggle_festival(self):
-        return _first_callable(self._hosts(), ("toggle_festival_reminder",))
 
     # ---------------------------------------------------------------- 动画/速率
     def switch_clip(self, name: str) -> None:

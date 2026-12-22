@@ -4,9 +4,9 @@
 设置进程刻意不导入 ``pet.app``（不载素材库/ffmpeg/托盘/灵动岛），也没有 parent 窗口可读几何，所以「避让肥鱼位置」改读
 配置目录里的 runtime 状态文件（肥鱼启动/移动时写的 ``pet-runtime-v2-*.json`` / ``runtime-*.json``）。
 
-以前这里还有语音报时、节日提醒两页「立即试听」用的本地音频宿主（在设置进程里另起一套合成 + 播放）。2026-12-20 那两组
-搬到配置全景后，试听由主进程办（页面上的动作 ``preview_chime`` / ``preview_festival``），那套宿主随之删掉——
-设置进程从此不会再载入 ``voice_chime_service`` / ``festival_service``。
+以前这里还有语音报时「立即试听」用的本地音频宿主（在设置进程里另起一套合成 + 播放）。2026-12-20 那一组
+搬到配置全景后，试听由主进程办（页面上的动作 ``preview_chime``），那套宿主随之删掉——
+设置进程从此不会再载入 ``voice_chime_service``。
 """
 
 from __future__ import annotations

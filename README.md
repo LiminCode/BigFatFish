@@ -254,7 +254,7 @@ it is done, the page states how many characters MiniMax actually billed and what
   [asset pipeline](tools/asset_pipeline/README.md) turn green-screen video into a character package (see
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for their terms).
 - Everything from upstream that still applies: animations, throwing and edge play, self-talk bubbles, the
-  hourly voice chime, festival reminders, lyrics, to-do reminders, and the configurable right-click menu.
+  hourly voice chime, lyrics, to-do reminders, and the configurable right-click menu.
 
 ## Known limitations
 

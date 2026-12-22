@@ -127,14 +127,13 @@ def test_rows_hints_and_buttons_speak_english(tmp_path, monkeypatch):
         assert "Personal assistant" in row("personal_moved").hint_label.text()
         assert "Session memory distill" in row("distill_work_moved").hint_label.text()
         assert "Spoken time" in row("voice_chime_moved").hint_label.text()
-        assert "Festival reminders" in row("festival_moved").hint_label.text()
         assert row("vscode_menu_limit").hint_label.text().startswith("Most items the menu lists")
         assert "Language, window and system" in row("general_moved").hint_label.text()
         assert dialog.save_button.text() == "Save"
         from pet.settings_widgets import ModernSelect
 
         items = {select.itemText(i) for select in dialog.findChildren(ModernSelect) for i in range(select.count())}
-        # 报时频率 / 节日提醒方式的下拉搬到配置全景了（选项文字在那边照样走字表，见 tests/test_settings_flat_groups.py）
+        # 报时频率的下拉搬到配置全景了（选项文字在那边照样走字表，见 tests/test_settings_flat_groups.py）
         for expected in ("Classic warm yellow · above", "Fish widescreen", "Follow system"):
             assert expected in items, expected
     finally:

@@ -480,8 +480,6 @@ class PetInstance:
         win.on_toggle_voice_chime = self._slot_wrap(self.shell.toggle_voice_chime)
         # 点击自言自语的朗读走同一条音频通道（AppShell 持有，进程内唯一）。
         win.on_self_talk_speak = self._slot_wrap(self.shell.speak_self_talk)
-        win.on_festival_now = self._slot_wrap(self.shell.trigger_festival_now)
-        win.on_toggle_festival = self._slot_wrap(self.shell.toggle_festival_reminder)
         win.on_restore_fun_windows = restore_ojingjing_windows
         win.on_hidden = self._slot_wrap(self._notify_pet_hidden)
         # 4.4b：窗级「退出这只」恒注入（多窗常开化；最后一窗退出即全进程退出，
@@ -957,7 +955,6 @@ class PetInstance:
             # Phase 1/2：设置保存后按配置同步可选服务（todo 懒启停）与动画预热
             shell._sync_todo_service()
             shell._sync_chime_service()
-            shell._sync_festival_service()
             self._sync_animation_prewarm()
             self._refresh_chat_windows()
             _mac_set_dock_icon_visible(bool(self.config.get("show_dock_icon", True)))
@@ -1135,11 +1132,6 @@ class AppShell:
         self.voice_chime_service = None
         if self._chime_wanted():
             self._ensure_chime_service()
-        # 节日提醒：进程级单例（多窗共用调度器）。**默认关闭** → 不创建服务；
-        # 由用户在设置里开启后 _sync_festival_service 才创建并跑 30s tick。
-        self.festival_service = None
-        if self._festival_wanted():
-            self._ensure_festival_service()
         # 4.4b：`experimental_single_process_spawn` 键删除——进程内多窗从
         # "实验开关"升格为**唯一**多宠形态（多进程多宠退役层已删除），
         # 原先依赖该 flag 快照的窗级逻辑（runtime 标记版本化、日志前缀、
@@ -1216,13 +1208,12 @@ class AppShell:
     def win(self):
         """主窗窗口；overlay 拓扑下退回 sprite 壳（PetWindow 形的呈现宿主）。
 
-        三个进程级提醒服务（TodoReminderService / VoiceChimeService /
-        FestivalReminderService）经 ``app.win`` 取气泡锚点，只读
+        两个进程级提醒服务（TodoReminderService / VoiceChimeService）经 ``app.win`` 取气泡锚点，只读
         ``show_bubble`` / ``isVisible`` / ``cfg`` / ``_speech_bubble`` /
         ``visible_content_rect`` / ``scale``——OverlayShell 逐条提供同契约
         （见 overlay_shell「PetWindow 形宿主面」段），故 overlay 拓扑
-        （``instance.win`` 恒 None）下退回壳；不退回则三条提醒全部落到系统通知
-        （报时/节日还不过 system_notifications_enabled 门）。
+        （``instance.win`` 恒 None）下退回壳；不退回则两条提醒全部落到系统通知
+        （报时还不过 system_notifications_enabled 门）。
 
         legacy 拓扑 ``_overlay_shell`` 为 None → 恒返回 PetWindow，逐位不变。
         """
@@ -1297,13 +1288,6 @@ class AppShell:
                 self.todo_service = None
 
     # ------------------------------------------------------------ 功能门控（语音报时）
-    def _festival_speak_wanted(self) -> bool:
-        """节日语音是否开启——它复用报时服务的音频通道，因此会连带影响通道生命周期。"""
-        return bool(
-            self.config.get("festival_reminder_enabled", False)
-            and self.config.get("festival_reminder_speak", False)
-        )
-
     def _self_talk_speak_wanted(self) -> bool:
         """点击自言自语朗读是否开启——它同样复用报时服务的音频通道。
 
@@ -1317,35 +1301,23 @@ class AppShell:
         )
 
     def _chime_wanted(self) -> bool:
-        # 报时自身开启，或节日语音 / 点击自言自语朗读 / 会话「等你」的口头提醒需要这条音频通道（四者共用
+        # 报时自身开启，或点击自言自语朗读 / 会话「等你」的口头提醒需要这条音频通道（几者共用
         # 一套合成与播放，因此"通道是否存在"取决于其中之一是否需要）。
         return (
             bool(self.config.get("voice_chime_enabled", False))
-            or self._festival_speak_wanted()
             or self._self_talk_speak_wanted()
             or self.waiting_callout_settings()[0]
             or self.waiting_next_enabled()
         )
 
     def _ensure_chime_service(self):
-        """懒创建语音报时服务（报时 / 手动触发 / 节日语音播报共用）。"""
+        """懒创建语音报时服务（报时 / 手动触发 / 台词朗读 / 会话「等你」的那一句共用）。"""
         if getattr(self, "voice_chime_service", None) is None:
-            service = VoiceChimeService(self)
-            # 让位钩子：报时每次到点前先问节日提醒这一分钟要不要说话。
-            # 用钩子而非让节日去"抢"通道，是为了与两个 QTimer 的触发先后解耦。
-            service.yield_slot = self._chime_should_yield
-            self.voice_chime_service = service
+            self.voice_chime_service = VoiceChimeService(self)
         return self.voice_chime_service
 
-    def _chime_should_yield(self, chime_slot: str) -> bool:
-        """报时让位判定（注入到 VoiceChimeService.yield_slot）。"""
-        service = getattr(self, "festival_service", None)
-        if service is None:
-            return False
-        return service.should_speak_at(chime_slot)
-
     def ensure_audio_channel(self):
-        """对外暴露的音频通道（节日提醒语音复用报时服务的合成与播放）。"""
+        """对外暴露的音频通道（台词朗读、会话「等你」的那一句复用报时服务的合成与播放）。"""
         return self._ensure_chime_service()
 
     def self_talk_voice_file(self, text: str) -> Path | None:
@@ -1627,44 +1599,6 @@ class AppShell:
         service.apply_config()
         return bool(service.speak(t("panorama.voice.preview_text"), log_tag="语音试听"))
 
-    # ------------------------------------------------------------ 功能门控（节日提醒）
-    def _festival_wanted(self) -> bool:
-        # 总开关默认关闭：主动打扰型功能，升级后不应突然冒出来。
-        return bool(self.config.get("festival_reminder_enabled", False))
-
-    def _ensure_festival_service(self):
-        """懒创建节日提醒服务（仅在开启提醒/手动触发时创建）。
-
-        pet.festival_service 连带 festival/festival_calendar/festival_data 与
-        五份节日文案表，实测 2.95MB Python 堆（tools/import_cost.py）。总开关
-        默认关闭（主动打扰型功能），关闭时整套文案表都不该常驻——import 收到
-        构造点，开启/试听时按需付一次。
-        """
-        if getattr(self, "festival_service", None) is None:
-            from .festival_service import FestivalReminderService
-
-            self.festival_service = FestivalReminderService(self)
-        return self.festival_service
-
-    def _sync_festival_service(self) -> None:
-        """按配置启停节日提醒服务；关闭时释放服务对象。"""
-        if self._festival_wanted():
-            service = self._ensure_festival_service()
-            if service.is_running():
-                # 已在运行：设置保存只刷新配置，不重置 tick。
-                service.apply_config()
-            else:
-                service.start()
-        elif getattr(self, "festival_service", None) is not None:
-            try:
-                self.festival_service.stop()
-            except Exception:
-                logging.exception("停止节日提醒服务失败")
-            self.festival_service = None
-        # 节日语音复用报时服务的音频通道：本开关变化会改变"通道是否需要存在"，
-        # 故必须连带同步通道生命周期（关掉节日语音后若报时也关，通道应释放）。
-        self._sync_chime_service()
-
     # ------------------------------------------------------------ DSH 联动门
     def _dsh_tracker_wanted(self) -> bool:
         """DSH 联动的功能门：``agent_link.dsh``（默认关）。
@@ -1700,7 +1634,6 @@ class AppShell:
         # Phase 1/2：设置保存后按配置同步可选服务（todo 懒启停）与动画预热
         self._sync_todo_service()
         self._sync_chime_service()
-        self._sync_festival_service()
         self._sync_waiting_callout()
         # 外部配置变更也可能改了 agent_link（页面上的联动开关、自定义联动 Agent、右键菜单开关落盘后同样收敛到
         # 这里）。legacy 拓扑里各窗 refresh_pet_settings 链会调 manager.apply_config；overlay 拓扑没有 PetWindow
@@ -2157,9 +2090,6 @@ class AppShell:
         self._start_config_backup()
         self._resume_panorama_later()
         self._sync_todo_service()
-        # 先同步节日服务：报时服务在 start() 里会立刻 tick 一次，那一刻就需要能问到
-        # "本分钟是否让位"。顺序反了会出现"报时先响、节日后响"从而两者都出声。
-        self._sync_festival_service()
         self._sync_chime_service()
         # 设置页进程隔离：启动即装 config 目录 watcher，独立设置进程落盘后由它
         # 合并进运行期（开关关闭时不装，完全走旧路径）。
@@ -2520,9 +2450,6 @@ class AppShell:
         # 飞行中的合成线程会经信号桥回 GUI 线程回放、触碰正在析构的窗口。
         if self.voice_chime_service is not None:
             self.voice_chime_service.stop()
-        # 节日提醒同为进程级懒服务，退出必须一并停（理由同 voice_chime_service）。
-        if self.festival_service is not None:
-            self.festival_service.stop()
         # 退出收口：停掉本进程自拉起的 dsh web（父进程退出不带走 CREATE_NO_WINDOW
         # 的子进程，实机确认肥鱼退出后 node 仍活着——只能由宿主自己收）。
         # 只杀自拉起登记表里且命令行复核通过的那个：用户手动起的实例不受影响。
@@ -2586,13 +2513,6 @@ class AppShell:
                     except Exception:
                         logging.debug("测试收口语音报时服务失败", exc_info=True)
                     shell.voice_chime_service = None
-                service = getattr(shell, "festival_service", None)
-                if service is not None:
-                    try:
-                        service.stop()
-                    except Exception:
-                        logging.debug("测试收口节日提醒服务失败", exc_info=True)
-                    shell.festival_service = None
                 if getattr(shell, "instance", None) is not None:
                     win = getattr(shell.instance, "win", None)
                     lib = getattr(win, "lib", None)
@@ -4056,11 +3976,9 @@ class AppShell:
                               panorama_notes.SLACK_WATCH: panorama_notes.check_slack(slack_watch_service)}),
                          panorama_actions.PREVIEW_SOUND_ACTION: panorama_actions.preview_sound(lambda: self.config),
                          panorama_actions.PREVIEW_VOICE_ACTION: panorama_actions.preview_voice(self._preview_voice),
-                         # 语音报时 / 节日提醒两组总开关旁边的「试听」：和右键菜单「立即报时」「今日节日」同一个入口
+                         # 语音报时总开关旁边的「试听」：和右键菜单「立即报时」同一个入口
                          panorama_actions.PREVIEW_CHIME_ACTION: panorama_actions.preview_now(
                              "voice_chime", lambda: self.trigger_voice_chime_now()),
-                         panorama_actions.PREVIEW_FESTIVAL_ACTION: panorama_actions.preview_now(
-                             "festival", lambda: self.trigger_festival_now()),
                          panorama_actions.OPEN_PASTE_ACTION: panorama_actions.open_reading_paste(self.open_reading_paste),
                          panorama_actions.CHECK_VOICE_ACTION: panorama_actions.check_voice(
                              lambda: tts_settings.normalize(self.config.get(tts_settings.CONFIG_KEY)),
@@ -4719,9 +4637,7 @@ class AppShell:
     def _toggle_flag(self, key: str, sync) -> None:
         """布尔开关的统一实现：翻转配置 → 落盘 → 同步服务启停。
 
-        语音报时/节日提醒两个开关此前逐字同构（读旧值取反、save、调各自的
-        `_sync_*_service`），这里收成一处；读旧值的口径（`bool(get(...))`
-        后取反）与落盘时机逐点不变。
+        读旧值的口径是 `bool(get(...))` 后取反，先落盘再同步服务。
         """
         self.config.set(key, not bool(self.config.get(key, False)))
         self.config.save()
@@ -4730,19 +4646,6 @@ class AppShell:
     def toggle_voice_chime(self) -> None:
         """「启用/关闭语音报时」开关（默认隐藏、菜单编辑器可加回）：翻转配置并同步服务启停。"""
         self._toggle_flag("voice_chime_enabled", self._sync_chime_service)
-
-    def trigger_festival_now(self) -> None:
-        """手动提醒「今日节日」：设置页「立即试听」与菜单编排加回的「今日节日」共用（该菜单项默认隐藏）。
-
-        与语音报时的手动触发同语义——**无视总开关**，服务懒创建；当天没有
-        节日/节气时给出明确文案，不做静默无反应。
-        """
-        service = self._ensure_festival_service()
-        service.remind_now()
-
-    def toggle_festival_reminder(self) -> None:
-        """「启用/关闭节日提醒」开关（默认隐藏、菜单编辑器可加回）：翻转配置并同步服务启停。"""
-        self._toggle_flag("festival_reminder_enabled", self._sync_festival_service)
 
     def system_notify(self, title: str, message: str, *, on_click=None, duration_ms: int = 5000) -> None:
         """Show a bottom-right desktop notification (self-drawn, tray-independent)."""

@@ -59,8 +59,8 @@ def sprite_in_flight(host, sprite=None) -> bool:
     """该 sprite 是否正在飞行（气泡门禁里的**飞行分量**，不含设置页抑制）。
 
     只有需要区分两种抑制的调用方才用它：飞行期是瞬时的（鱼飞几秒），上屏
-    推迟到落地即可；设置页抑制期是长时的用户意图，节日提醒/语音报时在这期间
-    仍按既有语义退到气泡位直写展示（见 ``festival_service._bubble``）。
+    推迟到落地即可；设置页抑制期是长时的用户意图，语音报时在这期间
+    仍按既有语义退到气泡位直写展示（见 ``voice_chime_service._bubble``）。
     无该接口的 host（PetWindow / 测试替身）恒 False。
     """
     checker = getattr(host, "_sprite_in_flight", None)
@@ -528,8 +528,8 @@ def speak_click_self_talk(host, text: str) -> None:
     """把点击自言自语**实际显示的那句话**交给语音通道读出来。
 
     刻意复用语音报时服务的音频通道（窗口的 ``on_self_talk_speak`` 由 app 接线到
-    ``AppShell.speak_self_talk``）：报时 / 节日提醒 / 点击自言自语共用一条音频
-    通道，才能像节日提醒那样在结构上保证不叠音。
+    ``AppShell.speak_self_talk``）：报时 / 点击自言自语共用一条音频
+    通道，才能在结构上保证不叠音。
 
     通道缺失、开关关闭或播报失败都只降级为「有气泡没声音」，绝不影响点击本身。
     """

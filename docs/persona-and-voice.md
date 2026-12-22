@@ -19,7 +19,6 @@
 | `pet/voice_chime_service.py` | 调度服务；`_TTSWorker`（**所有**语音合成的唯一入口）；音色校验、缓存、播放 |
 | `pet/edge_tts_endpoint.py` | 合成端点握手被拒时换端点 |
 | `pet/minimax_tts.py`、`pet/tts_settings.py` | MiniMax 的 HTTP 客户端（`synthesize`）；配置键 `tts`：语音来源，和[长材料朗读](reading.md)的三项 |
-| `pet/festival_settings.py` | 节日提醒那 11 个配置键的默认值、范围和清洗（纯函数；`festival.py` 和设置表都从这里取，不带节日文案表） |
 | `pet/speech_bubble_text.py`、`pet/speech_bubble.py` | 配图尺寸规则：`natural_image_size`、`image_display_edge` |
 | `pet/overlay_shell.py` | 自言自语宿主：配图目录复查、解码缓存（`self_talk_image_cache_edge_for_limit`） |
 
@@ -31,7 +30,7 @@
 |---|---|---|---|
 | 对话人设 | `config.json` 的 `chat.default_system_prompt`、`chat.about_user`；全局一份，**不随服务商切换** | 人设三选一（调用方给的 > 角色包自带的 > 设置页的），「关于我」总是追加在后面。影响对话窗、快速对话、灵动岛对话 | 是 |
 | 气泡台词模板 | `dialogue_mode`（`legacy` / `whale_maid` / `custom`）、`dialogue_phrases`；内置两套在 `pet/persona_presets/` | 固定文字 + 占位符。只管 Agent 联动气泡（开始 / 思考 / 活动 / 审批 / 提问 / 完成 / 出错 / 模型访问失败 / 桥接）与余额结果 | 否 |
-| 其他固定文字 | `self_talk_texts`（自言自语）、角色绑定的点击台词、语音报时 / 节日台词、会话「等你」的那一句（文案键 `session.callout.*`） | 各自直接读，**不看表达风格** | 否 |
+| 其他固定文字 | `self_talk_texts`（自言自语）、角色绑定的点击台词、语音报时台词、会话「等你」的那一句（文案键 `session.callout.*`） | 各自直接读，**不看表达风格** | 否 |
 | 不走人设的 AI 任务 | 各自固定提示词：[公司侧](work-assistant.md)的工作简报 / Slack 关注 / 工作笔记，[个人侧](personal-assistant.md)的个人简报 | 与人设无关 | 是 |
 
 两套「性格」互不影响：选「鲸鱼娘女仆模式」不改对话口吻，改人设也不改气泡。设置页两处各有一节默认收起的说明写着这件事；
@@ -100,21 +99,20 @@ legacy / whale_maid : 内置预设[key]                        → 调用方传�
   普通气泡被抑制时，报时直接经气泡位显示。缓存目录不可写时静默降级，只记 debug。
 - 音频缓存在数据目录的 `voice_chime_cache/`，上限 200 个文件（`MAX_CACHE_FILES`），按修改时间清，5 分钟内最多清一次。
 
-### 语音报时、节日提醒的设置在哪改（2026-12-20）
+### 语音报时的设置在哪改（2026-12-20）
 
-两组都在配置全景上改，设置窗口的「语音」页只剩跳转行（ADR 0014）。设置表里是 `voice_chime`、`festival` 两个**平铺的组**：
-每一项就是原来那个顶层配置键（`voice_chime_enabled`、`festival_reminder_mode` …），键名、默认值和读它们的两个服务都没动，
-所以没有配置迁移，旧配置原样可用。读和写入校验走 `voice_chime.normalize_settings` / `festival_settings.normalize_settings`
-（键 = 顶层键，值 = 存下去的样子），和运行时的读法 `normalize_chime_config` / `normalize_festival_config`（时间点解析成集合、
-台词拆成元组）是两回事。
+在配置全景上改，设置窗口的「语音」页只剩跳转行（ADR 0014）。设置表里是 `voice_chime` 这个**平铺的组**：
+每一项就是原来那个顶层配置键（`voice_chime_enabled` …），键名、默认值和读它们的服务都没动，
+所以没有配置迁移，旧配置原样可用。读和写入校验走 `voice_chime.normalize_settings`（键 = 顶层键，值 = 存下去的样子），
+和运行时的读法 `normalize_chime_config`（时间点解析成集合、台词拆成元组）是两回事。
 
 - **自定义时间点**存的是用户打的那段字：每一段都是合法的 `HH:MM` 就原样留着；有一段不合法，页面写入会被拒（`rejected`），
-  而不是像以前那样悄悄丢掉那一段（`voice_chime.clean_times_text`）。节日提醒的时间点清空会被退回 `09:00`，所以清空也是拒。
-- **「试听」**在两组总开关的旁边（`preview_chime` / `preview_festival`）：页面请主进程调 `AppShell.trigger_voice_chime_now` /
-  `trigger_festival_now`，和右键菜单「立即报时」「今日节日」同一个入口，按存着的设置办、不看总开关。设置进程里原来那套
-  本地试听宿主（另起一套合成 + 播放）删了：设置进程不再载入 `voice_chime_service` / `festival_service`。
+  而不是像以前那样悄悄丢掉那一段（`voice_chime.clean_times_text`）。
+- **「试听」**在总开关的旁边（`preview_chime`）：页面请主进程调 `AppShell.trigger_voice_chime_now`，和右键菜单「立即报时」
+  同一个入口，按存着的设置办、不看总开关。设置进程里原来那套本地试听宿主（另起一套合成 + 播放）删了：
+  设置进程不再载入 `voice_chime_service`。
 - 页面写入后的生效链和设置窗口保存后一样：`PanoramaService` 的 `apply` → `AppShell._apply_external_config_change` →
-  `_sync_chime_service` / `_sync_festival_service`（在跑的只刷新配置，不重置定时）。
+  `_sync_chime_service`（在跑的只刷新配置，不重置定时）。
 
 ### 语音报时的台词库
 
@@ -123,11 +121,10 @@ legacy / whale_maid : 内置预设[key]                        → 调用方传�
 - `voice_chime_custom_quotes_zh` / `_en` 是追加，不是替换；想去掉内置里的某句，在内置库编辑框里删。内置库编辑框同样走 `clean_custom_quotes`（去空行、去重、单条 120 字截断）。
 - 轮换：按日期序数确定性洗牌出当天的排列，日内按报时次序顺序取。洗牌用自带的 LCG 而不是 `random`，保证排列不随解释器版本漂移（缓存键靠它对得上）。
 - 音频缓存键按「文本 + 音色 + 语速 + 音调」哈希；库变了只是新句子第一次要合成，旧文件不删，靠 200 个上限清理。
-- 节日提醒的台词库仍只在代码里（`pet/festival_quotes_*.py`），追加语义相同（`festival.quote_pool`），没有做成可编辑。
 
 ### 语音合成（edge-tts）
 
-整点报时、点击台词朗读、节日语音、设置页试听、会话「等你」的口头提醒（2026-12-13，见[会话小鱼](session-fish.md)的「等你时念一句」）都经 `_TTSWorker`，修一处全部覆盖。
+整点报时、点击台词朗读、设置页试听、会话「等你」的口头提醒（2026-12-13，见[会话小鱼](session-fish.md)的「等你时念一句」）都经 `_TTSWorker`，修一处全部覆盖。
 这条通道进程里只有一条：正在合成或播放时新来的一句排在后面，排队深度是 1（后来的顶掉先来的）。
 要「立即出声」的调用方另有一对入口：`prepare(text)` 先把一句话合成进缓存（不出声、不排队、失败不冒泡），`speak_if_ready(text)` 只在缓存里已有、通道又空着时播，否则什么都不做——见[会话小鱼](session-fish.md)的「下一个」。`edge_tts` 只在合成线程里惰性导入（首次导入约 1.4 秒且常驻内存，而报时默认关），模块顶层只做 `find_spec` 探测。
 

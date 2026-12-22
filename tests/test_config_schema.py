@@ -155,17 +155,6 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "desktop_layout",  # 2026-11-30 桌面布局：窗口放哪个虚拟桌面
         "memory_distill",
         "config_backup",  # 2026-11-14 配置备份到 GitHub
-        "festival_custom_quotes_cn",
-        "festival_custom_quotes_west",
-        "festival_reminder_cn",
-        "festival_reminder_count",
-        "festival_reminder_enabled",
-        "festival_reminder_mode",
-        "festival_reminder_show_quote",
-        "festival_reminder_solar_terms",
-        "festival_reminder_speak",
-        "festival_reminder_times",
-        "festival_reminder_west",
         "voice_chime_builtin_quotes_en",
         "voice_chime_builtin_quotes_zh",
         "voice_chime_custom_quotes_en",
