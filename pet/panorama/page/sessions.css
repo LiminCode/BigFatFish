@@ -167,6 +167,9 @@ main{padding-top:16px;padding-bottom:56px}
 .tile.ask{background:var(--m-page);color:var(--m-muted);font-size:13.5px}
 .tile.reply{background:color-mix(in srgb,var(--claude) 9%,var(--m-page));color:var(--m-text);font-size:14.5px;border-left:3px solid var(--claude)}
 .tile.reply .ic,.tile.reply b{color:var(--claude)}
+/* 说话的不是 Claude（Antigravity、Gemini）：不用 Claude 的橙 */
+.tile.reply.other{background:color-mix(in srgb,var(--info) 9%,var(--m-page));border-left-color:var(--info)}
+.tile.reply.other .ic,.tile.reply.other b{color:var(--info)}
 .row.open .tile.ask{display:none}
 .row.open .tile.reply .say{white-space:normal;overflow-wrap:anywhere}
 

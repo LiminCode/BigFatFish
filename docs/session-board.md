@@ -52,6 +52,10 @@ flowchart LR
   `antigravity_wsl`（发行版里的 `agy`，另起一次 `wsl.exe`，把 `pet/antigravity_records.py` 从标准输入喂给那边的 `python3`）。
   读的是它自己的对话库，子代理的、归档了的不列；开关是 `agent_link.antigravity`，WSL 那条还要 WSL 联动开着。没问到时和
   WSL 一样沿用上一次的行、不清它们的决定；开关关着也不清。「打开」去客户端里点开那一个，`agy` 的开终端 `agy --resume`。
+- **图标**：Antigravity、Gemini 的图标由服务从本机装的程序里取（`host_icons.host_icon_uri`），随数据送成 `icons`；没装就画页面
+  自己的记号。仓库里不放别人的商标。
+- **开着的页面跟着更新**：每份数据带页面文件的指纹（`render.code_stamp` → `page.code`），和页面第一次拿到的不同就重新载入
+  （`client.js` 的 `follow`，所有页面共用；正在打字时先不动）。
 - **Gemini**（通道 `gemini`，开关 `agent_link.gemini_app`——`gemini` 这个名字留给用户的自定义联动）：读肥鱼自己记着的
   `gemini-sessions.json`（谁写它、时间从哪来见 `session-fish.md`）。没有时间的旧对话进 `undated` 那一栏「时间不明」，按侧栏的先后排；
   没有提问和回答的摘录，「完成 / 搁置」因此只在它再干活时作废。

@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import os
 import re
@@ -174,7 +176,7 @@ def _language() -> str:
 def page_data(graph: dict, *, revision: int = 0) -> dict:
     """页面拿到的那一份：图 + 界面文字 + 摘要 + 语言与标题。``revision`` 每发布一次加一，页面靠它知道数据换了。"""
     return {**graph, "strings": page_strings(), "meta": {**(graph.get("meta") or {}), "summary": summary(graph)},
-            "page": {"lang": _language(), "title": L("ui.window_title")}, "revision": revision}
+            "page": {"lang": _language(), "title": L("ui.window_title"), "code": code_stamp()}, "revision": revision}
 
 
 def payload(graph: dict, *, revision: int = 0) -> bytes:
@@ -189,6 +191,16 @@ def asset(name: str) -> bytes:
     if name in GENERATED:
         return GENERATED[name]().encode("utf-8")
     return (PAGE_DIR / name).read_bytes()
+
+
+@functools.lru_cache(maxsize=1)
+def code_stamp() -> str:
+    """页面文件（外壳、样式、脚本）的指纹，每个进程算一次。肥鱼更新后重启，还开着的页面靠它知道自己的脚本旧了（``client.js`` 的 follow）。"""
+    digest = hashlib.sha256()
+    for path in sorted(PAGE_DIR.iterdir()):
+        if path.is_file():
+            digest.update(path.name.encode("utf-8") + b"\0" + path.read_bytes())
+    return digest.hexdigest()[:12]
 
 
 def bundle(names: tuple[str, ...] = MODULES) -> str:
@@ -209,7 +221,8 @@ def bundle(names: tuple[str, ...] = MODULES) -> str:
 def report_payload(report: dict, *, revision: int = 0, page: str = "report") -> bytes:
     """报告页 / 笔记页向 ``/api/report/<名字>`` 要到的那份：provider 给的字典 + 编号 + 页面信息 + 那种页面自己的几句界面文字。"""
     data = {"revision": revision,
-            "page": {"lang": _language(), "title": report_window_title(str(report.get("title") or ""))},
+            "page": {"lang": _language(), "title": report_window_title(str(report.get("title") or "")),
+                     "code": code_stamp()},
             "report": report, "strings": {key: L(f"ui.{key}") for key in PAGE_STRING_KEYS.get(page, REPORT_KEYS)}}
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 

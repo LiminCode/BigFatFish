@@ -169,3 +169,16 @@ def test_icons_can_be_fetched_by_dpr_without_a_widget():
     assert not icon.isNull()
     assert icon.availableSizes()[0].width() == 28, "按 2.0 的 DPR 画：物理像素翻倍"
     assert host_icons.host_icon_for_dpr("nonsense", 14, 2.0).isNull()
+
+
+def test_the_web_page_gets_the_programs_own_icon_as_a_data_uri():
+    from PySide6.QtGui import QIcon, QPixmap
+
+    pixmap = QPixmap(64, 64)
+    pixmap.fill()
+    host_icons.clear_cache()
+    assert host_icons.host_icon_uri("gemini", executable=lambda kind: "") == "", "没装：页面画自己的记号，装上之后再问"
+    uri = host_icons.host_icon_uri("gemini", executable=lambda kind: "x.exe", provider=lambda path: QIcon(pixmap))
+    assert uri.startswith("data:image/png;base64,iVBOR")
+    assert host_icons.host_icon_uri("gemini", executable=lambda kind: pytest.fail("取过了")) == uri
+    host_icons.clear_cache()

@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
 from PySide6.QtGui import QIcon
 
 #: 手绘记号（``context_menus.icons`` 里的名字）
@@ -30,7 +31,7 @@ FALLBACK_GLYPHS = {"vscode": "vscode", "desktop": "sparkle", "terminal": "termin
 _DESKTOP_PACKAGE = ("Claude_", "__pzs8sxrjxfjjc")
 _PACKAGE_REPOSITORY = (r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion"
                        r"\AppModel\Repository\Packages")
-_CACHE: dict[tuple, QIcon] = {}
+_CACHE: dict[tuple, QIcon | str] = {}
 _PROBES: dict[float, object] = {}
 
 
@@ -146,6 +147,30 @@ def host_icon(widget, kind: str, size: int, *, ink: str | None = None,
         icon = vector_widget_icon(widget, glyph, size, ink)
         _CACHE[glyph_key] = icon
     return icon
+
+
+def host_icon_uri(kind: str, size: int = 48, *, executable: Callable[[str], str] | None = None,
+                  provider: Callable[[str], QIcon] | None = None) -> str:
+    """那个程序自己的图标，``data:image/png`` 网址（给网页用）；没装、取不到是空串，页面退回自己画的记号。界面线程上调。
+
+    官方图标都从用户装的程序里取，不把别人的商标放进仓库。取到的才记住：程序可能是后来才装的。"""
+    key = ("uri", kind, int(size))
+    if key not in _CACHE:
+        path = (executable or host_executable)(kind)
+        try:
+            # pixmap() 给的是乘过屏幕缩放的（三倍屏上 48 → 144 px，四十几 KB）：缩回说好的像素数
+            image = (provider or _shell_icon)(path).pixmap(size, size).toImage().scaled(
+                size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation) if path else None
+        except Exception:  # noqa: BLE001 - 外壳取图失败：退回手绘记号
+            image = None
+        if image is None or image.isNull():
+            return ""
+        data = QByteArray()
+        buffer = QBuffer(data)
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(buffer, "PNG")
+        _CACHE[key] = "data:image/png;base64," + bytes(data.toBase64()).decode("ascii")
+    return _CACHE[key]
 
 
 def probe_widget(dpr: float):

@@ -128,7 +128,7 @@ def test_shell_has_no_inline_script_or_style():
 def test_payload_is_the_page_data_with_a_revision_and_page_info():
     graph = sources.build(samples.facts())
     data = json.loads(render.payload(graph, revision=7))
-    assert data["revision"] == 7 and data["page"] == {"lang": "zh-CN", "title": "配置全景 · 大肥鱼"}
+    assert data["revision"] == 7 and data["page"] == {"lang": "zh-CN", "title": "配置全景 · 大肥鱼", "code": render.code_stamp()}
     assert data["nodes"] == json.loads(json.dumps(graph["nodes"])) and data["strings"]["lost"]
     assert data["meta"]["summary"] == render.summary(graph)
 

@@ -3170,6 +3170,7 @@ class AppShell:
 
     def _session_board_context(self) -> dict:
         """（界面线程）看板这一刻要的东西：主题、活着的会话、决定、「最近的对话」里记着的工作区、WSL 联动开没开。"""
+        from . import host_icons
         from .panorama import reports as panorama_reports
         from .panorama import sessions as panorama_sessions
 
@@ -3179,6 +3180,7 @@ class AppShell:
                 "decisions": self._session_board_decisions().snapshot(),
                 "workspaces": panorama_sessions.known_workspaces(self._session_history()),
                 "clients": panorama_sessions.clients_on(agent_cfg),
+                "icons": {kind: host_icons.host_icon_uri(kind) for kind in ("antigravity", "gemini")},
                 "wsl": bool(isinstance(agent_cfg, dict) and agent_cfg.get("claude_wsl"))}
 
     def _session_board_dismiss(self, key) -> None:
