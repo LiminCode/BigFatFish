@@ -299,7 +299,7 @@ class SessionHistoryActions:
     """
 
     #: 不许在界面线程上做的动作
-    SLOW = frozenset({"vscode", "folder"})
+    SLOW = frozenset({"vscode", "folder", "client"})
 
     def __init__(self, *, popen: Callable = _popen, open_vscode: Callable = claude_session_jump.open_in_vscode,
                  open_path: Callable = _open_path, copy: Callable[[str], None] | None = None,
@@ -327,7 +327,13 @@ class SessionHistoryActions:
         """点一行：VS Code 里开的打开那个工作区，其余在终端里恢复。"""
         return self.run(history_mod.default_action(entry), entry)
 
+    @staticmethod
+    def _action_for(action: str, entry: HistoryEntry) -> str:
+        """Antigravity 的对话只在它自己的客户端里：「在终端 / VS Code 里打开」都是去客户端点开它。"""
+        return "client" if entry.in_client and action in ("terminal", "vscode") else action
+
     def run(self, action: str, entry: HistoryEntry) -> str:
+        action = self._action_for(action, entry)
         handler = getattr(self, f"_do_{action}", None) if action.isidentifier() else None
         return handler(entry) if callable(handler) else ""
 
@@ -339,6 +345,7 @@ class SessionHistoryActions:
 
         快的动作（终端、复制——剪贴板只能在界面线程上碰）当场做完；``SLOW`` 里的放后台线程，一次只做一件，
         上一件还没回来就当场说明，不排队。"""
+        action = self._action_for(action, entry)
         if action not in self.SLOW:
             done(self.run(action, entry))
             return
@@ -354,6 +361,11 @@ class SessionHistoryActions:
         work = (lambda: self._vscode(entry)) if action == "vscode" else (lambda: (self._do_folder(entry), {}))
         if not self._off_ui.start(work, finish, on_error=("", {})):
             done(t("history.status.busy"))
+
+    def _do_client(self, entry: HistoryEntry) -> str:
+        from .antigravity_sessions import open_conversation
+
+        return open_conversation(entry.session_id).message
 
     def _do_terminal(self, entry: HistoryEntry) -> str:
         argv = history_mod.terminal_resume_argv(entry, which=self._which, wsl=self._wsl)
@@ -395,6 +407,8 @@ class SessionHistoryActions:
         return self._copied(entry.cwd, t("history.result.copied_path"))
 
     def _do_copy_resume(self, entry: HistoryEntry) -> str:
+        if not entry.resume_command:
+            return t("history.result.no_resume")
         return self._copied(entry.resume_command, t("history.result.copied_resume"))
 
     def _copied(self, text: str, said: str) -> str:

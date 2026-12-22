@@ -1170,3 +1170,17 @@ def test_a_frozen_fish_shows_where_the_conversation_was_opened(shell, persistent
     persistent.reconcile()
     hosts = {persistent.key_of(s)[1]: s.caption_host for s in _session_pets(shell)}
     assert hosts == {"old-1111-aaaa": "vscode", "old-2222-aaaa": "wsl"}
+
+
+# ---------------------------------------------------------------- Antigravity 的对话走同一层
+def test_antigravity_answer_waits_for_a_reply_and_goes_quiet_once_viewed(controller):
+    key = ("antigravity", "ag-1")
+    update = {"sessionId": "ag-1", "title": "下载音乐", "project": "", "entrypoint": "antigravity"}
+    controller.on_session_update("antigravity", {**update, "phase": "working"})
+    assert controller.sprite_of(key) is not None
+    controller.on_session_update("antigravity", {**update, "phase": "resting"})
+    row, = [s for s in controller.sessions() if s["agent"] == "antigravity"]
+    assert row["phase"] == "review" and "quiet" not in row
+    controller.on_session_update("antigravity", {**update, "phase": "resting", "viewed": "1"})
+    row, = [s for s in controller.sessions() if s["agent"] == "antigravity"]
+    assert row["phase"] == "review" and row["quiet"] is True

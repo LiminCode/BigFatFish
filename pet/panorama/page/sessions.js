@@ -30,6 +30,8 @@ var BOARD_ICONS = {
   windows: '<path d="M3 3h8.4v8.4H3zM12.6 3H21v8.4h-8.4zM3 12.6h8.4V21H3zM12.6 12.6H21V21h-8.4z"/>',
   /* Claude 桌面版：Claude 的星芒，Claude 的橙（.ic-desktop） */
   desktop: ICONS.claude,
+  /* Antigravity：一道拱（自己画的记号，不是它的商标） */
+  antigravity: '<path d="M4 20c3 0 4.500-3 5.500-7S11 5 12 5s1.500 4 2.500 8 2.500 7 5.500 7"/>',
   terminal: ICONS.terminal,
   gear: ICONS.gear,
   /* WSL：Ubuntu 的「朋友圈」——橙底圆（bd），白色断开的圆环（rg，三个缺口对着三个头）和三个头（mk）。选中的筛选片里反过来：白底橙环 */
@@ -46,11 +48,11 @@ var BOARD_ICONS = {
 };
 var PHASE_ICON = {working: 'play', resting: 'sleep', waiting: 'ask', review: 'shield', stalled: 'pause'};
 var STATE_ICON = {due: 'bell', done: 'check', parked: 'calendar'};
-var HOST_ICON = {vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', wsl: 'terminal', script: 'gear'};
+var HOST_ICON = {antigravity: 'antigravity', vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', wsl: 'terminal', script: 'gear'};
 
 /* 顶上那排筛选：四组，组里多选是「或」，组和组之间是「且」。of(row) 说这一行落在组里哪个值上；values 是显示顺序 */
 var FACETS = [
-  {id: 'host', label: 'sessions_f_host', values: ['vscode', 'desktop', 'terminal', 'script', 'other'],
+  {id: 'host', label: 'sessions_f_host', values: ['vscode', 'desktop', 'terminal', 'antigravity', 'script', 'other'],
     of: function (row) { return row.host === 'wsl' ? 'terminal' : (row.host || 'other'); }},       /* WSL 终端和本机终端算一种 */
   {id: 'side', label: 'sessions_f_side', values: ['win', 'wsl'], of: function (row) { return row.side === 'wsl' ? 'wsl' : 'win'; }},
   {id: 'phase', label: 'sessions_f_phase', values: ['run', 'wait', 'rest', 'off'], of: function (row) {
@@ -59,7 +61,7 @@ var FACETS = [
   }},
   {id: 'tab', label: 'sessions_f_tab', values: ['open', 'closed'], of: function (row) { return row.tab ? 'open' : 'closed'; }},
 ];
-var FACET_ICON = {host: {vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', script: 'gear'}, side: {win: 'windows', wsl: 'wsl'},
+var FACET_ICON = {host: {antigravity: 'antigravity', vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', script: 'gear'}, side: {win: 'windows', wsl: 'wsl'},
   phase: {run: 'play', wait: 'ask', rest: 'sleep', off: 'off'}, tab: {open: 'tab', closed: 'notab'}};
 
 function icon(name) {
@@ -242,7 +244,7 @@ export function rowHtml(row, S, view) {
     '<span class="name">' + esc(row.title) + '</span>' +
     '<span class="ph">' + phaseIcon + esc(row.phase_text || '') + '</span>' + chips + '</div>' +
     (row.prompt ? '<div class="tile ask">' + icon('user') + '<div class="say"><b>' + esc(S.sessions_prompt_label || '') + '</b>' + esc(row.prompt) + '</div></div>' : '') +
-    (row.reply ? '<div class="tile reply">' + icon('claude') + '<div class="say"><b>' + esc(S.sessions_reply_label || '') + '</b>' + esc(row.reply) + '</div></div>' : '') + note + (view.open ? detailHtml(row, S) : '') + '</div>' +
+    (row.reply ? '<div class="tile reply">' + icon(row.speaker ? HOST_ICON[row.host] : 'claude') + '<div class="say"><b>' + esc(row.speaker ? row.speaker + (S.sessions_reply_colon || ': ') : S.sessions_reply_label || '') + '</b>' + esc(row.reply) + '</div></div>' : '') + note + (view.open ? detailHtml(row, S) : '') + '</div>' +
     '<div class="side"><span class="ago">' + esc(when) + '</span><div class="acts">' + acts + '</div>' + parks + '</div></div>';
 }
 

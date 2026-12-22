@@ -373,7 +373,7 @@ def test_a_list_of_lines_is_its_own_control():
 
 # ───────────── Claude Code 联动 / 会话小鱼 / 最近的对话（M4 第六项）/ 会话提示音（2026-11-21）：一个配置键、五组 ─────────────
 
-_AGENT_LINK_GROUPS = {"link_win": ("claude", "cursor", "opencode", "custom_agents"), "link_wsl": ("claude_wsl",),
+_AGENT_LINK_GROUPS = {"link_win": ("claude", "antigravity", "cursor", "opencode", "custom_agents"), "link_wsl": ("claude_wsl",),
                       "session_fish": ("session_pets", "session_pets_max", "session_fish_keep_days", "crown_models",
                                        "session_card_theme", "session_card_text_size"),
                       "session_history": ("session_history", "session_history_rows", "session_history_days", "session_history_max"),

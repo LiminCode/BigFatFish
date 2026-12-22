@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from . import claude_hooks
+from .antigravity_records import AGENT as ANTIGRAVITY, AGENT_WSL as ANTIGRAVITY_WSL
 
 #: transcript 只读尾部这么多字节（最近一次提问、标题都在回合末尾反复追加）
 TAIL_BYTES = 512 * 1024
@@ -44,14 +45,17 @@ ENTRY_DESKTOP = "claude-desktop"
 _HOST_SESSION_RE = re.compile(r"^local_[A-Za-z0-9-]{1,64}$")
 #: 入口 → 给人看的说法的文案键（不认识的原样显示；显示时 t()，跟界面语言）
 ENTRY_TEXT = {ENTRY_VSCODE: "session_info.ui.entry_vscode", ENTRY_CLI: "session_info.ui.entry_cli",
-              "sdk-cli": "session_info.ui.entry_sdk", ENTRY_DESKTOP: "session_info.ui.entry_desktop"}
+              "sdk-cli": "session_info.ui.entry_sdk", ENTRY_DESKTOP: "session_info.ui.entry_desktop",
+              "antigravity": "session_info.ui.entry_antigravity", "antigravity-cli": "session_info.ui.entry_antigravity_cli"}
 
 #: 从哪开的 → 图标种类（``host_icons`` 用它取那个程序自己的图标）
 
 
 def host_kind(entrypoint: str, wsl: bool) -> str:
     """``vscode`` / ``desktop``（Claude 桌面版）/ ``terminal``（本机终端）/ ``wsl``（WSL 终端）/
-    ``script`` / 空（认不出）。WSL 里的 VS Code 仍是 VS Code。"""
+    ``script`` / ``antigravity``（客户端和它的命令行）/ 空（认不出）。WSL 里的 VS Code 仍是 VS Code。"""
+    if entrypoint in ("antigravity", "antigravity-cli"):
+        return "antigravity"
     if entrypoint == ENTRY_VSCODE:
         return "vscode"
     if entrypoint == ENTRY_DESKTOP:
@@ -95,7 +99,7 @@ class SessionDetail:
 
     @property
     def is_wsl(self) -> bool:
-        return self.agent == "claude_wsl"
+        return self.agent in ("claude_wsl", ANTIGRAVITY_WSL)
 
     @property
     def entry_text(self) -> str:
@@ -113,7 +117,11 @@ class SessionDetail:
 
     @property
     def resume_command(self) -> str:
-        """在终端里重新打开这个会话的命令（官方文档：按 ID 恢复不要求同一目录）。"""
+        """在终端里重新打开这个会话的命令（官方文档：按 ID 恢复不要求同一目录）。Antigravity 客户端里的没有。"""
+        if self.agent == ANTIGRAVITY and self.entrypoint != "antigravity-cli":
+            return ""
+        if self.agent in (ANTIGRAVITY, ANTIGRAVITY_WSL):
+            return f"agy --resume {self.session_id}" if self.session_id else ""
         return f"claude --resume {self.session_id}" if self.session_id else ""
 
 

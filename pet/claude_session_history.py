@@ -33,6 +33,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Callable, Iterable
 
 from . import claude_hooks, claude_launchers, claude_session_info
+from .antigravity_records import AGENT as ANTIGRAVITY
 from .i18n import t
 from .claude_session_info import ENTRY_CLI, ENTRY_VSCODE
 
@@ -51,7 +52,8 @@ SCAN_LIMIT = 80
 
 WSL_AGENT = "claude_wsl"
 #: 入口 → 列表里的说法
-_WHERE_KEYS = {ENTRY_VSCODE: "history.where.vscode", ENTRY_CLI: "history.where.terminal", "sdk-cli": "history.where.script"}
+_WHERE_KEYS = {ENTRY_VSCODE: "history.where.vscode", ENTRY_CLI: "history.where.terminal", "sdk-cli": "history.where.script",
+               "antigravity": "session_info.ui.entry_antigravity", "antigravity-cli": "session_info.ui.entry_antigravity_cli"}
 #: 会话 ID 会拼进命令行：只放行 UUID 用得到的字符
 _SESSION_ID_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{7,63}$")
 #: transcript 文件名：会话 ID（UUID）。同目录下 ``agent-*.jsonl`` 之类的不是会话
@@ -167,8 +169,13 @@ class HistoryEntry:
         return claude_session_info.host_kind(self.entrypoint, self.is_wsl)
 
     @property
+    def in_client(self) -> bool:
+        """在 Antigravity 客户端里：打开它是去客户端点开，不是在终端里恢复。"""
+        return self.agent == ANTIGRAVITY
+
+    @property
     def resume_command(self) -> str:
-        return f"claude --resume {self.session_id}"
+        return "" if self.in_client else f"claude --resume {self.session_id}"
 
 
 def _clamp(value, default: int, low: int, high: int) -> int:
@@ -450,7 +457,9 @@ def scan_wsl(*, runner=claude_hooks.run_wsl, max_age_days: int = DEFAULT_MAX_AGE
 
 # ---------------------------------------------------------------- 恢复
 def default_action(entry: HistoryEntry) -> str:
-    """点一行做什么：VS Code 里开的 → 打开那个工作区；其余 → 在终端里恢复。"""
+    """点一行做什么：Antigravity 的 → 去客户端点开；VS Code 里开的 → 打开那个工作区；其余 → 在终端里恢复。"""
+    if entry.in_client:
+        return "client"
     return "vscode" if entry.entrypoint == ENTRY_VSCODE else "terminal"
 
 

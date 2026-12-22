@@ -406,7 +406,7 @@ def _notes_prompt(language: str) -> Setting:
 #: ``agent_link`` 一个配置键分五组，按配置全景的账号带和磁贴分：本机联动 / WSL 联动（公司带）/ 会话小鱼 / 最近的对话 /
 #: 会话提示音（2026-11-21 从设置窗口「互动」搬来）。每组的 ``not_editable`` = 其余四组的键 + 五组都不给改的（见 _AGENT_LINK_ELSEWHERE）。
 _AGENT_LINK_GROUPS = {
-    "link_win": ("claude", "cursor", "opencode", "custom_agents"),
+    "link_win": ("claude", "antigravity", "cursor", "opencode", "custom_agents"),
     "link_wsl": ("claude_wsl",),
     "session_fish": ("session_pets", "session_pets_max", "session_fish_keep_days", "crown_models", "session_card_theme",
                      "session_card_text_size"),
@@ -709,6 +709,8 @@ GROUPS: tuple[Group, ...] = (
     # 这一项——它是图上的一个动作，不是设置。cursor / opencode 只读监听别的工具的事件文件，用得少，收在「高级」。
     _agent_link_group("link_win", "personal", (
         Setting("claude", "toggle", text="settings.link_win.claude"),
+        # Antigravity：只读它的对话库，看板和小鱼都归这一个开关（WSL 里 agy 的对话还要 link_wsl 开着才扫）
+        Setting("antigravity", "toggle", text="settings.link_win.antigravity", hint="settings.link_win.antigravity_hint"),
         Setting("cursor", "toggle", disclosure="advanced", text="settings.link_win.cursor"),
         Setting("opencode", "toggle", disclosure="advanced", text="settings.link_win.opencode"),
         # 自定义联动 Agent：{key, name, path} 的列表（records 控件）。写入过 config._clean_custom_agents：key 小写、不和内置键重复、

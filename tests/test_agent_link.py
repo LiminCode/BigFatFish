@@ -511,6 +511,7 @@ class TestAgentLinkManager:
             "dsh": False,
             "claude": True,
             "claude_wsl": sys.platform == "win32",
+            "antigravity": True,
             "cursor": False,
             "opencode": False,
             "custom_agents": [],

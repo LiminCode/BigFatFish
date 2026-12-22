@@ -31,14 +31,17 @@ import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Callable, Iterable
 
-from . import claude_hooks, claude_session_info
+from . import antigravity_records, claude_hooks, claude_session_info
 from .claude_session_history import WSL_AGENT, normalize_cwd, parse_transcript_head
 
 log = logging.getLogger(__name__)
 
 BOARD_FILE = "session-board.json"
 LOCAL_AGENT = "claude"
-AGENTS = (LOCAL_AGENT, WSL_AGENT)
+ANTIGRAVITY, ANTIGRAVITY_WSL = antigravity_records.AGENT, antigravity_records.AGENT_WSL
+AGENTS = (LOCAL_AGENT, WSL_AGENT, ANTIGRAVITY, ANTIGRAVITY_WSL)
+#: 记录在 WSL 里的通道：目录是 POSIX 的，行上带 WSL 记号
+WSL_AGENTS = (WSL_AGENT, ANTIGRAVITY_WSL)
 Key = tuple[str, str]
 
 #: 扫多久以内动过的对话、最多多少份（按最后改动时间从新到旧）
@@ -65,7 +68,7 @@ STATE_DONE, STATE_PARKED, STATE_DUE = "done", "parked", "due"
 SECTIONS = ("attention", "working", "fav", "recent", "week", "stale", "parked", "done")
 
 _STEM_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F-]{20,}$")
-_KEY_RE = re.compile(r"^(claude|claude_wsl):([0-9A-Za-z][0-9A-Za-z-]{7,63})$")
+_KEY_RE = re.compile(r"^(claude|claude_wsl|antigravity|antigravity_wsl):([0-9A-Za-z][0-9A-Za-z-]{7,63})$")
 #: 标题里的工单号：大写项目键 + 至少两位数字。分支里的不分大小写，但只认开头或 ``/`` 之后的那一段。
 _TICKET_TITLE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,9})-(\d{2,7})(?![A-Za-z0-9])")
 _TICKET_BRANCH_RE = re.compile(r"(?:^|/)([A-Za-z][A-Za-z0-9]{1,9})-(\d{2,7})(?![A-Za-z0-9])")
@@ -380,6 +383,34 @@ def scan_local(home: Path | None = None, *, days: int = SCAN_DAYS, limit: int = 
     return found
 
 
+def _antigravity_row(agent: str, item: dict, distro: str = "") -> dict:
+    """``antigravity_records.read_rows`` 的一行 → 看板的一行（和 ``_row`` 同样的字段）。"""
+    cwd = str(item.get("cwd") or "")
+    return {"agent": agent, "session_id": str(item["session_id"]), "cwd": cwd if agent in WSL_AGENTS else normalize_cwd(agent, cwd),
+            "entrypoint": str(item.get("entry") or ""), "git_branch": "", "title": _clean(item.get("title"), 120),
+            "last_prompt": _clean(item.get("last_prompt"), PROMPT_MAX), "last_reply": _plain(item.get("last_reply"), REPLY_MAX),
+            "seen": float(item.get("seen") or 0.0), "size": int(item.get("size") or 0), "awaiting": bool(item.get("awaiting")),
+            "path": str(item.get("path") or ""), "distro": distro}
+
+
+def scan_antigravity(home: Path | None = None, *, days: int = SCAN_DAYS, limit: int = SCAN_LIMIT) -> list[dict]:
+    """本机 Antigravity 的对话（阻塞：读它的对话库和每份记录的尾部）。"""
+    rows = antigravity_records.read_rows(str((home or Path.home()) / ".gemini"), days=days, limit=limit)
+    return [_antigravity_row(ANTIGRAVITY, item) for item in rows]
+
+
+def scan_antigravity_wsl(*, runner=claude_hooks.run_wsl, days: int = SCAN_DAYS, limit: int = SCAN_LIMIT) -> list[dict] | None:
+    """WSL 里 Antigravity（多半是命令行 ``agy``）的对话：把读它的那个模块喂给发行版里的 ``python3``。问不出来返回 ``None``。"""
+    request = json.dumps({"days": int(days), "limit": int(limit)})
+    source = Path(antigravity_records.__file__).read_text(encoding="utf-8") + f"\nrecords_main({request!r})\n"
+    code, out = runner(["-e", "python3", "-"], input_text=source)
+    try:
+        data = json.loads(out.strip().splitlines()[-1]) if code == 0 else None
+        return None if data is None else [_antigravity_row(ANTIGRAVITY_WSL, item, str(data.get("distro") or "")) for item in data["rows"]]
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+
+
 # ---------------------------------------------------------------- 决定
 class BoardDecisions:
     """``{(通道, 会话ID): {"state", "until", "note", "at", "sig"[, "fav"]}}``，变了就写盘。不是线程安全的：只在 GUI 线程上用。
@@ -538,7 +569,7 @@ class BoardDecisions:
 def folder_of(agent: str, cwd: str) -> str:
     if not cwd:
         return ""
-    return (PurePosixPath(cwd) if agent == WSL_AGENT else PureWindowsPath(cwd)).name
+    return (PurePosixPath(cwd) if agent in WSL_AGENTS else PureWindowsPath(cwd)).name
 
 
 _WORKTREE_RE = re.compile(r"^(.*?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+$")

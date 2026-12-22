@@ -25,7 +25,7 @@ from PySide6.QtGui import QIcon
 
 #: 手绘记号（``context_menus.icons`` 里的名字）
 FALLBACK_GLYPHS = {"vscode": "vscode", "desktop": "sparkle", "terminal": "terminal", "wsl": "ubuntu",
-                   "script": "automation"}
+                   "script": "automation", "antigravity": "automation"}
 #: 商店版 Claude 桌面版的包名前缀与发布者后缀（``Claude_<版本>_x64__pzs8sxrjxfjjc``）
 _DESKTOP_PACKAGE = ("Claude_", "__pzs8sxrjxfjjc")
 _PACKAGE_REPOSITORY = (r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion"
@@ -55,6 +55,8 @@ def _candidates(kind: str) -> list[str]:
     if kind == "terminal":
         return [os.path.join(_env("ProgramFiles"), "PowerShell", "7", "pwsh.exe"),
                 os.path.join(system_root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")]
+    if kind == "antigravity":
+        return [os.path.join(_env("LOCALAPPDATA"), "Programs", "antigravity", "Antigravity.exe")]
     if kind == "wsl":
         return [os.path.join(system_root, "System32", "wsl.exe")]
     return []

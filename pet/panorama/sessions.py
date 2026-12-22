@@ -26,12 +26,13 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import shutil
 import subprocess
 import threading
 import time
 from typing import Callable
 
-from .. import claude_hooks, claude_session_history, claude_session_info, claude_session_jump
+from .. import antigravity_sessions, claude_hooks, claude_launchers, claude_session_history, claude_session_info, claude_session_jump
 from .. import session_board as sb
 from ..i18n import t
 from .actions import ActionError
@@ -61,7 +62,9 @@ class BoardScanner:
 
     def __init__(self, *, local: Callable[[], list] = sb.scan_local, wsl: Callable[[], list | None] = sb.scan_wsl,
                  tabs: Callable[[], dict] = claude_session_jump.storage_sessions,
-                 clock: Callable[[], float] = time.monotonic, ttl: float = SCAN_TTL_S) -> None:
+                 clients: tuple = (), clock: Callable[[], float] = time.monotonic, ttl: float = SCAN_TTL_S) -> None:
+        # 别家客户端的对话：``(开关名, 通道, 扫描, 要不要 WSL)``，见 CLIENT_SCANS
+        self._clients = clients
         self._local, self._wsl, self._tabs, self._clock, self._ttl = local, wsl, tabs, clock, ttl
         self._lock = threading.Lock()
         self._cached: dict | None = None
@@ -71,11 +74,11 @@ class BoardScanner:
     def invalidate(self) -> None:
         self._stale = True
 
-    def read(self, *, with_wsl: bool) -> dict:
+    def read(self, *, with_wsl: bool, clients: frozenset = frozenset()) -> dict:
         """``{"sessions", "tabs", "wsl"（ok / failed / off）, "asked"（这次问到了的通道）, "index"}``。"""
         with self._lock:
             cached = self._cached
-            if (cached is not None and not self._stale and cached["with_wsl"] == with_wsl
+            if (cached is not None and not self._stale and cached["with_wsl"] == with_wsl and cached["clients"] == clients
                     and self._clock() - self._at < self._ttl):
                 return cached
             sessions, asked = [], []
@@ -98,6 +101,19 @@ class BoardScanner:
                     state = "ok"
                     asked.append(sb.WSL_AGENT)
                     sessions.extend(found)
+            for switch, agent, scan, needs_wsl in self._clients:
+                if switch not in clients or (needs_wsl and not with_wsl):
+                    continue
+                try:
+                    found = scan()
+                except Exception:  # noqa: BLE001 - 都是别家的内部格式
+                    log.debug("会话看板：扫 %s 的对话失败", agent, exc_info=True)
+                    found = None
+                if found is None:                        # 没问到：沿用上一次的，也不动它们的决定
+                    sessions.extend(row for row in (cached or {}).get("sessions", ()) if row.get("agent") == agent)
+                else:
+                    asked.append(agent)
+                    sessions.extend(found)
             try:
                 tabs = dict(self._tabs() or {})
             except Exception:  # noqa: BLE001 - VS Code 的记录读坏了只是少一列
@@ -108,13 +124,23 @@ class BoardScanner:
             index: dict = {}
             for row in sessions:
                 index.setdefault((row["agent"], row["session_id"]), row)
-            self._cached = {"sessions": sessions, "tabs": tabs, "wsl": state, "asked": asked, "with_wsl": with_wsl, "index": index}
+            self._cached = {"sessions": sessions, "tabs": tabs, "wsl": state, "asked": asked, "with_wsl": with_wsl, "clients": clients, "index": index}
             self._at, self._stale = self._clock(), False
             return self._cached
 
     def row(self, key) -> dict | None:
         cached = self._cached
         return (cached or {}).get("index", {}).get(tuple(key))
+
+
+#: 除了 Claude Code 还扫谁：``(agent_link 里的开关, 通道, 扫描, 要不要 WSL)``
+CLIENT_SCANS = ((sb.ANTIGRAVITY, sb.ANTIGRAVITY, sb.scan_antigravity, False),
+                (sb.ANTIGRAVITY, sb.ANTIGRAVITY_WSL, sb.scan_antigravity_wsl, True))
+
+
+def clients_on(agent_cfg) -> frozenset:
+    """``agent_link`` 里开着哪几个别家客户端。"""
+    return frozenset(switch for switch, *_rest in CLIENT_SCANS if isinstance(agent_cfg, dict) and agent_cfg.get(switch))
 
 
 def window_title() -> str:
@@ -174,14 +200,15 @@ def row_dict(row: dict) -> dict:
         phase_text = t("sessions.state.closed")
     return {
         "key": sb.key_text((agent, sid)), "title": row["title"] or row["folder"] or sid[:8], "topic": row["topic"], "ticket": row["ticket"],
-        "side": "wsl" if agent == sb.WSL_AGENT else "win", "where": where, "host": detail.host, "host_text": host_text, "folder": row["folder"], "cwd": row["cwd"],
+        "speaker": "Antigravity" if agent in (sb.ANTIGRAVITY, sb.ANTIGRAVITY_WSL) else "",       # 空 = Claude
+        "side": "wsl" if agent in sb.WSL_AGENTS else "win", "where": where, "host": detail.host, "host_text": host_text, "folder": row["folder"], "cwd": row["cwd"],
         "branch": row["git_branch"], "prompt": row["last_prompt"], "reply": row["last_reply"],
         "seen": f"{dt.datetime.fromtimestamp(row['seen']):%Y-%m-%d %H:%M:%S}" if row["seen"] else "", "days": int(row["age_days"]),
         "phase": phase, "phase_text": phase_text, "live": row["live"], "wait": row["wait"], "state": state,
         "until": f"{dt.datetime.fromtimestamp(row['until']):%m-%d}" if row["until"] else "", "note": row["note"],
         "fav": bool(row.get("fav")),
         "workspace": row["workspace"], "tab": "open" if row["tab_open"] else "", "store": row["path"], "size": _size_text(row["size"]),
-        "resume": f"claude --resume {sid}",
+        "resume": detail.resume_command,
     }
 
 
@@ -209,7 +236,7 @@ def provider(scanner: BoardScanner, context: Callable[[], dict], on_gui: Callabl
     只在真有东西要改时才回去。"""
     def build() -> dict:
         ctx = on_gui(context)
-        scan = scanner.read(with_wsl=bool(ctx.get("wsl")))
+        scan = scanner.read(with_wsl=bool(ctx.get("wsl")), clients=ctx.get("clients") or frozenset())
         at = now()
         decisions = ctx.get("decisions") or {}
         out = sb.build(scan["sessions"], now=at, live=ctx.get("live"), decisions=decisions, tabs=scan["tabs"],
@@ -264,11 +291,19 @@ def _spawn(work: Callable[[], None]) -> None:
     threading.Thread(target=work, daemon=True, name="pet-session-board-open").start()
 
 
+def _agy_argv(session_id: str, distro: str) -> list[str] | None:
+    exe, terminal = claude_hooks.wsl_exe(), shutil.which("wt")
+    if not exe or not terminal:
+        return None
+    return [terminal, exe, *(["-d", distro] if distro else []), "--", "bash", "-lic", claude_launchers.wt_script(f"agy --resume {session_id}; exec bash")]
+
+
 def opener(pets_of: Callable[[], object | None], actions_of: Callable[[], object | None], *,
            find_workspace: Callable = claude_session_jump.workspace_from_storage,
            resume_vscode: Callable = claude_session_jump.resume_in_vscode,
            raise_desktop: Callable = claude_session_jump.raise_desktop,
            terminal_argv: Callable = claude_session_history.terminal_resume_argv,
+           open_antigravity: Callable = antigravity_sessions.open_conversation,
            popen: Callable[[list], bool] = _popen, spawn: Callable = _spawn) -> Callable[[tuple, dict | None], str]:
     """「打开」：会话小鱼认识的会话（活着的、冻结的）走它自己的跳转——调对窗口、切到那个对话、「等你回复」落回休息；
     更早的对话按扫描到的那一行重开：VS Code 里开的先从状态库找回当时的工作区再发插件链接，桌面版开的把桌面版调出来
@@ -278,6 +313,12 @@ def opener(pets_of: Callable[[], object | None], actions_of: Callable[[], object
         pets, actions = pets_of(), actions_of()
         if pets is not None and actions is not None and pets.describe(key) is not None:
             return "started" if actions.jump_key(key) else "missing"
+        if key[0] == sb.ANTIGRAVITY:
+            spawn(lambda: open_antigravity(key[1]))
+            return "started"
+        if key[0] == sb.ANTIGRAVITY_WSL:                 # WSL 里的命令行对话：开个终端接着聊，不挑目录
+            argv = _agy_argv(key[1], str((row or {}).get("distro") or ""))
+            return "started" if argv and popen(argv) else "missing"
         if not row or not row.get("cwd"):
             return "missing"
         entrypoint = str(row.get("entrypoint") or "")

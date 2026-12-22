@@ -45,6 +45,21 @@ sessionId 跨肥鱼重启、跨 `--resume` 稳定（pid 会变），所以所有
     通道一旦为某会话发过更新，它就从 `_self_adopted` 移出，清单从此不碰它的阶段和离场。这一路不读 WSL（要起 `wsl.exe`，不能放 GUI 线程）。
 - 认领途中历史服务的 `changed` 是同步信号，会重入 `reconcile`：`_syncing` 标志挡住，认领完统一核对一次名册。清单项没变就不写、不触发历史保存。
 
+### Antigravity 的对话
+
+`pet/antigravity_sessions.py`（2026-12-21）。Antigravity 没有 hook，肥鱼每 2 秒 stat 一次它的对话库
+（`~/.gemini/antigravity*/conversation_summaries.db`，只读），变了、有对话在跑、或满 30 秒才在后台读一次，报成和 hook 通道同一个
+形状的更新。和 Claude Code 不同的几条：
+
+- **动过才生鱼**：肥鱼看到它开始回答才出场；第一次读到的旧对话只在看板里。以前生过鱼的（记在「最近的对话」里）重启后认领回来。
+- **阶段**：库里的运行状态 → 工作中；有一步的状态是 WAITING（9）→ 等批准；其余 → 答完了。两次看之间就答完的，凭「最后一次
+  提问的时间」补报。它还在等后台任务（`not_fully_idle`）也算工作中。
+- **看过没有**它自己记着（`annotations/<id>.pbtxt`）：看过就不再念，仍是「等你回复」。
+- **离场**：客户端进程没了，或者超过保留天数没动；前一种按「冻结」的规则留着。冻结的「打开」会先把客户端开起来。
+- **打开**是在它的窗口里找地址以 `/c/<对话ID>` 结尾的链接点一下（`pet/chromium_links.py`）；侧栏收着就只把窗口调到前台。
+
+WSL 里的 `agy` 不生鱼：要每两秒起一次 `wsl.exe` 才看得到。「干完活」的气泡和提示音也没接，那条管线只认 hook 通道。
+
 ### 离场
 
 - `SessionEnd` → `gone`。被直接杀掉的 Claude Code 不发 `SessionEnd`，所以每 60 s 拿清单核对进程（pid + 进程启动时间都对上才算活，pid 被复用也认得出）：明确已死的按 `SessionEnd` 处理。
@@ -256,6 +271,9 @@ flowchart LR
 - 「等你批准」的标签仍是深灰（灵动岛里是橙字），留着没做。灵动岛的会话清单上没有桂冠。
 
 ## 外部格式依赖
+
+- **Antigravity 的对话库**（2.42 实测，无文档）：`conversation_summaries` 的列、`steps.status` 的编号、`transcript.jsonl` 的
+  `USER_INPUT` / `PLANNER_RESPONSE`、侧栏链接的 `/c/<ID>`。读不到就没有这些行和鱼，不报错。
 
 都是 Claude Code 的内部格式（按 2.1.283 / 2.1.296 / 2.1.309 核对过），读取一律「读不到就留空」，存活判定查不到返回「不知道」。升级后先核对：
 
