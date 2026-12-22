@@ -273,14 +273,14 @@ class SessionHistory:
 
     # ---------------------------------------------------------------- 读取
     def _prune(self) -> list[HistoryEntry]:
-        """丢掉过期的，返回可以列出来的（知道目录的）：置顶的在前，其余新的在前，不超过上限。
+        """丢掉过期的，返回可以列出来的（知道目录的；住在客户端里的对话没有目录，照样列）：置顶的在前，其余新的在前，不超过上限。
 
         置顶的不过期；排在最前所以也不会被上限挤掉（上限挤的是队尾那些没置顶的）。
         """
         cutoff = self._clock() - self.max_age_days * _DAY_S
         for key in [key for key, entry in self._entries.items() if entry.last_seen < cutoff and not entry.pinned]:
             del self._entries[key]
-        listed = sorted((e for e in self._entries.values() if e.cwd),
+        listed = sorted((e for e in self._entries.values() if e.cwd or e.in_client),
                         key=lambda e: (not e.pinned, -e.last_seen))
         for entry in listed[self.max_entries:]:
             del self._entries[entry.key]
