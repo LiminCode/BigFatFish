@@ -180,7 +180,7 @@ def test_an_external_config_change_applies_the_shared_agent_link_manager_even_wi
     shell._overlay_shell = None
     shell._shared = SimpleNamespace(agent_link=SimpleNamespace(apply_config=lambda: applied.append(1)))
     for name in ("_sync_dynamic_island", "_repush_island_texts", "_apply_balance_timer", "_sync_todo_service",
-                 "_sync_chime_service", "_sync_festival_service"):
+                 "_sync_chime_service"):
         setattr(shell, name, lambda: None)
     shell._dsh_tracker_wanted = lambda: True
     shell._apply_external_config_change()

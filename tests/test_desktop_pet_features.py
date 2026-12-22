@@ -870,7 +870,7 @@ def test_modern_context_menu_has_compact_semantic_groups(monkeypatch):
         "肥鱼控制",
         "Agent 联动",
     ]
-    # 立即报时/语音报时开关/今日节日/节日提醒开关：2026-09-19 起默认模板
+    # 立即报时/语音报时开关：2026-09-19 起默认模板
     # visible: false，不上默认菜单（用户可在菜单编辑器加回）
     expected_labels.extend([
         "肥鱼设置",
@@ -1421,8 +1421,8 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
         "应用启动", "语言、窗口与系统", "动画与移动", "点击反馈", "自言自语",
         "显示", "菜单外观", "对话窗口", "内容与布局",
         "模型与连接",
-        # 「语音」总域只收 TTS 类设置（2026-09-17 定稿口径）：语音报时 + 节日提醒
-        "语音报时", "节日提醒",
+        # 「语音」总域只收 TTS 类设置（2026-09-17 定稿口径）
+        "语音报时",
     }.issubset(set(section_titles))
     advanced_titles = [
         button.text()

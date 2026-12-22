@@ -119,11 +119,6 @@ def _general(_cfg):
     return _settings(True)
 
 
-def _festival(cfg):
-    """节日提醒只看总开关。读的是顶层键本身，不为这一行把节日文案表带进来（``festival_settings`` 是轻的那一半）。"""
-    return _settings(cfg.get("festival_reminder_enabled") is True)
-
-
 def _briefing(cfg):
     s = wb.normalize(cfg.get(wb.CONFIG_KEY))
     return _settings(s["enabled"], s["model"], s["effort"], s["time"], prompt_chars=_chars(s, "prompt_zh", "prompt_en", "priority_rules"))
@@ -220,10 +215,9 @@ FEATURES: tuple[Feature, ...] = (
     # 「查看」开朗读页（长材料朗读，ADR 0025：收件箱、朗读库、占用）；每次合成在运行记录里是一行 reading
     Feature("tts", "link", "bell", tts_settings.CONFIG_KEY, _tts, note="tts", jobs=("reading",), report="reading",
             more=({"name": "open_reading_paste", "words": "voice_paste", "ask": False, "body": {}},)),
-    # 语音报时、节日提醒（2026-12-20 从设置窗口「语音」搬来）：两组都是平铺的顶层键，没有「那一个配置键」，所以写明是哪一组；
+    # 语音报时（2026-12-20 从设置窗口「语音」搬来）：平铺的顶层键，没有「那一个配置键」，所以写明是哪一组；
     # 详情里「config.json →」后面写的是这一组键的前缀。出声走上面那块语音磁贴选的来源。
     Feature("voice_chime", "link", "clock", "voice_chime_*", _voice_chime, settings_group="voice_chime", note="voice_chime"),
-    Feature("festival", "link", "bell", "festival_*", _festival, settings_group="festival", note="festival"),
     Feature("general", "link", "gear", "ui_language / on_top / tray_icon …", _general, settings_group="general", note="general"),
     Feature("link_wsl", "link", "link", "agent_link.claude_wsl", _link("claude_wsl", sys.platform == "win32"),
             settings_group="link_wsl", writes=(("set_wsl", "config", _always),), note="link_wsl"),

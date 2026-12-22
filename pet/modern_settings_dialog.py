@@ -725,7 +725,7 @@ class ModernSettingsDialog(QDialog):
         # widget to a QScrollArea: that creates a second Qt ownership path when
         # its rows are reparented into the shared card system.
 
-        # 「语音」域的三组（声音、语音报时、节日提醒）都搬到配置全景了：行在 _rebuild_domain_navigation 里现建，只是跳转
+        # 「语音」域的两组（声音、语音报时）都搬到配置全景了：行在 _rebuild_domain_navigation 里现建，只是跳转
         self._rebuild_domain_navigation()
         self.sidebar.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.sidebar.setCurrentRow(0)
@@ -1335,14 +1335,13 @@ class ModernSettingsDialog(QDialog):
         )):
             briefing_layout.insertWidget(index, widget)
 
-        # 「语音」总域：鱼开口说话（TTS）类设置。三组都搬到配置全景了（声音 2026-12-19，语音报时、节日提醒 2026-12-20；
+        # 「语音」总域：鱼开口说话（TTS）类设置。两组都搬到配置全景了（声音 2026-12-19，语音报时 2026-12-20；
         # ADR 0014），这里每组只剩一行跳过去的按钮。行是这里现建的，不在 all_rows 里，也就不会掉进「待分类」。
         # 音效类不属此域：点击音效在「互动 · 点击反馈」、碰撞音效在「肥鱼」碰撞组，Agent 提示音效的跳转行在 Agent 联动折叠框内。
         voice = page_content(
             [
                 (t("settings.tts.section"), [moved_row(self, "tts")]),
                 (t("settings.dlg.spoken_time"), [moved_row(self, "voice_chime")]),
-                (t("settings.dlg.festival_reminders"), [moved_row(self, "festival")]),
             ]
         )
 
@@ -1632,7 +1631,7 @@ class ModernSettingsDialog(QDialog):
         # agent_link 这个键这扇窗不再写（2026-11-21 起最后一组——提示音效——也搬到了配置全景；ADR 0014：一项设置一个编辑入口）
         self.config.set("todo_reminder_enabled", self.todo_reminder_check.isChecked())
         self.config.set("todo_reminder_lead_minutes", int(self.todo_reminder_lead_spin.value()))
-        # voice_chime_* / festival_* 这扇窗不再写（2026-12-20 搬到配置全景；ADR 0014：一项设置一个编辑入口）
+        # voice_chime_* 这扇窗不再写（2026-12-20 搬到配置全景；ADR 0014：一项设置一个编辑入口）
         self.config.set(
             "context_menu_appearance",
             {

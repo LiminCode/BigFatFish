@@ -93,7 +93,6 @@ ACTION_ICONS = {
     "reading_paste": "chat",
     "modern_settings": "settings", "quit": "quit",
     "voice_chime_now": "chat", "voice_chime_toggle": "chat",
-    "festival_now": "todo", "festival_toggle": "todo",
 }
 
 #: （中文名, 图标值）——中文名是 zh 原文，显示时用 icon_choice_label(值)
@@ -167,9 +166,7 @@ def _flag_toggle_spec(key: str, on_label: str, off_label: str, icon: str,
                       callback: str):
     """布尔开关菜单项的规约工厂：按配置当前值翻转标签，点击回回调。
 
-    语音报时开关与节日提醒开关此前逐字同构，这里把「读配置 → 选标签 →
-    add_action」收成一处；标签翻转、图标、回调与 close_on_trigger 语义逐点
-    不变。注意 `enabled` 只影响展示标签，不影响回调可用性（可用性仍由
+    把「读配置 → 选标签 → add_action」收成一处。注意 `enabled` 只影响展示标签，不影响回调可用性（可用性仍由
     `MenuActionSpec.available` 的 `_callback_available` 判定）。
     """
     def _build(menu, pet):
@@ -188,14 +185,7 @@ _build_voice_chime_toggle = _flag_toggle_spec(
     "on_toggle_voice_chime",
 )
 
-_build_festival_toggle = _flag_toggle_spec(
-    "festival_reminder_enabled", "menu.toggle.festival_off", "menu.toggle.festival_on", "todo",
-    "on_toggle_festival",
-)
 
-
-def _build_festival_now(menu, pet):
-    return add_action(menu, t("menu.registry.today_festival"), "todo", pet.on_festival_now, close_on_trigger=True)
 
 
 class MenuActionRegistry:
@@ -275,12 +265,6 @@ class MenuActionRegistry:
             ),
             "voice_chime_toggle": MenuActionSpec(
                 _build_voice_chime_toggle, _callback_available("on_toggle_voice_chime")
-            ),
-            "festival_now": MenuActionSpec(
-                _build_festival_now, _callback_available("on_festival_now")
-            ),
-            "festival_toggle": MenuActionSpec(
-                _build_festival_toggle, _callback_available("on_toggle_festival")
             ),
             "quit": MenuActionSpec(add_quit),
         }

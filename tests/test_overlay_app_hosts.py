@@ -2,7 +2,7 @@
 """overlay 拓扑下的 app 级宿主回退（批 B3）聚焦测试。
 
 背景：overlay 拓扑不建 ``PetWindow``（``PetInstance.win`` / ``AppShell.win`` 恒
-None），而一批 app 级服务仍只认 ``win``：完整聊天窗打不开、报时/节日/待办落到
+None），而一批 app 级服务仍只认 ``win``：完整聊天窗打不开、报时/待办落到
 系统通知、定时余额直接 return、省电开关保存后不生效、隐藏提示读不到托盘、设置页
 已开时静默无反应。
 
@@ -29,7 +29,6 @@ import tests.test_overlay_window_capabilities as cap
 import tests.test_sprite_menu_facade as fac
 from pet.app import AppShell, PetInstance
 from pet.config import Config
-from pet.festival_service import FestivalReminderService
 from pet.overlay_shell import OverlayShell, _SettingsIdentity
 from pet.pet_sprite import PetSprite
 from pet.todo_reminder import TodoReminderService
@@ -153,21 +152,17 @@ def test_todo_reminder_bubbles_on_overlay_host(tmp_path):
         _teardown(overlay)
 
 
-def test_voice_chime_and_festival_bubble_on_overlay_host(tmp_path):
-    """报时/节日提醒宿主 = 壳（此前 win 恒 None → 直接落系统通知）。"""
+def test_voice_chime_bubble_on_overlay_host(tmp_path):
+    """报时宿主 = 壳（此前 win 恒 None → 直接落系统通知）。"""
     shell, inst, overlay = _make_overlay_app(tmp_path)
     try:
         overlay.overlay.show()
         chime = VoiceChimeService(shell)
         chime.apply_config()
-        festival = FestivalReminderService(shell)
-        festival.apply_config()
 
         chime._bubble("现在是上午九点整。")
         assert "九点" in _bubble_text(overlay)
 
-        festival._bubble("今天是春节。")
-        assert "春节" in _bubble_text(overlay)
         assert shell._toast_windows == [], "落了气泡就不该再弹系统通知"
     finally:
         _teardown(overlay)

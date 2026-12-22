@@ -3,7 +3,7 @@
 
 ``edge`` = 微软 Edge 朗读的在线接口（edge-tts；免费、不用密钥，但不是官方开放的服务）；
 ``minimax`` = MiniMax 的付费接口（密钥在系统钥匙串里，见 ``pet/minimax_tts.py``）。
-整点报时、节日语音、点击台词朗读、会话「等你」的那一句共用一条语音通道，所以这个选择对它们全体生效。
+整点报时、点击台词朗读、会话「等你」的那一句共用一条语音通道，所以这个选择对它们全体生效。
 声音的几个参数也在这个键下（原来是顶层的 ``voice_chime_voice / rate / pitch / volume``，加载时搬过来，见
 ``LEGACY_KEYS``）：``edge_voice`` 和 ``pitch`` 只对 edge-tts 生效，``rate`` 和 ``volume`` 两边都用；
 MiniMax 的音色另选 ``minimax_voice``（两边的音色名互不相通）。

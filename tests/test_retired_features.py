@@ -8,6 +8,8 @@
   桌面探测函数（光标可见性、前台窗口信息、系统空闲秒数）留着。
 - 右键菜单的「快捷启动」和「工具与帮助」（里面只有一项「GitHub 项目页」，打开的是上游仓库）：连同快捷启动的设置页、
   编辑器和 ``quick_launch_apps`` 配置键一起删。裁图标的 ``fitted_application_icon`` 别处还在用，挪到了 ``context_menus/icons.py``。
+- 节日提醒（ADR 0030）：服务、设置、文案库、菜单动作。放假日查询（``statutory_holidays``，余额的峰谷计价用）留着，
+  见 ``tests/test_balance.py``。
 """
 from __future__ import annotations
 
@@ -22,9 +24,15 @@ PET_DIR = Path(__file__).resolve().parent.parent / "pet"
 
 #: 已删除的模块：文件不许回来，pet/ 里任何地方都不许再 import
 RETIRED_FEATURE_MODULES = ("file_interpret", "settings_file_interpret", "proactive", "proactive_limiter", "proactive_memory",
-                           "context_menus.quick_launch")
+                           "context_menus.quick_launch",
+                           "festival", "festival_calendar", "festival_data", "festival_quotes_cn", "festival_quotes_west",
+                           "festival_quotes_west_game", "festival_quotes_west_movie", "festival_quotes_west_song", "festival_service",
+                           "festival_settings")
 #: 已删除的配置键：读进来就丢，下一次保存从 config.json 里消失
-RETIRED_CONFIG_KEYS = ("file_interpret", "proactive_screen", "quick_launch_apps")
+RETIRED_CONFIG_KEYS = ("file_interpret", "proactive_screen", "quick_launch_apps",
+                       "festival_reminder_enabled", "festival_reminder_cn", "festival_reminder_solar_terms", "festival_reminder_west",
+                       "festival_reminder_mode", "festival_reminder_count", "festival_reminder_times", "festival_reminder_show_quote",
+                       "festival_reminder_speak", "festival_custom_quotes_cn", "festival_custom_quotes_west")
 #: 已删除的文案前缀
 RETIRED_TEXT_PREFIXES = ("file_interpret.", "settings.file.", "settings.domain.file", "panorama.feature.file",
                          "proactive.", "vision.", "panorama.feature.screen", "panorama.note.screen", "panorama.page.automation_screen",
@@ -33,9 +41,11 @@ RETIRED_TEXT_PREFIXES = ("file_interpret.", "settings.file.", "settings.domain.f
                          "settings.dlg.screen_awareness", "settings.dlg.proactive_awareness",
                          "menu.action.quick_launch", "menu.action.github_project", "menu.submenu.tools_help",
                          "settings.dlg.quick_launch", "settings.ui.no_quick_launch_items_yet", "menu.registry.github_project_page",
-                         "menu.registry.no_quick_launch_apps_configured")
+                         "menu.registry.no_quick_launch_apps_configured",
+                         "settings.festival.", "settings.dlg.festival_reminders", "menu.registry.today_festival", "menu.toggle.festival_",
+                         "panorama.feature.festival", "panorama.note.festival")
 #: 已删除的右键菜单动作：旧的菜单编排里有它们，加载时清掉
-RETIRED_MENU_ACTIONS = ("look_screen", "proactive_screen", "quick_launch", "github_project")
+RETIRED_MENU_ACTIONS = ("look_screen", "proactive_screen", "quick_launch", "github_project", "festival_now", "festival_toggle")
 #: 已删除的右键子菜单（整组连壳清掉）
 RETIRED_MENU_SUBMENUS = ("tools_help",)
 
@@ -58,6 +68,7 @@ def test_an_old_config_loses_the_retired_keys_on_the_next_save(tmp_path):
         "version": 4, "file_interpret": {"enabled": False, "progress_interval_seconds": 30}, "playback_speed": 1.5,
         "proactive_screen": {"enabled": True, "whitelist": ["code.exe"]},
         "quick_launch_apps": [{"name": "记事本", "path": "C:/Windows/notepad.exe", "kind": "application"}],
+        "festival_reminder_enabled": True, "festival_reminder_times": "09:00", "festival_custom_quotes_cn": "一句",
     }), encoding="utf-8")
     config = Config(tmp_path)
     assert all(config.get(key) is None for key in RETIRED_CONFIG_KEYS)
@@ -80,7 +91,7 @@ def test_no_text_is_left_for_them_in_either_language():
 def test_the_panorama_has_no_tile_for_them():
     from pet.panorama import features
 
-    assert not {"file", "screen"} & {feature.id for feature in features.FEATURES}
+    assert not {"file", "screen", "festival"} & {feature.id for feature in features.FEATURES}
     assert all(feature.config_key not in RETIRED_CONFIG_KEYS for feature in features.FEATURES)
 
 
@@ -105,6 +116,8 @@ def test_the_menu_has_no_entry_for_them_and_old_layouts_lose_them(tmp_path):
         {"type": "action", "id": "quick_launch", "visible": True},
         {"type": "submenu", "id": "tools_help", "label": "工具与帮助", "visible": True,
          "children": [{"type": "action", "id": "github_project", "visible": True}]},
+        {"type": "action", "id": "festival_now", "visible": True},
+        {"type": "action", "id": "festival_toggle", "visible": True},
         {"type": "action", "id": "chat", "visible": True},
     ]})
     kept = [node.get("id") for node in (config.get("context_menu_layout") or {}).get("nodes", [])]

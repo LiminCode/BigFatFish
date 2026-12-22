@@ -33,8 +33,8 @@
 - ``labels``：只给下拉用——``((可选值, 文案键), ...)``，选项上显示的文字。没写的选项照原样显示值；写了的显示「文字 · 值」，
   值是空串时只显示文字（个人助理的「跟 AI 对话一致」就是存空串）；
 - ``action``：这一项旁边放一个动作按钮（``ACTIONS`` 里的一个名字，页面 ``POST /api/actions/<名字>``，带上组、项和此刻的值）。
-  ``preview_sound`` 试听一项音效设置选中的声音，``preview_voice`` 按存着的声音设置念一句，``preview_chime`` 现在报一次时，
-  ``preview_festival`` 现在提醒一次今日节日。动作不是改设置，处理器在 ``pet/panorama/actions.py``；
+  ``preview_sound`` 试听一项音效设置选中的声音，``preview_voice`` 按存着的声音设置念一句，``preview_chime`` 现在报一次时。
+  动作不是改设置，处理器在 ``pet/panorama/actions.py``；
 - ``available``：这一项在这台机器上有没有（2026-12-20，「常规」那一组：全屏时隐藏只有 Windows 有，Dock 图标只有 macOS 有，
   直播捕获兼容在单窗口渲染下没有消费者）。是个不带参数的函数；说没有的项页面上不画（``shown``），硬写报 ``unavailable``。
   整组用不了是另一回事，那是 ``Group.available``——整组都在，只是灰着并写明原因。
@@ -55,7 +55,6 @@ from typing import Any, Callable
 from . import capture_organize as co
 from . import claude_hooks
 from . import desktop_layout as dlay
-from . import festival_settings as fest
 from . import general_settings as gs
 from . import i18n
 from . import memory_distill as md
@@ -75,7 +74,7 @@ ZONES = ("personal", "work")                # 这一组设置管的是哪个账�
 CONTROLS = ("toggle", "choice", "choice_or_text", "number", "text", "long_text", "lines", "records")
 COMMITS = ("immediate", "on_finish", "confirm")
 DISCLOSURES = ("primary", "advanced")
-ACTIONS = ("preview_sound", "preview_voice", "preview_chime", "preview_festival")   # 一项设置旁边能放的动作按钮
+ACTIONS = ("preview_sound", "preview_voice", "preview_chime")   # 一项设置旁边能放的动作按钮
 _TEXT_CONTROLS = ("text", "long_text")
 
 
@@ -576,7 +575,7 @@ GROUPS: tuple[Group, ...] = (
         Setting("rules", "records", fields=tuple((name, f"settings.desktop_layout.rules.{name}") for name in dlay.RULE_FIELDS)),
     ), title_key="settings.desktop_layout.section", available=lambda: sys.platform == "win32",
         unavailable_text="settings.desktop_layout.not_windows"),
-    # 语音合成来源（2026-12-13）：整条语音通道（报时、节日语音、台词朗读、「等你时念一句」）用哪个服务合成。
+    # 语音合成来源（2026-12-13）：整条语音通道（报时、台词朗读、「等你时念一句」）用哪个服务合成。
     # MiniMax 的音色是下拉 + 自填（自己克隆的音色）；密钥不在这张表里——它在系统钥匙串，页面只管选来源。
     # edge-tts 的音色 / 语速 / 音调 / 音量 2026-12-19 从设置窗口「语音」搬来（原 voice_chime_*）；「试听」按存着的设置念一句。
     # 后三项是长材料朗读（ADR 0025）：朗读目录只是一段文字（盘符在不在到用的时候才看），两个数字由 tts.normalize 夹在范围里。
@@ -643,33 +642,6 @@ GROUPS: tuple[Group, ...] = (
         Setting("voice_chime_custom_quotes_en", "long_text", text="settings.voice.custom_lines_lyrics_english",
                 hint="settings.voice.one_per_line_same_rules"),
     ), title_key="settings.dlg.spoken_time", flat=True),
-    # 节日提醒（同一天搬来，同样平铺）：节日 / 节气当天冒一句，可以念出来（用的是语音那一组的声音）。总开关旁边的「试听」
-    # 现在提醒一次今日节日。次数 1~6 照抄 festival_settings 的夹值；自定义时间清空会被退回 09:00，所以清空算 rejected。
-    Group("festival", "voice", "", "personal", fest.normalize_settings, (
-        Setting("festival_reminder_enabled", "toggle", action="preview_festival", text="settings.festival.enable_festival_reminders",
-                hint="settings.festival.festival_solar_term_day_fish"),
-        Setting("festival_reminder_cn", "toggle", text="settings.festival.chinese_festivals",
-                hint="settings.festival.spring_festival_lantern_festival_dragon"),
-        Setting("festival_reminder_solar_terms", "toggle", text="settings.festival.x_24_solar_terms",
-                hint="settings.festival.start_spring_rain_water_awakening"),
-        Setting("festival_reminder_west", "toggle", text="settings.festival.western_holidays",
-                hint="settings.festival.valentine_day_april_fools_day"),
-        Setting("festival_reminder_speak", "toggle", text="settings.festival.read_aloud",
-                hint="settings.festival.read_festival_reminder_aloud_voice"),
-        Setting("festival_reminder_mode", "choice", choices=fest.MODE_KEYS,
-                labels=tuple((key, f"settings.festival.mode_{key}") for key in fest.MODE_KEYS),
-                text="settings.festival.reminder_mode", hint="settings.festival.by_count_spreads_number_below"),
-        Setting("festival_reminder_count", "number", bounds=(fest.MIN_COUNT, fest.MAX_COUNT), unit="settings.unit.times",
-                text="settings.festival.reminders_per_day", hint="settings.festival.how_many_reminders_per_day"),
-        Setting("festival_reminder_times", "text", text="settings.festival.custom_reminder_times",
-                hint="settings.festival.only_used_custom_times_mode"),
-        Setting("festival_reminder_show_quote", "toggle", text="settings.festival.add_line",
-                hint="settings.festival.add_poem_saying_classic_quote"),
-        Setting("festival_custom_quotes_cn", "long_text", text="settings.festival.custom_chinese_lines",
-                hint="settings.festival.one_per_line_appended_built_2"),
-        Setting("festival_custom_quotes_west", "long_text", text="settings.festival.custom_western_lines",
-                hint="settings.festival.one_per_line_appended_built_3"),
-    ), title_key="settings.dlg.festival_reminders", flat=True),
     # 会话记忆蒸馏：一个配置键（memory_distill）分两组，和配置全景上的两块磁贴一一对应。
     # 个人侧这组还管抽取（总开关、扫不扫 WSL、保留几天、哪些目录算公司）：抽取在 Windows 这边跑，不靠 WSL。
     # 个人侧的模型存空串 = 跟 AI 对话一致；公司侧的模型名拼进 shell 命令（claude -p --model），过 normalize 的白名单。

@@ -41,9 +41,8 @@ PREVIEW_VOICE_ACTION = "preview_voice"
 #: 语音来源磁贴上的「现在检查」
 CHECK_VOICE_ACTION = "check_voice"
 OPEN_PASTE_ACTION = "open_reading_paste"
-#: 语音报时、节日提醒两组总开关旁边的「试听」：现在报一次 / 现在提醒一次
+#: 语音报时总开关旁边的「试听」：现在报一次
 PREVIEW_CHIME_ACTION = "preview_chime"
-PREVIEW_FESTIVAL_ACTION = "preview_festival"
 
 
 def preview_voice(speak: Callable[[], bool]) -> Callable[[object], dict]:
@@ -57,8 +56,8 @@ def preview_voice(speak: Callable[[], bool]) -> Callable[[object], dict]:
 
 
 def preview_now(group_id: str, trigger: Callable[[], object]) -> Callable[[object], dict]:
-    """一组设置总开关旁边的「试听」：请肥鱼**现在**做一次——报一次时（``preview_chime``）、提醒一次今日节日
-    （``preview_festival``）。``trigger`` 在界面线程上调，按存着的设置办，不看那一组的总开关（和右键菜单里那两项同一个入口）。
+    """一组设置总开关旁边的「试听」：请肥鱼**现在**做一次——报一次时（``preview_chime``）。
+    ``trigger`` 在界面线程上调，按存着的设置办，不看那一组的总开关（和右键菜单「立即报时」同一个入口）。
     只认自己那一组发来的请求，别的 400。回 ``played``；``trigger`` 抛了由服务翻成 500。"""
     def run(body) -> dict:
         if not isinstance(body, dict) or body.get("group") != group_id:

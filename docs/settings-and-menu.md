@@ -221,7 +221,7 @@
   「保存当前布局」「立即恢复」是右键菜单「桌面布局 ▸」和磁贴上的动作，不是设置。机制见[桌面布局](desktop-layout.md)。
   语音 `tts`（2026-12-13，12-19 改名）——来源（Edge / MiniMax）、两边的声音参数、MiniMax 模型 / 区域、朗读目录与两个容量数字。机制见
   [台词、人设与语音](persona-and-voice.md)和[长材料朗读](reading.md)。
-  语音报时 `voice_chime`、节日提醒 `festival`（2026-12-20 从设置窗口「语音」搬来，那一页从此只有三行跳转）——见下面「平铺的组」。
+  语音报时 `voice_chime`（2026-12-20 从设置窗口「语音」搬来，那一页从此只有两行跳转）——见下面「平铺的组」。
   语言、窗口与系统 `general`（2026-12-20 从「常规」搬来：界面语言、置顶、全屏时隐藏、光标隐藏时穿透、直播捕获兼容、Dock 图标、
   托盘图标；「常规」页还剩开机自启和配置备份）——见下面「这台机器上没有的项」。
 - **这台机器上没有的项（`Setting(..., available=函数)`，2026-12-20）**：同一组里有的项只在某种机器上有——全屏时隐藏、光标隐藏时
@@ -240,8 +240,7 @@
   - 读：`settings_table.stored(group, config)` 把这一组自己的顶层键凑成一个字典交给 `normalize`（键的名单 = `normalize({})` 给出的那些）；
     写：`settings_table.store(group, config, 新值, 改了的项)` 只 `config.set` 改了的那几个顶层键——同组里没改的、别的顶层键一个字不碰
     （设置窗口是另一个进程，它刚存的别的键不会被盖掉）。别处不用知道一组是哪种存法：`settings_api` 和动作只调这两个函数。
-  - 它的 `normalize` 收、给的都是「顶层键 → 存下去的值」，要单独写一个（`voice_chime.normalize_settings`、
-    `festival_settings.normalize_settings`），不要拿运行时那个把值解析成集合 / 元组的读法来充数。
+  - 它的 `normalize` 收、给的都是「顶层键 → 存下去的值」，要单独写一个（`voice_chime.normalize_settings`、`general_settings.normalize_settings`），不要拿运行时那个把值解析成集合 / 元组的读法来充数。
   - 功能磁贴要写明 `Feature.settings_group`（没有「那一个配置键」可以按键找）。
   - 守卫：`tests/test_settings_flat_groups.py`——每个平铺的键都是 `Config` 白名单里的键、表里的默认值等于配置的默认值；
     没有哪个顶层键在两组里都能改；写入只动改了的键。

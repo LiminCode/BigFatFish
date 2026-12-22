@@ -5,8 +5,8 @@
 而不是先给每个功能做一次配置迁移。这里守四件事：
 
 1. 表会读写平铺的组——凑成字典读、只动改了的那几个顶层键写，别的顶层键一个字不碰；
-2. 语音报时、节日提醒两组的声明：哪几项、什么控件、范围和可选值来自功能自己；
-3. 写入校验：时间点写错、次数超范围、清空会被退回默认的，都点名拒掉；
+2. 语音报时那一组的声明：哪几项、什么控件、范围和可选值来自功能自己；
+3. 写入校验：时间点写错的点名拒掉；
 4. 经 ``settings_api`` 用真的 ``Config`` 写一遍：落盘、版本、别的进程刚存的键不被盖掉、存不上就退回。
 """
 from __future__ import annotations
@@ -15,7 +15,6 @@ import json
 
 import pytest
 
-from pet import festival_settings as fs
 from pet import i18n
 from pet import settings_audit
 from pet import settings_table as st
@@ -26,9 +25,6 @@ from pet.panorama import settings_api as api
 CHIME_KEYS = ["voice_chime_enabled", "voice_chime_schedule", "voice_chime_custom_times", "voice_chime_show_bubble",
               "voice_chime_show_quote", "voice_chime_builtin_quotes_zh", "voice_chime_custom_quotes_zh",
               "voice_chime_builtin_quotes_en", "voice_chime_custom_quotes_en"]
-FESTIVAL_KEYS = ["festival_reminder_enabled", "festival_reminder_cn", "festival_reminder_solar_terms", "festival_reminder_west",
-                 "festival_reminder_speak", "festival_reminder_mode", "festival_reminder_count", "festival_reminder_times",
-                 "festival_reminder_show_quote", "festival_custom_quotes_cn", "festival_custom_quotes_west"]
 
 
 @pytest.fixture(autouse=True)
@@ -138,41 +134,6 @@ def test_voice_chime_is_declared_from_the_features_own_tables():
         "voice_chime_custom_quotes_zh": "", "voice_chime_builtin_quotes_en": "", "voice_chime_custom_quotes_en": ""}
 
 
-def test_festival_is_declared_from_the_features_own_tables():
-    group = st.group("festival")
-    assert (group.domain, group.zone, group.title_key) == ("voice", "personal", "settings.dlg.festival_reminders")
-    assert group.flat and group.normalize is fs.normalize_settings
-    by_id = {s.id: s for s in group.settings}
-    assert list(by_id) == FESTIVAL_KEYS
-    assert by_id["festival_reminder_enabled"].action == "preview_festival"
-    assert by_id["festival_reminder_mode"].choices == fs.MODE_KEYS
-    assert dict(by_id["festival_reminder_mode"].labels) == {key: f"settings.festival.mode_{key}" for key in fs.MODE_KEYS}
-    count = by_id["festival_reminder_count"]
-    assert count.control == "number" and count.bounds == (fs.MIN_COUNT, fs.MAX_COUNT) and count.unit
-    assert st.defaults(group) == {
-        "festival_reminder_enabled": False, "festival_reminder_cn": True, "festival_reminder_solar_terms": True,
-        "festival_reminder_west": True, "festival_reminder_speak": False, "festival_reminder_mode": "times",
-        "festival_reminder_count": 2, "festival_reminder_times": "09:00", "festival_reminder_show_quote": True,
-        "festival_custom_quotes_cn": "", "festival_custom_quotes_west": ""}
-
-
-def test_the_festival_settings_module_agrees_with_the_feature_and_stays_light():
-    """节日的设置清洗单独成一个轻模块：设置表导入它时不该把几份节日文案表一起带进来。"""
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    from pet import festival
-
-    assert (festival.MODE_KEYS, festival.MIN_COUNT, festival.MAX_COUNT, festival.DEFAULT_TIMES) == \
-        (fs.MODE_KEYS, fs.MIN_COUNT, fs.MAX_COUNT, fs.DEFAULT_TIMES)
-    assert festival.clean_mode is fs.clean_mode and festival.clean_count is fs.clean_count
-    probe = ("import sys, pet.settings_table; "
-             "print(sorted(m for m in sys.modules if m.startswith('pet.festival') or m.startswith('PySide6')))")
-    done = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, cwd=Path(st.__file__).resolve().parents[1])
-    assert done.returncode == 0 and done.stdout.strip() == "['pet.festival_settings']", done.stdout + done.stderr[-400:]
-
-
 # ───────────────────────── 3. 写入校验 ─────────────────────────
 
 @pytest.mark.parametrize("text", ["08:30", "8:30, 12:00", "08:30，12:00；18:05", "23:59 00:00", ""])
@@ -186,28 +147,11 @@ def test_times_the_feature_understands_are_stored_as_typed(text):
 def test_a_time_the_feature_would_silently_drop_is_refused(text):
     assert st.check_changes(st.group("voice_chime"), {}, {"voice_chime_custom_times": text}) == \
         (None, [{"id": "voice_chime_custom_times", "code": "rejected"}])
-    assert st.check_changes(st.group("festival"), {}, {"festival_reminder_times": text}) == \
-        (None, [{"id": "festival_reminder_times", "code": "rejected"}])
 
 
 def test_reading_a_half_valid_times_string_shows_what_the_feature_actually_uses():
     raw = {"voice_chime_custom_times": "8:30, nonsense, 12:00"}
     assert st.values(st.group("voice_chime"), raw)["voice_chime_custom_times"] == "08:30, 12:00"
-
-
-def test_festival_writes_go_through_its_own_cleaning():
-    group = st.group("festival")
-    new, errors = st.check_changes(group, {}, {"festival_reminder_mode": "custom", "festival_reminder_count": 6,
-                                               "festival_reminder_times": "9:00, 21:30", "festival_reminder_speak": True,
-                                               "festival_custom_quotes_cn": "  一句\n另一句\n\n"})
-    assert errors == [] and new["festival_reminder_mode"] == "custom" and new["festival_reminder_count"] == 6
-    assert new["festival_reminder_times"] == "9:00, 21:30" and new["festival_custom_quotes_cn"] == "一句\n另一句"
-    assert st.check_changes(group, {}, {"festival_reminder_count": 7}) == (None, [{"id": "festival_reminder_count", "code": "out_of_range"}])
-    assert st.check_changes(group, {}, {"festival_reminder_count": 2.5}) == (None, [{"id": "festival_reminder_count", "code": "rejected"}])
-    assert st.check_changes(group, {}, {"festival_reminder_mode": "hourly"}) == (None, [{"id": "festival_reminder_mode", "code": "not_a_choice"}])
-    # 清空自定义时间：功能会退回 09:00，写的时候不能悄悄这样做
-    assert st.check_changes(group, {}, {"festival_reminder_times": ""}) == (None, [{"id": "festival_reminder_times", "code": "rejected"}])
-    assert st.check_changes(group, {}, {"voice_chime_enabled": True}) == (None, [{"id": "voice_chime_enabled", "code": "unknown"}])
 
 
 def test_quote_text_keeps_its_lines_and_loses_only_outer_whitespace_and_carriage_returns():
@@ -219,17 +163,13 @@ def test_quote_text_keeps_its_lines_and_loses_only_outer_whitespace_and_carriage
 
 
 def test_what_the_page_stores_is_what_the_running_feature_reads():
-    """页面存下去的值，报时和节日服务按原来的读法读出来就是用户要的。"""
-    from pet import festival
-
+    """页面存下去的值，报时服务按原来的读法读出来就是用户要的。"""
     chime, _ = st.check_changes(st.group("voice_chime"), {}, {
         "voice_chime_enabled": True, "voice_chime_schedule": "custom", "voice_chime_custom_times": "8:30, 12:00",
         "voice_chime_show_quote": False, "voice_chime_custom_quotes_zh": "歇一会儿\n喝口水"})
     running = vc.normalize_chime_config(chime)
     assert running["enabled"] and running["schedule"] == "custom" and running["custom_times"] == {"08:30", "12:00"}
     assert running["show_quote"] is False and running["custom_quotes_zh"] == ("歇一会儿", "喝口水")
-    days, _ = st.check_changes(st.group("festival"), {}, {"festival_reminder_mode": "custom", "festival_reminder_times": "9:00, 21:30"})
-    assert festival.reminder_times(festival.normalize_festival_config(days)) == ("09:00", "21:30")
 
 
 # ───────────────────────── 4. 经 settings_api 用真的 Config 写 ─────────────────────────
@@ -263,29 +203,29 @@ def test_a_page_write_lands_in_the_top_level_keys_on_disk(tmp_path):
 def test_a_page_write_keeps_what_another_process_just_saved(tmp_path):
     """设置窗口是另一个进程：它刚存了别的顶层键，页面这次写入不能把它盖回去。"""
     config = Config(tmp_path)
-    base = api.read(config, "festival")["version"]
+    base = api.read(config, "general")["version"]
     other = Config(tmp_path)
     other.set("chat_always_on_top", True)
     other.set("voice_chime_schedule", "every_15")
     assert other.save()
-    api.write(config, "festival", {"base": base, "changes": {"festival_reminder_enabled": True}}, audit=_audit(tmp_path))
+    api.write(config, "general", {"base": base, "changes": {"on_top": False}}, audit=_audit(tmp_path))
     on_disk = json.loads(config.path.read_text(encoding="utf-8"))
-    assert on_disk["festival_reminder_enabled"] is True
+    assert on_disk["on_top"] is False
     assert on_disk["chat_always_on_top"] is True and on_disk["voice_chime_schedule"] == "every_15"
 
 
 def test_a_stale_page_and_a_bad_value_change_nothing(tmp_path):
     config = Config(tmp_path)
-    base = api.read(config, "festival")["version"]
+    base = api.read(config, "voice_chime")["version"]
     with pytest.raises(api.SettingsError) as stale:
-        api.write(config, "festival", {"base": "0" * 16, "changes": {"festival_reminder_enabled": True}}, audit=_audit(tmp_path))
+        api.write(config, "voice_chime", {"base": "0" * 16, "changes": {"voice_chime_enabled": True}}, audit=_audit(tmp_path))
     assert (stale.value.status, stale.value.code) == (409, "stale") and stale.value.detail["current"]["version"] == base
     with pytest.raises(api.SettingsError) as bad:
-        api.write(config, "festival", {"base": base, "changes": {"festival_reminder_enabled": True, "festival_reminder_times": "25:00"}},
+        api.write(config, "voice_chime", {"base": base, "changes": {"voice_chime_enabled": True, "voice_chime_custom_times": "25:00"}},
                   audit=_audit(tmp_path))
     assert (bad.value.status, bad.value.code) == (422, "invalid")
-    assert bad.value.detail["errors"] == [{"id": "festival_reminder_times", "code": "rejected"}]
-    assert config.get("festival_reminder_enabled") is False, "有一项不对，整次都不存"
+    assert bad.value.detail["errors"] == [{"id": "voice_chime_custom_times", "code": "rejected"}]
+    assert config.get("voice_chime_enabled") is False, "有一项不对，整次都不存"
 
 
 def test_when_the_save_fails_the_running_values_go_back(tmp_path, monkeypatch):
@@ -313,9 +253,9 @@ def engine():
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])
-@pytest.mark.parametrize("group_id, keys, switches", [("voice_chime", CHIME_KEYS, 3), ("festival", FESTIVAL_KEYS, 6)])
-def test_the_page_form_draws_every_setting_of_the_two_groups(engine, tmp_path, language, group_id, keys, switches):
-    """``form.js`` 不认识任何一项设置：照 ``settings_api`` 给的描述就画得出这两组，文字全来自字表。"""
+@pytest.mark.parametrize("group_id, keys, switches", [("voice_chime", CHIME_KEYS, 3)])
+def test_the_page_form_draws_every_setting_of_the_group(engine, tmp_path, language, group_id, keys, switches):
+    """``form.js`` 不认识任何一项设置：照 ``settings_api`` 给的描述就画得出这一组，文字全来自字表。"""
     from tests.test_panorama_form import _run, _run_act
 
     config = Config(tmp_path)

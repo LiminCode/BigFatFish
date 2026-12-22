@@ -377,15 +377,11 @@ class VoiceChimeService:
         self._pending_bubble: str | None = None
         # 停止作废标记：stop()（关闭开关/退出）后，飞行中的合成结果不再回放
         self._stopped = False
-        # 外部播报（节日提醒）经 speak() 复用本服务的音频通道：通道忙时进深度 1
+        # 外部播报（台词朗读、会话「等你」的那一句）经 speak() 复用本服务的音频通道：通道忙时进深度 1
         # 待播队列，当前一段播完再播——不打断、不叠音。None 表示无待播。
         self._pending_speech: str | None = None
         # 媒体终止态枚举；_ensure_player 成功时填充，未创建播放器时为空元组。
         self._terminal_statuses: tuple = ()
-        # 让位钩子：由 AppShell 注入 Callable[[str], bool]，入参是本分钟的报时槽位，
-        # 返回 True 表示该槽位让位给节日提醒（报时本分钟不说）。None = 无人让位。
-        # 用注入而不是让报时反查节日服务，是为了保持本模块对外零依赖。
-        self.yield_slot = None
         self._bridge: _AudioBridge | None = None
         self._player = None
         self._audio_out = None
@@ -450,14 +446,13 @@ class VoiceChimeService:
     def speak(self, text: str, *, log_tag: str = "外部播报") -> bool:
         """向本服务（进程内唯一的音频通道）提交一段**纯语音**播报，不含气泡。
 
-        供节日提醒等功能复用：合成、缓存、播放与报时**共用同一套**，因此结构上
+        供台词朗读等功能复用：合成、缓存、播放与报时**共用同一套**，因此结构上
         不可能与报时叠音。通道忙（合成中或正在出声）时不打断也不丢弃，进深度 1
         的待播队列，当前一段播完后自动播；队列已有待播时后来的覆盖前面的
         （只留最新一条，避免堆积出已过期的内容）。
 
-        气泡刻意不在这里做：节日提醒有自己的一套气泡（含 show_quote 开关与更长
-        的展示时长），若再走报时的 ``_bubble`` 会被 ``voice_chime_show_bubble``
-        二次影响，也会出现"两个气泡"。
+        气泡刻意不在这里做：调用方有自己的气泡，若再走报时的 ``_bubble`` 会被
+        ``voice_chime_show_bubble`` 二次影响，也会出现"两个气泡"。
 
         返回 False 仅表示文本为空；edge-tts 不可用时只记日志、不出声（调用方的
         气泡照常）。
@@ -552,15 +547,6 @@ class VoiceChimeService:
         if slot:
             if slot == self._last_slot:
                 return
-            # 让位检查必须在盖戳之前，且让位同样要消费该槽位——否则本分钟后续
-            # tick（20s 一次）会反复询问，并在让位条件变化时补报，产生意外发声。
-            # 用 getattr 取钩子：部分构造的服务对象（测试替身走 object.__new__）
-            # 没有该属性，不该因此让 tick 抛异常。
-            yield_slot = getattr(self, "yield_slot", None)
-            if callable(yield_slot) and yield_slot(slot):
-                self._last_slot = slot
-                logger.info("报时让位给节日提醒：%s", slot)
-                return
             self._last_slot = slot
             precache_bubble = self._precache_bubble  # 消费前取用（consume 会清空预合成状态）
             sentence = self._consume_precache(slot)
@@ -653,7 +639,7 @@ class VoiceChimeService:
         语音用口播文本 ``sentence``（同时作为合成输入与缓存键）；气泡用
         ``bubble_text``（阿拉伯数字为主，缺省按 ``now`` 现算），二者解耦。
 
-        ``show_bubble=False`` / ``role="speak"`` 是给外部播报（节日提醒）用的：
+        ``show_bubble=False`` / ``role="speak"`` 是给外部播报用的：
         只出声、不出气泡（气泡由调用方自己管），合成完成回调据此走 ``_play_only``。
         """
         if not self._can_synthesize():
@@ -794,7 +780,7 @@ class VoiceChimeService:
             logger.info("预合成完成：%s", Path(path).name)
             return
         if role == "speak":
-            # 外部播报（节日提醒）：只出声，气泡由调用方自己展示。
+            # 外部播报：只出声，气泡由调用方自己展示。
             self._play_only(path)
             return
         self._play_and_bubble(path, text, self._pending_bubble)

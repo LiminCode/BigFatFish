@@ -2,7 +2,7 @@
 """overlay 右键菜单 parity：模板感知 + legacy 清单一项不缺（机器比对）。
 
 比对基准是**真实 PetWindow**：构造一个 PetWindow，按 ``app.py::_wire_window``
-的原样接线（聊天/余额/看屏/待办/报时/节日/生小肥鱼…）注入回调，再用**同一个
+的原样接线（聊天/余额/看屏/待办/报时/生小肥鱼…）注入回调，再用**同一个
 建造器**（``build_legacy_menu`` / ``build_modern_menu``）在同一份 Config、同一
 平台上建菜单；overlay 侧用 ``build_sprite_full_menu`` 按 ``context_menu_template``
 建。断言 overlay 树**逐项包含**基准树（同一父路径、兄弟顺序保持），且多出来的
@@ -112,12 +112,6 @@ class _StubAppShell:
     def toggle_voice_chime(self):
         self._record("toggle_voice_chime")
 
-    def trigger_festival_now(self):
-        self._record("trigger_festival_now")
-
-    def toggle_festival_reminder(self):
-        self._record("toggle_festival_reminder")
-
     def open_settings_process(self, instance=None):
         self._record("open_settings_process", instance)
         return True
@@ -191,8 +185,6 @@ def _reference_window(config, *, chat=True):
     win.on_open_config_panorama = lambda: None
     win.on_voice_chime_now = lambda text="": None
     win.on_toggle_voice_chime = lambda: None
-    win.on_festival_now = lambda: None
-    win.on_toggle_festival = lambda: None
     win.on_switch_character = lambda character_id: None
     return win
 

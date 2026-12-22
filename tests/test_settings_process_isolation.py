@@ -240,7 +240,6 @@ def test_apply_external_config_change_fans_out_to_all_instances(tmp_path, monkey
     shell._apply_balance_timer = lambda: None
     shell._sync_todo_service = lambda: None
     shell._sync_chime_service = lambda: None
-    shell._sync_festival_service = lambda: None
     monkeypatch.setattr(app_mod, "_mac_set_dock_icon_visible", lambda *a, **k: None)
     shell._apply_external_config_change()
     for inst in shell._instances:
@@ -431,8 +430,7 @@ def test_modern_settings_finished_delegates_to_shell_apply_chain(tmp_path):
 # ------------------------------------------- 6. standalone 试听 / runtime 避让
 
 def test_the_settings_process_no_longer_hosts_a_local_audio_channel(tmp_path):
-    """语音报时、节日提醒搬到配置全景后（2026-12-20），试听由主进程办：设置进程里不再有本地音频宿主，
-    也不再给对话框挂 on_festival_now。"""
+    """语音报时搬到配置全景后（2026-12-20），试听由主进程办：设置进程里不再有本地音频宿主。"""
     import sys
 
     import pet.modern_settings_dialog as settings_mod
@@ -442,9 +440,9 @@ def test_the_settings_process_no_longer_hosts_a_local_audio_channel(tmp_path):
     dialog = settings_mod.ModernSettingsDialog(Config(base=tmp_path), include_ai=False, standalone=True)
     try:
         assert dialog.standalone is True
-        assert not hasattr(dialog, "_standalone_host") and not hasattr(dialog, "on_festival_now")
-        assert not hasattr(dialog, "voice_chime_page") and not hasattr(dialog, "festival_page")
-        for gone in ("preview_voice_chime", "preview_festival", "install_standalone_hooks", "show_transient_notice"):
+        assert not hasattr(dialog, "_standalone_host")
+        assert not hasattr(dialog, "voice_chime_page")
+        for gone in ("preview_voice_chime", "install_standalone_hooks", "show_transient_notice"):
             assert not hasattr(standalone_mod, gone), gone
         assert callable(standalone_mod.standalone_pet_geometry)
     finally:
@@ -452,7 +450,7 @@ def test_the_settings_process_no_longer_hosts_a_local_audio_channel(tmp_path):
     probe = ("import sys; from PySide6.QtWidgets import QApplication; app = QApplication([]); "
              "from pet.config import Config; from pet.modern_settings_dialog import ModernSettingsDialog; "
              f"d = ModernSettingsDialog(Config(base=r'{tmp_path / 'probe'}'), include_ai=False, standalone=True); "
-             "print(sorted(m for m in sys.modules if m in ('pet.voice_chime_service', 'pet.festival_service', 'pet.festival', 'pet.app')))")
+             "print(sorted(m for m in sys.modules if m in ('pet.voice_chime_service', 'pet.app')))")
     import os
     import subprocess
 
@@ -535,7 +533,7 @@ def test_settings_process_isolation_survives_reload(tmp_path):
 
 
 def test_settings_standalone_module_does_not_import_heavy_modules():
-    """pet.settings_standalone 任何一层都不得 import voice_chime_service / festival_service / pet.app。
+    """pet.settings_standalone 任何一层都不得 import voice_chime_service / pet.app。
 
     以前试听的本地宿主允许在函数里惰性 import 它们；宿主删了以后（试听搬到主进程），这个模块里一行都不该再有。
     """
@@ -544,7 +542,7 @@ def test_settings_standalone_module_does_not_import_heavy_modules():
         stripped = line.strip()
         if not (stripped.startswith("import ") or stripped.startswith("from ")):
             continue
-        for heavy in ("voice_chime_service", "festival_service", "pet.app", ".app "):
+        for heavy in ("voice_chime_service", "pet.app", ".app "):
             assert heavy not in stripped, f"settings_standalone.py:{lineno} import 回潮：{stripped}"
 
 

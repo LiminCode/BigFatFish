@@ -397,7 +397,7 @@ sequenceDiagram
   值是空串时只显示文字。个人助理的模型和 effort 存空串表示「跟 AI 对话一致」，就靠它写出来。
 - 一个配置键可以分成几组（会话记忆蒸馏的个人侧 / 公司侧）：每组把另一组的键写进 `not_editable`，磁贴用 `Feature.settings_group`
   指明是哪一组（不写就按 `config_key` 找）。
-- 一组也可以是**平铺**的（`flat=True`，2026-12-20：语音报时 `voice_chime`、节日提醒 `festival`、语言窗口与系统 `general`）：每一项就是一个顶层配置键。
+- 一组也可以是**平铺**的（`flat=True`，2026-12-20：语音报时 `voice_chime`、语言窗口与系统 `general`）：每一项就是一个顶层配置键。
   写入链路不变，只是「读这一组」「放回这一组」换成 `settings_table.stored` / `store`——后者只动改了的那几个顶层键。
   页面、接口、审计都看不出区别。规矩见[设置与右键菜单](settings-and-menu.md)的「平铺的组」。
 - 一项设置可以声明这台机器上有没有（`Setting.available`，2026-12-20）：没有的项描述里不出现、页面不画，硬写报 `unavailable`；
@@ -422,7 +422,7 @@ sequenceDiagram
 2026-12-13 同组加了「等你时念一句」的开关和秒数、「发出指令后提示下一个在等的对话」的开关，都不挂在提示音总开关下，机制见[会话小鱼](session-fish.md)）。
 同日新增一组「语音合成来源」`tts`（来源下拉、MiniMax 的音色 / 模型 / 平台；它本来就不在设置窗口里，所以没有要删的旧控件），机制见[人设与语音](persona-and-voice.md)。
 搬一组，设置窗口里那一组的控件和保存代码同时删掉，原处留一行说明和一个按钮（ADR 0014：任何时刻一项设置只有一个编辑入口）。
-2026-12-20 「语音」页余下的两组也搬来了：语音报时 `voice_chime`、节日提醒 `festival`（各一块磁贴，走 link 这条路，不调模型）。
+2026-12-20 「语音」页余下的语音报时 `voice_chime` 也搬来了（一块磁贴，走 link 这条路，不调模型）；同日搬来的节日提醒次日整个下线（ADR 0030）。
 2026-12-19 这一组改名「语音」，并入从设置窗口搬来的 Edge 音色 / 语速 / 音调 / 音量；来源下拉旁有「试听」（`preview_voice`）。图上个人云端单独一列（`sources.SPEECH_COLUMN`，种类 `speech`，中性灰：账单是个人的，但给所有 AI 用）里多了两块来源磁贴 `voice_minimax` / `voice_edge`（`sources.voice_services`）：颜色照实——试通过才绿，没试过是灰的，选了 MiniMax 却没有密钥或上一次没成是红的；密钥只显示末 4 位，详情里有「现在检查」。
 
 `agent_link` 前四组在设置窗口里本来就没有控件（提示音效那一组有，2026-11-21 搬的时候删了控件和保存代码），删的是**右键菜单里的选值子菜单**：
@@ -482,8 +482,8 @@ sequenceDiagram
 ### 动作：设置项旁边的「试听」
 
 第二种动作（2026-11-21）：**一项设置旁边的按钮**。设置表里 `Setting.action` 写一个 `settings_table.ACTIONS` 里的名字（`preview_sound`；
-后来加了语音的 `preview_voice`，2026-12-20 加了 `preview_chime` / `preview_festival`——语音报时、节日提醒总开关旁边的「试听」，
-处理器 `actions.preview_now(组, 触发)`：只认自己那一组，在界面线程上调 `AppShell.trigger_voice_chime_now` / `trigger_festival_now`，回 `played`），`describe` 把它随这一项交给页面；`form.js` 画一个按钮（文字取 `form_<动作名>`），点了把
+后来加了语音的 `preview_voice`，2026-12-20 加了 `preview_chime`——语音报时总开关旁边的「试听」，
+处理器 `actions.preview_now(组, 触发)`：只认自己那一组，在界面线程上调 `AppShell.trigger_voice_chime_now`，回 `played`），`describe` 把它随这一项交给页面；`form.js` 画一个按钮（文字取 `form_<动作名>`），点了把
 `{group, id, value: 页面上此刻选着的值}` `POST /api/actions/<名字>`（`settings.js` 的 `actor`，和「修复」同一个口），回答只写在表单的
 状态行上（`played` / `missing` / 失败 / 连不上），不改任何值、不锁表单、不用确认框。处理器 `actions.preview_sound`：只认设置表里标了这个动作
 的项（别的 400 `bad_setting`），`builtin:<id>` 按 `click_sound.BUILTIN_AGENT_SOUNDS` 找文件、否则当路径，文件不在回 `missing`；音量取那一组
