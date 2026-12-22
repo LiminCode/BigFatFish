@@ -11,7 +11,7 @@
   方磁贴放应用图标（没有图标就写应用名首字），右边小字大写的应用名 + 时间、标题、两行正文。
   进场像 WP 的 toast 一样绕着靠屏幕边的那条边翻下来；悬停朝光标倾斜（``tilt_transform``）、
   停止倒计时；往屏幕边划走就关掉；点一下发 ``activated``（跳回原应用由调用方做）。
-- **同一来源叠成一摞**（``notification_center.source_key``，规则在设置「通知 → 叠放」里按应用选：Slack 按
+- **同一来源叠成一摞**（``notification_center.source_key``，规则在配置全景「通知」那一组里按应用选：Slack 按
   频道、Chrome 按网站、其他应用按应用）。一摞里每条的标题不一样时（按应用叠的：不同会话 / 不同邮件），卡片标题
   写应用名、每条前面带它自己的标题（``row_label``）；标题都一样时（一个频道）：标题是来源名，下面列最近 3 条「发送人: 消息」，更早的写「还有 N 条」，卡片
   底下露出两层纸边。这个来源再来新消息：更新内容、挪回最靠角的位置、重新倒计时。
@@ -152,11 +152,18 @@ def resolve_screen(choice: str, screens, *, primary, cursor=None):
     return primary
 
 
-def screen_label(index: int, screen) -> str:
-    """设置里列屏幕用：「2 · G3223Q · 2560×1440」。"""
-    size = screen.size()
-    model = (screen.model() or screen.manufacturer() or screen.name()).strip()
-    return f"{index + 1} · {model} · {size.width()}×{size.height()}"
+def screen_choices(current: str) -> tuple[tuple[str, str], ...]:
+    """设置里「弹在哪块屏」此刻能选的屏幕：``((屏幕名, 「2 · 2560×1440」), ...)``，主屏标出来；没名字的和重名的不列
+    （存的是屏幕名，认不出是哪一块）。记着的那块屏现在没接上：单列在最后，不偷偷换成主屏。"""
+    out: dict[str, str] = {}
+    primary = QGuiApplication.primaryScreen()
+    for index, screen in enumerate(QGuiApplication.screens()):
+        size, name = screen.size(), screen.name().strip()
+        if name and name not in out:
+            out[name] = f"{index + 1} · {size.width()}×{size.height()}" + (t("settings.notifications.screen_primary_mark") if screen is primary else "")
+    if current and current not in (SCREEN_PRIMARY, SCREEN_CURSOR, *out):
+        out[current] = t("settings.notifications.screen_missing")
+    return tuple(out.items())
 
 
 def wrap_lines(text: str, font: QFont, width: int, max_lines: int) -> list[str]:

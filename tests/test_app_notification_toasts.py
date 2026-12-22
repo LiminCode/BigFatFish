@@ -112,3 +112,15 @@ def test_stacking_choice_from_config_reaches_the_popups(tmp_path):
     shell.config.set(nc.CONFIG_KEY, {**config, "stack": {"slack": "off", "chrome": "app"}})
     shell._sync_notification_toasts()
     assert shell._notification_toasts.settings["stack"] == {"slack": "off", "chrome": "app", "other": "app"}
+
+
+def test_the_settings_apply_with_the_island_turned_off(tmp_path):
+    """通知弹窗和灵动岛无关：岛关着时也要照新设置同步（以前那条路提前返回，页面上开了弹窗也不生效）。"""
+    synced = []
+    config = Config(tmp_path)
+    config.set("dynamic_island", {**config.get("dynamic_island"), "enabled": False})
+    shell = types.SimpleNamespace(config=config, island=None, island_collision=None, _overlay_shell=None,
+                                  _live_api_key_monitor=lambda: None, _live_usage_monitor=lambda: None,
+                                  _sync_island_collision=lambda cfg: None, _sync_notification_center=lambda: synced.append(1))
+    AppShell._sync_dynamic_island(shell)
+    assert synced == [1]

@@ -32,6 +32,11 @@
 - ``unit``：数字后面的单位（文案键），比如「分钟」；
 - ``labels``：只给下拉用——``((可选值, 文案键), ...)``，选项上显示的文字。没写的选项照原样显示值；写了的显示「文字 · 值」，
   值是空串时只显示文字（个人助理的「跟 AI 对话一致」就是存空串）；
+- ``live_choices``：只给 ``choice`` 用——可选值里要现问这台机器的那一部分（2026-12-22，「弹在哪块屏」：此刻接着的屏幕）。
+  是个函数，参数是这一项现在的值，返回 ``((值, 显示文字), ...)``，接在 ``choices`` 后面；文字已经翻译好，不是文案键。
+  存着的值不在里面也照样列出来（屏幕拔掉了，下拉不能显示成别的值）；问的时候出错按没有算。默认值必须在 ``choices`` 里；
+- ``tidy``：功能的 ``normalize`` 会把这一项的写法理顺（应用名存成小写、去重）时，给出同一个理顺函数：写入校验拿理顺后的值去比，
+  「Slack」存成「slack」就不算被改掉。只用在意思没变的改写上；
 - ``action``：这一项旁边放一个动作按钮（``ACTIONS`` 里的一个名字，页面 ``POST /api/actions/<名字>``，带上组、项和此刻的值）。
   ``preview_sound`` 试听一项音效设置选中的声音，``preview_voice`` 按存着的声音设置念一句，``preview_chime`` 现在报一次时。
   动作不是改设置，处理器在 ``pet/panorama/actions.py``；
@@ -62,6 +67,7 @@ from .click_sound import BUILTIN_AGENT_SOUNDS      # 导入时不碰 Qt（QtMult
 from . import session_card_themes as sct
 from . import personal_vault as pv
 from . import minimax_tts
+from . import notification_center as nc
 from . import slack_watch as sw
 from . import tts_settings as tts
 from . import vault_sync as vs
@@ -95,6 +101,8 @@ class Setting:
     fields: tuple = ()                      # records 的列：((字段 id, 文案键), ...)；值是这些字段组成的字典的列表
     action: str = ""                        # 旁边的动作按钮（ACTIONS 之一）；空 = 没有
     available: Callable[[], bool] | None = None     # 这台机器上有没有这一项；None = 都有
+    live_choices: Callable[[Any], tuple] | None = None      # 要现问这台机器的可选值：现在的值 → ((值, 显示文字), ...)
+    tidy: Callable[[Any], Any] | None = None        # 功能存之前怎么理顺写法；None = 只去首尾空白
 
     @property
     def commit_policy(self) -> str:
@@ -228,10 +236,23 @@ def shown(group: Group) -> tuple[Setting, ...]:
     return tuple(setting for setting in group.settings if usable(setting))
 
 
+def live_choices(setting: Setting, current: Any) -> tuple[tuple[str, str], ...]:
+    """这一项此刻要接在 ``choices`` 后面的可选值 ``((值, 显示文字), ...)``；没声明的是空的。``current`` 是现在存着的值，
+    它不在任何一边时单列在最后（文字空着，页面照原样显示值）。函数自己出错按一个都没有算，不往外抛。"""
+    if setting.live_choices is None:
+        return ()
+    try:
+        found = tuple((value, text) for value, text in setting.live_choices(current) if value not in setting.choices)
+    except Exception:  # noqa: BLE001 - 探测失败不该让读设置的接口报错
+        found = ()
+    known = (*setting.choices, *(value for value, _text in found))
+    return found if current in known else (*found, (current, ""))
+
+
 # ───────────────────────── 校验一次改动 ─────────────────────────
 
-def _type_error(setting: Setting, value: Any) -> str:
-    """这个值装不装得进这种控件；装不进返回错误代码。"""
+def _type_error(setting: Setting, value: Any, current: Any = None) -> str:
+    """这个值装不装得进这种控件；装不进返回错误代码。``current`` 是现在存着的值（``live_choices`` 要它）。"""
     if setting.control == "toggle":
         return "" if isinstance(value, bool) else "type"
     if setting.control == "number":
@@ -239,7 +260,9 @@ def _type_error(setting: Setting, value: Any) -> str:
             return "type"
         return "out_of_range" if setting.bounds and not setting.bounds[0] <= value <= setting.bounds[1] else ""
     if setting.control == "choice":
-        return "" if value in setting.choices else "not_a_choice"
+        if value in setting.choices or any(value == live for live, _text in live_choices(setting, current)):
+            return ""
+        return "not_a_choice"
     if setting.control == "lines":
         return "" if isinstance(value, list) and all(isinstance(item, str) for item in value) else "type"
     if setting.control == "records":
@@ -258,18 +281,21 @@ def check_changes(group: Group, raw: Any, changes: Any) -> tuple[dict | None, li
 
     **``rejected`` 是这里最要紧的一条。** 功能的 ``normalize`` 遇到不合法的值不报错，而是悄悄换成默认值（时间写错 → 09:00，
     模型名里有空格 → sonnet）。读配置时这样是对的；写的时候不行——用户以为存上了，其实存的是默认值。所以把改动合进去、
-    过一遍 ``normalize``，再逐项比：存下去的和提交的不一样，就是被改掉了，拒。文本只容许去掉首尾空白这一种差别。
+    过一遍 ``normalize``，再逐项比：存下去的和提交的不一样，就是被改掉了，拒。文本只容许去掉首尾空白这一种差别，
+    外加声明了 ``tidy`` 的项由功能自己理顺的写法。
     连「9」被规范成「09:00」也算不一样：写接口要的是规范的写法，由页面去给。
     """
     if not isinstance(changes, dict) or not changes:
         return None, [{"id": "", "code": "empty"}]
     by_id = {setting.id: setting for setting in group.settings}
     errors: list[dict] = []
-    merged = group.normalize(raw)
+    before = group.normalize(raw)
+    merged = before
     passed: list[str] = []
     for key, value in changes.items():
         setting = by_id.get(key) if isinstance(key, str) else None
-        code = "unknown" if setting is None else _type_error(setting, value) if usable(setting) else "unavailable"
+        code = "unknown" if setting is None else _type_error(setting, value, get_path(before, key)) if usable(setting) \
+            else "unavailable"
         if code:
             errors.append({"id": str(key), "code": code})
             continue
@@ -284,7 +310,9 @@ def check_changes(group: Group, raw: Any, changes: Any) -> tuple[dict | None, li
 
 
 def _as_stored(setting: Setting, value: Any) -> Any:
-    """提交的值存下去应该是什么样：文本去掉首尾空白；列表每行去掉首尾空白、空行不要。其余原样。"""
+    """提交的值存下去应该是什么样：声明了 ``tidy`` 的按它；文本去掉首尾空白；列表每行去掉首尾空白、空行不要。其余原样。"""
+    if setting.tidy is not None:
+        return setting.tidy(value)
     if setting.control in _TEXT_CONTROLS:
         return value.strip()
     if setting.control == "lines":
@@ -360,6 +388,8 @@ def validate(groups: tuple[Group, ...] | None = None) -> None:
                 raise bad(f"{setting.id}: a {setting.control} cannot hold the default {produced[setting.id]!r}")
             if (setting.bounds or setting.unit) and setting.control != "number":
                 raise bad(f"{setting.id}: only a number has bounds or a unit")
+            if setting.live_choices is not None and (setting.control != "choice" or produced[setting.id] not in setting.choices):
+                raise bad(f"{setting.id}: live_choices belong to a choice whose default is one of its fixed choices")
             if setting.labels and (setting.control not in ("choice", "choice_or_text")
                                    or any(value not in setting.choices for value, _key in setting.labels)):
                 raise bad(f"{setting.id}: labels belong to a choice and must name its choices")
@@ -473,12 +503,23 @@ def _on(*platforms: str) -> Callable[[], bool]:
     return lambda: sys.platform in platforms
 
 
+def _screens(current: Any) -> tuple:
+    """此刻接着的屏幕（要 Qt，所以惰性；没有 Qt 的进程里就是一块都没有，见 ``live_choices``）。"""
+    from .notification_toast import screen_choices
+
+    return screen_choices(current)
+
+
 def _stream_capture_usable() -> bool:
     """直播捕获兼容靠的是每宠独立窗口（PetWindow）的窗旗标：只有 Windows、只有 legacy 拓扑有人读这个键。
     单窗口渲染（overlay，默认）下它没有任何消费者，重启也不生效，所以那里不画这一项。"""
     from . import overlay_settings_command          # 惰性：只在问到这一项时才要
 
     return sys.platform == "win32" and not overlay_settings_command.is_overlay_topology()
+
+
+#: 「整个应用叠成一摞」在三个下拉里说的不是同一句话，其余叠法的文案键就是 settings.notifications.stack_<叠法>
+_STACK_LABELS = {(app, "app"): f"settings.notifications.stack_app_{app}" for app in nc.STACK_CHOICES}
 
 
 GROUPS: tuple[Group, ...] = (
@@ -617,6 +658,33 @@ GROUPS: tuple[Group, ...] = (
                 hint="settings.dlg.show_fish_app_macos_dock"),
         Setting(gs.TRAY_ICON_KEY, "text", text="settings.tray.tray_icon", hint="settings.tray.hint"),
     ), title_key="settings.general.section", flat=True),
+    # 通知（2026-12-22 从设置窗口「通知」搬来，整个域）：读 Windows 通知中心、同一来源怎么叠、肥鱼自己的弹窗。
+    # 存了就生效——应用链里重同步通知服务和弹窗（AppShell._sync_notification_center）。弹在哪块屏的选项现问这台机器；
+    # 应用名由 clean_apps 理顺（小写、去重、一行里写了逗号的拆开、清空 = 只认 Slack），写入时按同一个函数比。
+    Group("notifications", "notifications", nc.CONFIG_KEY, "personal", nc.normalize, (
+        Setting("enabled", "toggle", text="settings.notifications.show_notifications", hint="settings.notifications.enabled_hint"),
+        Setting("poll_seconds", "number", bounds=nc.POLL_RANGE, unit="settings.unit.seconds",
+                text="settings.notifications.read_interval", hint="settings.notifications.poll_hint"),
+        Setting("apps", "lines", tidy=nc.clean_apps, text="settings.notifications.which_apps", hint="settings.notifications.apps_hint"),
+        *(Setting(f"stack.{app}", "choice", choices=nc.STACK_CHOICES[app],
+                  labels=tuple((choice, _STACK_LABELS.get((app, choice)) or f"settings.notifications.stack_{choice}")
+                               for choice in nc.STACK_CHOICES[app]),
+                  text=f"settings.notifications.stack_{app}") for app in nc.STACK_CHOICES),
+        Setting("toast.enabled", "toggle", text="settings.notifications.toast"),
+        Setting("toast.corner", "choice", choices=nc.TOAST_CORNERS, depends_on="toast.enabled",
+                labels=tuple((corner, f"settings.notifications.corner_{corner}") for corner in nc.TOAST_CORNERS),
+                text="settings.notifications.toast_corner"),
+        Setting("toast.screen", "choice", choices=(nc.TOAST_SCREEN_PRIMARY, nc.TOAST_SCREEN_CURSOR), depends_on="toast.enabled",
+                labels=((nc.TOAST_SCREEN_PRIMARY, "settings.notifications.screen_primary"),
+                        (nc.TOAST_SCREEN_CURSOR, "settings.notifications.screen_cursor")),
+                live_choices=_screens, text="settings.notifications.toast_screen"),
+        Setting("toast.seconds", "number", bounds=nc.TOAST_SECONDS_RANGE, unit="settings.unit.seconds", depends_on="toast.enabled",
+                text="settings.notifications.toast_seconds"),
+        Setting("toast.max_visible", "number", bounds=nc.TOAST_MAX_RANGE, unit="settings.unit.items", depends_on="toast.enabled",
+                text="settings.notifications.toast_max"),
+    ), title_key="settings.notifications.section", available=lambda: nc.available(),       # 现查 nc.available，别在导入时绑死
+          unavailable_text="settings.notifications.unavailable_hint",
+          not_editable={"keep": "设置窗口里也从来没有：弹窗那一摞最多记多少条的内部上限"}),
     # 语音报时（2026-12-20 从设置窗口「语音」搬来）：到点念一句时间，可带一句台词 / 歌词。**平铺的组**——9 项就是配置里的
     # 9 个顶层键，键名和读它们的服务都没动。总开关旁边的「试听」现在报一次（不看总开关）。内置台词库是带 builtin 的长文本：
     # 留空 = 用代码里的那一份（以后版本加了新句子跟着有），页面上显示出来能改，「恢复内置」一键还原。

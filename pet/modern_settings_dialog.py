@@ -164,7 +164,7 @@ from . import settings_pet_controls
 from . import settings_save
 from . import settings_island_icon, settings_island_name, settings_config_backup
 from . import (
-    settings_help, settings_memory_distill, settings_notifications, settings_personal, settings_slack_watch,
+    settings_help, settings_memory_distill, settings_personal, settings_slack_watch,
     settings_vscode, settings_work_briefing, settings_work_notes,
 )
 from .i18n import t
@@ -1311,10 +1311,9 @@ class ModernSettingsDialog(QDialog):
         automation_layout.insertWidget(0, agent_box)
         automation_layout.insertWidget(1, SettingsSection(t("settings.dlg.vs_code_workspaces"), settings_vscode.workspace_rows(self), automation))
 
-        # 「通知」域（2026-10-26 用户要求放到第一层）：读 Windows 通知中心 / 同一来源怎么叠 / 自家弹窗
-        notifications = page_content([])
-        for index, section in enumerate(settings_notifications.notification_sections(self, notifications)):
-            notifications.layout().insertWidget(index, section)
+        # 「通知」域（2026-10-26 用户要求放到第一层）：整个域 2026-12-22 搬到配置全景（设置表的 notifications 组），
+        # 这里只剩一行跳转；保存时也不再碰那个键。
+        notifications = page_content([(t("settings.notifications.section"), [moved_row(self, "notifications")])])
 
         # 「简报与笔记」域（2026-10-24 用户要求放到第一层）：定时让 WSL 里的 Claude Code 替你读、写的东西
         # ——工作简报 / Slack 关注 / 工作笔记 / 个人助理（各带「这个功能怎么运作」）。
@@ -1670,7 +1669,6 @@ class ModernSettingsDialog(QDialog):
         if self.ai_page is not None:
             self.ai_page.save()
         settings_vscode.save_workspace_settings(self)
-        settings_notifications.save_notification_settings(self)
         # 工作简报、Slack 关注、工作笔记、个人助理、会话记忆蒸馏不在这里存了：设置搬到了配置全景（那几节只剩跳转），
         # 这扇窗保存时不碰那几个键
         self.config.set("autostart_wanted", self.autostart_check.isChecked())

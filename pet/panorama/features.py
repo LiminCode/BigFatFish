@@ -20,6 +20,7 @@ from typing import Callable
 from .. import capture_organize as co
 from .. import desktop_layout as dlay
 from .. import memory_distill as md
+from .. import notification_center as nc
 from .. import personal_vault as pv
 from .. import slack_watch
 from .. import tts_settings
@@ -117,6 +118,12 @@ def _voice_chime(cfg):
 def _general(_cfg):
     """语言、窗口与系统：没有总开关，一直算开着。磁贴只是通到这一组设置的门。"""
     return _settings(True)
+
+
+def _notifications(cfg):
+    """通知：读取和弹窗两个开关都开着才真的在干活（``AppShell._sync_notification_center`` 就是这么判的）。"""
+    s = nc.normalize(cfg.get(nc.CONFIG_KEY))
+    return _settings(s["enabled"] and s["toast"]["enabled"])
 
 
 def _briefing(cfg):
@@ -221,6 +228,9 @@ FEATURES: tuple[Feature, ...] = (
     # 语音报时（2026-12-20 从设置窗口「语音」搬来）：平铺的顶层键，没有「那一个配置键」，所以写明是哪一组；
     # 详情里「config.json →」后面写的是这一组键的前缀。出声走上面那块语音磁贴选的来源。
     Feature("voice_chime", "link", "clock", "voice_chime_*", _voice_chime, settings_group="voice_chime", note="voice_chime",
+            in_folder=True),
+    # 通知（2026-12-22 从设置窗口搬来）：读 Windows 通知中心，肥鱼自己弹卡片。不调模型，也不写到哪去，所以没有线
+    Feature("notifications", "link", "bell", nc.CONFIG_KEY, _notifications, settings_group="notifications", note="notifications",
             in_folder=True),
     Feature("link_wsl", "link", "link", "agent_link.claude_wsl", _link("claude_wsl", sys.platform == "win32"),
             settings_group="link_wsl", writes=(("set_wsl", "config", _always),), note="link_wsl"),

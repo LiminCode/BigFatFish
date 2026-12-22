@@ -2624,6 +2624,7 @@ class AppShell:
             # （子宠进程 enabled=False），但岛在别的进程真实存在——远端
             # 硬墙照样要挂（几何经碰撞快照回喂），否则子肥鱼直接穿岛。
             self._sync_island_collision(island_cfg)
+            self._sync_notification_center()  # 通知弹窗和岛无关（11-05 起岛上不再铺通知）：关着岛也要跟上设置
             return
         if getattr(self, "island", None) is None:
             from .dynamic_island import DynamicIsland

@@ -146,23 +146,28 @@ def normalize_stack(raw) -> dict:
     return out
 
 
+def clean_apps(raw) -> list[str]:
+    """``notifications.apps`` 理顺成存下去的样子：小写、去空、去重、写了逗号的拆开；一个都不剩 = 默认（只认 Slack，
+    别变成什么都认）。设置表拿它当这一项的 ``tidy``。"""
+    items = raw if isinstance(raw, (list, tuple)) else [raw] if isinstance(raw, str) else DEFAULTS["apps"]
+    cleaned: list[str] = []
+    for item in items:
+        for part in str(item or "").split(","):
+            text = part.strip().lower()
+            if text and text not in cleaned:
+                cleaned.append(text)
+    return cleaned or list(DEFAULT_APPS)
+
+
 def normalize(raw) -> dict:
     """配置里的 ``notifications``：缺的补默认、脏的夹回去。``apps`` 是应用名片段（小写、去空）。"""
     data = dict(raw) if isinstance(raw, dict) else {}
-    apps = data.get("apps", DEFAULTS["apps"])
-    if isinstance(apps, str):
-        apps = apps.split(",")
-    cleaned: list[str] = []
-    for item in apps if isinstance(apps, (list, tuple)) else DEFAULTS["apps"]:
-        text = str(item or "").strip().lower()
-        if text and text not in cleaned:
-            cleaned.append(text)
     return {
         "enabled": bool(data.get("enabled", DEFAULTS["enabled"])) if not isinstance(data.get("enabled"), str)
         else data["enabled"].strip().lower() in ("1", "true", "yes", "on"),
         "poll_seconds": _clamp(data.get("poll_seconds"), DEFAULTS["poll_seconds"], POLL_RANGE),
         "keep": _clamp(data.get("keep"), DEFAULTS["keep"], KEEP_RANGE),
-        "apps": cleaned or list(DEFAULT_APPS),
+        "apps": clean_apps(data.get("apps")),
         "toast": normalize_toast(data.get("toast")),
         "stack": normalize_stack(data.get("stack")),
     }
