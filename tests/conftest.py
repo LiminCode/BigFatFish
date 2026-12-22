@@ -184,9 +184,10 @@ def _no_real_session_history_scan(monkeypatch, tmp_path):
     monkeypatch.setattr(agent_link.ClaudeCodeMonitor, "get_settings_path",
                         staticmethod(lambda: tmp_path / "claude-home" / "settings.json"))
     # Antigravity 的对话缺省就看：真壳用例不许去读开发机上真的那一份（读到了会凭空生出小鱼）。用例直接调 poll 来测
-    from pet import antigravity_sessions
+    from pet import antigravity_sessions, gemini_sessions
 
     monkeypatch.setattr(antigravity_sessions.AntigravitySessions, "start", lambda self: None)
+    monkeypatch.setattr(gemini_sessions.GeminiSessions, "start", lambda self: None)
 
 
 @pytest.fixture(autouse=True)

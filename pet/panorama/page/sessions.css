@@ -71,7 +71,7 @@ main{padding-top:16px;padding-bottom:56px}
 /* 栏：每栏一个颜色，栏头的数字是那个颜色的实色块 */
 .sec{margin:0 0 26px;--sc:var(--m-muted)}
 .sec-attention{--sc:var(--warn)}.sec-working{--sc:var(--ok)}.sec-fav{--sc:var(--star)}.sec-recent{--sc:var(--info)}.sec-week{--sc:var(--teal)}
-.sec-stale{--sc:var(--m-muted)}.sec-parked{--sc:var(--plum)}.sec-done{--sc:var(--m-disabled)}
+.sec-stale{--sc:var(--m-muted)}.sec-undated{--sc:var(--plum)}.sec-parked{--sc:var(--plum)}.sec-done{--sc:var(--m-disabled)}
 .sec h2{display:flex;align-items:center;gap:10px;margin:0 0 4px;font-size:17px;font-weight:600;color:var(--m-title)}
 .sec h2 .fold{background:none;border:0;padding:4px 0;cursor:pointer;font-weight:600;color:var(--sc)}
 .sec h2 .fold:focus-visible{outline:2px solid var(--m-outline);outline-offset:2px}

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 
 from pet import antigravity_records as records
 from pet import antigravity_sessions as ags
-from pet import claude_session_history, claude_session_info, session_board
+from pet import claude_session_history, claude_session_info, client_chats, session_board
 from pet.panorama import sessions as page
 
 app = QApplication.instance() or QApplication([])
@@ -272,8 +272,8 @@ def test_scanner_only_asks_clients_that_are_on_and_keeps_rows_it_could_not_refre
 
 def test_board_open_goes_to_the_client_even_without_a_folder():
     opened = []
-    run = page.opener(lambda: None, lambda: None, open_antigravity=opened.append, spawn=lambda work: work())
-    assert run(("antigravity", A), {"cwd": ""}) == "started" and opened == [A]
+    run = page.opener(lambda: None, lambda: None, open_client=lambda *key: opened.append(key), spawn=lambda work: work())
+    assert run(("antigravity", A), {"cwd": ""}) == "started" and opened == [("antigravity", A)]
 
 
 # ---------------------------------------------------------------- 详情 / 最近的对话
@@ -290,7 +290,8 @@ def test_history_sends_terminal_and_editor_actions_to_the_client(monkeypatch):
     from pet.claude_session_jump import JumpResult
     from pet.session_history_service import SessionHistoryActions
 
-    monkeypatch.setattr(ags, "open_conversation", lambda session_id: JumpResult(True, "开了 " + session_id))
+    monkeypatch.setitem(client_chats.CLIENTS, "antigravity",
+                        client_chats.Client("Antigravity", lambda session_id: JumpResult(True, "开了 " + session_id), None))
     actions = SessionHistoryActions(popen=lambda *a, **k: pytest.fail("不该开终端"))
     entry = claude_session_history.HistoryEntry(agent="antigravity", session_id=A)
     assert actions.run("terminal", entry) == actions.run("vscode", entry) == actions.activate(entry) == "开了 " + A

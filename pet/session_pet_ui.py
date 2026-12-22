@@ -37,8 +37,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import antigravity_sessions, claude_hooks, claude_session_info, claude_session_jump, session_card_themes
+from . import claude_hooks, claude_session_info, claude_session_jump, session_card_themes
 from .claude_session_info import SessionDetail
+from .client_chats import CLIENTS
 from . import ui_fonts
 from .i18n import t
 from .note_meta_bar import meta_icon, short_count
@@ -929,7 +930,7 @@ class SessionPetActions(QObject):
         self.jumper = claude_session_jump.jump
         self.opener = _open_path
         #: 对话在自己的桌面客户端里的那些通道：打开 = 去客户端点开它（活着的、冻结的都一样）
-        self.client_openers = {antigravity_sessions.AGENT: antigravity_sessions.open_conversation}
+        self.client_openers = {agent: client.open for agent, client in CLIENTS.items()}
         self.uri_opener = claude_session_jump.open_uri        # 冻结鱼：按深链让 Claude 桌面版重开对话
         self.vscode_resumer = claude_session_jump.resume_in_vscode   # 冻结鱼：开工作区 + 插件深链重开对话
         self.desktop_raiser = claude_session_jump.raise_desktop      # 冻结的桌面版对话没记下桌面版 id：调出桌面版
@@ -1265,8 +1266,8 @@ class SessionPetActions(QObject):
 def load_detail(detail: SessionDetail) -> SessionDetail:
     """读详情（会话记录 + 运行清单），VS Code 插件里的会话再认一下它开在哪个工作区；进程已不在、历史里
     又没记的，从 VS Code 关掉的窗口留下的状态库里找。阻塞，后台线程里调。"""
-    if detail.agent == antigravity_sessions.AGENT:
-        return antigravity_sessions.load_detail(detail)
+    if detail.agent in CLIENTS:
+        return CLIENTS[detail.agent].load_detail(detail)
     loaded = claude_session_jump.attach_workspace(claude_session_info.load(detail))
     if (loaded.entrypoint == claude_session_info.ENTRY_VSCODE and not loaded.extra.get("workspace")
             and (loaded.alive is False or loaded.phase == "frozen")):
@@ -1286,8 +1287,8 @@ def _open_path(path: str) -> bool:
 
 def resume_label(detail: SessionDetail) -> str:
     """冻结鱼「恢复」那一项的文案：按会话的入口说清会在哪里重开（与 ``SessionPetActions.resume_key`` 的分流一致）。"""
-    if detail.agent == antigravity_sessions.AGENT:
-        return t("menu.session.open_in_antigravity")
+    if detail.agent in CLIENTS:
+        return t("menu.session.open_in_client", client=CLIENTS[detail.agent].name)
     if detail.entrypoint == claude_session_info.ENTRY_DESKTOP:
         return t("menu.session.resume_in_desktop")
     if detail.entrypoint == claude_session_info.ENTRY_VSCODE:
@@ -1322,7 +1323,7 @@ def build_session_pet_menu(shell, sprite, actions: SessionPetActions) -> QMenu:
     else:
         add_action(menu, t("menu.session.jump_chat_2"), None, lambda: actions.jump(sprite), close_on_trigger=True)
     add_action(menu, t("menu.session.show_details"), None, lambda: actions.show_card(sprite), close_on_trigger=True)
-    if detail is None or detail.agent != antigravity_sessions.AGENT or detail.cwd:      # Antigravity 的对话多半不在哪个文件夹里
+    if detail is None or detail.agent not in CLIENTS or detail.cwd:      # 客户端里的对话多半不在哪个文件夹里
         add_action(menu, t("menu.session.open_project_folder"), None, lambda: actions.open_folder(sprite),
                    close_on_trigger=True)
     menu.addSeparator()

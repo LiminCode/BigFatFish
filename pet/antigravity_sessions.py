@@ -181,35 +181,11 @@ def _launch() -> bool:
         return False
 
 
-def open_conversation(session_id: str, *, windows=None, focus=None, click=None, launch: Callable[[], bool] = _launch,
-                      sleep: Callable[[float], None] = time.sleep, wait_s: float = 20.0):
-    """把 Antigravity 调到前台并点开这个对话；没开着就先打开它，等侧栏出来。阻塞，后台线程里调。"""
-    from . import chromium_links, claude_session_jump as jump
-    from .i18n import t
+def open_conversation(session_id: str, *, launch: Callable[[], bool] = _launch, **parts):
+    """在 Antigravity 里点开这个对话（见 ``chromium_links.open_chat``）。阻塞，后台线程里调。"""
+    from .chromium_links import open_chat
 
-    windows, focus, click = windows or jump.list_windows, focus or jump.focus_window, click or chromium_links.open_link
-
-    def window():
-        return next((item for item in windows() if item.process == PROCESSES["antigravity"]), None)
-
-    target, tries = window(), 2                              # 第一次读可能赶上它刚打开辅助功能树，再来一次
-    if target is None:
-        if not launch():
-            return jump.JumpResult(False, t("session_jump.ui.antigravity_not_found"))
-        tries = max(1, int(wait_s))
-    clicked = focused = False
-    for attempt in range(tries):
-        target = target or window()
-        if target is not None:
-            focused = focused or bool(focus(target.hwnd))
-            clicked = bool(click(target.hwnd, "/c/" + session_id))
-            if clicked:
-                break
-        if attempt + 1 < tries:
-            sleep(1.0)
-    if clicked:
-        return jump.JumpResult(True, t("session_jump.ui.antigravity_opened"))
-    return jump.JumpResult(focused, t("session_jump.ui.antigravity_pick" if focused else "session_jump.ui.antigravity_not_found"))
+    return open_chat("Antigravity", PROCESSES["antigravity"], "/c/" + session_id, launch=launch, **parts)
 
 
 def load_detail(detail):

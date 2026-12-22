@@ -1536,6 +1536,32 @@ class AppShell:
         except Exception:  # noqa: BLE001
             logging.exception("Antigravity 的对话没接上")
 
+    def _wire_gemini(self) -> None:
+        """Gemini 客户端里的对话也有小鱼（pet/gemini_sessions.py）。旁路：接不上只记日志，绝不阻断启动。"""
+        registry, history = self._claude_session_registry(), self._session_history()
+        if registry is None or history is None:
+            return
+        try:
+            from .gemini_sessions import AGENT, STORE_FILE, SWITCH, GeminiSessions
+
+            def link(key: str, default):
+                cfg = self.config.get("agent_link", {})
+                return cfg.get(key, default) if isinstance(cfg, dict) else default
+
+            def remember(agent: str, update: dict) -> None:
+                if update.get("phase") == "working":          # 和 Antigravity 一样：真的动了才记
+                    history.on_session_update(agent, update)
+
+            sessions = self._gemini_sessions = GeminiSessions(
+                enabled=lambda: bool(link(SWITCH, True)), store=Path(self.config.dir) / STORE_FILE,
+                keep_days=lambda: float(link("session_fish_keep_days", 3)),
+                known=lambda: [entry.session_id for entry in history.entries() if entry.agent == AGENT], parent=self.app)
+            sessions.session_update.connect(remember)
+            sessions.session_update.connect(registry.on_session_update)
+            sessions.start()
+        except Exception:  # noqa: BLE001
+            logging.exception("Gemini 的对话没接上")
+
     def _wire_waiting_callout(self) -> None:
         """把口头提醒接到会话登记表上（overlay 拓扑才有登记表；没有就不建，绝不阻断启动）。"""
         self.waiting_callout = None
@@ -1546,7 +1572,9 @@ class AppShell:
         from .waiting_callout import WaitingCallout, is_away
 
         self.waiting_callout = WaitingCallout(
-            sessions=registry.sessions, settings=self.waiting_callout_settings, speak=self.speak_waiting_callout,
+            # Gemini 的对话不念：念之前要把对话名发给语音合成服务，那里的名字多半是私事
+            sessions=lambda: [item for item in registry.sessions() if item.get("agent") != "gemini"],
+            settings=self.waiting_callout_settings, speak=self.speak_waiting_callout,
             away=is_away, muted=self._waiting_callout_muted, prepare=self.prepare_waiting_sentence,
             nudge=self.push_next_waiting, nudge_enabled=self.waiting_next_enabled)
         changed.connect(self.waiting_callout.sync)
@@ -2098,6 +2126,7 @@ class AppShell:
             self._wire_session_board()
             self._wire_waiting_callout()
             self._wire_antigravity()
+            self._wire_gemini()
             self._start_message_log()
             # 点击自言自语的朗读走同一条音频通道（AppShell 持有，进程内唯一）；
             # overlay 拓扑没有 PetWindow 可注入（app.py:481 的 legacy 落点是
@@ -3978,7 +4007,7 @@ class AppShell:
             from .panorama.service import PanoramaService
 
             # 会话看板：扫描的缓存由页面数据和页面上的动作共用（动作要查「那一行此刻最后一句提问是哪一句」）
-            board_scanner = panorama_sessions.BoardScanner(clients=panorama_sessions.CLIENT_SCANS)
+            board_scanner = panorama_sessions.BoardScanner(clients=panorama_sessions.client_scans(Path(self.config.dir) / "gemini-sessions.json"))
             briefing_service = lambda: getattr(getattr(self, "_work_briefing", None), "service", None)  # noqa: E731
             personal = lambda: getattr(self, "_personal", None)  # noqa: E731
             personal_service = lambda: getattr(personal(), "service", None)  # noqa: E731

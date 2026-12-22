@@ -329,7 +329,7 @@ class SessionHistoryActions:
 
     @staticmethod
     def _action_for(action: str, entry: HistoryEntry) -> str:
-        """Antigravity 的对话只在它自己的客户端里：「在终端 / VS Code 里打开」都是去客户端点开它。"""
+        """Antigravity / Gemini 的对话只在它自己的客户端里：「在终端 / VS Code 里打开」都是去客户端点开它。"""
         return "client" if entry.in_client and action in ("terminal", "vscode") else action
 
     def run(self, action: str, entry: HistoryEntry) -> str:
@@ -363,9 +363,9 @@ class SessionHistoryActions:
             done(t("history.status.busy"))
 
     def _do_client(self, entry: HistoryEntry) -> str:
-        from .antigravity_sessions import open_conversation
+        from .client_chats import CLIENTS
 
-        return open_conversation(entry.session_id).message
+        return CLIENTS[entry.agent].open(entry.session_id).message
 
     def _do_terminal(self, entry: HistoryEntry) -> str:
         argv = history_mod.terminal_resume_argv(entry, which=self._which, wsl=self._wsl)

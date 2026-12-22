@@ -39,7 +39,8 @@ log = logging.getLogger(__name__)
 BOARD_FILE = "session-board.json"
 LOCAL_AGENT = "claude"
 ANTIGRAVITY, ANTIGRAVITY_WSL = antigravity_records.AGENT, antigravity_records.AGENT_WSL
-AGENTS = (LOCAL_AGENT, WSL_AGENT, ANTIGRAVITY, ANTIGRAVITY_WSL)
+GEMINI = claude_session_info.GEMINI
+AGENTS = (LOCAL_AGENT, WSL_AGENT, ANTIGRAVITY, ANTIGRAVITY_WSL, GEMINI)
 #: 记录在 WSL 里的通道：目录是 POSIX 的，行上带 WSL 记号
 WSL_AGENTS = (WSL_AGENT, ANTIGRAVITY_WSL)
 Key = tuple[str, str]
@@ -65,10 +66,10 @@ _DAY_S = 86400.0
 
 STATE_DONE, STATE_PARKED, STATE_DUE = "done", "parked", "due"
 #: 栏的顺序 = 页面从上到下：要人管的在前，收掉的在后
-SECTIONS = ("attention", "working", "fav", "recent", "week", "stale", "parked", "done")
+SECTIONS = ("attention", "working", "fav", "recent", "week", "stale", "undated", "parked", "done")
 
 _STEM_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F-]{20,}$")
-_KEY_RE = re.compile(r"^(claude|claude_wsl|antigravity|antigravity_wsl):([0-9A-Za-z][0-9A-Za-z-]{7,63})$")
+_KEY_RE = re.compile(r"^(claude|claude_wsl|antigravity|antigravity_wsl|gemini):([0-9A-Za-z][0-9A-Za-z-]{7,63})$")
 #: 标题里的工单号：大写项目键 + 至少两位数字。分支里的不分大小写，但只认开头或 ``/`` 之后的那一段。
 _TICKET_TITLE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]{1,9})-(\d{2,7})(?![A-Za-z0-9])")
 _TICKET_BRANCH_RE = re.compile(r"(?:^|/)([A-Za-z][A-Za-z0-9]{1,9})-(\d{2,7})(?![A-Za-z0-9])")
@@ -411,6 +412,17 @@ def scan_antigravity_wsl(*, runner=claude_hooks.run_wsl, days: int = SCAN_DAYS, 
         return None
 
 
+def scan_gemini(store: Path | str) -> list[dict] | None:
+    """Gemini 客户端侧栏里的对话：读肥鱼自己记着的那张表（``gemini_sessions.GeminiBook``）。还没有表时是 ``None``（没问到）。"""
+    from .gemini_sessions import CHAT_URL, read_store
+
+    if not Path(store).is_file():
+        return None
+    return [{"agent": GEMINI, "session_id": row["id"], "cwd": "", "entrypoint": GEMINI, "git_branch": "", "title": _clean(row["title"], 120),
+             "last_prompt": "", "last_reply": "", "seen": row["seen"], "size": 0, "awaiting": False, "path": "", "distro": "",
+             "url": CHAT_URL + row["id"]} for row in read_store(Path(store))]
+
+
 # ---------------------------------------------------------------- 决定
 class BoardDecisions:
     """``{(通道, 会话ID): {"state", "until", "note", "at", "sig"[, "fav"]}}``，变了就写盘。不是线程安全的：只在 GUI 线程上用。
@@ -613,7 +625,7 @@ def effective_state(decision: dict, *, phase: str, sig: str, now: float) -> str:
     return state
 
 
-def section_of(*, state: str, phase: str, age_days: float, stalled: bool = False, fav: bool = False) -> str:
+def section_of(*, state: str, phase: str, age_days: float, stalled: bool = False, fav: bool = False, dated: bool = True) -> str:
     """一行落在哪一栏（``SECTIONS`` 里的一个）。``stalled``：标着在干活、记录却很久没动（见 ``QUIET_WORKING_S``）。
 
     ``fav``：用户收藏了它。状态在先：标了完成 / 搁置的、在等你的、在跑的照旧去那几栏（行上带着星）；
@@ -628,6 +640,8 @@ def section_of(*, state: str, phase: str, age_days: float, stalled: bool = False
         return "working"
     if fav:
         return "fav"
+    if not dated:
+        return "undated"                             # 只知道先后、没有时间（Gemini 侧栏里的旧对话）
     if age_days < RECENT_DAYS:
         return "recent"
     return "week" if age_days < STALE_DAYS else "stale"
@@ -699,7 +713,7 @@ def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, deci
         title = str(info.get("title") or item.get("title") or "")
         cwd = str(item.get("cwd") or info.get("cwd") or "")
         folder = folder_of(key[0], cwd)
-        age_days = max(0.0, (now - seen) / _DAY_S)
+        age_days = max(0.0, (now - seen) / _DAY_S) if seen > 0 else 0.0
         # 没扫到记录的（刚开的会话）只有阶段起点，没有凭据说它没动静
         stalled = phase == "working" and bool(item.get("path")) and now - seen >= QUIET_WORKING_S
         rows.append({
@@ -707,11 +721,11 @@ def build(scanned: Iterable[dict], *, now: float, live: dict | None = None, deci
             "topic": topic_of(title, item.get("git_branch", ""), workspace, project_of(key[0], cwd)), "ticket": ticket_of(title, item.get("git_branch", "")),
             "entrypoint": str(item.get("entrypoint") or info.get("entrypoint") or ""), "git_branch": str(item.get("git_branch") or ""),
             "last_prompt": str(item.get("last_prompt") or ""), "last_reply": str(item.get("last_reply") or ""), "seen": seen, "age_days": age_days, "size": int(item.get("size") or 0),
-            "path": str(item.get("path") or ""), "distro": str(item.get("distro") or ""), "phase": phase, "live": bool(phase), "stalled": stalled,
+            "path": str(item.get("path") or ""), "url": str(item.get("url") or ""), "distro": str(item.get("distro") or ""), "phase": phase, "live": bool(phase), "stalled": stalled,
             "state": state, "until": float(decision.get("until") or 0.0) if state in (STATE_PARKED, STATE_DUE) else 0.0,
             "note": str(decision.get("note") or ""), "workspace": workspace, "tab_open": bool(tab.get("open")),
             "fav": bool(decision.get("fav")),
-            "section": section_of(state=state, phase=phase, age_days=age_days, stalled=stalled, fav=bool(decision.get("fav"))), "wait": 0,
+            "section": section_of(state=state, phase=phase, age_days=age_days, stalled=stalled, fav=bool(decision.get("fav")), dated=seen > 0), "wait": 0,
         })
 
     for item in scanned:

@@ -32,6 +32,8 @@ var BOARD_ICONS = {
   desktop: ICONS.claude,
   /* Antigravity：一道拱（自己画的记号，不是它的商标） */
   antigravity: '<path d="M4 20c3 0 4.500-3 5.500-7S11 5 12 5s1.500 4 2.500 8 2.500 7 5.500 7"/>',
+  /* Gemini：四角星（自己画的记号，不是它的商标） */
+  gemini: '<path d="M12 3c.8 5.200 3.800 8.200 9 9-5.200.8-8.200 3.800-9 9-.8-5.200-3.800-8.200-9-9 5.200-.8 8.200-3.800 9-9z"/>',
   terminal: ICONS.terminal,
   gear: ICONS.gear,
   /* WSL：Ubuntu 的「朋友圈」——橙底圆（bd），白色断开的圆环（rg，三个缺口对着三个头）和三个头（mk）。选中的筛选片里反过来：白底橙环 */
@@ -48,11 +50,11 @@ var BOARD_ICONS = {
 };
 var PHASE_ICON = {working: 'play', resting: 'sleep', waiting: 'ask', review: 'shield', stalled: 'pause'};
 var STATE_ICON = {due: 'bell', done: 'check', parked: 'calendar'};
-var HOST_ICON = {antigravity: 'antigravity', vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', wsl: 'terminal', script: 'gear'};
+var HOST_ICON = {antigravity: 'antigravity', gemini: 'gemini', vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', wsl: 'terminal', script: 'gear'};
 
 /* 顶上那排筛选：四组，组里多选是「或」，组和组之间是「且」。of(row) 说这一行落在组里哪个值上；values 是显示顺序 */
 var FACETS = [
-  {id: 'host', label: 'sessions_f_host', values: ['vscode', 'desktop', 'terminal', 'antigravity', 'script', 'other'],
+  {id: 'host', label: 'sessions_f_host', values: ['vscode', 'desktop', 'terminal', 'antigravity', 'gemini', 'script', 'other'],
     of: function (row) { return row.host === 'wsl' ? 'terminal' : (row.host || 'other'); }},       /* WSL 终端和本机终端算一种 */
   {id: 'side', label: 'sessions_f_side', values: ['win', 'wsl'], of: function (row) { return row.side === 'wsl' ? 'wsl' : 'win'; }},
   {id: 'phase', label: 'sessions_f_phase', values: ['run', 'wait', 'rest', 'off'], of: function (row) {
@@ -61,7 +63,7 @@ var FACETS = [
   }},
   {id: 'tab', label: 'sessions_f_tab', values: ['open', 'closed'], of: function (row) { return row.tab ? 'open' : 'closed'; }},
 ];
-var FACET_ICON = {host: {antigravity: 'antigravity', vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', script: 'gear'}, side: {win: 'windows', wsl: 'wsl'},
+var FACET_ICON = {host: {antigravity: 'antigravity', gemini: 'gemini', vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', script: 'gear'}, side: {win: 'windows', wsl: 'wsl'},
   phase: {run: 'play', wait: 'ask', rest: 'sleep', off: 'off'}, tab: {open: 'tab', closed: 'notab'}};
 
 function icon(name) {
