@@ -545,58 +545,6 @@ def build_pet_controls(host) -> None:
     )
 
 
-# ------------------------------------------------------------ 灵动岛联动控制器
-
-
-def _update_island_controls(host, enabled: bool) -> None:
-    host._set_setting_rows_visible((
-        "dynamic_island_icon", "dynamic_island_name", "dynamic_island_info",
-        "dynamic_island_status", "dynamic_island_info_mode",
-        "dynamic_island_style", "dynamic_island_opacity", "dynamic_island_accent",
-        "dynamic_island_icon_value", "dynamic_island_name_value",
-        "dynamic_island_click_action",
-        "dynamic_island_event_effects", "dynamic_island_edge_dock",
-        "dynamic_island_collision", "dynamic_island_hidden_chat",
-    ), enabled, dependency="island_enabled")
-    _update_island_icon_controls(host, host.island_icon_check.isChecked())
-    _update_island_name_controls(host, host.island_name_check.isChecked())
-    _update_island_info_controls(host, host.island_info_check.isChecked())
-
-
-def _update_island_icon_controls(host, enabled: bool) -> None:
-    host._set_setting_rows_visible(
-        ("dynamic_island_icon_value",),
-        enabled,
-        dependency="island_show_icon",
-    )
-
-
-def build_island_card_source_select(host, island_cfg: dict):
-    """灵动岛「卡片内容」下拉：自动 / Claude Code 会话（余额项 2026-10-14 下线，值 balance 仍认但不再可选）。"""
-    select = ModernSelect(host, width=160)
-    for label, value in ((t("settings.pet.auto"), "auto"), (t("settings.pet.claude_code_sessions"), "claude")):
-        select.addItem(label, value)
-    select.setCurrentData(str(island_cfg.get("card_source") or "auto"))
-    return select
-
-
-def _update_island_name_controls(host, enabled: bool) -> None:
-    """「名字」输入框只在「显示名字」开着时出现（岛不显示名字时改了也看不到）。"""
-    host._set_setting_rows_visible(
-        ("dynamic_island_name_value",),
-        enabled,
-        dependency="island_show_name",
-    )
-
-
-def _update_island_info_controls(host, enabled: bool) -> None:
-    host._set_setting_rows_visible(
-        ("dynamic_island_info_mode",),
-        enabled,
-        dependency="island_show_info",
-    )
-
-
 # ------------------------------------------------------------ 台词模板控制器
 # 从 ModernSettingsDialog 外迁（host-based）：逻辑以 host 为参数驻留本模块，
 # 对话框保留同名薄委托方法，兼容既有调用与测试 patch（tests 直接调

@@ -10,7 +10,7 @@
 | 文件 | 职责 |
 |---|---|
 | `pet/reading.py` | 纯逻辑（零 Qt、自己不联网）：`speakable`（Markdown → 能念的字）、`billed_chars` / `estimate_usd`、`chunks`（切段）、`clean_mp3`（去掉一段 mp3 自带的文件头）、`synthesize_to`（逐段合成成一个文件）、`locate`（朗读目录在不在）、`inbox_files` / `read_inbox`、`library_files` / `usage`、`prune`（只清朗读缓存）、`safe_name` / `free_path`、`item_id` / `cache_key`、`read_audio` |
-| `pet/folder_picker.py` | 网页要本机文件夹时弹系统的选文件夹对话框（置顶，不然躲在浏览器后面） |
+| `pet/folder_picker.py` | 网页要本机文件夹（或文件：灵动岛图标）时弹系统的选择对话框（置顶，不然躲在浏览器后面） |
 | `pet/reading_service.py` | `ReadingService`（界面线程上的 QObject）：一次一个任务，`start_review` / `start_inbox` / `start_text` / `cancel`，后台线程合成，结果和进度经排队信号回来；`listen`（一张复习卡能不能听）、`adopt` / `audio_path`（标识表） |
 | `pet/minimax_tts.py` | HTTP 客户端 `synthesize`；长材料传 `bitrate=64000` |
 | `pet/tts_settings.py` | 配置键 `tts` 里的三项：`reading_dir`、`reading_cache_mb`、`reading_warn_gb` |

@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from pet import modern_settings_dialog as settings_mod
 from pet.claude_usage import AccountUsage, UsageTotals, detail, headline
 from pet.config import Config
 from pet.dynamic_island import DynamicIsland
@@ -117,41 +116,6 @@ def test_info_mode_is_normalised(tmp_path, raw, expected):
     island_cfg = Config(base=tmp_path).get("dynamic_island")
     assert island_cfg["info_mode"] == expected
     assert "custom_text" not in island_cfg, "自定义短文本没有了，旧值不再跟着配置走"
-
-
-# ---------------------------------------------------------------- 设置页
-
-@pytest.fixture
-def dialog(tmp_path, monkeypatch):
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=False)
-    dialog.base = tmp_path
-    yield dialog
-    dialog._saved_via_button = True
-    dialog.deleteLater()
-    app.processEvents()
-
-
-def test_settings_offer_exactly_clock_and_usage(dialog):
-    select = dialog.island_info_mode_select
-    assert [(select.itemText(i), select.itemData(i)) for i in range(select.count())] == [
-        ("当前时间", "time"), ("今日用量", "usage_today")]
-    assert dialog.findChild(settings_mod.SettingRow, "settingRow_dynamic_island_custom_text") is None
-    assert not hasattr(dialog, "island_custom_text_edit")
-
-
-def test_choosing_usage_is_saved(dialog):
-    dialog.island_info_mode_select.setCurrentData("usage_today")
-    dialog.save_button.click()
-    assert Config(dialog.base).get("dynamic_island")["info_mode"] == "usage_today"
-
-
-def test_info_slot_description_no_longer_mentions_removed_content(dialog):
-    row = dialog.findChild(settings_mod.SettingRow, "settingRow_dynamic_island_info_mode")
-    assert row is not None
-    text = " ".join(label.text() for label in row.findChildren(settings_mod.QLabel))
-    assert "自定义" not in text and "余额" not in text
-    assert "今日用量" in text or "token" in text
 
 
 # ---------------------------------------------------------------- AppShell

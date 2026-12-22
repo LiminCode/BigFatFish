@@ -3980,6 +3980,11 @@ class AppShell:
                          # 语音报时总开关旁边的「试听」：和右键菜单「立即报时」同一个入口
                          panorama_actions.PREVIEW_CHIME_ACTION: panorama_actions.preview_now(
                              "voice_chime", lambda: self.trigger_voice_chime_now()),
+                         # 灵动岛「图标」：浏览器给不出真实路径，由肥鱼弹系统的选文件对话框
+                         panorama_actions.PICK_ISLAND_ICON_ACTION: panorama_actions.pick_island_icon(
+                             lambda: self.config, lambda work: self._panorama_service.on_gui(work), folder_picker.ask_file),
+                         panorama_actions.OPEN_ISLAND_ICONS_ACTION: panorama_actions.open_island_icons(
+                             lambda: self.config, folder_picker.open_folder),
                          panorama_actions.OPEN_PASTE_ACTION: panorama_actions.open_reading_paste(self.open_reading_paste),
                          panorama_actions.CHECK_VOICE_ACTION: panorama_actions.check_voice(
                              lambda: tts_settings.normalize(self.config.get(tts_settings.CONFIG_KEY)),

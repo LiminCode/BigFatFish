@@ -852,7 +852,7 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     # 配图概率属于「自言自语」组（必须是显式 claim 的成员，否则掉进「待分类」）。
     assert owner("self_talk_image_chance") == "互动"
     assert owner("menu_theme") == "菜单"
-    assert owner("dynamic_island_enabled") == "桌面组件"
+    assert owner("island_moved") == "桌面组件"
     assert owner("api_url") == "AI 与对话"
     assert owner("voice_chime_moved") == "语音"
     assert owner("music_lyric") == "肥鱼"

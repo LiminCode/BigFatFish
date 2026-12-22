@@ -12,7 +12,7 @@
 | `pet/theme_tokens.py` | `METRO_TOKENS`（明 / 暗两张令牌表，**唯一的一份**）；`tokens_css()` 把它变成给[配置全景](config-panorama.md)网页的 CSS 变量。不 import Qt |
 | `pet/settings_theme_qss.py` | `metro_stylesheet(dark)`：用令牌表填出设置页的 QSS；仍可从这里 import `METRO_TOKENS` |
 | `pet/settings_widgets.py` | 共享控件：`tilt_transform` / `TiltButton` / `TiltItemDelegate`、`ToggleSwitch`、`ModernSelect`、`ProviderList`、`SettingsTabContainer`（手风琴）、`SETTINGS_DOMAIN_NAV` |
-| `pet/settings_<主题>.py` | 各功能自己的设置行（`settings_music.py`、`settings_island_icon.py` …），主文件只留几行接线 |
+| `pet/settings_<主题>.py` | 各功能自己的设置行（`settings_music.py`、`settings_config_backup.py` …），主文件只留几行接线 |
 | `pet/settings_focus.py` | 设置已开着时按锁文件的 pid 找到那扇窗并调到前台 |
 | `pet/settings_moved.py` | `moved_row`：搬到配置全景的那一组在原处留的一行跳转；行上带搜索别名（那一组每一项的标题），搜旧名字会落到这一行 |
 | `pet/settings_standalone.py` | 设置进程没有肥鱼窗口可读几何：读 runtime 状态文件避让肥鱼。原来的本地试听宿主 2026-12-20 随语音两组搬走删了 |
@@ -226,6 +226,12 @@
   托盘图标；「常规」页还剩开机自启和配置备份）——见下面「这台机器上没有的项」。
   通知 `notifications`（2026-12-22 从设置窗口「通知」搬来，整个域；存在一个字典键里，不是平铺的）——读取（开关、间隔、认哪些应用）、
   Slack / Chrome / 其他应用怎么叠、弹窗（开关、哪个角、哪块屏、停多久、最多几条）。没有 WinRT 通知包的机器上整组灰着并写明原因。
+  灵动岛 `island`（2026-12-22 从设置窗口「桌面组件」搬来，整个域；存在 `dynamic_island` 一个字典键里）——开关、显示哪几样、图标、名字、
+  信息槽和卡片内容、单击行为、外观、动效、靠边半隐藏、果冻墙、隐藏时提醒。位置和停靠边是拖岛时自己记的，写在 `not_editable`。
+- **存在别的键里的一项（`Setting(..., outside=(读, 写))`，2026-12-22）**：岛上的「名字」其实是当前角色的显示名（`character_aliases`），
+  和右键菜单改名是同一个值，但用户要在岛这一组里找到它。`读(config)` 给值，`写(config, 值)` 只 `config.set`、不落盘；`stored` 把它凑进
+  `raw`，`store` 把它摘出来、改了才写，`normalize` 照样要给出它。校验、版本、审计、存不上退回和别的项一样。只给字典存法的组用。
+  守卫：`tests/test_settings_island_group.py`。
 - **可选值要现问这台机器的下拉（`Setting(..., live_choices=函数)`，2026-12-22）**：「弹在哪块屏」列的是此刻接着的屏幕，声明时写不死。
   函数收这一项现在的值、返回 `((值, 显示文字), …)`，接在固定的 `choices` 后面；读和写入校验问的是同一个函数。存着的值问不到时
   （屏幕拔掉了、函数出错）仍单列一项，改别的项不会把它换掉。只给 `choice` 用，默认值必须是固定的那几个之一；函数在界面线程上跑，别做慢事。
@@ -238,12 +244,12 @@
   设置窗口跳转行的搜索别名也只收它们；硬写一个没有的项报 `unavailable`，整次不存。**值、默认值、版本仍按整组算**
   （`normalize` 给出所有键），所以同一份配置换个平台看，版本不变，不会因为少画两项就判页面过期。
   它和 `Group.available` 不是一回事：整组用不了时整组都在，灰着并写明原因；单项没有就是不画。守卫：`tests/test_settings_general_group.py`。
-  - 路径类的设置（托盘图标）在页面上是文本框，填完整路径：页面没有文件选择框。设置表不碰文件，路径用不了不拒，
+  - 路径类的设置（托盘图标）在页面上是文本框，填完整路径（要系统对话框的，照灵动岛图标的 `pick_island_icon` 做）。设置表不碰文件，路径用不了不拒，
     运行时自己回落（托盘回到角色头像），说明里写明。
   - 子宠的设置页（`config-slot-N.json`）上也不再有置顶、全屏时隐藏、光标隐藏时穿透：单窗口渲染下这三项读的本来就是主配置，
     跳转行带去的也是主配置那一组。
 - **平铺的组（`Group(..., flat=True)`，2026-12-20）**：一组设置不在某个顶层键下的字典里，而是每一项就是 config.json 的一个
-  顶层键（`id` = 键名，`config_key` 留空）。设置窗口里余下的域（常规、桌面组件、互动、肥鱼）几乎全是这种键；
+  顶层键（`id` = 键名，`config_key` 留空）。设置窗口里余下的域（常规、桌面组件、互动、肥鱼）几乎全是这种键（桌面组件除外）；
   有了它，搬一个域**不用先做配置迁移**——键名不变，读这些键的功能代码一行不动，旧配置原样可用。
   - 读：`settings_table.stored(group, config)` 把这一组自己的顶层键凑成一个字典交给 `normalize`（键的名单 = `normalize({})` 给出的那些）；
     写：`settings_table.store(group, config, 新值, 改了的项)` 只 `config.set` 改了的那几个顶层键——同组里没改的、别的顶层键一个字不碰
@@ -266,7 +272,8 @@
   说明为什么不给改，测试就红；表里的每个可选值存下去再读回来必须还是它；每一项在两张字表里都得有标题。
 - 文字不抄第二份：从设置窗口搬过去的项直接沿用原来的文案键（`Setting.text` / `.hint`），只有新出现的才用
   `settings.<组>.<id>` 这个默认的键。
-- 版本（`settings_table.version`）是一组**生效值**的指纹，给以后的写入链路判断「页面看到的值是不是旧了」用。
+- 版本（`settings_table.version`）是一组**生效值**的指纹，写入链路拿它判断「页面看到的值是不是旧了」。`not_editable` 的键不算进去
+  （2026-12-22）：页面上看不到它们，写入又是合进盘上最新的那一份——灵动岛拖一下位置就变，不能因此把用户刚点的那一下判成过期。
 
 新增一级能力域还要证明：它代表长期独立的用户目标，预计至少有两个稳定设置组，且放进现有域会显著降低可发现性。
 平台名称、代码模块和短期功能品牌不能单独构成能力域。

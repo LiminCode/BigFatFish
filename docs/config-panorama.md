@@ -435,6 +435,7 @@ sequenceDiagram
 搬一组，设置窗口里那一组的控件和保存代码同时删掉，原处留一行说明和一个按钮（ADR 0014：任何时刻一项设置只有一个编辑入口）。
 2026-12-20 「语音」页余下的语音报时 `voice_chime` 也搬来了（一块磁贴，走 link 这条路，不调模型）；同日搬来的节日提醒次日整个下线（ADR 0030）。
 2026-12-22 「通知」整个域搬来，一组 `notifications`、「大肥鱼设置」里一块磁贴；下拉的可选值可以现问这台机器（`Setting.live_choices`：弹在哪块屏）。
+2026-12-22 「桌面组件」（灵动岛）整个域搬来，一组 `island`、「大肥鱼设置」里一块磁贴；图标旁边的「选图片…」弹系统的选文件对话框（见下面「动作：设置项旁边的按钮」）。
 2026-12-19 这一组改名「语音」，并入从设置窗口搬来的 Edge 音色 / 语速 / 音调 / 音量；来源下拉旁有「试听」（`preview_voice`）。图上个人云端单独一列（`sources.SPEECH_COLUMN`，种类 `speech`，中性灰：账单是个人的，但给所有 AI 用）里多了两块来源磁贴 `voice_minimax` / `voice_edge`（`sources.voice_services`）：颜色照实——试通过才绿，没试过是灰的，选了 MiniMax 却没有密钥或上一次没成是红的；密钥只显示末 4 位，详情里有「现在检查」。
 
 `agent_link` 前四组在设置窗口里本来就没有控件（提示音效那一组有，2026-11-21 搬的时候删了控件和保存代码），删的是**右键菜单里的选值子菜单**：
@@ -491,7 +492,7 @@ sequenceDiagram
 - **开一张报告页也是动作**：`open_report {report}`（界面线程上调 `PanoramaService.open_report`），回 `opened`。按钮对 `opened` 不灰掉
   （开的是另一张页，图不会重画）。知识库克隆磁贴的「时间轴」用它。
 
-### 动作：设置项旁边的「试听」
+### 动作：设置项旁边的按钮（试听、选图片）
 
 第二种动作（2026-11-21）：**一项设置旁边的按钮**。设置表里 `Setting.action` 写一个 `settings_table.ACTIONS` 里的名字（`preview_sound`；
 后来加了语音的 `preview_voice`，2026-12-20 加了 `preview_chime`——语音报时总开关旁边的「试听」，
@@ -501,6 +502,13 @@ sequenceDiagram
 的项（别的 400 `bad_setting`），`builtin:<id>` 按 `click_sound.BUILTIN_AGENT_SOUNDS` 找文件、否则当路径，文件不在回 `missing`；音量取那一组
 存着的 `sound_volume`；在界面线程上 `play_sound`（QtMultimedia 的对象只能在那条线程上建）。它和联动真正的播放点只共用 `play_sound`
 这一个出口，不动联动的冷却。
+
+**带回一个值的动作（2026-12-22，`pick_island_icon`）**：浏览器给不出本机文件的真实路径，所以由肥鱼弹系统的选文件对话框
+（`folder_picker.ask_file`，置顶，不然躲在浏览器后面）。处理器标 `off_gui`，在请求线程上等人挑完（最多 10 分钟），界面线程只管弹框
+和读配置。它**不存设置**：回 `picked` 和 `value`，`form.js` 拿着这个值照常 `PATCH`，版本、校验、审计都走同一条路。别的回答写在状态行上：
+`cancelled` / `unusable`（不是图）/ `busy`（对话框已经开着）。能收下什么由那一项的 `live_choices` 说了算——只有默认头像、在用的和刚挑的
+那一张，页面自己编一个路径交上来是 `not_a_choice`。一项要不止一个按钮时写进 `Setting.more_actions`（「打开文件夹」）；按钮和回答的文字
+按动作名取（`form_<动作名>`、`form_<动作名>_<回答>`），没有就用试听的那几句。守卫：`tests/test_island_icon_pick.py`。
 
 ```mermaid
 flowchart LR

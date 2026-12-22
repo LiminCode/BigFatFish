@@ -75,7 +75,7 @@ def describe(group: st.Group, raw) -> dict:
             "unit": _text(setting.unit),
             "labels": offered[setting.id][1],
             "fields": [{"id": name, "title": _text(key)} for name, key in setting.fields],
-            "action": setting.action,
+            "action": setting.action, "more_actions": list(setting.more_actions), "plain": setting.plain,
         } for setting in st.shown(group)],              # 这台机器上没有的项不画（值和版本仍按整组算）
     }
 

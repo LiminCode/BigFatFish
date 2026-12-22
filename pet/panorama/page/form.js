@@ -11,8 +11,9 @@
    长文本可以有「内置文字」（builtin）：值为空时功能实际用的那一段。框里没写东西时显示它；
    存的时候文字和内置的一样，就存空（= 继续用内置，内置以后更新了也跟着更新），和 Qt 设置窗口的提示词编辑器一个规矩。
 
-   一项可以带一个动作按钮（描述里的 action，现在只有「试听」）：点了把组、项和此刻选着的值交给 act(name, body)，
-   回答写在状态行上（played / missing / failed / 连不上），不改任何值、不锁表单。
+   一项可以带动作按钮（描述里的 action，再加 more_actions）：点了把组、项和此刻选着的值交给 act(name, body)，
+   回答写在状态行上（played / missing / failed / 连不上），不改任何值、不锁表单。例外是 picked：动作带回一个值
+   （「选图片…」弹的系统对话框里挑的），那就照常交出去存。文字按动作名取，没有就用试听的那几句。
 
    send(changes, base) 返回一个 Promise，结果是 {status, body}；连不上就 reject。页面上怎么发请求由调用方定。
    act(name, body) 同样（动作走 POST /api/actions/<name>）；不给 act 就不画动作按钮。
@@ -38,7 +39,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const dirty = r => textual(r) && r.id in st.drafts && !same(stored(r, st.drafts[r.id]), r.value);
 /* 正在交出去的那个值先显示出来（不然开关点了会先弹回去再跳过来） */
 const shown = r => st.busy && r.id in st.pending ? st.pending[r.id] : r.value;
-const locked = r => st.busy || !st.desc.available || (!!r.depends_on && !!row(r.depends_on) && shown(row(r.depends_on)) !== true);
+/* 它靠的那个开关开着，而且那个开关自己靠的也开着（岛关着时，「显示信息槽」下面的「信息槽内容」也得灰） */
+const reachable = r => { const up = r.depends_on && row(r.depends_on); return !up || (shown(up) === true && reachable(up)); };
+const locked = r => st.busy || !st.desc.available || !reachable(r);
 const idOf = r => `f-${st.desc.group}-${r.id}`.replace(/[^\w-]/g, '-');
 function say(text, tone) { st.status = text; st.tone = tone || ''; }
 
@@ -67,8 +70,8 @@ function errorText(r, code) {
   return code === 'out_of_range' && bounded(r) ? text.replace('{min}', r.min).replace('{max}', r.max) : text;
 }
 
-/* 选项上显示什么：服务给了文字就是「文字 · 值」（值是空串时只有文字），没给就是值本身 */
-const optionText = (r, c, i) => { const name = r.labels && r.labels[i]; return name ? (c === '' ? name : `${name} · ${c}`) : c; };
+/* 选项上显示什么：服务给了文字就是「文字 · 值」（值是空串、或这一项声明了 plain 时只有文字），没给就是值本身 */
+const optionText = (r, c, i) => { const name = r.labels && r.labels[i]; return name ? (c === '' || r.plain ? name : `${name} · ${c}`) : c; };
 
 function control(r) {
   const id = idOf(r), key = esc(r.id), off = locked(r) ? ' disabled' : '', value = shown(r);
@@ -96,8 +99,10 @@ function control(r) {
 }
 
 /* 一项旁边的动作按钮（试听）：文字按动作名取（form_<动作名>），锁着的项它也灰 */
-const actionBtn = r => !r.action || !act ? '' :
-  `<button class="btn mini fact" data-act="${esc(r.id)}"${locked(r) ? ' disabled' : ''}>${esc(S['form_' + r.action] || S.form_preview)}</button>`;
+const actionsOf = r => act ? [r.action].concat(r.more_actions || []).filter(Boolean) : [];
+const actionBtn = r => actionsOf(r).map(name =>
+  `<button class="btn mini fact" data-name="${esc(name)}" data-act="${esc(r.id)}"${locked(r) ? ' disabled' : ''}>${esc(S['form_' + name] || S.form_preview)}</button>`).join('');
+const actWords = (name, state) => S[`form_${name}_${state}`] || S['form_preview_' + state];
 
 function rowHtml(r) {
   const error = st.errors[r.id];
@@ -189,13 +194,14 @@ host.addEventListener('input', ev => {
   st.drafts[r.id] = t.value;
   refresh(r);
 }, on);
-/* 动作：把此刻选着的值交出去，回答只写在状态行上。不锁表单、不动任何值 */
-function runAct(r) {
-  say(S.form_preview_working);
+/* 动作：把此刻选着的值交出去，回答写在状态行上，不锁表单；带回一个值（picked）就当用户选了它，照常存 */
+function runAct(r, name) {
+  say(actWords(name, 'working'));
   draw();
-  act(r.action, {group: st.desc.group, id: r.id, value: shown(r)}).then(reply => {
+  act(name, {group: st.desc.group, id: r.id, value: shown(r)}).then(reply => {
     const state = reply && reply.status === 200 && reply.body && reply.body.state ? reply.body.state : 'failed';
-    say(S['form_preview_' + state] || S.form_preview_failed, state === 'played' ? 'ok' : 'bad');
+    if (state === 'picked') return commit({[r.id]: reply.body.value});
+    say(actWords(name, state) || actWords(name, 'failed'), state === 'played' || state === 'opened' ? 'ok' : state === 'cancelled' ? '' : 'bad');
     draw();
   }, () => { say(S.form_lost, 'bad'); draw(); });
 }
@@ -203,7 +209,7 @@ function runAct(r) {
 host.addEventListener('click', ev => {
   if (ev.target.closest('[data-advanced]')) { st.advanced = !st.advanced; return draw(); }
   const go = ev.target.closest('[data-act]');
-  if (go) { const r = row(go.dataset.act); if (r && r.action && act && !locked(r)) runAct(r); return; }
+  if (go) { const r = row(go.dataset.act); if (r && !locked(r)) { const name = go.dataset.name || r.action; if (actionsOf(r).indexOf(name) >= 0) runAct(r, name); } return; }
   const save = ev.target.closest('[data-save]');
   if (save) { const r = row(save.dataset.save); if (r && dirty(r) && !locked(r)) commit({[r.id]: stored(r, st.drafts[r.id])}); return; }
   const back = ev.target.closest('[data-revert]');
