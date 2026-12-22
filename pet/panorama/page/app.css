@@ -79,6 +79,11 @@ svg.roads{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 .tile .face svg{width:12px;height:12px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round}
 .tile .face span{font-size:10.5px;color:#fff;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tile.has-face .txt span:last-child{padding-right:62px}
+/* 点了会展开的磁贴（大肥鱼设置）和它的子磁贴 */
+.tile .chev{position:absolute;right:6px;bottom:5px;width:14px;height:14px;stroke:#fff;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;transition:transform .16s}
+.tile.folder.open .chev{transform:rotate(180deg)}
+.map.redraw .tile.kid.fresh{animation:rise .22s ease-out backwards}
+.stem{position:absolute;width:2px;background:var(--faint)}
 .tile.st-off{filter:saturate(.2) brightness(.62)}
 .tile.st-live::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 42%,rgba(255,255,255,.2) 50%,transparent 58%);transform:translateX(-110%);animation:sheen 5s ease-in-out infinite}
 .tile.st-bad{box-shadow:0 0 0 1.5px var(--bad),0 6px 16px rgba(0,0,0,.38)}

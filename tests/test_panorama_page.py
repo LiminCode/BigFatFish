@@ -128,7 +128,7 @@ def test_page_script_lays_out_every_tile_and_routes_every_line(engine, wsl):
     graph = sources.build(samples.facts(wsl=wsl))
     out = _run(engine, graph)
     markup = out["map"]
-    assert markup.count('class="tile ') == len(graph["nodes"])
+    assert markup.count('class="tile ') == len([n for n in graph["nodes"] if not n.get("parent")])    # 收着的子磁贴不画（见 test_panorama_folder）
     assert markup.count('<g class="edge ') == len(graph["edges"])
     assert "NaN" not in markup and "undefined" not in markup and "Infinity" not in markup
     assert out["width"] > 600 and out["height"] > 300

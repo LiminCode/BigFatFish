@@ -172,6 +172,7 @@ class Feature:
     report: str = ""                      # 它在浏览器里那张页（PanoramaService 登记的报告名）：有了磁贴正面就有「查看」；
                                           # activity = 时间轴，在右栏里看
     more: tuple = ()                      # 详情里「查看」后面的动作按钮（页面上的动作 dict，见 repair.js）；没有页的功能也可以有
+    in_folder: bool = False               # 收在「大肥鱼设置」那块磁贴里（点开才展开）：只通到一组设置、图上没有线的那种
     facts: Callable[[dict], list] | None = None     # 详情里多几行：cfg → [(文案键, 参数)]，键在 panorama.* 下
 
 
@@ -184,13 +185,15 @@ FEATURES: tuple[Feature, ...] = (
     # agent_link 一个配置键分四组（settings_table）：两块联动磁贴各开自己那组，会话小鱼和最近的对话各自一块磁贴
     Feature("link_win", "link", "link", "agent_link.claude", _link("claude", True), settings_group="link_win",
             writes=(("set_win", "config", _always),), note="link_win"),
+    Feature("general", "link", "gear", "ui_language / on_top / tray_icon …", _general, settings_group="general", note="general",
+            in_folder=True),
     Feature("session_fish", "link", "fish", "agent_link.session_*", _link("session_pets", True), settings_group="session_fish",
-            note="session_fish"),
+            note="session_fish", in_folder=True),
     Feature("session_history", "link", "stack", "agent_link.session_history*", _link("session_history", True),
-            settings_group="session_history", note="session_history"),
+            settings_group="session_history", note="session_history", in_folder=True),
     # 会话提示音：开始干活 / 等批准 / 停下来 / 出错各一声。不调模型，吃的是联动事件，所以和会话小鱼一样走 link 这条路
     Feature("link_sounds", "link", "bell", "agent_link.sound_*", _link("sound_enabled", False), settings_group="link_sounds",
-            note="link_sounds"),
+            note="link_sounds", in_folder=True),
     Feature("chat", "personal", "chat", "chat", _chat, page="ai_chat", follows_provider=True,
             writes=(("gh_personal", "github", _chat_uses_github),)),
     # 会话记忆蒸馏的设置也搬到了配置全景；一个配置键分两组，所以两块磁贴各自写明是哪一组
@@ -217,8 +220,8 @@ FEATURES: tuple[Feature, ...] = (
             more=({"name": "open_reading_paste", "words": "voice_paste", "ask": False, "body": {}},)),
     # 语音报时（2026-12-20 从设置窗口「语音」搬来）：平铺的顶层键，没有「那一个配置键」，所以写明是哪一组；
     # 详情里「config.json →」后面写的是这一组键的前缀。出声走上面那块语音磁贴选的来源。
-    Feature("voice_chime", "link", "clock", "voice_chime_*", _voice_chime, settings_group="voice_chime", note="voice_chime"),
-    Feature("general", "link", "gear", "ui_language / on_top / tray_icon …", _general, settings_group="general", note="general"),
+    Feature("voice_chime", "link", "clock", "voice_chime_*", _voice_chime, settings_group="voice_chime", note="voice_chime",
+            in_folder=True),
     Feature("link_wsl", "link", "link", "agent_link.claude_wsl", _link("claude_wsl", sys.platform == "win32"),
             settings_group="link_wsl", writes=(("set_wsl", "config", _always),), note="link_wsl"),
     # 设置已经搬到配置全景（settings_table 里登记了这个键）：磁贴上是「设置」按钮，不再指向设置窗口的哪一页

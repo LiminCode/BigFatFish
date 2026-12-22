@@ -120,7 +120,7 @@ def test_the_page_draws_the_headers_and_nothing_overlaps(engine, wsl):
     graph = sources.build(facts)
     out = _run(engine, graph)
     tiles = _tiles(out["map"])
-    assert len(tiles) == len(graph["nodes"])
+    assert len(tiles) == len([n for n in graph["nodes"] if not n.get("parent")])      # 收着的子磁贴不画
     boxes = sorted(tiles.items())
     for index, (a, (ax, ay, aw, ah)) in enumerate(boxes):
         for b, (bx, by, bw, bh) in boxes[index + 1:]:
@@ -143,10 +143,9 @@ def test_the_sections_do_not_make_the_map_wider_or_the_local_row_taller(engine):
     out = _run(engine, sources.build(facts))
     # 公司云端也按公司分列之后（Claude 的 connector 到了 Claude 账号下面）：没装 Antigravity 时少一列、云端多一行 connector（92）
     # 桌面布局是后加的一块功能磁贴（44 + 间距 10）：本机那一列多一块，整张图跟着高 54
-    # 语音报时（2026-12-20 从设置窗口搬来）又是一块：再高 54。宽度不变——页面按总宽缩放，高了只是多滚一点
-    # 语言、窗口与系统（同日，「常规」域）再一块：54 × 3
-    assert out["width"] == before["width"] - 252 and out["height"] <= before["height"] + 36 + 92 + 54 * 3, \
-        "最多高出一行列头、一行 connector 和三块功能磁贴"
+    # 只通到一组设置的那几块（语音报时、语言窗口与系统……）2026-12-21 收进「大肥鱼设置」一块里，平时不占地方
+    assert out["width"] == before["width"] - 252 and out["height"] <= before["height"] + 36 + 92 + 54, \
+        "最多高出一行列头、一行 connector 和一块功能磁贴"
     widths = {region["id"]: len({n["col"] for n in sources.build(_everything())["nodes"] if n["region"] == region["id"]})
               for region in sources.build(_everything())["regions"]}
     assert widths["win"] == 4 and widths["wsl"] == 3 and widths["cloud_work"] == 3 and widths["cloud_personal"] == 4 + ("voice" in _everything())

@@ -84,7 +84,7 @@ PAGE_KEYS = ("title", "search_placeholder", "motion_on", "motion_off", "motion_t
              "lost", "view", "view_needs_service", "viewer_close", "viewer_loading", "viewer_failed", "viewer_empty",
              "viewer_truncated", "viewer_managed", "viewer_more", "viewer_binary", "memory_button", "memory_title", "memory_global",
              "memory_project", "memory_own", "memory_none", "memory_only_flagged", "memory_all", "memory_note", "memory_count",
-             "memory_truncated", "memory_empty", "timeline_newtab", "timeline_failed", "settings_open", "settings_needs_service", "settings_failed", "settings_unsaved",
+             "memory_truncated", "memory_empty", "timeline_newtab", "timeline_failed", "folder_inside", "settings_open", "settings_needs_service", "settings_failed", "settings_unsaved",
              "repair", "repair_confirm_win", "repair_confirm_wsl", "repair_working", "repair_installed", "repair_pending",
              "repair_failed", "repair_lost", "action_needs_service",
              "check", "check_working", "check_checked", "check_failed", "check_busy", "check_missing",
