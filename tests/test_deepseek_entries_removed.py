@@ -78,8 +78,6 @@ def test_the_settings_page_has_no_harness_or_click_balance_rows(tmp_path, monkey
         assert "settingRow_autostart" in ids, "开机自启还在"
         titles = {label.text() for label in dialog.findChildren(QLabel, "sectionTitle")}
         assert "待分类（开发期）" not in titles
-        select = dialog.island_card_source_select
-        assert [select.itemData(i) for i in range(select.count())] == ["auto", "claude"]
         dialog._save()
         assert config.get("harness_autostart") is True and config.get("harness_launch_target") == "desktop"
         assert config.get("click_show_balance") is True, "下线只摘入口：旧配置值不被保存覆盖"

@@ -86,10 +86,10 @@ def _split(markup: str) -> tuple[dict, dict, dict]:
 def test_the_fishs_own_settings_live_in_one_folder_at_the_end_of_its_column():
     graph = _graph()
     column = [n["id"] for n in graph["nodes"] if (n["region"], n["col"]) == ("win", 2)]
-    assert {"f_general", "f_voice_chime", "f_link_sounds", "f_session_fish", "f_session_history", "f_notifications"} == set(_kids(graph))
+    assert {"f_general", "f_voice_chime", "f_link_sounds", "f_session_fish", "f_session_history", "f_notifications", "f_island"} == set(_kids(graph))
     assert column[column.index(FOLDER) + 1:] == _kids(graph), "它排在这一列最后，子磁贴按功能表的先后"
     folder = next(n for n in graph["nodes"] if n["id"] == FOLDER)
-    assert folder["folder"] is True and folder["title"] == "大肥鱼设置" and "6" in folder["sub"]
+    assert folder["folder"] is True and folder["title"] == "大肥鱼设置" and "7" in folder["sub"]
 
     subs = {n["id"]: n["sub"] for n in graph["nodes"]}
     assert _kids(graph)[0] == "f_general" and subs["f_general"] == "开" and subs["f_session_fish"] == "监视 + hooks", "只有吃联动事件的才说 hooks"

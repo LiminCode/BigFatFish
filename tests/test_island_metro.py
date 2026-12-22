@@ -18,7 +18,6 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 
-from pet import modern_settings_dialog as settings_mod
 from pet.config import Config
 from pet.dynamic_island import DynamicIsland
 
@@ -54,7 +53,7 @@ def _press(island, pos: QPointF) -> None:
     island.mousePressEvent(event)
 
 
-# ---------------------------------------------------------------- 配置与设置页
+# ---------------------------------------------------------------- 配置
 
 def test_metro_is_a_valid_style_and_unknown_styles_still_fall_back(tmp_path):
     config = Config(tmp_path)
@@ -62,21 +61,6 @@ def test_metro_is_a_valid_style_and_unknown_styles_still_fall_back(tmp_path):
         config.set("dynamic_island", {**config.get("dynamic_island"), "style": raw})
         config.save()
         assert Config(tmp_path).get("dynamic_island")["style"] == expected
-
-
-def test_settings_offer_metro_and_save_it(tmp_path, monkeypatch):
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=False)
-    try:
-        select = dialog.island_style_select
-        assert [select.itemData(i) for i in range(select.count())] == ["dark", "light", "glass", "metro"]
-        select.setCurrentData("metro")
-        dialog.save_button.click()
-        assert Config(tmp_path).get("dynamic_island")["style"] == "metro"
-    finally:
-        dialog._saved_via_button = True
-        dialog.deleteLater()
-        app.processEvents()
 
 
 # ---------------------------------------------------------------- 磁贴

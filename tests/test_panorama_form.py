@@ -508,3 +508,33 @@ def test_the_action_button_is_disabled_and_inert_while_its_setting_is_locked(eng
             row["depends_on"] = "on"            # 开关 on 是关着的
     out = _run_act(engine, desc, [{"status": 200, "body": {"state": "played"}}], "fire('click', {act: 'time'});")
     assert 'data-act="time" disabled' in out["html"] and out["acted"] == []
+
+
+def test_an_action_that_brings_back_a_value_saves_it_like_any_other_change(engine):
+    """「选图片…」：肥鱼弹系统对话框，挑好了把值带回来，页面照常存。文字按动作名取。"""
+    desc = _desc()
+    for row in desc["settings"]:
+        if row["id"] == "level":
+            row.update(action="pick_island_icon", more_actions=["open_island_icons"], plain=True, labels=["低", "高"])
+    html = _run_act(engine, desc, [], "")["html"]
+    assert html.count("data-act=") == 2 and ">选图片…<" in html and ">打开文件夹<" in html
+    assert ">高<" in html and "高 · high" not in html, "plain：选项上只写文字，不带值"
+    click = "fire('click', {act: 'level', name: 'pick_island_icon'});"
+    out = _run_act(engine, desc, [{"status": 200, "body": {"state": "picked", "value": "low"}}], click)
+    assert out["acted"][0]["name"] == "pick_island_icon" and out["sent"] == [{"changes": {"level": "low"}, "base": "v1"}]
+    for state, words in (("cancelled", "没有选"), ("unusable", "不是肥鱼读得了的图片"), ("busy", "已经开着")):
+        out = _run_act(engine, desc, [{"status": 200, "body": {"state": state}}], click)
+        assert out["sent"] == [] and words in out["html"], state
+    out = _run_act(engine, desc, [{"status": 200, "body": {"state": "opened"}}], "fire('click', {act: 'level', name: 'open_island_icons'});")
+    assert out["acted"][0]["name"] == "open_island_icons" and out["sent"] == [] and "fstatus ok" in out["html"]
+    assert _run_act(engine, desc, [], "fire('click', {act: 'level', name: 'repair_hooks'});")["acted"] == [], "只认这一项声明了的动作"
+
+
+def test_a_switch_that_is_off_greys_everything_behind_it_not_just_the_next_one(engine):
+    desc = _desc()
+    rows = {row["id"]: row for row in desc["settings"]}
+    rows["on"]["value"] = False
+    desc["settings"].append({**rows["on"], "id": "inner", "value": True, "depends_on": "on"})
+    rows["count"]["depends_on"] = "inner"
+    html = _run(engine, desc, [], "")["html"]
+    assert 'data-set="count" value="3" disabled' in html

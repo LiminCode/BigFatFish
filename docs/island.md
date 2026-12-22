@@ -19,7 +19,7 @@
 | `pet/usage_dashboard.py` / `pet/usage_dashboard_ui.py` | 近 7 天仪表盘：磁贴数据与窗口（透明底、阴影、光晕文字） |
 | `pet/api_key_monitor.py` | 体检聊天**在用**的那个模型服务，结论给连接图标 |
 | `pet/island_connections.py` / `pet/island_connections_ui.py` | 「模型连接」面板：全部服务的状态、按需体检与缓存 |
-| `pet/settings_island_icon.py` / `pet/settings_island_name.py` | 设置页里岛的「图标」「名字」两行 |
+| `pet/island_settings.py` / `pet/island_icon.py` | 设置（配置全景的 `island` 组）：可选值与名字的读写 / 把挑的图收成副本、此刻能选哪几个图标 |
 | `pet/app.py`（`AppShell`） | 接线：把历史 / 消息 / 用量 / 体检结论推给岛，处理岛发回的点击与菜单动作 |
 
 ## 机制与不变量
@@ -145,15 +145,15 @@ Windows 又不通知「你被盖住了」，所以岛要自己重申。唯一入
 - 名字走 `Config.character_display_name` 的顺序：用户别名 → manifest `name` → 角色 id。岛上的
   `_character_name` 别名每次现取（菜单改名下一次重绘就生效），manifest 名按角色 id 缓存——读盘 + 解析约
   0.46 ms，而这个方法每帧都被内容缓存键调用。
-- 设置页「名字」写的就是 `character_aliases[当前角色]`，与右键菜单改名是同一个值。`save_island_name` 只在值与
-  打开时不同才写、只写当前角色：保存前会重读配置，无条件写回会把设置开着时从菜单改的名字冲掉。
+- 设置里的「名字」写的就是 `character_aliases[当前角色]`，与右键菜单改名是同一个值（`Setting.outside`，见
+  [设置与菜单](settings-and-menu.md)）。改了才写、只写当前角色；它算进这一组的版本，页面开着时从菜单改了名，页面再存会先换成现在的值。
 - 图标 `dynamic_island.icon` = `auto`（鱼本体头像）/ `img:<路径>` / 文字（旧的 emoji 设置，不动就原样保留；
-  设置页不画 emoji 本身，首次画会加载彩色字体栈约 +33 MB）。
+  首次画 emoji 会加载彩色字体栈约 +33 MB）。
 - 选图即**复制一份**到配置目录 `island-icons/`：最长边缩到 128、存 PNG、文件名 `icon-<内容 SHA-1 前 12 位>.png`。
   复制是因为原图会被清理或变成云端占位；缩到 128 是因为岛把位图原样常驻内存（4000×3000 约 46 MB，128 见方
   64 KB）；哈希命名让换图必然换配置值，岛按配置值清缓存的逻辑自然生效。
-- 选好 / 恢复默认**立刻落盘**（`write_icon_now`）：只改磁盘上配置里这一项，不整份写回——设置开着时肥鱼也在写
-  配置（拖岛记位置），整份写回会把它冲掉。写上之后才 `prune_icons` 清旧副本。并发模型见 [配置与数据](config-and-data.md)。
+- 挑图是页面上的动作（`pick_island_icon`，见[配置全景](config-panorama.md)）：肥鱼弹系统对话框、收下副本，页面拿着值照常存。
+  旧副本在**下一次挑图时**清（`offer`），在用的和刚挑的都留着——刚挑的那张还不一定存得上，不能先删在用的。选回默认头像时副本留到下次。
 
 ### 肥鱼隐藏时
 
@@ -232,7 +232,7 @@ Windows 又不通知「你被盖住了」，所以岛要自己重申。唯一入
 | 找不到 WSL 的对话记录 | 只找 `home/*`：`root` 的家目录在共享上拒绝访问；`os.listdir('\\\\wsl.localhost\\')` 报错，不能靠列共享根发现发行版 |
 | 量 UNC 性能数字对不上 | PowerShell `Get-ChildItem` 逐项取属性，同一棵树 50 s 对 Python 的 1.1 s；Git Bash 沙箱里起的 Python 访问 `\\wsl.localhost` 直接 `WinError 3`，要从 PowerShell 起 |
 | 测试连接成功，岛还是红的 | 表单没保存。悬停连接图标看「服务名 · 」是不是刚测的那个，再看盘上 `active_provider` |
-| 选了图标岛没换 / 又变回默认 | 正常是选完约 0.6 s 换上（配置监视器去抖后重画）。看盘上 `dynamic_island.icon` 是不是 `img:`、`island-icons/` 里副本在不在；值是 `auto` 且目录空 = 之后按过「恢复默认」 |
+| 选了图标岛没换 / 又变回默认 | 正常是存上就换。看盘上 `dynamic_island.icon` 是不是 `img:`、`island-icons/` 里副本在不在；值是 `auto` = 之后又选回了默认头像 |
 | 岛上名字是角色 id | 没起别名，且该角色包的 `manifest.json` 没有 `name` |
 | 来源图标是通用程序图标 | 候选路径里混进了 `WindowsApps` 下的执行别名（`wt.exe` 那种），外壳给不出本尊图标 |
 | 消息记录里没有某条气泡 | 它没走 `show_bubble` / `show_alert`，或带了 `record=False`，或 60 s 内同会话同文案被去重 |

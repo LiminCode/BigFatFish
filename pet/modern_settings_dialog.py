@@ -94,19 +94,6 @@ from .menu_layout import (
     resolve_menu_layout,
 )
 from .speech_bubble import BUBBLE_STYLE_PRESETS
-
-
-def _chat_feature_available() -> bool:
-    """本构建是否带聊天模块（纯肥鱼版打包时排除 pet.chat，与 app.py
-    ChatService 导入守卫同一判定口径）。"""
-    try:
-        from .chat.service import ChatService  # noqa: F401
-    except ImportError as exc:
-        if str(getattr(exc, "name", "") or "").startswith("pet.chat"):
-            return False
-        raise
-    return True
-
 from .settings_moved import moved_row
 from .settings_widgets import (
     _system_font_families,
@@ -162,7 +149,7 @@ from . import settings_interaction
 from . import settings_music
 from . import settings_pet_controls
 from . import settings_save
-from . import settings_island_icon, settings_island_name, settings_config_backup
+from . import settings_config_backup
 from . import (
     settings_help, settings_memory_distill, settings_personal, settings_slack_watch,
     settings_vscode, settings_work_briefing, settings_work_notes,
@@ -268,75 +255,6 @@ class ModernSettingsDialog(QDialog):
         self._build_pet_controls()
         # 「随肥鱼启动 dsh 服务」「自启目标」2026-10-14 从设置页下线（DeepSeek Harness 不再暴露入口；配置键保留）
 
-        # 灵动岛控件构建保留在对话框本体，便于上游直接修改后上传。
-        island_cfg = self.config.get("dynamic_island", {})
-        if not isinstance(island_cfg, dict):
-            island_cfg = {}
-        self.island_enabled_check = ToggleSwitch(self)
-        self.island_enabled_check.setChecked(bool(island_cfg.get("enabled", False)))
-        self.island_icon_check = ToggleSwitch(self)
-        self.island_icon_check.setChecked(bool(island_cfg.get("show_icon", True)))
-        self.island_name_check = ToggleSwitch(self)
-        self.island_name_check.setChecked(bool(island_cfg.get("show_name", True)))
-        self.island_info_check = ToggleSwitch(self)
-        self.island_info_check.setChecked(bool(island_cfg.get("show_info", True)))
-        self.island_status_check = ToggleSwitch(self)
-        self.island_status_check.setChecked(bool(island_cfg.get("show_status", True)))
-        self.island_info_mode_select = ModernSelect(self, width=160)
-        for label, value in (
-            (t("settings.dlg.current_time"), "time"),
-            (t("settings.dlg.today_usage"), "usage_today"),
-        ):
-            self.island_info_mode_select.addItem(label, value)
-        self.island_info_mode_select.setCurrentData(str(island_cfg.get("info_mode") or "time"))
-        self.island_card_source_select = settings_pet_controls.build_island_card_source_select(self, island_cfg)
-        self.island_style_select = ModernSelect(self, width=160)
-        for label, value in (
-            (t("settings.dlg.black"), "dark"),
-            (t("settings.dlg.white"), "light"),
-            (t("settings.dlg.glass"), "glass"),
-            (t("settings.dlg.metro"), "metro"),
-        ):
-            self.island_style_select.addItem(label, value)
-        self.island_style_select.setCurrentData(str(island_cfg.get("style") or "dark"))
-        self.island_opacity_spin = BrowserDoubleSpinBox(self)
-        self.island_opacity_spin.setRange(0.4, 1.0)
-        self.island_opacity_spin.setSingleStep(0.05)
-        self.island_opacity_spin.setDecimals(2)
-        try:
-            _island_opacity = float(island_cfg.get("opacity", 1.0))
-        except (TypeError, ValueError):
-            _island_opacity = 1.0
-        self.island_opacity_spin.setValue(max(0.4, min(1.0, _island_opacity)))
-        self.island_accent_select = ModernSelect(self, width=160)
-        for label, value in (
-            (t("settings.dlg.ocean_blue"), "blue"),
-            (t("settings.dlg.grass_green"), "green"),
-            (t("settings.dlg.grape_purple"), "purple"),
-            (t("settings.dlg.sakura_pink"), "pink"),
-            (t("settings.dlg.sunset_orange"), "orange"),
-        ):
-            self.island_accent_select.addItem(label, value)
-        self.island_accent_select.setCurrentData(str(island_cfg.get("accent") or "blue"))
-        # 图标：点方块直接选一张自己的图（2026-10-20 起取代原来的头像 / emoji 下拉框）
-        island_icon_row = settings_island_icon.island_icon_row(self, island_cfg)
-        island_name_row = settings_island_name.island_name_row(self)  # 改当前角色显示名（2026-11-14）
-        self.island_click_action_select = ModernSelect(self, width=160)
-        for label, value in (
-            (t("settings.dlg.expand_quick_card"), "expand"),
-            (t("settings.dlg.show_hide_fish"), "toggle_pet"),
-        ):
-            self.island_click_action_select.addItem(label, value)
-        self.island_click_action_select.setCurrentData(str(island_cfg.get("click_action") or "expand"))
-        self.island_event_effects_check = ToggleSwitch(self)
-        self.island_event_effects_check.setChecked(bool(island_cfg.get("event_effects", True)))
-        self.island_hidden_chat_check = ToggleSwitch(self)
-        self.island_hidden_chat_check.setChecked(bool(island_cfg.get("hidden_chat", True)))
-        self.island_edge_dock_check = ToggleSwitch(self)
-        self.island_edge_dock_check.setChecked(bool(island_cfg.get("edge_dock", True)))
-        self.island_collision_check = ToggleSwitch(self)
-        self.island_collision_check.setChecked(bool(island_cfg.get("collision_enabled", True)))
-
         if include_ai:
             # 延迟 import：no-chat 打包变体 excludes=['pet.chat']，顶层导入会在
             # 产物运行时抛 ModuleNotFoundError，导致设置界面整体打不开。
@@ -364,70 +282,6 @@ class ModernSettingsDialog(QDialog):
         # 配置键与余额代码保留（见 docs/adr/0012-retire-the-entry-keep-the-code.md）。
         general_layout.addStretch(1)
         self._add_page(t("settings.dlg.general"), "settings", self._page_shell(t("settings.dlg.general"), general_content))
-
-        island_content = QWidget()
-        island_layout = QVBoxLayout(island_content)
-        island_layout.setContentsMargins(0, 0, 0, 0)
-        island_layout.setSpacing(18)
-        island_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.dynamic_island"),
-                [
-                    SettingRow("dynamic_island_enabled", t("settings.dlg.enable_dynamic_island"), t("settings.dlg.show_separate_capsule_window_stays"), self.island_enabled_check),
-                    SettingRow("dynamic_island_icon", t("settings.dlg.show_icon"), t("settings.dlg.show_character_icon_left_capsule"), self.island_icon_check),
-                    SettingRow("dynamic_island_name", t("settings.dlg.show_name"), t("settings.dlg.show_current_character_name"), self.island_name_check),
-                    island_name_row,
-                    SettingRow("dynamic_island_info", t("settings.dlg.show_info_slot"), t("settings.dlg.show_current_time_today_claude"), self.island_info_check),
-                    SettingRow("dynamic_island_status", t("settings.dlg.show_status_lights"), t("settings.dlg.show_claude_code_session_count"), self.island_status_check),
-                    SettingRow("dynamic_island_info_mode", t("settings.dlg.info_slot_content"), t("settings.dlg.current_time_today_usage_tokens"), self.island_info_mode_select),
-                    SettingRow("dynamic_island_card_source", t("settings.dlg.card_content"), t("settings.dlg.what_expanded_card_shows_auto"), self.island_card_source_select),
-                    SettingRow(
-                        "dynamic_island_style",
-                        t("settings.dlg.background_style"),
-                        t("settings.dlg.black_white_apple_style_glass"),
-                        self.island_style_select,
-                    ),
-                    SettingRow("dynamic_island_opacity", t("settings.dlg.background_opacity"), t("settings.dlg.lower_more_transparent_0_4"), self.island_opacity_spin),
-                    SettingRow("dynamic_island_accent", t("settings.dlg.accent_color"), t("settings.dlg.accent_shared_by_icon_ring"), self.island_accent_select),
-                    island_icon_row,
-                    SettingRow(
-                        "dynamic_island_click_action",
-                        t("settings.dlg.click_action"),
-                        t("settings.dlg.clicking_capsule_either_expands_quick"),
-                        self.island_click_action_select,
-                    ),
-                    *([SettingRow(
-                        "dynamic_island_hidden_chat",
-                        t("settings.dlg.alert_island_while_hidden"),
-                        t("settings.dlg.while_fish_hidden_agent_link"),
-                        self.island_hidden_chat_check,
-                    )] if _chat_feature_available() else []),
-                    # 纯肥鱼版（无 pet.chat 打包变体）不展示该开关：开了也没有
-                    # 气泡可弹——运行时岛侧已由 chat_available 回退展开卡片
-                    SettingRow(
-                        "dynamic_island_event_effects",
-                        t("settings.dlg.event_animation"),
-                        t("settings.dlg.jelly_bounce_when_ai_reply"),
-                        self.island_event_effects_check,
-                    ),
-                    SettingRow(
-                        "dynamic_island_edge_dock",
-                        t("settings.dlg.half_hide_at_edge"),
-                        t("settings.dlg.drag_any_screen_edge_top"),
-                        self.island_edge_dock_check,
-                    ),
-                    SettingRow(
-                        "dynamic_island_collision",
-                        t("settings.dlg.jelly_wall_collides"),
-                        t("settings.dlg.island_becomes_static_collider_fish"),
-                        self.island_collision_check,
-                    ),
-                ],
-                island_content,
-            )
-        )
-        island_layout.addStretch(1)
-        self._add_page(t("settings.dlg.dynamic_island"), "island", self._page_shell(t("settings.dlg.dynamic_island"), island_content))
 
         behavior_content = QWidget()
         behavior_layout = QVBoxLayout(behavior_content)
@@ -738,10 +592,6 @@ class ModernSettingsDialog(QDialog):
 
         self.self_talk_check.toggled.connect(self._update_self_talk_controls)
         self.menu_translucent_check.toggled.connect(self._update_translucency_controls)
-        self.island_enabled_check.toggled.connect(self._update_island_controls)
-        self.island_icon_check.toggled.connect(self._update_island_icon_controls)
-        self.island_name_check.toggled.connect(lambda on: settings_pet_controls._update_island_name_controls(self, on))
-        self.island_info_check.toggled.connect(self._update_island_info_controls)
         self.egg_enabled_check.toggled.connect(self._update_egg_controls)
         self.egg_enabled_check.toggled.connect(self._sync_menu_action_states)
         self.collision_enabled_check.toggled.connect(self._update_collision_controls)
@@ -752,7 +602,6 @@ class ModernSettingsDialog(QDialog):
         self._update_self_talk_controls(self.self_talk_check.isChecked())
         self._update_click_self_talk_controls(self.click_self_talk_check.isChecked())
         self._update_translucency_controls(self.menu_translucent_check.isChecked())
-        self._update_island_controls(self.island_enabled_check.isChecked())
         self._update_egg_controls(self.egg_enabled_check.isChecked())
         self._sync_menu_action_states()
         self._update_collision_controls(self.collision_enabled_check.isChecked())
@@ -809,15 +658,6 @@ class ModernSettingsDialog(QDialog):
             "click_talk_bindings",
         )
         self._set_setting_rows_visible(keys, enabled, dependency="click_self_talk")
-
-    def _update_island_controls(self, enabled: bool) -> None:
-        settings_pet_controls._update_island_controls(self, enabled)
-
-    def _update_island_icon_controls(self, enabled: bool) -> None:
-        settings_pet_controls._update_island_icon_controls(self, enabled)
-
-    def _update_island_info_controls(self, enabled: bool) -> None:
-        settings_pet_controls._update_island_info_controls(self, enabled)
 
     def _update_egg_controls(self, enabled: bool) -> None:
         self._set_setting_rows_visible(
@@ -1209,9 +1049,8 @@ class ModernSettingsDialog(QDialog):
             ),
         )
         menu.setProperty("contentMaxWidth", 1240)
-        island_rows = list(old_pages.get(t("settings.dlg.dynamic_island"), QWidget()).findChildren(SettingRow))
-        claimed.update(island_rows)
-        desktop_components = page_content([(t("settings.dlg.desktop_capsule_dynamic_island"), island_rows)])
+        # 「桌面组件」域（灵动岛）：2026-12-22 整个搬到配置全景（设置表的 island 组），这里只剩一行跳转
+        desktop_components = page_content([(t("settings.dlg.desktop_capsule_dynamic_island"), [moved_row(self, "island")])])
 
         ai_sections = None
         if self.ai_page is not None:
@@ -1540,36 +1379,8 @@ class ModernSettingsDialog(QDialog):
                 click_sound_pack,
                 data_dir=self.config.dir,
             )
-        settings_island_name.save_island_name(self)
         settings_config_backup.save_config_backup(self)
-        existing_island = self.config.get("dynamic_island", {})
-        if not isinstance(existing_island, dict):
-            existing_island = {}
-        self.config.set(
-            "dynamic_island",
-            {
-                "enabled": self.island_enabled_check.isChecked(),
-                "show_icon": self.island_icon_check.isChecked(),
-                "show_name": self.island_name_check.isChecked(),
-                "show_info": self.island_info_check.isChecked(),
-                "info_mode": str(self.island_info_mode_select.currentData() or "time"),
-                "card_source": str(self.island_card_source_select.currentData() or "auto"),
-                "show_status": self.island_status_check.isChecked(),
-                "style": str(self.island_style_select.currentData() or "dark"),
-                "opacity": float(self.island_opacity_spin.value()),
-                "accent": str(self.island_accent_select.currentData() or "blue"),
-                "icon": settings_island_icon.save_island_icon(self),
-                "click_action": str(self.island_click_action_select.currentData() or "expand"),
-                "hidden_chat": self.island_hidden_chat_check.isChecked(),
-                "event_effects": self.island_event_effects_check.isChecked(),
-                "edge_dock": self.island_edge_dock_check.isChecked(),
-                "collision_enabled": self.island_collision_check.isChecked(),
-                # 拖拽落点写入的停靠边与位置：设置页不回写，原样保留。
-                "dock_edge": existing_island.get("dock_edge", "none"),
-                "x": existing_island.get("x"),
-                "y": existing_island.get("y"),
-            },
-        )
+        # dynamic_island 和当前角色的显示名这扇窗不再写（2026-12-22 搬到配置全景的 island 组；ADR 0014：一项设置一个编辑入口）
         self.config.set("click_show_self_talk", self.click_self_talk_check.isChecked())
         self.config.set("self_talk_speak_enabled", self.click_self_talk_speak_check.isChecked())
         self.config.set("self_talk_voice_precache_enabled",

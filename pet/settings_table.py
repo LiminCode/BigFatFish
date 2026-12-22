@@ -37,8 +37,13 @@
   存着的值不在里面也照样列出来（屏幕拔掉了，下拉不能显示成别的值）；问的时候出错按没有算。默认值必须在 ``choices`` 里；
 - ``tidy``：功能的 ``normalize`` 会把这一项的写法理顺（应用名存成小写、去重）时，给出同一个理顺函数：写入校验拿理顺后的值去比，
   「Slack」存成「slack」就不算被改掉。只用在意思没变的改写上；
+- ``plain``：只给下拉用——选项上只写文字，不带值（灵动岛的图标：值是一长串路径）；
+- ``outside``：这一项不存在这一组的键里（2026-12-22，岛上的名字 = 当前角色的显示名，在 ``character_aliases``）。
+  是一对函数 ``(读, 写)``：``读(config) -> 值``、``写(config, 值)``（只 ``config.set``，不落盘）。``stored`` 把它凑进 ``raw``，
+  ``store`` 把它摘出来、改了才写，``normalize`` 照样要给出它；校验、版本、审计和别的项一样；
 - ``action``：这一项旁边放一个动作按钮（``ACTIONS`` 里的一个名字，页面 ``POST /api/actions/<名字>``，带上组、项和此刻的值）。
-  ``preview_sound`` 试听一项音效设置选中的声音，``preview_voice`` 按存着的声音设置念一句，``preview_chime`` 现在报一次时。
+  ``preview_sound`` 试听一项音效设置选中的声音，``preview_voice`` 按存着的声音设置念一句，``preview_chime`` 现在报一次时，
+  ``pick_island_icon`` 弹系统对话框挑一张图（把值带回来，页面照常存）。还要别的按钮就写进 ``more_actions``。
   动作不是改设置，处理器在 ``pet/panorama/actions.py``；
 - ``available``：这一项在这台机器上有没有（2026-12-20，「常规」那一组：全屏时隐藏只有 Windows 有，Dock 图标只有 macOS 有，
   直播捕获兼容在单窗口渲染下没有消费者）。是个不带参数的函数；说没有的项页面上不画（``shown``），硬写报 ``unavailable``。
@@ -62,6 +67,7 @@ from . import claude_hooks
 from . import desktop_layout as dlay
 from . import general_settings as gs
 from . import i18n
+from . import island_settings as isl
 from . import memory_distill as md
 from .click_sound import BUILTIN_AGENT_SOUNDS      # 导入时不碰 Qt（QtMultimedia 在它里面是惰性的）
 from . import session_card_themes as sct
@@ -80,7 +86,7 @@ ZONES = ("personal", "work")                # 这一组设置管的是哪个账�
 CONTROLS = ("toggle", "choice", "choice_or_text", "number", "text", "long_text", "lines", "records")
 COMMITS = ("immediate", "on_finish", "confirm")
 DISCLOSURES = ("primary", "advanced")
-ACTIONS = ("preview_sound", "preview_voice", "preview_chime")   # 一项设置旁边能放的动作按钮
+ACTIONS = ("preview_sound", "preview_voice", "preview_chime", "pick_island_icon", "open_island_icons")   # 一项设置旁边能放的动作按钮
 _TEXT_CONTROLS = ("text", "long_text")
 
 
@@ -100,9 +106,12 @@ class Setting:
     labels: tuple = ()                      # 下拉选项上显示的文字：((值, 文案键), ...)
     fields: tuple = ()                      # records 的列：((字段 id, 文案键), ...)；值是这些字段组成的字典的列表
     action: str = ""                        # 旁边的动作按钮（ACTIONS 之一）；空 = 没有
+    more_actions: tuple = ()                # 再多几个动作按钮，排在 action 后面
     available: Callable[[], bool] | None = None     # 这台机器上有没有这一项；None = 都有
     live_choices: Callable[[Any], tuple] | None = None      # 要现问这台机器的可选值：现在的值 → ((值, 显示文字), ...)
     tidy: Callable[[Any], Any] | None = None        # 功能存之前怎么理顺写法；None = 只去首尾空白
+    plain: bool = False                     # 下拉选项上只写文字，不带值
+    outside: tuple | None = None            # 存在这一组的键以外：(读, 写)；None = 就在这一组里
 
     @property
     def commit_policy(self) -> str:
@@ -174,15 +183,22 @@ def stored(group: Group, config) -> Any:
     """这一组在配置里存着的原样（``config`` 只要有 ``get``），交给 ``values`` / ``version`` / ``check_changes`` 的那个 ``raw``。
     平铺的组：把它自己的顶层键凑成一个字典（键的名单 = 它的 ``normalize`` 给出的那些），别的顶层键不进来。"""
     if not group.flat:
-        return config.get(group.config_key)
+        raw, outside = config.get(group.config_key), [s for s in group.settings if s.outside]
+        if not outside:
+            return raw
+        return {**(raw if isinstance(raw, dict) else {}), **{s.id: s.outside[0](config) for s in outside}}
     return {key: config.get(key) for key in group.normalize({})}
 
 
 def store(group: Group, config, raw: dict, keys=None) -> None:
     """把 ``check_changes`` 给出的整组新值放进配置（``config.set``，不落盘）。``keys`` 是这次真的变了的项。
-    字典存法的组整块换掉那一个键；平铺的组只动 ``keys`` 里的顶层键（不给 = 这一组全部），没改的原样留着。"""
+    字典存法的组整块换掉那一个键（``outside`` 的项摘出来，改了的才各自去写）；平铺的组只动 ``keys`` 里的顶层键（不给 = 这一组全部），没改的原样留着。"""
     if not group.flat:
-        config.set(group.config_key, raw)
+        outside = [s for s in group.settings if s.outside]
+        config.set(group.config_key, {k: v for k, v in raw.items() if k not in {s.id for s in outside}} if outside else raw)
+        for setting in outside:
+            if setting.id in raw and (keys is None or setting.id in keys):
+                setting.outside[1](config, raw[setting.id])
         return
     for key in (group.normalize({}) if keys is None else keys):
         if key in raw:
@@ -206,8 +222,11 @@ def version(group: Group, raw: Any) -> str:
     """这一组当前值的指纹。页面读的时候带上它，写的时候交回来：对不上就是页面看到的值已经旧了。
 
     按**生效值**算，不按配置文件里的原样：配置里多一个没用的键、或者少写一个等于默认的键，版本不变。
+    ``not_editable`` 的键不算（2026-12-22）：页面上看不到它们，写入又是合进盘上最新的那一份，它们变了盖不掉谁——
+    灵动岛拖一下位置就变，不能因此丢掉用户刚点的那一下。
     """
-    canonical = json.dumps(group.normalize(raw), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    effective = {key: value for key, value in group.normalize(raw).items() if key not in group.not_editable}
+    canonical = json.dumps(effective, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
@@ -380,8 +399,10 @@ def validate(groups: tuple[Group, ...] | None = None) -> None:
                 raise bad(f"{setting.id}: a choice needs choices")
             if (setting.control == "records") != bool(setting.fields):
                 raise bad(f"{setting.id}: records need fields and only records have them")
-            if setting.action and setting.action not in ACTIONS:
-                raise bad(f"{setting.id}: unknown action {setting.action!r}")
+            if any(name not in ACTIONS for name in (setting.action, *setting.more_actions) if name):
+                raise bad(f"{setting.id}: unknown action {(setting.action, *setting.more_actions)!r}")
+            if setting.outside and (item.flat or len(setting.outside) != 2):
+                raise bad(f"{setting.id}: outside is (read, write) and only for groups stored under one key")
             if setting.id not in produced:
                 raise bad(f"{setting.id}: the feature's normalize() does not produce this key")
             if not _fits(setting.control, produced[setting.id]):
@@ -508,6 +529,13 @@ def _screens(current: Any) -> tuple:
     from .notification_toast import screen_choices
 
     return screen_choices(current)
+
+
+def _island_icons(current: Any) -> tuple:
+    """灵动岛图标此刻能选的（要 QImage，所以惰性）。"""
+    from . import island_icon
+
+    return island_icon.choices(current)
 
 
 def _stream_capture_usable() -> bool:
@@ -685,6 +713,53 @@ GROUPS: tuple[Group, ...] = (
     ), title_key="settings.notifications.section", available=lambda: nc.available(),       # 现查 nc.available，别在导入时绑死
           unavailable_text="settings.notifications.unavailable_hint",
           not_editable={"keep": "设置窗口里也从来没有：弹窗那一摞最多记多少条的内部上限"}),
+    # 灵动岛（2026-12-22 从设置窗口「桌面组件」搬来，整个域）。存了就生效——应用链里重同步岛（AppShell._sync_dynamic_island）。
+    # 名字存在 character_aliases（outside）；图标由旁边的「选图片…」给值，页面只能选列出来的那几个（见 pet/island_icon.py）。
+    # 图标、名称、信息槽、状态灯四样全关时 normalize 会强制留下信息槽，所以关最后一样是信息槽时会报 rejected。
+    Group("island", "desktop", isl.CONFIG_KEY, "personal", isl.normalize, (
+        Setting("enabled", "toggle", text="settings.dlg.enable_dynamic_island", hint="settings.dlg.show_separate_capsule_window_stays"),
+        Setting("show_icon", "toggle", depends_on="enabled", text="settings.dlg.show_icon",
+                hint="settings.dlg.show_character_icon_left_capsule"),
+        Setting("icon", "choice", choices=("auto",), labels=(("auto", "settings.island_icon.fish_avatar"),), live_choices=_island_icons,
+                plain=True, depends_on="show_icon", action="pick_island_icon", more_actions=("open_island_icons",),
+                text="settings.dlg.icon", hint="settings.island_icon.hint"),
+        Setting("show_name", "toggle", depends_on="enabled", text="settings.dlg.show_name",
+                hint="settings.dlg.show_current_character_name"),
+        Setting(isl.NAME, "text", outside=(isl.read_name, isl.write_name), depends_on="show_name",
+                text="settings.island_name.title", hint="settings.island_name.hint"),
+        Setting("show_info", "toggle", depends_on="enabled", text="settings.dlg.show_info_slot",
+                hint="settings.dlg.show_current_time_today_claude"),
+        Setting("info_mode", "choice", choices=isl.INFO_MODES, depends_on="show_info", text="settings.dlg.info_slot_content",
+                labels=(("time", "settings.dlg.current_time"), ("usage_today", "settings.dlg.today_usage")),
+                hint="settings.dlg.current_time_today_usage_tokens"),
+        Setting("show_status", "toggle", depends_on="enabled", text="settings.dlg.show_status_lights",
+                hint="settings.dlg.show_claude_code_session_count"),
+        Setting("card_source", "choice", choices=isl.CARD_SOURCES, live_choices=isl.old_card, depends_on="enabled",
+                labels=(("auto", "settings.pet.auto"), ("claude", "settings.pet.claude_code_sessions")),
+                text="settings.dlg.card_content", hint="settings.dlg.what_expanded_card_shows_auto"),
+        Setting("click_action", "choice", choices=isl.CLICK_ACTIONS, depends_on="enabled",
+                labels=(("expand", "settings.dlg.expand_quick_card"), ("toggle_pet", "settings.dlg.show_hide_fish")),
+                text="settings.dlg.click_action", hint="settings.dlg.clicking_capsule_either_expands_quick"),
+        Setting("style", "choice", choices=isl.STYLES, depends_on="enabled",
+                labels=(("dark", "settings.dlg.black"), ("light", "settings.dlg.white"), ("glass", "settings.dlg.glass"),
+                        ("metro", "settings.dlg.metro")),
+                text="settings.dlg.background_style", hint="settings.dlg.black_white_apple_style_glass"),
+        Setting("opacity", "number", bounds=isl.OPACITY_RANGE, depends_on="enabled", text="settings.dlg.background_opacity",
+                hint="settings.dlg.lower_more_transparent_0_4"),
+        Setting("accent", "choice", choices=isl.ACCENTS, depends_on="enabled",
+                labels=(("blue", "settings.dlg.ocean_blue"), ("green", "settings.dlg.grass_green"), ("purple", "settings.dlg.grape_purple"),
+                        ("pink", "settings.dlg.sakura_pink"), ("orange", "settings.dlg.sunset_orange")),
+                text="settings.dlg.accent_color", hint="settings.dlg.accent_shared_by_icon_ring"),
+        Setting("event_effects", "toggle", depends_on="enabled", text="settings.dlg.event_animation",
+                hint="settings.dlg.jelly_bounce_when_ai_reply"),
+        Setting("edge_dock", "toggle", depends_on="enabled", text="settings.dlg.half_hide_at_edge",
+                hint="settings.dlg.drag_any_screen_edge_top"),
+        Setting("collision_enabled", "toggle", depends_on="enabled", text="settings.dlg.jelly_wall_collides",
+                hint="settings.dlg.island_becomes_static_collider_fish"),
+        Setting("hidden_chat", "toggle", depends_on="enabled", available=lambda: isl.chat_available(),
+                text="settings.dlg.alert_island_while_hidden", hint="settings.dlg.while_fish_hidden_agent_link"),
+    ), title_key="settings.dlg.dynamic_island",
+          not_editable={key: "拖岛的时候自己记的位置和停靠边，不是设置" for key in ("x", "y", "dock_edge")}),
     # 语音报时（2026-12-20 从设置窗口「语音」搬来）：到点念一句时间，可带一句台词 / 歌词。**平铺的组**——9 项就是配置里的
     # 9 个顶层键，键名和读它们的服务都没动。总开关旁边的「试听」现在报一次（不看总开关）。内置台词库是带 builtin 的长文本：
     # 留空 = 用代码里的那一份（以后版本加了新句子跟着有），页面上显示出来能改，「恢复内置」一键还原。
