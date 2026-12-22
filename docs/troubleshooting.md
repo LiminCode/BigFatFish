@@ -73,6 +73,27 @@ localhost 绕过。已知没做：只有代理能出网的用户，歌词会取�
    停掉线程、定时器、reader 和外置窗口，测试的 teardown 不能代替它。
 5. 先跑相关组合，再跑主套件，最后才跑跨进程 / 多线程的压力测试。
 
+**查清过的一例：在跑的 `QTimer` 被别的线程回收**（2026-12-21）。`test_panorama_settings_routes.py` 在
+`processEvents()` 上崩，只在某些 `gc.set_threshold` 下出现，关掉垃圾回收就不崩。经过是：
+
+1. 前面一个测试里，请求线程给 `PanoramaService` 排了一个「页面载入了」的信号，服务紧接着 `stop()`；后面的测试一转事件循环，
+   这个迟到的信号才送到，已经停掉的服务又新建了 `WindowIconKeeper` 并启动它的计时器，再没有人来停。
+2. 服务和它的回调互相引用，只能等垃圾回收。Python 的回收在**哪条线程上分配到阈值就在哪条线程上跑**，常常落在本机服务的请求线程上。
+3. Qt 不能跨线程停计时器：对象没了，界面线程的计时器表里还留着它的指针。到点时事件派发访问已释放的内存，进程崩溃。
+   崩在「界面线程卡住」那条测试，只因为它停了 0.3 秒，计时器正好到点；和 `on_gui` 的超时、作废无关。
+
+结论和用法：
+
+- **停过的 owner 不许再被排队的信号拉起来**：槽函数先看自己是不是已经 `stop()` 过（`PanoramaService._on_page_loaded`）。
+  跨线程排队的信号总可能在 `stop()` 之后才到。
+- 同类崩溃先找 Qt 的这句警告，它出现的位置就是肇事对象被回收的位置，比崩溃点早很多：
+  `QObject::~QObject: Timers cannot be stopped from another thread`。Windows 上没有控制台时 Qt 不往 stderr 写，pytest 还会截住输出，
+  所以要设 `QT_FORCE_STDERR_LOGGING=1` 并加 `-s`。
+- 想让它稳定复现：`python -X faulthandler -c "import gc,sys,pytest; gc.set_threshold(2000,10,10); sys.exit(pytest.main(sys.argv[1:]))" <测试文件>`，
+  换几个阈值扫。要知道是谁被回收，用 `gc.callbacks` 记下回收所在的线程和消失的 Qt 对象。
+- 没有在跑的计时器的 `QObject` 被别的线程回收，这一组测试里很常见，没有引起过崩溃。
+- 全量测试里那个间歇崩溃是不是同一个原因，还没有证实；下次遇到先按上面的办法找那句警告。
+
 **已知的两个事实**：
 
 - 往 `tests/conftest.py` 加 autouse 夹具会把这个潜伏的崩溃引出来（见 [开发指南](development.md)）。

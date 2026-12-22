@@ -140,6 +140,7 @@ class PanoramaService(QObject):
         # 应用窗口的图标照看（window_icon.py）：报告名 → keeper，第一次要用时才建
         self._make_icon_keeper = icon_keeper or self._default_icon_keeper
         self._icon_keepers: dict = {}
+        self._stopped = False                   # stop() 过了：排着队迟到的「页面载入了」不许再把图标照看起来
         self._page_loaded.connect(self._on_page_loaded)
         app = QApplication.instance()
         if app is not None:
@@ -178,6 +179,7 @@ class PanoramaService(QObject):
 
         先关发布台：页面挂着的「等新数据」请求立刻放回去，服务才停得干净。
         """
+        self._stopped = True
         self._generation += 1
         self._busy = False
         for keeper in self._icon_keepers.values():
@@ -528,7 +530,11 @@ class PanoramaService(QObject):
         return str(getattr(self._reports.get(name), "icon", "") or "")
 
     def _on_page_loaded(self, name: str) -> None:
-        """页面刚载入 / 刷新（打开、F5、肥鱼重启后页面自己接上）：没在照看就从快节奏照看起来；在照看了慢节奏会赶上。"""
+        """页面刚载入 / 刷新（打开、F5、肥鱼重启后页面自己接上）：没在照看就从快节奏照看起来；在照看了慢节奏会赶上。
+
+        信号是请求线程排过来的，可能在 ``stop()`` 之后才轮到：那时图标已经还给浏览器，再照看起来就没人停它的计时器了。"""
+        if self._stopped:
+            return
         keeper = self._icon_keeper(name)
         if keeper is not None and not keeper.active:
             keeper.watch()
