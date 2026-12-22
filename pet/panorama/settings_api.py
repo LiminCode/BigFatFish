@@ -47,12 +47,14 @@ def _text(key: str) -> str:
     return "" if text == key else text
 
 
-def _labels(setting: st.Setting) -> list[str]:
-    """和 ``choices`` 一一对应的显示文字；空串 = 照原样显示值。一个都没写就是空列表。"""
-    if not setting.labels:
-        return []
+def _choices(setting: st.Setting, current) -> tuple[list, list[str]]:
+    """（可选值，和它一一对应的显示文字）。空串 = 照原样显示值；一个都没写就是空列表。现问这台机器的那些接在后面。"""
+    live = st.live_choices(setting, current)
+    choices = [*setting.choices, *(value for value, _label in live)]
+    if not setting.labels and not live:
+        return choices, []
     named = dict(setting.labels)
-    return [_text(named.get(value, "")) for value in setting.choices]
+    return choices, [*(_text(named.get(value, "")) for value in setting.choices), *(label for _value, label in live)]
 
 
 def describe(group: st.Group, raw) -> dict:
@@ -60,17 +62,18 @@ def describe(group: st.Group, raw) -> dict:
     effective = group.normalize(raw)
     current, default = st.values(group, raw), st.defaults(group)
     available = st.is_available(group)
+    offered = {setting.id: _choices(setting, current[setting.id]) for setting in st.shown(group)}
     return {
         "group": group.id, "title": _text(group.title_key), "zone": group.zone, "available": available,
         "unavailable": "" if available else _text(group.unavailable_text), "version": st.version(group, raw),
         "settings": [{
             "id": setting.id, "control": setting.control, "title": _text(st.title_key(group, setting)),
             "hint": _text(st.hint_key(group, setting)), "value": current[setting.id], "default": default[setting.id],
-            "choices": list(setting.choices), "commit": setting.commit_policy, "disclosure": setting.disclosure,
+            "choices": offered[setting.id][0], "commit": setting.commit_policy, "disclosure": setting.disclosure,
             "depends_on": setting.depends_on, "builtin": setting.builtin(effective) if setting.builtin else None,
             "min": setting.bounds[0] if setting.bounds else None, "max": setting.bounds[1] if setting.bounds else None,
             "unit": _text(setting.unit),
-            "labels": _labels(setting),
+            "labels": offered[setting.id][1],
             "fields": [{"id": name, "title": _text(key)} for name, key in setting.fields],
             "action": setting.action,
         } for setting in st.shown(group)],              # 这台机器上没有的项不画（值和版本仍按整组算）

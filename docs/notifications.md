@@ -1,7 +1,7 @@
 # 通知
 
 > 读 Windows 通知中心里别的应用（Slack、Chrome、Claude……）的通知，用自家的 Metro 卡片在屏幕一角**几条同时叠出**；
-> 同一来源叠成一摞，点一条直接跳到原消息。默认关（设置「通知 → 弹窗 → 自己弹通知」）。
+> 同一来源叠成一摞，点一条直接跳到原消息。默认关（配置全景「大肥鱼设置 → 通知 → 自己弹通知」）。
 
 起因：Windows 的横幅一次只显示一条，后面的排队；停留时间又是系统全局设置，设长了后面的要等几分钟才出来。
 
@@ -17,7 +17,8 @@
 | `pet/notification_toast.py` | `ToastCard`（一条或一摞）、`ToastStack`（摆位、排队、并组、限高、置顶看门狗）；排版纯函数 `stack_positions` / `wrap_full` / `message_blocks` |
 | `pet/platform_win.py` | `quiet_hours_profile()`（勿扰）、`_fs_user_busy_state()`（真全屏）、`_set_windows_topmost()` |
 | `pet/app.py` | `_sync_notification_center` / `_sync_notification_toasts`（接线）、`_on_notifications_arrived`（什么时候不弹） |
-| `pet/settings_notifications.py` | 设置一级域「通知」三节：读取 / 叠放 / 弹窗 |
+| `pet/settings_table.py` 的 `notifications` 组 | 设置（2026-12-22 从设置窗口搬到配置全景；那里只剩一行跳转）。「弹在哪块屏」的选项由 `notification_toast.screen_choices` 现问；应用名由 `notification_center.clean_apps` 理顺 |
+| `pet/panorama/features.py` 的 `notifications` | 「大肥鱼设置」里的磁贴：读取和弹窗两个开关都开着才算开 |
 | `tools/notification_toast_demo.py` | 不开肥鱼单独看弹窗：`--sample N`、`--replay N`、`--live` |
 
 配置都在顶层键 `notifications` 下，归一化只有一处（`notification_center.normalize`，缺键补默认，所以加键不用迁移）：
@@ -134,7 +135,7 @@ Qt 只在建窗时写一次 `WS_EX_TOPMOST`，置顶带内的先后由「谁最�
 
 | 症状 | 原因 / 先查什么 |
 |---|---|
-| 完全不弹 | `notifications.enabled` 和 `toast.enabled` 都要开；Windows「让应用访问通知」；`apps` 默认只认 Slack；日志里的 `通知弹窗：fullscreen / do_not_disturb，N 条不弹` 或「太旧不弹」 |
+| 完全不弹 | `notifications.enabled` 和 `toast.enabled` 都要开（灵动岛开不开都一样，2026-12-22 起关着岛也会跟着设置同步）；Windows「让应用访问通知」；`apps` 默认只认 Slack；日志里的 `通知弹窗：fullscreen / do_not_disturb，N 条不弹` 或「太旧不弹」 |
 | 同一条弹两遍 | 系统横幅没关（见设计取舍） |
 | 系统横幅一条停几分钟、后面的迟迟不出 | `HKCU\Control Panel\Accessibility\MessageDuration`（秒）被设大了 |
 | 叠放中间空一块、某几张看不见 | 被最大化窗口压到置顶带下面。枚举本进程顶层窗口看卡片是否都在、`WindowFromPoint` 在卡片中心返回的是谁；看门狗是否在跑 |
