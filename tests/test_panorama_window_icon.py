@@ -7,6 +7,7 @@ Chrome / Edge 的 ``--app`` 窗口拿 16 px 的页面图标放大当窗口图标
 """
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -217,6 +218,23 @@ def test_a_page_load_or_refresh_restarts_the_watch_when_it_had_stopped(tmp_path)
     service.report("board", None, 0)
     QApplication.processEvents()
     assert keepers[0].calls == ["watch"], "正照看着就不再从头来"
+
+
+@pytest.mark.parametrize("opened_before", [False, True])
+def test_a_page_load_that_arrives_after_stop_does_not_start_looking_again(tmp_path, opened_before):
+    """页面载入是请求线程排给界面线程的；肥鱼正好在这中间停了服务。停了就是停了：图标已经还给浏览器，也不能再留一个
+    在跑的计时器——没人会来停它，服务被别的线程回收时 Qt 停不掉它，到点就是原生崩溃（docs/troubleshooting.md）。"""
+    service, keepers = _service(tmp_path)
+    if opened_before:
+        service.open_report("board")
+    page = threading.Thread(target=lambda: service.report("board", None, 0), daemon=True)
+    page.start()
+    page.join(15)
+    assert not page.is_alive()
+    service.stop()
+    QApplication.processEvents()                # 排着队的「页面载入了」现在才轮到
+    assert len(keepers) == int(opened_before)
+    assert all(keeper.calls[-1] == "release" for keeper in keepers)
 
 
 def test_no_icon_or_no_app_window_means_nothing_to_look_after(tmp_path):
