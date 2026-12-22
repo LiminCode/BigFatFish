@@ -1,7 +1,7 @@
 /* 走线：通道 + 车道，同一束（同种线、同一个枢纽）共用一条车道。
    roads(M) 给每条线算出折线 e.pts 和带圆角的路径 e.d，返回两端节点都在图上的那些线。 */
 export function roads(M) {
-const {G, Z, T, R, N, gut} = M;
+const {G, Z, T, R, N, gut, nodes} = M;
 const mx = n => n.x + n.w / 2, my = n => n.y + n.h / 2;
 const chan = (n, side) => n.c.r.ch[side === 'left' ? n.c.k : n.c.k + 1];
 const isTop = n => n.anchor !== 'bottom' && n.c.top[0] === n;
@@ -27,7 +27,7 @@ Object.entries(ports).forEach(([id, a]) => { const [nid, side] = id.split('|'), 
     p.xy = vert ? [n.x + n.w * f, side === 'top' ? n.y : n.y + n.h] : [side === 'left' ? n.x : n.x + n.w, n.y + n.h * f]; }); });
 const port = (n, side, key) => ports[n.id + '|' + side].find(p => p.key === key).xy;
 const mid = ch => (ch.x0 + ch.x1) / 2;
-const clearH = (y, x1, x2, skip) => !G.nodes.some(n => !skip.includes(n) && y > n.y - 6 && y < n.y + n.h + 6 && n.x < Math.max(x1, x2) && n.x + n.w > Math.min(x1, x2));
+const clearH = (y, x1, x2, skip) => !nodes.some(n => !skip.includes(n) && y > n.y - 6 && y < n.y + n.h + 6 && n.x < Math.max(x1, x2) && n.x + n.w > Math.min(x1, x2));
 const use = (ch, key) => { if (!ch.keys.includes(key)) ch.keys.push(key); };
 E.forEach(e => { const s = N[e.from], t = N[e.to];
   if (e.k === 'spine') { e.c1 = chan(s, e.ss); use(e.c1, e.key); }

@@ -1,7 +1,8 @@
 /* 版面：位置全由数据算出。layout(G) 给每个节点、分区、通道算好坐标，返回后面几步共用的模型。
    哪里都不写死坐标：账号带 × 层的格子里放分区，分区里是列，节点在列里从上往下排。 */
 export const SZ = {bar:[176,28], row:[176,44], std:[206,60], tall:[206,82], big:[206,82]};
-export const CH = 46, PADX = 30, PADT = 40, PADB = 24, VG = 10, GUT = 118, BRIDGE = 150, MX = 26, MY = 44, CAP = 36, HEAD = 24, BOT = 54, INSET = 16;   /* INSET：展开的子磁贴往里缩多少 */
+export const CH = 46, PADX = 30, PADT = 40, PADB = 24, VG = 10, GUT = 118, BRIDGE = 150, MX = 26, MY = 44, CAP = 36, HEAD = 24, BOT = 54;
+const FLY = {pad: 12, gap: 10, off: 14, edge: 8, wide: 3};   /* 悬浮面板：内边距、磁贴间距、离它那块磁贴多远、离地图边多远、多于几块就排两列 */
 
 export function layout(G) {
 /* 没有节点的分区、没有分区的账号带（比如没装 WSL）不占地方 */
@@ -12,7 +13,10 @@ G.tiers = G.tiers.filter(x => G.regions.some(r => r.tier === x.id));
 const Z = {}, T = {}, R = {}, N = {};
 G.zones.forEach((z, i) => { z.i = i; Z[z.id] = z; }); G.tiers.forEach((t, i) => { t.i = i; T[t.id] = t; });
 G.regions.forEach(r => { R[r.id] = r; r.cols = []; });
-G.nodes.forEach(n => { N[n.id] = n; [n.w0, n.h] = SZ[n.size] || SZ.std; const r = R[n.region];
+/* 收在别的磁贴里的（parent）不占版面：排版和走线只看 nodes，它们最后才摆进悬浮面板 */
+const nodes = G.nodes.filter(n => !n.parent);
+G.nodes.forEach(n => { N[n.id] = n; [n.w0, n.h] = SZ[n.size] || SZ.std; });
+nodes.forEach(n => { const r = R[n.region];
   if (!r.cols[n.col]) r.cols[n.col] = {id: n.col, nodes: []}; r.cols[n.col].nodes.push(n); });
 (G.columns || []).forEach(o => { const c = R[o.region] && R[o.region].cols[o.col]; if (c) Object.assign(c, o); });
 G.regions.forEach(r => {
@@ -35,11 +39,20 @@ const gut = G.tiers.map((t, i) => ({y0: t.y + t.h, y1: i < G.tiers.length - 1 ? 
 G.regions.forEach(r => { const z = Z[r.zone], t = T[r.tier]; Object.assign(r, {x: z.x, y: t.y, w: z.w, h: t.h});
   const n = r.cols.length, extra = r.w - r.w0, gap = CH + (n > 1 ? extra / (n - 1) : 0); let x = r.x + PADX + (n === 1 ? extra / 2 : 0);
   r.cols.forEach(c => { c.x = x; x += c.w + gap;
-    c.top.forEach(m => { const inset = m.parent ? INSET : 0; Object.assign(m, {x: c.x + inset, w: c.w - inset, y: r.y + PADT + m.ry}); });
+    c.top.forEach(m => Object.assign(m, {x: c.x, w: c.w, y: r.y + PADT + m.ry}));
     let by = r.y + r.h - PADB; [...c.bot].reverse().forEach(m => { by -= m.h; Object.assign(m, {x: c.x, w: c.w, y: by}); by -= VG + (m.heading ? HEAD : 0); }); });
   r.ch = []; for (let k = 0; k <= n; k++) r.ch.push({keys: [],
     x0: k === 0 ? r.x + (z.i > 0 ? -BRIDGE / 2 + 10 : 5) : r.cols[k - 1].x + r.cols[k - 1].w,
     x1: k === n ? r.x + r.w + (z.i < G.zones.length - 1 ? BRIDGE / 2 - 10 : -5) : r.cols[k].x});
 });
-return {G, Z, T, R, N, W, H, gut};
+/* 悬浮面板：贴着它那块磁贴的右边（放不下就左边），顶边对齐，上下不出地图。盖在别的磁贴上面，不推动任何东西。
+   面板里的坐标相对面板；ay 是指向那块磁贴的小三角的高度 */
+const flies = nodes.filter(n => n.folder).map(n => { const kids = G.nodes.filter(m => m.parent === n.id), cols = kids.length > FLY.wide ? 2 : 1;
+  const kw = Math.max(0, ...kids.map(m => m.w0)), kh = Math.max(0, ...kids.map(m => m.h)), rows = Math.ceil(kids.length / cols);
+  const w = 2 * FLY.pad + cols * kw + (cols - 1) * FLY.gap, h = 2 * FLY.pad + rows * kh + (rows - 1) * FLY.gap;
+  const right = n.x + n.w + FLY.off + w <= W - FLY.edge, x = right ? n.x + n.w + FLY.off : Math.max(FLY.edge, n.x - FLY.off - w);
+  const y = Math.max(FLY.edge, Math.min(n.y - FLY.pad, H - FLY.edge - h));
+  kids.forEach((m, i) => Object.assign(m, {x: FLY.pad + i % cols * (kw + FLY.gap), y: FLY.pad + Math.floor(i / cols) * (kh + FLY.gap), w: kw}));
+  return {id: n.id, kids, x, y, w, h, side: right ? 'right' : 'left', ay: n.y + n.h / 2 - y}; });
+return {G, Z, T, R, N, W, H, gut, nodes, flies};
 }

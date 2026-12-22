@@ -119,8 +119,8 @@ def test_the_page_draws_the_headers_and_nothing_overlaps(engine, wsl):
     facts = _everything() if wsl == "ready" else {**_everything(), "wsl": samples.facts(wsl="absent")["wsl"]}
     graph = sources.build(facts)
     out = _run(engine, graph)
-    tiles = _tiles(out["map"])
-    assert len(tiles) == len([n for n in graph["nodes"] if not n.get("parent")])      # 收着的子磁贴不画
+    tiles = _tiles(out["map"].partition('<div class="fly ')[0])      # 悬浮面板里的见 test_panorama_folder
+    assert len(tiles) == len([n for n in graph["nodes"] if not n.get("parent")])
     boxes = sorted(tiles.items())
     for index, (a, (ax, ay, aw, ah)) in enumerate(boxes):
         for b, (bx, by, bw, bh) in boxes[index + 1:]:
