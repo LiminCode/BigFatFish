@@ -288,6 +288,7 @@ NOT_STORES: dict[str, str] = {
     "dsh-pet-media-meta-cache.json": "素材元数据缓存：在系统临时目录里，丢了重新探",
     "package.json": "DSH 插件档案里的文件：别家程序的，肥鱼只在用户同意安装桥接插件时改它",
     "opencode.db": "别家程序（OpenCode）的数据库：只读",
+    "conversation_summaries.db": "别家程序（Antigravity）的对话库：只读",
     "obsidian.json": "Obsidian 的库登记表：只读，用来判断知识库有没有登记",
     "storage.json": "VS Code 的存储文件：只读，用来找最近的工作区",
     "main.log": "别家程序（Antigravity 桌面版）的日志：只读，用来看版本号",

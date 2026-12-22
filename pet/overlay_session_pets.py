@@ -252,7 +252,7 @@ class SessionPetController(QObject):
         详情卡同一份（``claude_session_info.host_kind``）。"""
         from . import claude_session_info
 
-        return claude_session_info.host_kind(self._extras.get(key, {}).get("entrypoint", ""), key[0] == "claude_wsl")
+        return claude_session_info.host_kind(self._extras.get(key, {}).get("entrypoint", ""), key[0] == "claude_wsl")   # Antigravity 靠入口认
 
     def refresh_badges(self) -> None:
         """「桂冠给哪个模型」改了：在场的小鱼当场换。"""
@@ -563,6 +563,8 @@ class SessionPetController(QObject):
             # hook 截不到标题时报空串：那不是「没名字了」，已知的留着；一直没有就去运行清单里找桌面版给的名字
             title = (str(update.get("title") or "") or (previous_info or {}).get("title", "")
                      or ("" if update.get("adopted") else self._run_list_title(key)))
+            if update.get("viewed") and key in self._unseen:
+                self._quiet.add(key)             # 通道说用户已经看过了（Antigravity 自己记着）：不再念它
             info = {"sessionId": key[1], "phase": phase, "title": title, "project": str(update.get("project") or "")}
             changed = previous_info != info or was_quiet != (key in self._quiet)
             self._sessions[key] = info

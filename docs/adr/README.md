@@ -76,3 +76,4 @@ PR 满足下面**任意一条**才新增一份 ADR：
 | [0026](0026-waiting-for-a-reply-is-read-from-the-record.md) | 「等你回复」到用户回话为止（看过不算回了），重启后按对话记录认；恢复出来的不念，只当「下一个」的候选 |
 | [0027](0027-desktop-layout-vendors-a-csharp-helper.md) | 桌面布局读窗口走公开接口，挪别的程序的窗口靠抄进仓库的 C# 源码、本机编译 |
 | [0028](0028-flat-settings-groups-no-config-migration.md) | 设置表直接读写顶层配置键（平铺的组），搬设置不做配置迁移 |
+| [0029](0029-other-clients-read-only-no-hooks.md) | 别家 AI 客户端（Antigravity 这类）的对话只读地看，不往它们里面装东西，也不碰凭据 |

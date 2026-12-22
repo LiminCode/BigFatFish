@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import claude_hooks, claude_session_info, claude_session_jump, session_card_themes
+from . import antigravity_sessions, claude_hooks, claude_session_info, claude_session_jump, session_card_themes
 from .claude_session_info import SessionDetail
 from . import ui_fonts
 from .i18n import t
@@ -928,6 +928,8 @@ class SessionPetActions(QObject):
         self.loader = load_detail
         self.jumper = claude_session_jump.jump
         self.opener = _open_path
+        #: 对话在自己的桌面客户端里的那些通道：打开 = 去客户端点开它（活着的、冻结的都一样）
+        self.client_openers = {antigravity_sessions.AGENT: antigravity_sessions.open_conversation}
         self.uri_opener = claude_session_jump.open_uri        # 冻结鱼：按深链让 Claude 桌面版重开对话
         self.vscode_resumer = claude_session_jump.resume_in_vscode   # 冻结鱼：开工作区 + 插件深链重开对话
         self.desktop_raiser = claude_session_jump.raise_desktop      # 冻结的桌面版对话没记下桌面版 id：调出桌面版
@@ -1079,7 +1081,7 @@ class SessionPetActions(QObject):
         detail = self._detail_for_key(key)
         if detail is None:
             return False
-        if detail.phase == "frozen":
+        if detail.phase == "frozen" and key[0] not in self.client_openers:
             return self.resume_key(key)          # 进程不在了：没有窗口可切，只能把对话重新开起来
         if self._controller.acknowledge(key):
             # 去看了：它还是「等你回复」（看过不等于回了），只是不再念它；开着的卡片刷新一下（下面的线程用的
@@ -1090,7 +1092,8 @@ class SessionPetActions(QObject):
         def work() -> None:
             try:
                 loaded = self.loader(detail)      # 要进程号 / 入口 / 是否还活着
-                result = self.jumper(loaded, wsl_env=loaded.extra.get("env"))
+                client = self.client_openers.get(key[0])
+                result = client(key[1]) if client is not None else self.jumper(loaded, wsl_env=loaded.extra.get("env"))
             except Exception:
                 log.exception("跳到会话失败")
                 loaded, result = detail, claude_session_jump.JumpResult(False, t("menu.session.couldn_t_jump_there"))
@@ -1115,6 +1118,8 @@ class SessionPetActions(QObject):
         """把一个进程已不在的对话重新开起来：桌面版开的走深链；VS Code 开的聚焦 / 打开工作区再发插件深链
         （只开文件夹看到的是空的新对话——实机 2026-11-02）；其余在那个目录开终端 ``claude --resume``。
         进程一回来，清单里就有它，鱼自然解冻。"""
+        if key[0] in self.client_openers:
+            return self.jump_key(key)
         info = self._controller.describe(key) or {}
         entry = self._controller.history_entry(key) if hasattr(self._controller, "history_entry") else None
         host = str((entry.host_session if entry is not None else "") or info.get("host_session") or "")
@@ -1260,6 +1265,8 @@ class SessionPetActions(QObject):
 def load_detail(detail: SessionDetail) -> SessionDetail:
     """读详情（会话记录 + 运行清单），VS Code 插件里的会话再认一下它开在哪个工作区；进程已不在、历史里
     又没记的，从 VS Code 关掉的窗口留下的状态库里找。阻塞，后台线程里调。"""
+    if detail.agent == antigravity_sessions.AGENT:
+        return antigravity_sessions.load_detail(detail)
     loaded = claude_session_jump.attach_workspace(claude_session_info.load(detail))
     if (loaded.entrypoint == claude_session_info.ENTRY_VSCODE and not loaded.extra.get("workspace")
             and (loaded.alive is False or loaded.phase == "frozen")):
@@ -1279,6 +1286,8 @@ def _open_path(path: str) -> bool:
 
 def resume_label(detail: SessionDetail) -> str:
     """冻结鱼「恢复」那一项的文案：按会话的入口说清会在哪里重开（与 ``SessionPetActions.resume_key`` 的分流一致）。"""
+    if detail.agent == antigravity_sessions.AGENT:
+        return t("menu.session.open_in_antigravity")
     if detail.entrypoint == claude_session_info.ENTRY_DESKTOP:
         return t("menu.session.resume_in_desktop")
     if detail.entrypoint == claude_session_info.ENTRY_VSCODE:
@@ -1313,11 +1322,13 @@ def build_session_pet_menu(shell, sprite, actions: SessionPetActions) -> QMenu:
     else:
         add_action(menu, t("menu.session.jump_chat_2"), None, lambda: actions.jump(sprite), close_on_trigger=True)
     add_action(menu, t("menu.session.show_details"), None, lambda: actions.show_card(sprite), close_on_trigger=True)
-    add_action(menu, t("menu.session.open_project_folder"), None, lambda: actions.open_folder(sprite),
-               close_on_trigger=True)
+    if detail is None or detail.agent != antigravity_sessions.AGENT or detail.cwd:      # Antigravity 的对话多半不在哪个文件夹里
+        add_action(menu, t("menu.session.open_project_folder"), None, lambda: actions.open_folder(sprite),
+                   close_on_trigger=True)
     menu.addSeparator()
-    add_action(menu, t("menu.session.copy_resume_command"), None, lambda: actions.copy_resume(sprite),
-               close_on_trigger=True)
+    if detail is None or detail.resume_command:
+        add_action(menu, t("menu.session.copy_resume_command"), None, lambda: actions.copy_resume(sprite),
+                   close_on_trigger=True)
     add_action(menu, t("menu.session.copy_session_id"), None, lambda: actions.copy_session_id(sprite),
                close_on_trigger=True)
     menu.addSeparator()

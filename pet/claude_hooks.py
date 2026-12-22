@@ -436,7 +436,8 @@ def summarize_sessions(sessions: list[dict], *, detail_max: int = 2) -> tuple[st
     if not live:
         return t("session.none"), t("session.none_hint")
     counts = {phase: sum(1 for s in live if s["phase"] == phase) for phase in _PHASE_ORDER}
-    headline = "Claude Code · " + " · ".join(
+    others = any(not str(s.get("agent") or "claude").startswith("claude") for s in live)
+    headline = (t("session.headline_all") if others else "Claude Code") + " · " + " · ".join(
         t(f"session.count.{phase}", n=counts[phase]) for phase in _PHASE_ORDER if counts[phase])
     ordered = sorted(live, key=lambda s: _PHASE_ORDER.index(s["phase"]))
     detail = " ｜ ".join(

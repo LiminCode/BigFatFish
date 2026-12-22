@@ -1510,6 +1510,32 @@ class AppShell:
             logging.exception("会话等你：读勿扰 / 全屏状态失败，按不闭嘴处理")
             return False
 
+    def _wire_antigravity(self) -> None:
+        """Antigravity 的对话也有小鱼（pet/antigravity_sessions.py）。旁路：接不上只记日志，绝不阻断启动。"""
+        registry, history = self._claude_session_registry(), self._session_history()
+        if registry is None or history is None:
+            return
+        try:
+            from .antigravity_sessions import AGENT, AntigravitySessions
+
+            def link(key: str, default):
+                cfg = self.config.get("agent_link", {})
+                return cfg.get(key, default) if isinstance(cfg, dict) else default
+
+            def remember(agent: str, update: dict) -> None:
+                # 只在它真的动了时记：「最近的对话」的时间决定冻结鱼留几天，认领、客户端关掉都不是活动
+                if update.get("phase") in ("working", "waiting"):
+                    history.on_session_update(agent, update)
+
+            sessions = self._antigravity_sessions = AntigravitySessions(
+                enabled=lambda: bool(link(AGENT, True)), keep_days=lambda: float(link("session_fish_keep_days", 3)),
+                known=lambda: [entry.session_id for entry in history.entries() if entry.agent == AGENT], parent=self.app)
+            sessions.session_update.connect(remember)                    # 先记下再给小鱼：它离场时要按这份记录冻结
+            sessions.session_update.connect(registry.on_session_update)
+            sessions.start()
+        except Exception:  # noqa: BLE001
+            logging.exception("Antigravity 的对话没接上")
+
     def _wire_waiting_callout(self) -> None:
         """把口头提醒接到会话登记表上（overlay 拓扑才有登记表；没有就不建，绝不阻断启动）。"""
         self.waiting_callout = None
@@ -2071,6 +2097,7 @@ class AppShell:
             self._wire_session_history()
             self._wire_session_board()
             self._wire_waiting_callout()
+            self._wire_antigravity()
             self._start_message_log()
             # 点击自言自语的朗读走同一条音频通道（AppShell 持有，进程内唯一）；
             # overlay 拓扑没有 PetWindow 可注入（app.py:481 的 legacy 落点是
@@ -3122,6 +3149,7 @@ class AppShell:
                 "live": panorama_sessions.live_sessions(self._claude_session_registry()),
                 "decisions": self._session_board_decisions().snapshot(),
                 "workspaces": panorama_sessions.known_workspaces(self._session_history()),
+                "clients": panorama_sessions.clients_on(agent_cfg),
                 "wsl": bool(isinstance(agent_cfg, dict) and agent_cfg.get("claude_wsl"))}
 
     def _session_board_dismiss(self, key) -> None:
@@ -3950,7 +3978,7 @@ class AppShell:
             from .panorama.service import PanoramaService
 
             # 会话看板：扫描的缓存由页面数据和页面上的动作共用（动作要查「那一行此刻最后一句提问是哪一句」）
-            board_scanner = panorama_sessions.BoardScanner()
+            board_scanner = panorama_sessions.BoardScanner(clients=panorama_sessions.CLIENT_SCANS)
             briefing_service = lambda: getattr(getattr(self, "_work_briefing", None), "service", None)  # noqa: E731
             personal = lambda: getattr(self, "_personal", None)  # noqa: E731
             personal_service = lambda: getattr(personal(), "service", None)  # noqa: E731
