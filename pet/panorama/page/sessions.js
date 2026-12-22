@@ -66,7 +66,17 @@ var FACETS = [
 var FACET_ICON = {host: {antigravity: 'antigravity', gemini: 'gemini', vscode: 'vscode', desktop: 'desktop', terminal: 'terminal', script: 'gear'}, side: {win: 'windows', wsl: 'wsl'},
   phase: {run: 'play', wait: 'ask', rest: 'sleep', off: 'off'}, tab: {open: 'tab', closed: 'notab'}};
 
+/* 程序自己的图标（服务从本机装的那个程序里取，随数据送来）：{种类: data:image/png…}。没有的画上面那些记号 */
+var appIcons = {};
+export function useAppIcons(given) {
+  appIcons = {};
+  Object.keys(given || {}).forEach(function (kind) {
+    if (/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(given[kind])) appIcons[kind] = given[kind];
+  });
+}
+
 function icon(name) {
+  if (appIcons[name]) return '<img class="ic app" src="' + appIcons[name] + '" alt="">';
   return BOARD_ICONS[name] ? '<svg class="ic ic-' + name + '" viewBox="0 0 24 24" aria-hidden="true">' + BOARD_ICONS[name] + '</svg>' : '';
 }
 
@@ -246,7 +256,7 @@ export function rowHtml(row, S, view) {
     '<span class="name">' + esc(row.title) + '</span>' +
     '<span class="ph">' + phaseIcon + esc(row.phase_text || '') + '</span>' + chips + '</div>' +
     (row.prompt ? '<div class="tile ask">' + icon('user') + '<div class="say"><b>' + esc(S.sessions_prompt_label || '') + '</b>' + esc(row.prompt) + '</div></div>' : '') +
-    (row.reply ? '<div class="tile reply">' + icon(row.speaker ? HOST_ICON[row.host] : 'claude') + '<div class="say"><b>' + esc(row.speaker ? row.speaker + (S.sessions_reply_colon || ': ') : S.sessions_reply_label || '') + '</b>' + esc(row.reply) + '</div></div>' : '') + note + (view.open ? detailHtml(row, S) : '') + '</div>' +
+    (row.reply ? '<div class="tile reply' + (row.speaker ? ' other' : '') + '">' + icon(row.speaker ? HOST_ICON[row.host] : 'claude') + '<div class="say"><b>' + esc(row.speaker ? row.speaker + (S.sessions_reply_colon || ': ') : S.sessions_reply_label || '') + '</b>' + esc(row.reply) + '</div></div>' : '') + note + (view.open ? detailHtml(row, S) : '') + '</div>' +
     '<div class="side"><span class="ago">' + esc(when) + '</span><div class="acts">' + acts + '</div>' + parks + '</div></div>';
 }
 
@@ -357,6 +367,7 @@ export function sectionHtml(section, rows, S, view) {
 
   function show(data) {
     R = data.report || {};
+    useAppIcons(R.icons);
     S = data.strings || {};
     document.documentElement.lang = data.page.lang;
     motion.wake();               /* 来了新的一份：呼吸和流动放一段 */

@@ -219,7 +219,7 @@ def row_dict(row: dict) -> dict:
     }
 
 
-def page_data(rows: list[dict], *, theme: str, scan: dict, now: float) -> dict:
+def page_data(rows: list[dict], *, theme: str, scan: dict, now: float, icons: dict | None = None) -> dict:
     sections = []
     for name in sb.SECTIONS:
         mine = [row_dict(row) for row in rows if row["section"] == name]
@@ -231,13 +231,14 @@ def page_data(rows: list[dict], *, theme: str, scan: dict, now: float) -> dict:
         "counts": {section["id"]: len(section["rows"]) for section in sections}, "total": len(rows),
         "tabs_open": sum(1 for row in rows if row["tab_open"]), "recheck": sb.next_quiet_check(rows, now=now),
         "park": [{"days": days, "label": t(f"sessions.park.d{days}")} for days in sb.PARK_CHOICES], "sections": sections,
+        "icons": {kind: uri for kind, uri in (icons or {}).items() if uri},        # 程序自己的图标；没有的页面画自己的记号
     }
 
 
 def provider(scanner: BoardScanner, context: Callable[[], dict], on_gui: Callable[[Callable[[], object]], object], *,
              settle: Callable[[list, list, list], object] | None = None,
              now: Callable[[], float] = time.time) -> Callable[[], dict]:
-    """会话看板的 provider。``context()`` 在界面线程上跑（经 ``on_gui``），给 ``{theme, live, decisions, workspaces, wsl}``。
+    """会话看板的 provider。``context()`` 在界面线程上跑（经 ``on_gui``），给 ``{theme, live, decisions, workspaces, wsl, clients, icons}``。
 
     ``settle(reopened, keep, asked)`` 也回界面线程：把作废了的决定清掉、把扫不到了的对话的决定忘掉（只动这次问到了的通道）。
     只在真有东西要改时才回去。"""
@@ -254,7 +255,7 @@ def provider(scanner: BoardScanner, context: Callable[[], dict], on_gui: Callabl
             orphaned = any(key[0] in scan["asked"] and key not in kept for key in decisions)
             if out["reopened"] or orphaned:
                 on_gui(lambda: settle(out["reopened"], keep, scan["asked"]))
-        return page_data(out["rows"], theme=str(ctx.get("theme") or "dark"), scan=scan, now=at)
+        return page_data(out["rows"], theme=str(ctx.get("theme") or "dark"), scan=scan, now=at, icons=ctx.get("icons"))
 
     build.off_gui = True            # type: ignore[attr-defined]
     build.page = PAGE               # type: ignore[attr-defined]

@@ -87,7 +87,7 @@ def test_publishing_only_happens_once_someone_has_looked(tmp_path):
 def test_the_first_request_makes_the_report_on_the_gui_thread(tmp_path):
     service, counter = _service(tmp_path)
     data = json.loads(service.report("demo", None, 0.0))          # 在界面线程上：on_gui 直接跑
-    assert counter["n"] == 1 and data["revision"] == 1 and data["page"] == {"lang": "zh-CN", "title": "示例 · 大肥鱼"}
+    assert counter["n"] == 1 and data["revision"] == 1 and data["page"] == {"lang": "zh-CN", "title": "示例 · 大肥鱼", "code": render.code_stamp()}
     assert data["report"]["summary"] == "第 1 份" and data["strings"]["report_lost"].startswith("和肥鱼的连接断了")
 
 
@@ -222,7 +222,7 @@ def test_report_shell_and_assets_hold_no_data_and_no_inline_script():
 
 def test_report_payload_carries_the_revision_page_and_strings():
     data = json.loads(render.report_payload({"title": "工作简报", "html": "<p>x</p>"}, revision=4))
-    assert data["revision"] == 4 and data["page"] == {"lang": "zh-CN", "title": "工作简报 · 大肥鱼"}
+    assert data["revision"] == 4 and data["page"] == {"lang": "zh-CN", "title": "工作简报 · 大肥鱼", "code": render.code_stamp()}
     assert data["report"] == {"title": "工作简报", "html": "<p>x</p>"} and set(data["strings"]) == set(render.REPORT_KEYS)
 
 

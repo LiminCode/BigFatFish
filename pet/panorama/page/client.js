@@ -67,9 +67,16 @@ var FOLLOW_RECONNECT_MS = 3000;     /* 连不上之后隔多久再试一次 */
    重来时**不带编号**重新要一份——肥鱼重启后编号从头数，带着旧编号会一直等不到。要到了先 trouble('ok') 再交给 show。
    服务回 4xx（令牌作废、页面不认识了）才是真断了：trouble('gone')，之后不再敲门。
 
+   肥鱼更新后重启，页面还开着：数据是新的、脚本是载入那一刻的旧的，新东西会画错（2026-12-21：看板把 Antigravity 的回答标成
+   Claude）。数据里带着页面文件的指纹（page.code），和第一份的不一样就重新载入这一页；正在打字就先照旧显示，下一份来时再看。
+
    hooks.show(data, first)：拿到一份（第一份 first 为真，页面在这时做只做一次的事）。 */
 export function follow(api, path, hooks) {
-  var revision = 0, waiting = false, sleeping = false, dead = false, fresh = true, first = true, troubled = false;
+  var revision = 0, waiting = false, sleeping = false, dead = false, fresh = true, first = true, troubled = false, code = '';
+  function typing() {
+    var at = document.activeElement;
+    return !!at && (at.tagName === 'INPUT' || at.tagName === 'TEXTAREA') && !!at.value;
+  }
   function later(ms) { sleeping = true; setTimeout(function () { sleeping = false; step(); }, ms); }
   function fail(error) {
     waiting = false;
@@ -89,7 +96,9 @@ export function follow(api, path, hooks) {
         later(FOLLOW_RETRY_MS);
         return;
       }
-      var wasFirst = first;
+      var wasFirst = first, now = (data.page || {}).code || '';
+      if (first) code = now;
+      else if (now && now !== code && !typing()) { dead = true; location.reload(); return; }
       fresh = false; first = false; revision = data.revision;
       if (troubled) { troubled = false; hooks.trouble('ok'); }
       hooks.show(data, wasFirst);

@@ -1016,3 +1016,32 @@ def test_the_shell_has_the_next_control_and_its_words_exist_in_both_languages():
     for key in ("sessions_next", "sessions_next_go", "sessions_next_tip"):
         assert key in render.SESSIONS_KEYS
         assert all(str(i18n.table(language).get(f"panorama.ui.{key}") or "").strip() for language in ("zh", "en"))
+
+
+# ───────────────────────── 别家客户端：图标、谁说的 ─────────────────────────
+
+def test_other_clients_use_their_own_icon_and_name(engine):
+    key, icon = ("antigravity", SID[5]), "data:image/png;base64,QUJD"
+    scanned = [{**_scanned(SID[5], 0.01, agent="antigravity", title="t", reply="done", entry="antigravity"), "distro": ""}]
+    rows = sb.build(scanned, now=NOW)["rows"]
+    def board(icons):  # noqa: E306
+        report = sessions.page_data(rows, theme="dark", scan={"wsl": "off"}, now=NOW, icons=icons)
+        return _page(engine, [_payload(report), HANG])["dom"]["board"]
+    shown = board({"antigravity": icon, "gemini": ""})
+    assert sb.key_text(key) in shown and shown.count(f'<img class="ic app" src="{icon}" alt="">') == 2, "来源标签和回答那块各一个"
+    assert 'class="tile reply other"' in shown and "<b>Antigravity：</b>done" in shown and "Claude：" not in shown
+    for icons in ({}, {"antigravity": 'https://example.com/a.png" onerror="x'}):
+        assert "<img" not in board(icons) and "ic-antigravity" in board(icons), "没取到、不像图片的：画自己的记号"
+
+
+def test_a_page_left_open_across_an_update_reloads_itself(engine):
+    """2026-12-21：肥鱼更新重启后，开着的看板拿新数据配旧脚本，把 Antigravity 的回答标成了 Claude。"""
+    first, second = _payload(_report(), 1), _payload(_report(), 2)
+    newer = second.replace(f'"code":"{render.code_stamp()}"', '"code":"another"')
+    assert newer != second
+    look = "\nlocalStore.reloads = String(reloads);"
+    assert _page(engine, [first, second, HANG], look)["stored"]["reloads"] == "0"
+    out = _page(engine, [first, newer, HANG], look)
+    assert out["stored"]["reloads"] == "1" and len(out["requests"]) == 2, "要重新载入了：不再挂新的请求"
+    busy = "document.activeElement = {tagName: 'INPUT', value: 'half a sentence'};\n"
+    assert _page(engine, [first, newer, HANG], look, before=busy)["stored"]["reloads"] == "0", "正在打字：先照旧显示"
