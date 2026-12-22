@@ -23,9 +23,10 @@
 <div class="pending" id="pending" hidden></div>
 <div class="pending lost" id="lost" data-retry="__RETRY__" hidden>__LOST__</div>
 <div class="layout">
-  <div class="stage" id="stage"><div class="map" id="map"></div></div>
+  <div class="stage" id="stage"><div class="map" id="map"></div>
+    <div class="zoom"><button id="zoom-out">−</button><b id="zoom-now"></b><button id="zoom-in">+</button><button id="zoom-reset"></button></div></div>
   <div class="gutter" id="gutter"></div>
-  <aside>
+  <aside id="side">
     <div class="card tl" id="timeline" hidden></div>
     <div class="card" id="detail"></div>
     <div class="card"><h2 id="quests-title"></h2><div id="quests"></div></div>

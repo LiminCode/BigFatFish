@@ -250,11 +250,11 @@ def test_redraw_removes_the_old_listeners_and_attaches_the_same_number_again(eng
     """重画十次也只有一套监听：每次先把上一套整个摘掉。
 
     例外是设置面板和右栏里的时间轴：它们整页只有一个、跨重画存活（不然重画会冲掉没保存的字、关掉正看着的时间轴），
-    第一次画的时候各挂上一个，之后不再挂。"""
+    第一次画的时候各挂上一个，之后不再挂。地图的镜头（zoom.js：左栏上 6 个、按钮 3 个）也是整页一个。"""
     i18n.set_language("zh")
     graph = sources.build(samples.facts())
     out = _redraw(engine, graph, graph, "")
-    assert out["aborted"] == 1 and out["firstListeners"] == out["secondListeners"] + 2 and out["secondListeners"] > 0
+    assert out["aborted"] == 1 and out["firstListeners"] == out["secondListeners"] + 2 + 9 and out["secondListeners"] > 0
 
 
 def test_first_draw_and_redraw_produce_the_same_map(engine):
@@ -861,7 +861,7 @@ def test_the_age_and_filter_helpers_are_pure(engine):
 
 def test_the_shell_has_the_resize_handle_between_map_and_panel():
     shell = render.PAGE_DIR.joinpath("shell.html").read_text(encoding="utf-8")
-    assert shell.index('id="stage"') < shell.index('class="gutter" id="gutter"') < shell.index("<aside>")
+    assert shell.index('id="stage"') < shell.index('class="gutter" id="gutter"') < shell.index('<aside id="side">')
     css = render.PAGE_DIR.joinpath("app.css").read_text(encoding="utf-8")
     assert "var(--aside-w,380px)" in css and ".gutter{display:none}" in css
 
