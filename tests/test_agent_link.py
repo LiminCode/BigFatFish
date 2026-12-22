@@ -512,6 +512,7 @@ class TestAgentLinkManager:
             "claude": True,
             "claude_wsl": sys.platform == "win32",
             "antigravity": True,
+            "gemini_app": True,
             "cursor": False,
             "opencode": False,
             "custom_agents": [],

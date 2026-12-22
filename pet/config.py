@@ -235,6 +235,8 @@ def _default_agent_link_data() -> dict:
         "claude_wsl": sys.platform == "win32",
         # Antigravity 的对话：只读它自己的对话库（pet/antigravity_sessions.py），不写它的任何文件；没装就什么都不做
         "antigravity": True,
+        # Gemini 桌面客户端的对话：看它显示出来的侧栏（pet/gemini_sessions.py），不碰账号、不联网
+        "gemini_app": True,
         "cursor": False,
         "opencode": False,
         # 自定义联动 Agent（协议见 docs/agent-link-protocol.md §4）：只读监听
@@ -304,7 +306,7 @@ def _clean_click_sound_pack(value: Any) -> dict:
 
 
 # 内置联动 Agent 键：custom_agents 的 key 不得与之重复
-_AGENT_LINK_BUILTIN_KEYS = ("dsh", "claude", "claude_wsl", "antigravity", "cursor", "opencode")
+_AGENT_LINK_BUILTIN_KEYS = ("dsh", "claude", "claude_wsl", "antigravity", "gemini_app", "cursor", "opencode")
 # 自定义联动 Agent 条目上限（防配置文件被塞爆）
 _CUSTOM_AGENT_MAX = 8
 
@@ -370,6 +372,7 @@ def _clean_agent_link_data(raw: Any) -> dict:
         "claude",
         "claude_wsl",
         "antigravity",
+        "gemini_app",
         "cursor",
         "opencode",
         "session_pets",

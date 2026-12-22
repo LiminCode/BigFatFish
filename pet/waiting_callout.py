@@ -50,7 +50,7 @@ PREPARE_TRIES = 6
 #: 这几个阶段变成「工作中」算人刚发了指令；「等你批准 → 工作中」是批准了一次工具调用，不算
 _PROMPTED_FROM = (None, "review", "resting")
 #: 桌面客户端的主窗口进程（Claude Code 自己的 claude.exe 没有可见窗口，不会成为前台）
-_DESKTOP_PROCESSES = frozenset({"claude.exe", "antigravity.exe"})
+_DESKTOP_PROCESSES = frozenset({"claude.exe", "antigravity.exe", "gemini.exe"})
 _host_cache: frozenset[str] | None = None
 
 

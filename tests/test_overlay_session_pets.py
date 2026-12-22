@@ -1184,3 +1184,18 @@ def test_antigravity_answer_waits_for_a_reply_and_goes_quiet_once_viewed(control
     controller.on_session_update("antigravity", {**update, "phase": "resting", "viewed": "1"})
     row, = [s for s in controller.sessions() if s["agent"] == "antigravity"]
     assert row["phase"] == "review" and row["quiet"] is True
+
+
+def test_gemini_answer_stops_waiting_once_it_was_looked_at(controller):
+    """Gemini 不长期占「等你回复」（用户 2026-12-21 定）：看过就回到休息中；没看过的照样等。"""
+    update = {"sessionId": "0123456789abcdef", "title": "样例", "entrypoint": "gemini"}
+    phase = lambda: [s["phase"] for s in controller.sessions() if s["agent"] == "gemini"]  # noqa: E731
+    controller.on_session_update("gemini", {**update, "phase": "working"})
+    assert controller.sprite_of(("gemini", update["sessionId"])) is not None
+    controller.on_session_update("gemini", {**update, "phase": "resting"})
+    assert phase() == ["review"]
+    controller.on_session_update("gemini", {**update, "phase": "resting", "settled": "1"})
+    assert phase() == ["resting"]
+    controller.on_session_update("gemini", {**update, "phase": "working"})
+    controller.on_session_update("gemini", {**update, "phase": "resting", "settled": "1"})
+    assert phase() == ["resting"], "答完时正看着它：一次都不等"

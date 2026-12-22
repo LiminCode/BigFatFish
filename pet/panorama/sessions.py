@@ -32,8 +32,10 @@ import threading
 import time
 from typing import Callable
 
-from .. import antigravity_sessions, claude_hooks, claude_launchers, claude_session_history, claude_session_info, claude_session_jump
+from .. import claude_hooks, claude_launchers, claude_session_history, claude_session_info, claude_session_jump
 from .. import session_board as sb
+from ..client_chats import CLIENTS
+from ..gemini_sessions import SWITCH as GEMINI_SWITCH
 from ..i18n import t
 from .actions import ActionError
 from .render import report_window_title
@@ -138,9 +140,14 @@ CLIENT_SCANS = ((sb.ANTIGRAVITY, sb.ANTIGRAVITY, sb.scan_antigravity, False),
                 (sb.ANTIGRAVITY, sb.ANTIGRAVITY_WSL, sb.scan_antigravity_wsl, True))
 
 
+def client_scans(gemini_store) -> tuple:
+    """``CLIENT_SCANS`` 再加 Gemini：它的那张表在肥鱼的数据目录里，路径要由外面给。"""
+    return (*CLIENT_SCANS, (GEMINI_SWITCH, sb.GEMINI, lambda: sb.scan_gemini(gemini_store), False))
+
+
 def clients_on(agent_cfg) -> frozenset:
     """``agent_link`` 里开着哪几个别家客户端。"""
-    return frozenset(switch for switch, *_rest in CLIENT_SCANS if isinstance(agent_cfg, dict) and agent_cfg.get(switch))
+    return frozenset(switch for switch in (sb.ANTIGRAVITY, GEMINI_SWITCH) if isinstance(agent_cfg, dict) and agent_cfg.get(switch))
 
 
 def window_title() -> str:
@@ -200,14 +207,14 @@ def row_dict(row: dict) -> dict:
         phase_text = t("sessions.state.closed")
     return {
         "key": sb.key_text((agent, sid)), "title": row["title"] or row["folder"] or sid[:8], "topic": row["topic"], "ticket": row["ticket"],
-        "speaker": "Antigravity" if agent in (sb.ANTIGRAVITY, sb.ANTIGRAVITY_WSL) else "",       # 空 = Claude
+        "speaker": "Antigravity" if agent in (sb.ANTIGRAVITY, sb.ANTIGRAVITY_WSL) else "Gemini" if agent == sb.GEMINI else "",       # 空 = Claude
         "side": "wsl" if agent in sb.WSL_AGENTS else "win", "where": where, "host": detail.host, "host_text": host_text, "folder": row["folder"], "cwd": row["cwd"],
         "branch": row["git_branch"], "prompt": row["last_prompt"], "reply": row["last_reply"],
         "seen": f"{dt.datetime.fromtimestamp(row['seen']):%Y-%m-%d %H:%M:%S}" if row["seen"] else "", "days": int(row["age_days"]),
         "phase": phase, "phase_text": phase_text, "live": row["live"], "wait": row["wait"], "state": state,
         "until": f"{dt.datetime.fromtimestamp(row['until']):%m-%d}" if row["until"] else "", "note": row["note"],
         "fav": bool(row.get("fav")),
-        "workspace": row["workspace"], "tab": "open" if row["tab_open"] else "", "store": row["path"], "size": _size_text(row["size"]),
+        "workspace": row["workspace"], "tab": "open" if row["tab_open"] else "", "store": row["path"] or row["url"], "size": _size_text(row["size"]),
         "resume": detail.resume_command,
     }
 
@@ -303,7 +310,7 @@ def opener(pets_of: Callable[[], object | None], actions_of: Callable[[], object
            resume_vscode: Callable = claude_session_jump.resume_in_vscode,
            raise_desktop: Callable = claude_session_jump.raise_desktop,
            terminal_argv: Callable = claude_session_history.terminal_resume_argv,
-           open_antigravity: Callable = antigravity_sessions.open_conversation,
+           open_client: Callable = lambda agent, session_id: CLIENTS[agent].open(session_id),
            popen: Callable[[list], bool] = _popen, spawn: Callable = _spawn) -> Callable[[tuple, dict | None], str]:
     """「打开」：会话小鱼认识的会话（活着的、冻结的）走它自己的跳转——调对窗口、切到那个对话、「等你回复」落回休息；
     更早的对话按扫描到的那一行重开：VS Code 里开的先从状态库找回当时的工作区再发插件链接，桌面版开的把桌面版调出来
@@ -313,8 +320,8 @@ def opener(pets_of: Callable[[], object | None], actions_of: Callable[[], object
         pets, actions = pets_of(), actions_of()
         if pets is not None and actions is not None and pets.describe(key) is not None:
             return "started" if actions.jump_key(key) else "missing"
-        if key[0] == sb.ANTIGRAVITY:
-            spawn(lambda: open_antigravity(key[1]))
+        if key[0] in CLIENTS:
+            spawn(lambda: open_client(*key))
             return "started"
         if key[0] == sb.ANTIGRAVITY_WSL:                 # WSL 里的命令行对话：开个终端接着聊，不挑目录
             argv = _agy_argv(key[1], str((row or {}).get("distro") or ""))
