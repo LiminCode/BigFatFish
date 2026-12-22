@@ -14,7 +14,7 @@ import {themeSwitch} from './theme.js';
 /* 详情里列表的状态放在模块里（不随重画丢）：哪些条目展开着（磁贴 id + 条目名）、每块磁贴的筛选词、「全部展开」。
    「全部展开」和右栏宽度还存 localStorage——只是这个浏览器的便利，不进配置。 */
 const expanded = new Set(), filters = new Map();
-export const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
                set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 隐私窗口等 */ } }};
 let expandAll = store.get('panorama-rows') === 'all';
 /* 动效闸门，整页一个（不随重画重建）：线只在图刚画出来 / 数据刚变 / 人在页面上动的那一小段时间里流，之后停成静止画面；
@@ -22,7 +22,7 @@ let expandAll = store.get('panorama-rows') === 'all';
 const motion = motionGate(document, {store, key: 'panorama-motion'});
 const theme = themeSwitch(document, store, 'panorama-theme');      /* 明暗：同样整页一个 */
 
-export function interact(M, E, map, kept, api, folders) {
+export function interact(M, E, map, kept, api) {
 const {G, R, N, W, H} = M;
 const S = G.strings, STATE = S.state, ESTATE = S.edge_state;
 const off = new AbortController(), on = {signal: off.signal};
@@ -32,10 +32,15 @@ const panel = settingsPanel(api, S);      /* 整页只有一个，重画时拿�
 const tl = timelinePanel(api, S);        /* 右栏里的时间轴：同样整页一个，跨重画开着（见 timeline.js） */
 /* 动作按钮：show=panel 的在右栏里看，不发；别的照旧发。用户自己点了磁贴 / 跳到某块磁贴（pick）就把详情放回来 */
 const press = act => act.disabled ? undefined : act.dataset.show === 'panel' ? tl.openFrom(act) : runAction(api, S, act);
-const pick = id => { if (id) tl.close(); if (!id || N[id] || !folders.show(id)) select(N[id] ? id : null); };
+const pick = id => { if (id) tl.close(); select(N[id] ? id : null); };
 /* 「查看」按钮：从肥鱼打开的页面才有服务可问；离线快照里按钮是灰的，悬停说明为什么 */
 const viewBtn = (store, title, cls) => `<button class="${cls}" data-view="${esc(store)}" data-title="${esc(title)}"${api ? '' : ` disabled title="${esc(S.view_needs_service)}"`}>${esc(S.view)}</button>`;
-let selected = null, lineOn = null, lastRows = new Map();
+let selected = null, lineOn = null, lastRows = new Map(), drawn = false;
+/* 悬浮面板跟着选中走：选中会展开的那块、或者它里面的一块，面板就露着；选别的、点空白处、按 Esc 就收起。
+   pop：人点开的才放一次弹出动画，数据更新重画后放回来的不放 */
+const folderOf = id => !id || !N[id] ? '' : N[id].folder ? id : N[id].parent || '';
+function showFly(id) { map.querySelectorAll('.fly').forEach(f => { f.classList.toggle('open', f.dataset.fly === id); f.classList.toggle('pop', drawn && f.dataset.fly === id); });
+  map.querySelectorAll('.tile.folder').forEach(t => t.classList.toggle('open', t.dataset.id === id)); }
 function trace(id) { const ns = new Set([id]), es = new Set();
   const walk = fwd => { const q = [id], seen = new Set([id]);
     while (q.length) { const c = q.pop(); E.forEach((e, i) => { const a = fwd ? e.from : e.to, b = fwd ? e.to : e.from;
@@ -47,6 +52,7 @@ function paint(ns, es) { map.classList.toggle('focus', !!ns);
 function select(id) { selected = id; lineOn = null; document.getElementById('q').value = '';
   document.querySelectorAll('#lines .chip').forEach(c => c.classList.remove('active'));
   map.querySelectorAll('.tile').forEach(t => t.classList.toggle('sel', t.dataset.id === id));
+  showFly(folderOf(id));
   if (!id) { paint(null, null); detail(null); return; }
   const n = N[id], seeds = n.head ? G.nodes.filter(m => m.group === n.group).map(m => m.id) : [id], ns = new Set(), es = new Set();
   seeds.forEach(k => { const t = trace(k); t.ns.forEach(x => ns.add(x)); t.es.forEach(x => es.add(x)); });
@@ -84,7 +90,7 @@ function detail(id) { const box = document.getElementById('detail');
     ${src.path ? `<div class="path">${esc(src.path)}${src.key ? '<br>→ ' + esc(src.key) : ''}</div>` : ''}
     <div class="btns">${(n.actions ? n.actions.map(a => ({action: a})) : todo ? [todo] : []).map(q => actionButton(S, q, api).replace(' mini', '')).join('')}${n.settings ? `<button class="btn" data-settings="${esc(n.settings)}" data-title="${esc(n.title)}"${api ? '' : ` disabled title="${esc(S.settings_needs_service)}"`}>${esc(S.settings_open)}</button>` : ''}${n.view ? viewBtn(n.view, n.title, 'btn') : ''}${n.memory ? `<button class="btn" data-memory="1">${esc(S.memory_button)}</button>` : ''}${link ? `<a class="btn" href="${esc(link)}">${esc(S.open_vscode)}</a>` : ''}${src.path ? `<button class="btn" data-copy="${esc(src.path)}">${esc(S.copy_path)}</button>` : ''}
       ${n.page ? `<span class="btn ghost" title="${esc(S.settings_hint)}">${esc(S.settings_at.replace('{page}', n.page))}</span>` : ''}</div>
-    ${n.folder ? `<h2 style="margin-top:14px">${esc(S.folder_inside)}</h2><div class="nb">${folders.all.filter(m => m.parent === id).map(m =>
+    ${n.folder ? `<h2 style="margin-top:14px">${esc(S.folder_inside)}</h2><div class="nb">${G.nodes.filter(m => m.parent === id).map(m =>
       `<button data-settings="${esc(m.settings)}" data-title="${esc(m.title)}"${api ? '' : ` disabled title="${esc(S.settings_needs_service)}"`}><i class="dot ${m.state}"></i>${esc(m.title)}</button>`).join('')}</div>` : ''}
     ${out.length ? `<h2 style="margin-top:14px">${esc(S.uses)}</h2><div class="nb">${nb(out, 'to')}</div>` : ''}
     ${inn.length ? `<h2 style="margin-top:14px">${esc(S.used_by)}</h2><div class="nb">${nb(inn, 'from')}</div>` : ''}`; }
@@ -92,13 +98,16 @@ function pickLine(k) { select(null); lineOn = k;
   document.querySelectorAll('#lines .chip').forEach(x => x.classList.toggle('active', x.dataset.line === k)); if (!k) return;
   const ns = new Set(), es = new Set(); E.forEach((e, i) => { if (e.line === k) { es.add(i); ns.add(e.from); ns.add(e.to); } }); paint(ns, es); }
 function search(text) { const q = text.trim().toLowerCase(); if (!q) return paint(null, null);
-  /* 收着的子磁贴搜到了：亮的是收着它的那一块 */
-  paint(new Set(folders.all.filter(n => [n.title, n.sub, ...(n.lines || []), (G.kinds[n.kind] || {}).name, ...(n.facts || []).reduce((all, f) => all.concat(f), []), ...(n.items || []).map(p => p.name), ...(n.items || []).reduce((all, p) => all.concat((p.more || []).map(m => m[1])), []), (n.source || {}).path, (n.source || {}).key].join(' ').toLowerCase().includes(q)).map(n => N[n.id] ? n.id : n.parent)), new Set()); }
+  /* 收着的子磁贴搜到了：收着它的那一块也亮 */
+  paint(new Set(G.nodes.filter(n => [n.title, n.sub, ...(n.lines || []), (G.kinds[n.kind] || {}).name, ...(n.facts || []).reduce((all, f) => all.concat(f), []), ...(n.items || []).map(p => p.name), ...(n.items || []).reduce((all, p) => all.concat((p.more || []).map(m => m[1])), []), (n.source || {}).path, (n.source || {}).key].join(' ').toLowerCase().includes(q)).reduce((ids, n) => ids.concat(n.id, n.parent || []), [])), new Set()); }
 map.addEventListener('click', ev => { const act = ev.target.closest('[data-action]');      /* 磁贴正面的按钮：只发动作，不选中磁贴 */
   if (act) { press(act); return; }
   const t = ev.target.closest('.tile');
-  if (t && N[t.dataset.id].folder) { tl.close(); folders.toggle(t.dataset.id); return; }
-  pick(t ? (t.dataset.id === selected && !tl.isOpen() ? null : t.dataset.id) : null); }, on);
+  if (!t && ev.target.closest('.fly')) return;      /* 点在面板的空隙里：什么也不做 */
+  const id = t && t.dataset.id, again = !!t && !tl.isOpen() && (N[id].folder ? folderOf(selected) === id : selected === id);
+  pick(again ? N[id].parent || null : id); }, on);      /* 再点一次：子磁贴退回它那一块，别的取消选中 */
+/* Esc 收起悬浮面板。上面盖着别的窗口（设置、记忆、文件）时归它们：它们的监听先挂，关掉时会标记这次按键用过了 */
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !ev.defaultPrevented && folderOf(selected)) select(null); }, on);
 /* 列表内筛选：不重画（重画会丢掉输入焦点），只改每条的 hidden */
 function applyFilter(id) { const q = filters.get(id) || '';
   document.getElementById('detail').querySelectorAll('.list .item').forEach(it => { const r = lastRows.get(it.dataset.row); it.hidden = !!r && !rowMatches(r, q); }); }
@@ -157,6 +166,7 @@ detail(null);
 if (kept && kept.selected && N[kept.selected]) select(kept.selected);
 else if (kept && kept.lineOn && G.lines[kept.lineOn]) pickLine(kept.lineOn);
 else if (kept && kept.query) { document.getElementById('q').value = kept.query; search(kept.query); }
+drawn = true;
 motion.wake();      /* 每画一次（第一次、数据变了原地重画）都放一段动效 */
 /* 翻到某一组设置：选中管它的那块磁贴，打开它的设置面板（设置窗口里「到配置全景里改」经网址传来） */
 function openSettings(group) { const n = G.nodes.find(m => m.settings === group);

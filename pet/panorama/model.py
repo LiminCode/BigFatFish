@@ -62,8 +62,8 @@ class Graph:
              size: str = "std", **extra) -> str:
         """``extra``：icon lines badge facts items source page settings group head anchor gap heading view memory actions folder parent（空值不写进去）。
 
-        ``folder`` / ``parent``：点了会展开的磁贴，和收在它里面的磁贴（``parent`` = 它的 id）。没展开时子磁贴不排版、不画线，
-        所以只收没有连线的；子磁贴要紧跟在它后面加、在同一列。
+        ``folder`` / ``parent``：点了会展开的磁贴，和收在它里面的磁贴（``parent`` = 它的 id）。子磁贴不进版面、不画线，
+        点开时摆在浮在地图上的一块面板里，所以只收没有连线的；按加进来的先后排。
 
         ``heading``：这块磁贴上方的一行小字，给一列里换了主人的那一段起个头（「肥鱼的数据」「知识库克隆」）。
 

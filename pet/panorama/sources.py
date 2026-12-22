@@ -418,7 +418,7 @@ def fish_features(g: Graph, f: dict) -> None:
     off = []
     folded = [feature for feature in features.FEATURES if feature.in_folder]
     for feature in [feature for feature in features.FEATURES if not feature.in_folder] + folded:
-        if folded and feature is folded[0]:         # 「大肥鱼设置」：排在这一列最后，展开时不挪动别的磁贴；子磁贴紧跟着它
+        if folded and feature is folded[0]:         # 「大肥鱼设置」：排在这一列最后；子磁贴在悬浮面板里，按这里的先后排
             g.node(FOLDER_NODE, "win", 2, "config", L("folder.title"), L("folder.count", n=len(folded)), "ok", "row", folder=True,
                    group=FISH_NODE, facts=[[L("fact.note"), L("folder.note")]], source=_src(f["cfg_path"]))
         s = f["features"][feature.id]

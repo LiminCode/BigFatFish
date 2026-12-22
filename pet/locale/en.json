@@ -2830,7 +2830,7 @@
   "settings.general.language_en": "English",
   "panorama.folder.title": "Big Fat Fish settings",
   "panorama.folder.count": "{n} groups",
-  "panorama.folder.note": "Click to show the tiles inside, click again to fold them; this browser remembers which way you left it",
+  "panorama.folder.note": "Click to pop up the tiles inside; click again, click an empty spot or press Esc to close them",
   "panorama.ui.folder_inside": "Inside (click to edit)",
   "panorama.feature.general": "Language, window and system",
   "panorama.note.general": "No model call: UI language, always on top, hiding in full screen, click-through while the cursor is hidden, and the tray icon",

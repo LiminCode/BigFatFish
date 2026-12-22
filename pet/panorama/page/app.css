@@ -98,11 +98,14 @@ svg.roads{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 .tile .face svg{width:12px;height:12px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round}
 .tile .face span{font-size:10.5px;color:#fff;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tile.has-face .txt span:last-child{padding-right:62px}
-/* 点了会展开的磁贴（大肥鱼设置）和它的子磁贴 */
+/* 点了会展开的磁贴（大肥鱼设置）和它的悬浮面板：面板浮在地图上面，不占版面 */
 .tile .chev{position:absolute;right:6px;bottom:5px;width:14px;height:14px;stroke:#fff;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;transition:transform .16s}
 .tile.folder.open .chev{transform:rotate(180deg)}
-.map.redraw .tile.kid.fresh{animation:rise .22s ease-out backwards}
-.stem{position:absolute;width:2px;background:var(--faint)}
+.fly{position:absolute;display:none;z-index:2;background:var(--sheet);border:1px solid var(--sheet-edge);box-shadow:var(--sheet-shadow);box-sizing:border-box}
+.fly.open{display:block}.fly.pop{animation:pop .16s ease-out}
+.fly::before{content:"";position:absolute;top:calc(var(--ay) - 7px);width:12px;height:12px;background:var(--sheet);border:solid var(--sheet-edge);border-width:0 0 1px 1px}
+.fly.right::before{left:-7px;transform:rotate(45deg)}.fly.left::before{right:-7px;transform:rotate(225deg)}
+.fly .tile{animation:none}
 .tile.st-off{filter:saturate(.2) brightness(.62)}
 :root[data-theme="light"] .tile.st-off{filter:saturate(.12) brightness(.98) opacity(.72)}
 .tile.st-live::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 42%,rgba(255,255,255,.2) 50%,transparent 58%);transform:translateX(-110%);animation:sheen 5s ease-in-out infinite}
@@ -253,6 +256,7 @@ footer{color:var(--faint);font-size:12px;padding:0 16px 18px}
 @keyframes pulseBad{0%{box-shadow:0 0 0 0 rgba(240,99,99,.8)}100%{box-shadow:0 0 0 8px rgba(240,99,99,0)}}
 @keyframes sheen{0%,62%{transform:translateX(-110%)}100%{transform:translateX(110%)}}
 @keyframes drift{to{background-position:100% 0}}
+@keyframes pop{from{opacity:0;transform:scale(.97)}}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}}
 @keyframes nudge{50%{transform:translateX(5px)}}
 /* 动效什么时候放（motion.js 的闸门）：图刚画出来、数据刚变、人在页面上动鼠标 / 键盘时放一小段，之后 body.calm——上面那些一直循环的

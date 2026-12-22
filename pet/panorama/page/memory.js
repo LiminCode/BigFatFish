@@ -40,6 +40,6 @@ box.addEventListener('click', ev => {
   if (ev.target.closest('[data-only]')) { only = !only; return draw(); }
   const see = ev.target.closest('[data-store]'); if (see && openFile) openFile(see.dataset.store, see.dataset.title, see.dataset.path); }, on);
 /* Esc 一次只关最上面那一层：文件查看面板先处理并标记了这次按键，这里就不动 */
-document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !box.hidden && !ev.defaultPrevented) close(); }, on);
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !box.hidden && !ev.defaultPrevented) { ev.preventDefault(); close(); } }, on);
 return {open, close};
 }

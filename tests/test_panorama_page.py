@@ -30,7 +30,7 @@ function _el() {
 }
 var document = {getElementById: function (id) { return _els[id] || (_els[id] = _el()); },
   querySelectorAll: function () { return []; }, body: _el(), documentElement: {lang: ''}, title: '', visibilityState: 'visible',
-  addEventListener: function (type, fn) { _docListeners[type] = fn; }};
+  addEventListener: function (type, fn) { var before = _docListeners[type]; _docListeners[type] = before ? function (ev) { before(ev); fn(ev); } : fn; }};
 var addEventListener = function () { _listeners++; }, navigator = {};
 // 动效闸门（motion.js）的闹钟（回调叫 calmDown）单放在 _calm 里：数 timers 的测试不用管它，要它到点的测试自己取
 var _calm = [];
@@ -128,7 +128,7 @@ def test_page_script_lays_out_every_tile_and_routes_every_line(engine, wsl):
     graph = sources.build(samples.facts(wsl=wsl))
     out = _run(engine, graph)
     markup = out["map"]
-    assert markup.count('class="tile ') == len([n for n in graph["nodes"] if not n.get("parent")])    # 收着的子磁贴不画（见 test_panorama_folder）
+    assert markup.count('class="tile ') == len(graph["nodes"])
     assert markup.count('<g class="edge ') == len(graph["edges"])
     assert "NaN" not in markup and "undefined" not in markup and "Infinity" not in markup
     assert out["width"] > 600 and out["height"] > 300
@@ -141,7 +141,7 @@ def test_every_tile_sits_inside_the_map_and_no_two_tiles_overlap(engine):
     i18n.set_language("zh")
     out = _run(engine, sources.build(samples.facts()))
     boxes = [tuple(float(v) for v in m) for m in
-             re.findall(r'class="tile [^"]*" data-id="[^"]+" style="left:([\d.]+)px;top:([\d.]+)px;width:([\d.]+)px;height:([\d.]+)px', out["map"])]
+             re.findall(r'class="tile [^"]*" data-id="[^"]+" style="left:([\d.]+)px;top:([\d.]+)px;width:([\d.]+)px;height:([\d.]+)px', out["map"].partition('<div class="fly ')[0])]      # 悬浮面板里的见 test_panorama_folder
     assert len(boxes) > 20
     for x, y, w, h in boxes:
         assert x >= 0 and y >= 0 and x + w <= out["width"] and y + h <= out["height"]

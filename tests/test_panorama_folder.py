@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""配置全景的「大肥鱼设置」：只通到一组设置、图上没有线的那几块收在一块磁贴里，点开才展开成子磁贴。"""
+"""配置全景的「大肥鱼设置」：只通到一组设置、图上没有线的那几块收在一块磁贴里，点开时子磁贴
+浮在地图上面，整张图的布局不动。"""
 from __future__ import annotations
 
 import json
@@ -22,10 +23,19 @@ var clicks = {}, asked = [];
 ['map', 'detail', 'quests'].forEach(function (id) { document.getElementById(id).addEventListener = function (type, fn) { if (type === 'click') clicks[id] = fn; }; });
 function api(path) { asked.push(path); return {then: function () { return this; }}; }
 api.patch = api.post = api;
-function clickTile(id) { clicks.map({target: {closest: function (sel) { return sel === '.tile' ? {dataset: {id: id}} : null; }}}); }
-function clickQuest(id) { clicks.quests({target: {closest: function (sel) { return sel === '[data-go]' ? {dataset: {go: id}} : null; }}}); }
-function look(view) { var el = document.getElementById; return {map: el('map').innerHTML, detail: el('detail').innerHTML, height: view.height,
-  width: view.width, selected: view.capture().selected, saved: saved, asked: asked}; }
+function at(kind, data) { return {target: {closest: function (sel) { return sel === kind ? {dataset: data} : null; }}}; }
+function clickTile(id) { clicks.map(at('.tile', {id: id})); }
+function clickMap(kind) { clicks.map(at(kind || 'nothing', {})); }
+function clickQuest(id) { clicks.quests(at('[data-go]', {go: id})); }
+function esc_(used) { _docListeners.keydown({key: 'Escape', defaultPrevented: !!used, preventDefault: function () {}}); }
+/* 地图里的磁贴和悬浮面板：只记 class 的开关 */
+var classes = {}, draws = 0, markup = '', map = document.getElementById('map');
+function node(kind, id) { var key = kind + id; return {dataset: kind === 'fly' ? {fly: id} : {id: id}, classList: {toggle: function (c, on) { (classes[key] = classes[key] || {})[c] = !!on; }}}; }
+map.querySelectorAll = function (sel) { return sel === '.fly' ? [node('fly', 'f_settings')] : sel === '.tile.folder' ? [node('tile', 'f_settings')]
+  : sel === '.tile' ? ['f_settings', 'f_general', 'f_tts'].map(function (id) { return node('tile', id); }) : []; };
+Object.defineProperty(map, 'innerHTML', {get: function () { return markup; }, set: function (v) { markup = v; draws++; }});
+function look(view) { var el = document.getElementById; return {map: markup, detail: el('detail').innerHTML, height: view.height, draws: draws, classes: classes,
+  open: !!(classes.flyf_settings || {}).open, pop: !!(classes.flyf_settings || {}).pop, width: view.width, selected: view.capture().selected, saved: saved, asked: asked}; }
 """
 
 
@@ -58,9 +68,17 @@ def _page(engine, steps: str, *, before: str = "", graph: dict | None = None, ap
                      + steps + "\nreturn JSON.stringify(look(view));")
 
 
-def _boxes(markup: str) -> dict:
+def _tiles(markup: str) -> dict:
     found = re.findall(r'class="tile [^"]*" data-id="([^"]+)" style="left:([\d.]+)px;top:([\d.]+)px;width:([\d.]+)px;height:([\d.]+)px', markup)
     return {node_id: tuple(float(v) for v in box) for node_id, *box in found}
+
+
+def _split(markup: str) -> tuple[dict, dict, dict]:
+    """→ (地图上的磁贴, 面板里的磁贴, 面板)。面板画在最后；里面的坐标相对面板。"""
+    before, _, inside = markup.partition('<div class="fly ')
+    panel = re.match(r'(\w+)" data-fly="([^"]+)" style="left:([\d.]+)px;top:([\d.]+)px;width:([\d.]+)px;height:([\d.]+)px;--ay:([\d.]+)px', inside)
+    side, owner, *box = panel.groups()
+    return _tiles(before), _tiles(inside), {"side": side, "owner": owner, "box": tuple(map(float, box[:4])), "ay": float(box[4])}
 
 
 # ───────────────────────── 图 ─────────────────────────
@@ -69,7 +87,7 @@ def test_the_fishs_own_settings_live_in_one_folder_at_the_end_of_its_column():
     graph = _graph()
     column = [n["id"] for n in graph["nodes"] if (n["region"], n["col"]) == ("win", 2)]
     assert {"f_general", "f_voice_chime", "f_link_sounds", "f_session_fish", "f_session_history"} == set(_kids(graph))
-    assert column[column.index(FOLDER) + 1:] == _kids(graph), "子磁贴紧跟着它，它后面没有别的磁贴：展开时别的都不挪"
+    assert column[column.index(FOLDER) + 1:] == _kids(graph), "它排在这一列最后，子磁贴按功能表的先后"
     folder = next(n for n in graph["nodes"] if n["id"] == FOLDER)
     assert folder["folder"] is True and folder["title"] == "大肥鱼设置" and "5" in folder["sub"]
 
@@ -88,64 +106,75 @@ def test_only_tiles_without_lines_and_with_a_settings_group_go_in():
             assert feature.settings_group in groups and not feature.writes and feature.route == "link", feature.id
 
 
-# ───────────────────────── 展开、收起 ─────────────────────────
+# ───────────────────────── 悬浮面板 ─────────────────────────
 
-def test_the_folder_starts_closed_and_a_click_unfolds_its_tiles_below_it(engine):
-    kids = _kids(_graph())
-    closed, opened = _page(engine, ""), _page(engine, f"clickTile('{FOLDER}');")
-    assert not set(kids) & set(_boxes(closed["map"])) and FOLDER in _boxes(closed["map"])
-    before, after = _boxes(closed["map"]), _boxes(opened["map"])
-    assert set(after) == set(before) | set(kids)
-    fx, fy, fw, fh = after[FOLDER]
-    top = fy + fh
-    for kid in kids:
-        x, y, w, h = after[kid]
-        assert x > fx and x + w == fx + fw and y >= top, f"{kid} 往里缩一点、接在下面"
-        top = y + h
-    sinks = {n["id"] for n in _graph()["nodes"] if n.get("anchor") == "bottom"}          # 贴底的那几块（知识库克隆）跟着底边走
-    moved = {k for k in before if k not in sinks and before[k] != after[k]}
-    assert not moved, "别的磁贴一块没动"
-    assert opened["selected"] == FOLDER and opened["saved"]["panorama-folders"] == FOLDER
-    assert "已连通" not in opened["detail"], "它不是一条线的一头，没有「连通」可说"
-    assert opened["width"] == closed["width"], "不变宽：页面按总宽缩放"
+def test_the_tiles_inside_take_no_room_on_the_map(engine):
+    """有没有子磁贴，整张图（大小、每块磁贴、每条线）都一样。"""
+    graph, bare = _graph(), _graph()
+    bare["nodes"] = [n for n in bare["nodes"] if n.get("parent") != FOLDER]
+    full, empty = _page(engine, "", graph=graph), _page(engine, "", graph=bare)
+    assert (full["width"], full["height"]) == (empty["width"], empty["height"])
+    assert _split(full["map"])[0] == _split(empty["map"])[0]
+    for pattern in (r'class="rail" d="([^"]+)"', r'class="(?:region|band|frame)[^>]*style="([^"]+)"'):
+        assert re.findall(pattern, full["map"]) == re.findall(pattern, empty["map"]) != []
 
 
-def test_nothing_overlaps_when_it_is_open(engine):
-    boxes = sorted(_boxes(_page(engine, f"clickTile('{FOLDER}');")["map"]).items())
+@pytest.mark.parametrize("wsl", [True, False])
+def test_the_panel_sits_beside_its_tile_inside_the_map(engine, wsl):
+    graph = _graph() if wsl else sources.build({**samples.facts(), "wsl": None})
+    out = _page(engine, "", graph=graph)
+    tiles, inside, panel = _split(out["map"])
+    (x, y, w, h), (fx, fy, fw, fh) = panel["box"], tiles[FOLDER]
+    assert panel["owner"] == FOLDER and set(inside) == set(_kids(graph))
+    assert x >= fx + fw or x + w <= fx, "不盖住它自己那块：再点一次要点得到"
+    assert 0 <= x and x + w <= out["width"] and 0 <= y and y + h <= out["height"]
+    assert y + panel["ay"] == fy + fh / 2 and 7 <= panel["ay"] <= h - 7, "小三角对着那块磁贴"
+    boxes = sorted(inside.items())
     for index, (a, (ax, ay, aw, ah)) in enumerate(boxes):
+        assert 0 < ax and ax + aw < w and 0 < ay and ay + ah < h, a
         for b, (bx, by, bw, bh) in boxes[index + 1:]:
             assert ax + aw <= bx or bx + bw <= ax or ay + ah <= by or by + bh <= ay, f"{a} 和 {b} 叠在一起了"
 
 
-def test_a_second_click_folds_it_back_to_exactly_the_first_picture(engine):
-    """走线把算出来的东西记在线上：不带进下一次，来回一趟才和原来一样。"""
-    closed = _page(engine, "")
+def test_a_click_opens_it_and_a_second_click_closes_it_without_drawing_again(engine):
+    closed, opened = _page(engine, ""), _page(engine, f"clickTile('{FOLDER}');")
+    assert not closed["open"] and opened["open"] and opened["pop"] and opened["classes"]["tile" + FOLDER]["open"]
+    assert opened["selected"] == FOLDER and "已连通" not in opened["detail"], "它不是一条线的一头，没有「连通」可说"
+    assert opened["draws"] == 1 and opened["map"] == closed["map"] and opened["height"] == closed["height"]
     back = _page(engine, f"clickTile('{FOLDER}'); clickTile('{FOLDER}');")
-    assert back["selected"] is None and back["saved"]["panorama-folders"] == ""
-    assert _boxes(back["map"]) == _boxes(closed["map"])
-    assert re.findall(r' d="([^"]+)"', back["map"]) == re.findall(r' d="([^"]+)"', closed["map"])
+    assert not back["open"] and back["selected"] is None and back["saved"].get("panorama-folders") is None
 
 
-def test_it_stays_open_for_the_next_visit_and_when_new_data_arrives(engine):
-    kids = set(_kids(_graph()))
-    again = _page(engine, "", before=f"saved['panorama-folders'] = '{FOLDER}';")
-    assert kids <= set(_boxes(again["map"]))
+def test_picking_a_tile_inside_keeps_it_open_and_everything_else_closes_it(engine):
+    start = f"clickTile('{FOLDER}'); clickTile('f_general');"
+    inside = _page(engine, start)
+    assert inside["open"] and inside["selected"] == "f_general"
+    again = _page(engine, start + "clickTile('f_general');")
+    assert again["open"] and again["selected"] == FOLDER, "再点子磁贴是退回那一块，不是整个收起"
+    assert _page(engine, start + "clickMap('.fly');")["selected"] == "f_general", "点在面板的空隙里什么也不发生"
+    for close in (f"clickTile('{FOLDER}');", "clickMap();", "clickTile('f_tts');", "esc_();"):
+        assert not _page(engine, start + close)["open"], close
+    assert _page(engine, start + "esc_(true);")["open"], "这次 Esc 是关上面那个窗口用的"
+
+
+def test_new_data_keeps_it_open_without_popping_again_and_a_new_visit_starts_closed(engine):
     data = json.dumps(render.page_data(_graph()), ensure_ascii=False)
     redrawn = _page(engine, f"clickTile('{FOLDER}'); clickTile('f_general'); var kept = view.capture(); view.dispose(); view = start({data}, kept, api);")
-    assert kids <= set(_boxes(redrawn["map"])) and redrawn["selected"] == "f_general"
+    assert redrawn["open"] and not redrawn["pop"] and redrawn["selected"] == "f_general"
+    assert not _page(engine, "", before=f"saved['panorama-folders'] = '{FOLDER}';")["open"]
 
 
 # ───────────────────────── 从别处找到收着的那块 ─────────────────────────
 
-def test_the_jump_from_the_settings_window_unfolds_the_tile_and_opens_its_form(engine):
+def test_the_jump_from_the_settings_window_shows_the_tile_and_opens_its_form(engine):
     out = _page(engine, "if (!view.openSettings('general')) throw new Error('refused');")
-    assert out["asked"] == ["/api/settings/general"] and out["selected"] == "f_general" and "f_general" in _boxes(out["map"])
+    assert out["asked"] == ["/api/settings/general"] and out["selected"] == "f_general" and out["open"]
 
 
-def test_going_to_a_folded_tile_unfolds_it(engine):
+def test_going_to_a_tile_inside_opens_the_panel(engine):
     for steps in ("view.select('f_voice_chime');", "clickQuest('f_voice_chime');"):
         out = _page(engine, steps)
-        assert out["selected"] == "f_voice_chime" and "f_voice_chime" in _boxes(out["map"]), steps
+        assert out["selected"] == "f_voice_chime" and out["open"], steps
 
 
 def test_the_folders_own_details_open_each_group_directly(engine):
@@ -157,10 +186,7 @@ def test_the_folders_own_details_open_each_group_directly(engine):
 
 
 def test_searching_lights_the_folder_when_the_hit_is_inside_it(engine):
-    out = _page(engine, """
-        var tiles = {}; ['%s', 'f_general', 'f_tts'].forEach(function (id) { tiles[id] = {dataset: {id: id}, classList: {toggle: function (c, on) { tiles[id][c] = !!on; }}}; });
-        document.getElementById('map').querySelectorAll = function (sel) { return sel === '.tile' ? Object.keys(tiles).map(function (k) { return tiles[k]; }) : []; };
-        var typed; document.getElementById('q').addEventListener = function (type, fn) { typed = fn; };
-        view.dispose(); view = start(DATA, undefined, api); typed({target: {value: '语言、窗口'}});
-        saved.lit = [tiles['%s'].on, tiles.f_tts.on];""" % (FOLDER, FOLDER))
-    assert out["saved"]["lit"] == [True, False]
+    out = _page(engine, "typed({target: {value: '语言、窗口'}});",
+                before="var typed; document.getElementById('q').addEventListener = function (type, fn) { typed = fn; };")
+    assert out["classes"]["tile" + FOLDER]["on"] and out["classes"]["tilef_general"]["on"] and not out["classes"]["tilef_tts"]["on"]
+    assert not out["open"]
