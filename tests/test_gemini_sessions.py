@@ -224,3 +224,16 @@ def test_gemini_names_never_reach_the_voice_service():
     wire = inspect.unwrap(PetApp._wire_waiting_callout)
     wire(shell)
     assert [item["agent"] for item in shell.waiting_callout._sessions()] == ["claude"]
+
+
+@pytest.mark.parametrize("agent", claude_session_info.CLIENT_AGENTS)
+def test_a_client_chat_without_a_folder_survives_a_restart_of_the_pet(tmp_path, agent):
+    """2026-12-21 实机：「最近的对话」丢掉没有目录的行，客户端里的对话都没有目录，重启后一只鱼都没认领回来。"""
+    path = tmp_path / "history.json"
+    first = claude_session_history.SessionHistory(path)
+    first.record(agent, A, title="样例", entrypoint=agent)
+    first.record("claude", "00000001-0000-4000-8000-000000000000", title="还不知道目录")
+    assert first.save()
+    again = claude_session_history.SessionHistory(path)
+    again.load()
+    assert [entry.key for entry in again.entries()] == [(agent, A)]
