@@ -9,6 +9,7 @@ import {settingsPanel} from './settings.js';
 import {actionButton, runAction} from './repair.js';
 import {timelinePanel} from './timeline.js';
 import {motionGate} from './motion.js';
+import {themeSwitch} from './theme.js';
 
 /* 详情里列表的状态放在模块里（不随重画丢）：哪些条目展开着（磁贴 id + 条目名）、每块磁贴的筛选词、「全部展开」。
    「全部展开」和右栏宽度还存 localStorage——只是这个浏览器的便利，不进配置。 */
@@ -19,6 +20,7 @@ let expandAll = store.get('panorama-rows') === 'all';
 /* 动效闸门，整页一个（不随重画重建）：线只在图刚画出来 / 数据刚变 / 人在页面上动的那一小段时间里流，之后停成静止画面；
    顶栏「动效：开 / 关」的选择也记在这个浏览器里，模块一装载就照着摆好——选了「关」的，图还没画就是静止的（见 motion.js）。 */
 const motion = motionGate(document, {store, key: 'panorama-motion'});
+const theme = themeSwitch(document, store, 'panorama-theme');      /* 明暗：同样整页一个 */
 
 export function interact(M, E, map, kept, api, folders) {
 const {G, R, N, W, H} = M;
@@ -139,6 +141,10 @@ document.getElementById('title').textContent = S.title;
 document.getElementById('q').placeholder = S.search_placeholder;
 document.getElementById('motion').textContent = motion.still() ? S.motion_off : S.motion_on;
 document.getElementById('motion').title = S.motion_tip || '';
+/* 明暗的钮：写的是点了会换成什么（和会话看板一样） */
+const themeBtn = document.getElementById('theme'), sayTheme = now => { themeBtn.textContent = now === 'dark' ? S.sessions_theme_light : S.sessions_theme_dark; };
+sayTheme(theme.follow((G.page || {}).theme)); themeBtn.title = S.theme_tip || '';
+themeBtn.addEventListener('click', () => sayTheme(theme.flip()), on);
 document.getElementById('memory-open').textContent = S.memory_button;
 document.getElementById('memory-open').addEventListener('click', () => memo.open(), on);
 document.getElementById('quests-title').textContent = S.quests_title;

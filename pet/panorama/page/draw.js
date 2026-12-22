@@ -1,7 +1,7 @@
 /* 画：把算好的版面和走线变成标记，写进地图。只画，不接任何交互。
    fresh：刚展开的那块磁贴的 id——它的子磁贴放一次入场动画，别的不动。
    注意：页面带「只许同源脚本」的内容策略，这里不能生成内联脚本或 on* 属性。 */
-import {esc, soften, tint, ICONS} from './util.js';
+import {esc, soften, tint, pale, ICONS} from './util.js';
 import {PADT, BRIDGE} from './layout.js';
 
 export function draw(M, E, redraw, served, fresh) {
@@ -15,9 +15,10 @@ const face = a => `<button class="face" data-action="${esc(a.name)}" data-words=
 const map = document.getElementById('map');
 map.classList.toggle('redraw', !!redraw);     /* 原地重画时磁贴不再重放入场动画（样式里 .map.redraw） */
 map.style.width = W + 'px'; map.style.height = H + 'px';
-let html = G.zones.map(z => `<div class="band" style="left:${z.x - 12}px;top:8px;width:${z.w + 24}px;height:${H - 16}px;--zc:${soften(z.accent, .55, .95)};background:${tint(z.accent, .135)}"><b>${esc(z.title)}</b></div>`).join('');
+/* 账号带和分区的底色随账号的强调色走，深浅各算一份（-d / -l），用哪份由样式表按主题挑：换主题不用重画 */
+let html = G.zones.map(z => `<div class="band" style="left:${z.x - 12}px;top:8px;width:${z.w + 24}px;height:${H - 16}px;--zc-d:${soften(z.accent, .55, .95)};--zc-l:${soften(z.accent, .9, .62)};--bf-d:${tint(z.accent, .135)};--bf-l:${pale(z.accent, .05, .97)}"><b>${esc(z.title)}</b></div>`).join('');
 html += G.regions.map(r => { const a = Z[r.zone].accent;
-  return `<div class="region p-${r.pattern}" style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;--rf:${tint(a, .2)};--rb:${tint(a, .36)}"><span>${esc(r.title)}<small>${esc(r.sub || '')}</small></span></div>`; }).join('');
+  return `<div class="region p-${r.pattern}" style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;--rf-d:${tint(a, .2)};--rb-d:${tint(a, .36)};--rf-l:${pale(a, .075, .945)};--rb-l:${pale(a, .22, .76)}"><span>${esc(r.title)}<small>${esc(r.sub || '')}</small></span></div>`; }).join('');
 html += (G.groups || []).map(g => { const m = G.nodes.filter(n => n.group === g.id); if (!m.length) return '';
   const x0 = Math.min(...m.map(n => n.x)) - 10, y0 = Math.min(...m.map(n => n.y)) - 10, x1 = Math.max(...m.map(n => n.x + n.w)) + 10, y1 = Math.max(...m.map(n => n.y + n.h)) + 10;
   return `<div class="frame" style="left:${x0}px;top:${y0}px;width:${x1 - x0}px;height:${y1 - y0}px"></div>`; }).join('');

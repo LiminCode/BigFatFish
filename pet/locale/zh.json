@@ -2209,6 +2209,7 @@
   "panorama.ui.search_placeholder": "搜索：Notion、CLAUDE.md、effort…",
   "panorama.ui.motion_on": "动效：开",
   "panorama.ui.motion_off": "动效：关",
+  "panorama.ui.theme_tip": "只换这张图的明暗，记在这台机器上；肥鱼别的窗口不变",
   "panorama.ui.motion_tip": "开：图刚画出来、数据刚变、或者你在页面上动鼠标 / 键盘时，线流动大约 12 秒，之后停成静止画面（常开着也不占 CPU）。关：一直静止。选择记在这个浏览器里。",
   "panorama.ui.help_title": "怎么看这张图",
   "panorama.ui.help_text": "点任意一块：亮起来的是它用到的一切，以及会用到它的一切，其余变暗。\n\n线在流动 = 这条路通着，流得快的是这次亲自探到的；琥珀色在闪 = 要你处理；红线中间断开 = 坏了；灰点线 = 本机探测不到；很淡 = 功能没启用。\n\n上面的线路按钮只看一条线；搜索框按名字找，connector 的名字也能搜。",
