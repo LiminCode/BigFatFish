@@ -249,6 +249,7 @@
   「会话小鱼设置…」跳到页面。`dsh` 在五组里都是 `not_editable`（DSH 菜单项已下线）；
   提示音那一组每个时刻两项——开关、「用哪个声音」（`choice_or_text`：内置几个用 `labels` 配文字，自填就是音频文件路径）——
   「用哪个声音」带 `action="preview_sound"`，页面上多一个「试听」按钮（动作，不是设置；见[配置全景](config-panorama.md)「动作：设置项旁边的「试听」」）。
+  搬来的组在图上要有一块磁贴；如果它只通到这组设置、没有连线，`features.FEATURES` 那一行写 `in_folder=True`，收进「大肥鱼设置」。
   一项设置要带动作按钮时，`Setting.action` 写 `settings_table.ACTIONS` 里的名字，处理器在 `pet/panorama/actions.py` 登记；
   `custom_agents`（自定义联动 Agent 的 `{key, name, path}` 列表）2026-11-20 起在「本机联动」组里用 `records` 控件改，存了就
   热生效（`AgentLinkManager.apply_config` → `_sync_custom_agents`：新增的建、删掉的停并移除、改了路径的重建、只改名的换名），

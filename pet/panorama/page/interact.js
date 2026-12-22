@@ -13,14 +13,14 @@ import {motionGate} from './motion.js';
 /* 详情里列表的状态放在模块里（不随重画丢）：哪些条目展开着（磁贴 id + 条目名）、每块磁贴的筛选词、「全部展开」。
    「全部展开」和右栏宽度还存 localStorage——只是这个浏览器的便利，不进配置。 */
 const expanded = new Set(), filters = new Map();
-const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+export const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
                set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 隐私窗口等 */ } }};
 let expandAll = store.get('panorama-rows') === 'all';
 /* 动效闸门，整页一个（不随重画重建）：线只在图刚画出来 / 数据刚变 / 人在页面上动的那一小段时间里流，之后停成静止画面；
    顶栏「动效：开 / 关」的选择也记在这个浏览器里，模块一装载就照着摆好——选了「关」的，图还没画就是静止的（见 motion.js）。 */
 const motion = motionGate(document, {store, key: 'panorama-motion'});
 
-export function interact(M, E, map, kept, api) {
+export function interact(M, E, map, kept, api, folders) {
 const {G, R, N, W, H} = M;
 const S = G.strings, STATE = S.state, ESTATE = S.edge_state;
 const off = new AbortController(), on = {signal: off.signal};
@@ -30,7 +30,7 @@ const panel = settingsPanel(api, S);      /* 整页只有一个，重画时拿�
 const tl = timelinePanel(api, S);        /* 右栏里的时间轴：同样整页一个，跨重画开着（见 timeline.js） */
 /* 动作按钮：show=panel 的在右栏里看，不发；别的照旧发。用户自己点了磁贴 / 跳到某块磁贴（pick）就把详情放回来 */
 const press = act => act.disabled ? undefined : act.dataset.show === 'panel' ? tl.openFrom(act) : runAction(api, S, act);
-const pick = id => { if (id) tl.close(); select(id); };
+const pick = id => { if (id) tl.close(); if (!id || N[id] || !folders.show(id)) select(N[id] ? id : null); };
 /* 「查看」按钮：从肥鱼打开的页面才有服务可问；离线快照里按钮是灰的，悬停说明为什么 */
 const viewBtn = (store, title, cls) => `<button class="${cls}" data-view="${esc(store)}" data-title="${esc(title)}"${api ? '' : ` disabled title="${esc(S.view_needs_service)}"`}>${esc(S.view)}</button>`;
 let selected = null, lineOn = null, lastRows = new Map();
@@ -48,7 +48,9 @@ function select(id) { selected = id; lineOn = null; document.getElementById('q')
   if (!id) { paint(null, null); detail(null); return; }
   const n = N[id], seeds = n.head ? G.nodes.filter(m => m.group === n.group).map(m => m.id) : [id], ns = new Set(), es = new Set();
   seeds.forEach(k => { const t = trace(k); t.ns.forEach(x => ns.add(x)); t.es.forEach(x => es.add(x)); });
-  paint(ns, es); detail(id); }
+  /* 会展开的磁贴和它的子磁贴没有连线，没有什么可追踪：只描边，不把整张图压暗 */
+  if (n.folder || n.parent) paint(null, null); else paint(ns, es);
+  detail(id); }
 function detail(id) { const box = document.getElementById('detail');
   if (!id) { box.innerHTML = `<h2>${esc(S.help_title)}</h2><p class="hint">${esc(S.help_text).split('\n').join('<br>')}</p>`; return; }
   const n = N[id], k = G.kinds[n.kind] || {}, out = E.filter(e => e.from === id), inn = E.filter(e => e.to === id), src = n.source || {};
@@ -71,7 +73,7 @@ function detail(id) { const box = document.getElementById('detail');
     (rows.some(r => r.more) ? `<button class="peek" data-expand-all="1">${esc(expandAll ? S.collapse_all : S.expand_all)}</button>` : '') + '</div>';
   const nb = (list, key) => list.map(e => `<button data-go="${e[key]}"><i class="dot ${e.state === 'broken' ? 'bad' : e.state}"></i>${esc(N[e[key]].title)}${e.label ? ' · ' + esc(e.label) : ''}<span style="color:var(--muted)">${ESTATE[e.state]}</span></button>`).join('');
   box.innerHTML = `<h2>${esc(k.name || n.kind)} · ${esc(R[n.region].title)}</h2><h3>${esc(n.title)}</h3>
-    <div style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-top:4px"><i class="dot ${n.state}"></i>${STATE[n.state] || ''}</div>
+    ${n.folder ? '' : `<div style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-top:4px"><i class="dot ${n.state}"></i>${STATE[n.state] || ''}</div>`}
     <dl class="kv">${(n.facts || []).filter(f => f[1] !== undefined && f[1] !== null && f[1] !== '').map(([a, b]) => `<dt>${esc(a)}</dt><dd>${when(b)}</dd>`).join('')}</dl>
     ${rows.length ? tools + `<div class="list">${rows.map(r => `<div class="item" data-row="${esc(r.name)}"${rowMatches(r, q) ? '' : ' hidden'}><div class="row">` +
       (r.more ? `<button class="fold" data-toggle="${esc(r.name)}" aria-expanded="${open(r)}">${open(r) ? '▾' : '▸'}</button>` : '<i class="fold-gap"></i>') +
@@ -80,16 +82,21 @@ function detail(id) { const box = document.getElementById('detail');
     ${src.path ? `<div class="path">${esc(src.path)}${src.key ? '<br>→ ' + esc(src.key) : ''}</div>` : ''}
     <div class="btns">${(n.actions ? n.actions.map(a => ({action: a})) : todo ? [todo] : []).map(q => actionButton(S, q, api).replace(' mini', '')).join('')}${n.settings ? `<button class="btn" data-settings="${esc(n.settings)}" data-title="${esc(n.title)}"${api ? '' : ` disabled title="${esc(S.settings_needs_service)}"`}>${esc(S.settings_open)}</button>` : ''}${n.view ? viewBtn(n.view, n.title, 'btn') : ''}${n.memory ? `<button class="btn" data-memory="1">${esc(S.memory_button)}</button>` : ''}${link ? `<a class="btn" href="${esc(link)}">${esc(S.open_vscode)}</a>` : ''}${src.path ? `<button class="btn" data-copy="${esc(src.path)}">${esc(S.copy_path)}</button>` : ''}
       ${n.page ? `<span class="btn ghost" title="${esc(S.settings_hint)}">${esc(S.settings_at.replace('{page}', n.page))}</span>` : ''}</div>
+    ${n.folder ? `<h2 style="margin-top:14px">${esc(S.folder_inside)}</h2><div class="nb">${folders.all.filter(m => m.parent === id).map(m =>
+      `<button data-settings="${esc(m.settings)}" data-title="${esc(m.title)}"${api ? '' : ` disabled title="${esc(S.settings_needs_service)}"`}><i class="dot ${m.state}"></i>${esc(m.title)}</button>`).join('')}</div>` : ''}
     ${out.length ? `<h2 style="margin-top:14px">${esc(S.uses)}</h2><div class="nb">${nb(out, 'to')}</div>` : ''}
     ${inn.length ? `<h2 style="margin-top:14px">${esc(S.used_by)}</h2><div class="nb">${nb(inn, 'from')}</div>` : ''}`; }
 function pickLine(k) { select(null); lineOn = k;
   document.querySelectorAll('#lines .chip').forEach(x => x.classList.toggle('active', x.dataset.line === k)); if (!k) return;
   const ns = new Set(), es = new Set(); E.forEach((e, i) => { if (e.line === k) { es.add(i); ns.add(e.from); ns.add(e.to); } }); paint(ns, es); }
 function search(text) { const q = text.trim().toLowerCase(); if (!q) return paint(null, null);
-  paint(new Set(G.nodes.filter(n => [n.title, n.sub, ...(n.lines || []), (G.kinds[n.kind] || {}).name, ...(n.facts || []).reduce((all, f) => all.concat(f), []), ...(n.items || []).map(p => p.name), ...(n.items || []).reduce((all, p) => all.concat((p.more || []).map(m => m[1])), []), (n.source || {}).path, (n.source || {}).key].join(' ').toLowerCase().includes(q)).map(n => n.id)), new Set()); }
+  /* 收着的子磁贴搜到了：亮的是收着它的那一块 */
+  paint(new Set(folders.all.filter(n => [n.title, n.sub, ...(n.lines || []), (G.kinds[n.kind] || {}).name, ...(n.facts || []).reduce((all, f) => all.concat(f), []), ...(n.items || []).map(p => p.name), ...(n.items || []).reduce((all, p) => all.concat((p.more || []).map(m => m[1])), []), (n.source || {}).path, (n.source || {}).key].join(' ').toLowerCase().includes(q)).map(n => N[n.id] ? n.id : n.parent)), new Set()); }
 map.addEventListener('click', ev => { const act = ev.target.closest('[data-action]');      /* 磁贴正面的按钮：只发动作，不选中磁贴 */
   if (act) { press(act); return; }
-  const t = ev.target.closest('.tile'); pick(t ? (t.dataset.id === selected && !tl.isOpen() ? null : t.dataset.id) : null); }, on);
+  const t = ev.target.closest('.tile');
+  if (t && N[t.dataset.id].folder) { tl.close(); folders.toggle(t.dataset.id); return; }
+  pick(t ? (t.dataset.id === selected && !tl.isOpen() ? null : t.dataset.id) : null); }, on);
 /* 列表内筛选：不重画（重画会丢掉输入焦点），只改每条的 hidden */
 function applyFilter(id) { const q = filters.get(id) || '';
   document.getElementById('detail').querySelectorAll('.list .item').forEach(it => { const r = lastRows.get(it.dataset.row); it.hidden = !!r && !rowMatches(r, q); }); }
@@ -107,7 +114,7 @@ document.getElementById('detail').addEventListener('click', ev => {
 document.getElementById('quests').innerHTML = !G.quests.length ? `<p class="hint">${esc(S.no_quests)}</p>` : G.quests.map(q => `<div class="quest" data-go="${q.node}"><i class="dot ${q.sev}"></i><span>${esc(q.text)}</span>${actionButton(S, q, api)}</div>`).join('');
 document.getElementById('quests').addEventListener('click', ev => {
   const act = ev.target.closest('[data-action]'); if (act) return press(act);
-  const q = ev.target.closest('[data-go]'); if (q && N[q.dataset.go]) pick(q.dataset.go); }, on);
+  const q = ev.target.closest('[data-go]'); if (q) pick(q.dataset.go); }, on);
 document.getElementById('lines').innerHTML = Object.entries(G.lines).map(([k, l]) => `<button class="chip" data-line="${k}" title="${esc(l.tip)}"><i style="background:${l.color}"></i>${esc(l.name)}</button>`).join('');
 document.getElementById('lines').addEventListener('click', ev => { const c = ev.target.closest('[data-line]'); if (!c) return;
   pickLine(c.dataset.line === lineOn ? null : c.dataset.line); }, on);

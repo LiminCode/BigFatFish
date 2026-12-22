@@ -60,7 +60,10 @@ class Graph:
 
     def node(self, node_id: str, region: str, col: int, kind: str, title: str, sub: str = "", state: str = "ok",
              size: str = "std", **extra) -> str:
-        """``extra``：icon lines badge facts items source page settings group head anchor gap heading view memory actions（空值不写进去）。
+        """``extra``：icon lines badge facts items source page settings group head anchor gap heading view memory actions folder parent（空值不写进去）。
+
+        ``folder`` / ``parent``：点了会展开的磁贴，和收在它里面的磁贴（``parent`` = 它的 id）。没展开时子磁贴不排版、不画线，
+        所以只收没有连线的；子磁贴要紧跟在它后面加、在同一列。
 
         ``heading``：这块磁贴上方的一行小字，给一列里换了主人的那一段起个头（「肥鱼的数据」「知识库克隆」）。
 
