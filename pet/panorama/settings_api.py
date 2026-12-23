@@ -23,12 +23,14 @@ from __future__ import annotations
 import copy
 from typing import Callable
 
+from .. import model_services
 from .. import settings_table as st
 from ..i18n import t
 from .probes import secret_tail
 
 SecretGet = Callable[[str], str]
 SecretSet = Callable[[str, str], bool]
+SecretDelete = Callable[[str], bool]
 
 
 class Busy(Exception):
@@ -129,6 +131,41 @@ def write(config, group_id: str, body, *, audit, source: str = "page", secret_ge
         audit.append([{"group": group.id, "setting": key, "old": before[key], "new": after[key], "source": source} for key in changed])
     group = _group(config, group_id)                        # 改了地址，有哪几项也可能跟着变
     return {"changed": changed, **describe(group, st.stored(group, config), secret_get)}
+
+
+def add_service(config, group_id: str, *, audit, source: str = "page", secret_get: SecretGet) -> str:
+    """照 ``group_id`` 那个模型服务加一个新的，返回新的组 id。和改设置同一套规矩：先重读、存不上就退回、记审计。"""
+    config.reload()
+    name = t("settings.ai.name_copy", name=_group(config, group_id).name)
+    previous = config.get(model_services.CONFIG_KEY)
+    new = model_services.add_like(config, group_id, name, lambda entry: bool(secret_get(entry)))
+    if not config.save():
+        config.set(model_services.CONFIG_KEY, previous)
+        raise SettingsError(500, "save_failed")
+    audit.append([{"group": new, "setting": "service", "old": None, "new": name, "source": source}])
+    return new
+
+
+def delete_service(config, group_id: str, *, audit, source: str = "page", secret_get: SecretGet, secret_set: SecretSet,
+                   secret_delete: SecretDelete) -> None:
+    """删一个模型服务，连它自己在钥匙串里的 Key。两处要么都删、要么都不动：先删 Key，删不掉就停；配置存不上就把 Key 放回去。"""
+    config.reload()
+    name = _group(config, group_id).name
+    previous = config.get(model_services.CONFIG_KEY)
+    try:
+        entry = model_services.remove(config, group_id)
+    except model_services.InUse:
+        raise SettingsError(409, "in_use") from None
+    key = secret_get(entry) if entry else ""
+    if key and not secret_delete(entry):
+        config.set(model_services.CONFIG_KEY, previous)
+        raise SettingsError(500, "secret_store")
+    if not config.save():
+        config.set(model_services.CONFIG_KEY, previous)
+        if key:
+            secret_set(entry, key)
+        raise SettingsError(500, "save_failed")
+    audit.append([{"group": group_id, "setting": "service", "old": name, "new": None, "source": source}])
 
 
 def _write_secret(group: st.Group, setting: st.Setting, changes: dict, audit, source: str, secret_get: SecretGet | None,

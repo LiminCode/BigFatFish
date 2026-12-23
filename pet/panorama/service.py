@@ -84,6 +84,12 @@ def _secret_set(ref: str, value: str) -> bool:
     return bool(SecretStore().set(ref, value))
 
 
+def _secret_delete(ref: str) -> bool:
+    from ..chat.models import SecretStore
+
+    return bool(SecretStore().delete(ref))
+
+
 def _known_group(config, group_id: str) -> bool:
     """有这一组设置吗（网址里只放认识的组名）。"""
     from .. import settings_table
@@ -119,6 +125,7 @@ class PanoramaService(QObject):
 
     def __init__(self, config, *, health: Callable[[], tuple[str, str]] | None = None,
                  secret_get: Callable[[str], str] | None = None, secret_set: Callable[[str, str], bool] | None = None,
+                 secret_delete: Callable[[str], bool] | None = None,
                  windows: Callable[..., dict] | None = None,
                  wsl: Callable[[], dict] | None = None, write: Callable[[dict, Path], Path] | None = None,
                  open_page: Callable[[str], object] | None = None, open_app: Callable[[str], bool] | None = None,
@@ -132,6 +139,8 @@ class PanoramaService(QObject):
         self._health = health or (lambda: ("unknown", ""))
         self._secret_get = secret_get or _secret_get
         self._secret_set = secret_set or _secret_set        # 页面上存密钥（只进不出，ADR 0034）
+        self._secret_delete = secret_delete or _secret_delete      # 删模型服务时连它的 Key 一起
+        self._refreshes = {"win": 0, "wsl": 0}              # 每一侧重探的编号：先起的后回来，不许盖掉新的
         self._windows = windows or probes.windows_side
         self._wsl = wsl or probes.wsl_side
         self._write = write or (lambda facts, out_dir: render.write(sources.build(facts), out_dir))
@@ -437,6 +446,8 @@ class PanoramaService(QObject):
             log.exception("配置全景：读取配置失败")
             return False
         generation = self._generation
+        self._refreshes[side] += 1
+        turn = self._refreshes[side]
 
         def run() -> None:
             try:
@@ -447,7 +458,7 @@ class PanoramaService(QObject):
                         fresh.setdefault("timing", {})["wsl_s"] = facts["timing"]["wsl_s"]
                 else:
                     fresh = {**facts, "wsl": self._wsl()}
-                if generation != self._generation:      # 期间开了新的一轮：它的结果更新
+                if generation != self._generation or turn != self._refreshes[side]:     # 期间开了新的一轮、又重探了一次：那份更新
                     return
                 self._publish(fresh, out_dir)
                 log.info("配置全景：重探了 %s 一侧，页面已更新", side)
@@ -467,17 +478,32 @@ class PanoramaService(QObject):
                                  secret_set=self._secret_set)
         if out["changed"]:
             log.info("配置全景：改了设置 %s（%s）", group_id, "、".join(out["changed"]))      # 只记是哪几项，不记值
-            if self._apply is not None:
-                try:
-                    self._apply()
-                except Exception:  # noqa: BLE001 - 设置已经存好了；应用链出错不该让页面以为没存上
-                    log.exception("配置全景：应用设置改动时出错")
-            self._settings_dirty = self._busy       # 有一轮采集正在路上：它是拿旧设置开的头，回来时要再盖一次
-            self._republish()
-            side = settings_api.st.resolve(self._config, group_id).reprobe
-            if side:                                # 磁贴上写的是探针读来的（末 4 位、克隆在不在）：只重画功能不会变
-                self.refresh(side)
+            self._after_change(settings_api.st.resolve(self._config, group_id).reprobe)
         return out
+
+    def _after_change(self, side: str) -> None:
+        """（界面线程）设置存好之后：跑应用链，重画功能磁贴；``side`` 是磁贴上的东西靠探针读来的那一侧，要重探。"""
+        if self._apply is not None:
+            try:
+                self._apply()
+            except Exception:  # noqa: BLE001 - 设置已经存好了；应用链出错不该让页面以为没存上
+                log.exception("配置全景：应用设置改动时出错")
+        self._settings_dirty = self._busy           # 有一轮采集正在路上：它是拿旧设置开的头，回来时要再盖一次
+        self._republish()
+        if side:                                    # 磁贴上写的是探针读来的（末 4 位、克隆在不在）：只重画功能不会变
+            self.refresh(side)
+
+    def add_service(self, group_id: str) -> str:
+        """（界面线程）照这个模型服务加一个新的，返回新的组 id。办不成抛 ``SettingsError``。"""
+        new = settings_api.add_service(self._config, group_id, audit=self._audit_log(), secret_get=self._secret_get)
+        self._after_change("win")
+        return new
+
+    def delete_service(self, group_id: str) -> None:
+        """（界面线程）删一个模型服务，连它的 Key。办不成抛 ``SettingsError``，什么都没动。"""
+        settings_api.delete_service(self._config, group_id, audit=self._audit_log(), secret_get=self._secret_get,
+                                    secret_set=self._secret_set, secret_delete=self._secret_delete)
+        self._after_change("win")
 
     def health_changed(self, *_verdict) -> None:
         """（界面线程）岛上的体检器改口了：把新结论换到图上，不重新探测。没有它，切了使用中的模型服务之后，

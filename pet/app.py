@@ -3870,6 +3870,10 @@ class AppShell:
                          # 模型服务：Key 旁边的「测试连接」。使用中的那个通了，岛上的连接图标不用等下一次体检
                          panorama_actions.CHECK_SERVICE_ACTION: panorama_actions.check_service(
                              lambda: self.config, lambda work: self._panorama_service.on_gui(work), passed=self._model_service_works),
+                         panorama_actions.ADD_SERVICE_ACTION: panorama_actions.add_service(
+                             lambda gid: self._panorama_service.add_service(gid)),
+                         panorama_actions.DELETE_SERVICE_ACTION: panorama_actions.delete_service(
+                             lambda gid: self._panorama_service.delete_service(gid)),
                          panorama_actions.CHECK_VOICE_ACTION: panorama_actions.check_voice(
                              lambda: tts_settings.normalize(self.config.get(tts_settings.CONFIG_KEY)),
                              lambda work: self._panorama_service.on_gui(work),

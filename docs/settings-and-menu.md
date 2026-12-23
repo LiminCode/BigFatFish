@@ -11,13 +11,12 @@
 | `pet/modern_settings_dialog.py` | 设置窗口本体：侧栏能力域、把各页的行按 `setting_id` 重新分节、保存；有行数预算 |
 | `pet/theme_tokens.py` | `METRO_TOKENS`（明 / 暗两张令牌表，**唯一的一份**）；`tokens_css()` 把它变成给[配置全景](config-panorama.md)网页的 CSS 变量。不 import Qt |
 | `pet/settings_theme_qss.py` | `metro_stylesheet(dark)`：用令牌表填出设置页的 QSS；仍可从这里 import `METRO_TOKENS` |
-| `pet/settings_widgets.py` | 共享控件：`tilt_transform` / `TiltButton` / `TiltItemDelegate`、`ToggleSwitch`、`ModernSelect`、`ProviderList`、`SettingsTabContainer`（手风琴）、`SETTINGS_DOMAIN_NAV` |
+| `pet/settings_widgets.py` | 共享控件：`tilt_transform` / `TiltButton` / `TiltItemDelegate`、`ToggleSwitch`、`ModernSelect`、`SettingsTabContainer`（手风琴）、`SETTINGS_DOMAIN_NAV` |
 | `pet/settings_<主题>.py` | 各功能自己的设置行（`settings_music.py`、`settings_config_backup.py` …），主文件只留几行接线 |
 | `pet/settings_focus.py` | 设置已开着时按锁文件的 pid 找到那扇窗并调到前台 |
 | `pet/settings_moved.py` | `moved_row`：搬到配置全景的那一组在原处留的一行跳转；行上带搜索别名（那一组每一项的标题），搜旧名字会落到这一行 |
 | `pet/settings_standalone.py` | 设置进程没有肥鱼窗口可读几何：读 runtime 状态文件避让肥鱼。原来的本地试听宿主 2026-12-20 随语音两组搬走删了 |
-| `pet/chat/ai_settings_page.py` | AI 页里剩下的模型服务列表：只管加和删，保存时合进盘上最新的配置（各项设置和「使用中」2026-12-23 搬到了配置全景） |
-| `pet/model_services.py` | 每个模型服务一组设置，按配置现生成（见「按配置现生成的组」）；加和删合进配置的那几步也在这里 |
+| `pet/model_services.py` | 每个模型服务一组设置，按配置现生成（见「按配置现生成的组」）；添加和删除怎么改配置也在这里 |
 | `pet/tray_icon.py` | 自定义托盘图标的读取与裁剪（托盘、灵动岛头像共用 `fit_icon_pixmap`） |
 | `pet/menu_layout.py` | 菜单布局树：校验、把新版默认项并进用户编排、解析成可渲染的节点 |
 | `pet/menu_templates/modern-default-v1.json` | 新版菜单的默认布局树；`modern.json` / `legacy.json` 现在只提供模板切换那一项的文字 |
@@ -79,12 +78,14 @@
 
 - 每个服务的名称、模型、Key、思考力度、「使用中」、地址、超时……在配置全景里改：点那个服务的磁贴 →「设置」。菜单 / 托盘的「AI 设置」和
   聊天里鉴权失败的提醒经 `PetInstance.open_chat_settings` 直接翻到**使用中**的那一个。机制见下面「按配置现生成的组」。
-- 设置窗口里只剩列表（`ProviderList`，每行「名称 · 模型」，「（使用中）」标的是盘上的 `active_provider`）和「添加 / 删除」，等下一步搬走。
-  行下面的「到配置全景里改」翻到选中的那个；新加的还没存，页面上没有它，就翻到使用中的。
-- 「添加」照选中的那个抄一份（同一家服务商换模型最常见），**Key 不抄**；使用中的那个和最后一个不能删。
-- 加和删先攒着，保存时 `model_services.apply_list` 合进**刚重读过的**配置：只加没有的、只删有的；窗口开着的时候页面上刚把要删的那个
-  换成使用中，就不删它。没有增删时这扇窗一个字不碰 `chat`。
-- 新的 id 不复用刚删掉的（它的 Key 还在钥匙串里，不能让新服务接过去）。
+- 「照这个添加」和「删除」是磁贴详情里的两个按钮（动作 `add_service` / `delete_service`，`settings_api.add_service` / `delete_service`），
+  点了马上生效。和改设置同一套规矩：先重读盘上的配置、存不上就退回内存里的值、记审计（`setting: "service"`，只有名字）。
+- 「照这个添加」抄那一个的全部设置（同一家服务商换模型最常见），**Key 不抄**；加完页面直接打开新的那组设置。
+- 「删除」先在页面上问，写明是哪一个。**它自己的 Key 一起从钥匙串删掉**：页面上没有别的办法删 Key，留着就成了没主的。先删 Key 再存配置，
+  Key 删不掉就停，配置存不上就把 Key 放回去——要么都删，要么都不动。别的服务也指着同一条 Key 时那条留着。
+- 使用中的那个不能删（按钮灰着，悬停说为什么；服务端重读配置后再查一次）。总有一个在用，所以最后一个也删不掉。
+- 新的 id 跳过钥匙串里还有 Key 的编号：以前在设置窗口里删服务不删 Key，不能让新服务接过别人的。
+- 设置窗口「AI 与对话」只剩四行跳转，保存时一个字不碰 `chat`。
 - Key 存系统钥匙串，条目名 `provider/<id>`；存不进就明说没存上（[ADR 0034](adr/0034-secrets-go-in-through-the-page.md)）。旧版本留在内存里的
   明文写盘前仍会剔除，`reload()` 也不会把它冲成空。
 - 以前每个服务商还有一组「视觉模型 / 视觉地址 / 视觉 Key」，只给看屏幕用；2026-11-18 随看屏幕删掉（ADR 0016）。

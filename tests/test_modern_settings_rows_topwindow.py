@@ -7,7 +7,7 @@
 根因：``SettingRow`` 在**还没有父对象**时被 ``setVisible(True)``。没有父对象的 QWidget
 就是顶层窗口（``isWindow()`` 为真），``setVisible(True)`` 于是当场在桌面上开出一个真窗口
 （``windowHandle()`` 非空），直到被 ``SettingsCard`` 的布局 reparent 才消失。本仓库里的
-触发点是 ``pet/chat/ai_settings_page.py`` 构造期按当前值决定详情行显隐的那几处
+触发点是 AI 设置页（2026-12-23 已删）构造期按当前值决定详情行显隐的那几处
 （``_update_background_visibility`` / 视觉模型复用 / 知识库行）。
 
 验收口径：监视构造期间**真实到达的 ``QEvent.Show``**——Qt 只在真把控件显示出来时派发它，

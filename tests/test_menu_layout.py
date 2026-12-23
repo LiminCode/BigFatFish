@@ -1336,7 +1336,6 @@ def test_ai_settings_content_expands_to_the_shared_page_width(tmp_path, monkeypa
     ai_domain = dialog.findChild(settings_mod.QWidget, "settingsDomain_ai")
     assert ai_domain is not None
     assert ai_domain.width() >= ai_domain.parentWidget().width() - 2
-    assert not dialog.ai_page.isVisible()
     dialog.reject()
     app.processEvents()
 
@@ -1450,53 +1449,18 @@ def test_setting_row_stacks_a_wide_control_before_copy_becomes_unreadable():
     app.processEvents()
 
 
-def test_compact_ai_provider_controls_stay_inside_their_setting_row(tmp_path, monkeypatch):
-    from PySide6.QtCore import QPoint
-    from PySide6.QtGui import QFontInfo
-    from PySide6.QtWidgets import QApplication, QScrollArea
+def test_select_item_text_can_change():
+    from PySide6.QtWidgets import QApplication
 
-    from pet import modern_settings_dialog as settings_mod
-    from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+    from pet.settings_widgets import ModernSelect
 
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
-    dialog.resize(720, 760)
-    dialog.sidebar.setCurrentRow([name for name, _icon in settings_mod.SETTINGS_DOMAIN_NAV].index("AI 与对话"))
-    for control in (
-        dialog.ai_page.provider_combo,
-        dialog.ai_page.add_provider_btn,
-        dialog.ai_page.delete_provider_btn,
-    ):
-        font = control.font()
-        font.setPixelSize(17)
-        control.setFont(font)
-    if not QFontInfo(dialog.ai_page.add_provider_btn.font()).family():
-        dialog.reject()
-        pytest.skip("Windows 的 offscreen 平台没有字体，每个字都量成方块，宽度没有意义（Linux / mac CI 照测）")
-    dialog.ai_page.add_provider_btn.setText("添加新的 Provider")
-    dialog.ai_page.delete_provider_btn.setText("删除当前 Provider")
-    dialog.show()
-    dialog.resize(721, 760)
-    app.processEvents()
-    dialog.resize(720, 760)
-    app.processEvents()
-
-    row = dialog.findChild(SettingRow, "settingRow_provider_list")
-    provider_controls = dialog.ai_page.provider_combo.parentWidget()
-    left = provider_controls.mapTo(row, QPoint(0, 0)).x()
-    assert left >= 16
-    assert left + provider_controls.width() <= row.width() - 16
-    scroll = row.parentWidget()
-    while scroll is not None and not isinstance(scroll, QScrollArea):
-        scroll = scroll.parentWidget()
-    assert scroll is not None
-    row_left = row.mapTo(scroll.viewport(), QPoint(0, 0)).x()
-    assert row_left >= 0
-    assert row_left + row.width() <= scroll.viewport().width()
-    dialog.reject()
-    app.processEvents()
+    _app = QApplication.instance() or QApplication([])
+    select = ModernSelect()
+    select.addItem("a", 1)
+    select.addItem("b", 2)
+    select.setItemText(0, "a2")
+    select.setItemText(1, "b2")
+    assert select.currentText() == "a2" and select.text() == "a2" and select.itemText(1) == "b2"
 
 
 def test_responsive_action_row_can_stack_wide_actions_vertically():

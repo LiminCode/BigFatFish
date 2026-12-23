@@ -54,6 +54,10 @@ CHECK_VAULT_ACTION = "check_vault"
 #: 模型服务的 API Key 旁边的「测试连接」
 CHECK_SERVICE_ACTION = "check_service"
 CHECK_SERVICE_TIMEOUT_S = 10.0
+#: 模型服务磁贴上的「照这个添加」「删除」
+ADD_SERVICE_ACTION, DELETE_SERVICE_ACTION = "add_service", "delete_service"
+#: 没办成时按钮上说哪一种；别的（存不上、钥匙串不让删）都是 failed
+_SERVICE_REFUSALS = {"unknown_group": "missing", "in_use": "in_use"}
 
 
 def _only(body, group_id: str, setting_id: str) -> dict:
@@ -246,6 +250,36 @@ def check_service(config_of: Callable[[], object], on_gui: Callable[[Callable[[]
 
     run.off_gui = True
     return run
+
+
+def _service_change(change: Callable[[str], dict]) -> Callable[[object], dict]:
+    from .settings_api import SettingsError
+
+    def run(body) -> dict:
+        gid = body.get("group") if isinstance(body, dict) else None
+        if not isinstance(gid, str) or not gid.startswith(model_services.PREFIX):
+            raise ActionError(400, "bad_group")
+        try:
+            return change(gid)
+        except SettingsError as exc:
+            log.warning("配置全景：模型服务 %s 没加上 / 没删掉（%s）", gid, exc.code)
+            return {"state": _SERVICE_REFUSALS.get(exc.code, "failed")}
+
+    return run
+
+
+def add_service(add: Callable[[str], str]) -> Callable[[object], dict]:
+    """「照这个添加」：回 ``added`` 和 ``open``（新的那一组，页面接着打开它的设置）。"""
+    return _service_change(lambda gid: {"state": "added", "open": add(gid)})
+
+
+def delete_service(delete: Callable[[str], object]) -> Callable[[object], dict]:
+    """「删除」：页面已经问过了，拿到请求就删。回 ``deleted`` / ``in_use``（使用中的不能删）/ ``missing`` / ``failed``（什么都没动）。"""
+    def change(gid: str) -> dict:
+        delete(gid)
+        return {"state": "deleted"}
+
+    return _service_change(change)
 
 
 def preview_sound(config_of: Callable[[], object | None], play: Callable[..., object] = play_sound) -> Callable[[object], dict]:

@@ -20,6 +20,8 @@ const store = {get: k => { try { return localStorage.getItem(k); } catch (e) { r
 let expandAll = store.get('panorama-rows') === 'all';
 /* 动效闸门，整页一个（不随重画重建）：线只在图刚画出来 / 数据刚变 / 人在页面上动的那一小段时间里流，之后停成静止画面；
    顶栏「动效：开 / 关」的选择也记在这个浏览器里，模块一装载就照着摆好——选了「关」的，图还没画就是静止的（见 motion.js）。 */
+/* 刚加的那一组设置（模型服务）：它的磁贴要等重探完才画出来，画出来的那一次就选中它 */
+let coming = '';
 const motion = motionGate(document, {store, key: 'panorama-motion'});
 const theme = themeSwitch(document, store, 'panorama-theme');      /* 明暗：同样整页一个 */
 const cam = camera(document, store, 'panorama-view');      /* 地图的缩放和拖动：同样整页一个（见 zoom.js） */
@@ -35,7 +37,7 @@ const tl = timelinePanel(api, S);        /* 右栏里的时间轴：同样整页
 /* 右栏自己滚动；点了什么要看详情时回到最上面，详情在那儿 */
 const toTop = () => { document.getElementById('side').scrollTop = 0; };
 /* 动作按钮：show=panel 的在右栏里看，不发；别的照旧发。用户自己点了磁贴 / 跳到某块磁贴（pick）就把详情放回来 */
-const press = act => act.disabled ? undefined : act.dataset.show === 'panel' ? (toTop(), tl.openFrom(act)) : runAction(api, S, act);
+const press = act => act.disabled ? undefined : act.dataset.show === 'panel' ? (toTop(), tl.openFrom(act)) : runAction(api, S, act, group => { coming = group; panel.open(group, ''); });
 const pick = id => { if (id) tl.close(); select(N[id] ? id : null); };
 /* 「查看」按钮：从肥鱼打开的页面才有服务可问；离线快照里按钮是灰的，悬停说明为什么 */
 const viewBtn = (store, title, cls) => `<button class="${cls}" data-view="${esc(store)}" data-title="${esc(title)}"${api ? '' : ` disabled title="${esc(S.view_needs_service)}"`}>${esc(S.view)}</button>`;
@@ -65,6 +67,7 @@ function select(id) { selected = id; lineOn = null; document.getElementById('q')
   else { G.nodes.forEach(m => { if (n.folder && m.parent === id) ns.add(m.id); }); paint(ns, es); }
   detail(id);
   if (drawn) { toTop(); cam.reveal(flies.find(f => f.id === folderOf(id)) || n); } }      /* 从右栏跳过去的可能在视野外面 */
+const buttons = list => list.map(q => actionButton(S, q, api).replace(' mini', '')).join('');
 function detail(id) { const box = document.getElementById('detail');
   if (!id) { box.innerHTML = `<h2>${esc(S.help_title)}</h2><p class="hint">${esc(S.help_text).split('\n').join('<br>')}</p>`; return; }
   const n = N[id], k = G.kinds[n.kind] || {}, out = E.filter(e => e.from === id), inn = E.filter(e => e.to === id), src = n.source || {};
@@ -78,6 +81,7 @@ function detail(id) { const box = document.getElementById('detail');
   const rank = r => r.state === 'off' ? 2 : r.state === 'ok' || r.state === 'unknown' || r.state === 'live' ? 1 : 0;
   const rows = (n.items || []).slice().sort((a, b) => rank(a) - rank(b));
   const todo = G.quests.find(q => q.node === id && q.action);     /* 这块磁贴名下有带动作的待处理（装 hooks）：详情里也给一个按钮；磁贴自己带 actions 的（知识库克隆）用它的，一直都在 */
+  const own = n.actions ? n.actions.map(a => ({action: a})) : todo ? [todo] : [];      /* 标了 last 的（添加、删除）排到这排按钮的最后 */
   /* 时间值后面补「· N 小时前」；列表默认紧凑：带 more 的条目折着，点 ▸ 展开；超过 5 条给一个筛选框 */
   const when = v => { const a = ago(v, S); return esc(v) + (a ? `<span class="ago"> · ${esc(a)}</span>` : ''); };
   const keyOf = r => id + '\u0000' + r.name, open = r => expandAll || expanded.has(keyOf(r)), q = filters.get(id) || '';
@@ -94,8 +98,8 @@ function detail(id) { const box = document.getElementById('detail');
       `<i class="dot ${r.state === 'auth' ? 'warn' : r.state}"></i>${esc(r.name)}<small>${esc(r.detail || '')}</small>${r.view ? viewBtn(r.view, r.name, 'peek') : ''}</div>` +
       (r.more ? `<dl class="more"${open(r) ? '' : ' hidden'}>${r.more.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${when(b)}</dd>`).join('')}</dl>` : '') + '</div>').join('')}</div>` : ''}
     ${src.path ? `<div class="path">${esc(src.path)}${src.key ? '<br>→ ' + esc(src.key) : ''}</div>` : ''}
-    <div class="btns">${(n.actions ? n.actions.map(a => ({action: a})) : todo ? [todo] : []).map(q => actionButton(S, q, api).replace(' mini', '')).join('')}${n.settings ? `<button class="btn" data-settings="${esc(n.settings)}" data-title="${esc(n.title)}"${api ? '' : ` disabled title="${esc(S.settings_needs_service)}"`}>${esc(S.settings_open)}</button>` : ''}${n.view ? viewBtn(n.view, n.title, 'btn') : ''}${n.memory ? `<button class="btn" data-memory="1">${esc(S.memory_button)}</button>` : ''}${link ? `<a class="btn" href="${esc(link)}">${esc(S.open_vscode)}</a>` : ''}${src.path ? `<button class="btn" data-copy="${esc(src.path)}">${esc(S.copy_path)}</button>` : ''}
-      ${n.page ? `<span class="btn ghost" title="${esc(S.settings_hint)}">${esc(S.settings_at.replace('{page}', n.page))}</span>` : ''}</div>
+    <div class="btns">${buttons(own.filter(q => !q.action.last))}${n.settings ? `<button class="btn" data-settings="${esc(n.settings)}" data-title="${esc(n.title)}"${api ? '' : ` disabled title="${esc(S.settings_needs_service)}"`}>${esc(S.settings_open)}</button>` : ''}${n.view ? viewBtn(n.view, n.title, 'btn') : ''}${n.memory ? `<button class="btn" data-memory="1">${esc(S.memory_button)}</button>` : ''}${link ? `<a class="btn" href="${esc(link)}">${esc(S.open_vscode)}</a>` : ''}${src.path ? `<button class="btn" data-copy="${esc(src.path)}">${esc(S.copy_path)}</button>` : ''}
+      ${n.page ? `<span class="btn ghost" title="${esc(S.settings_hint)}">${esc(S.settings_at.replace('{page}', n.page))}</span>` : ''}${buttons(own.filter(q => q.action.last))}</div>
     ${n.folder ? `<h2 style="margin-top:14px">${esc(S.folder_inside)}</h2><div class="nb">${G.nodes.filter(m => m.parent === id).map(m => m.face      /* 有自己的页的：去它那张卡片；只有设置的：直接打开设置 */
       ? `<button data-go="${m.id}"><i class="dot ${m.state}"></i>${esc(m.title)}</button>`
       : `<button data-settings="${esc(m.settings)}" data-title="${esc(m.title)}"${api ? '' : ` disabled title="${esc(S.settings_needs_service)}"`}><i class="dot ${m.state}"></i>${esc(m.title)}</button>`).join('')}</div>` : ''}
@@ -169,9 +173,12 @@ document.getElementById('foot').textContent = S.footer;
 const pending = document.getElementById('pending'); pending.hidden = !G.meta.pending; if (G.meta.pending) pending.textContent = S.pending;
 detail(null);
 /* 重画之后把用户正看着的东西放回去：选中的节点优先，其次是线路筛选，再其次是搜索词 */
-if (kept && kept.selected && N[kept.selected]) select(kept.selected);
+const fresh = coming && G.nodes.find(m => m.settings === coming);
+if (fresh) { coming = ''; select(fresh.id); }
+else if (kept && kept.selected && N[kept.selected]) select(kept.selected);
 else if (kept && kept.lineOn && G.lines[kept.lineOn]) pickLine(kept.lineOn);
 else if (kept && kept.query) { document.getElementById('q').value = kept.query; search(kept.query); }
+else paint(null, null);      /* 刚才选中的那块没了（删掉的模型服务）：地图不能还压着暗 */
 drawn = true;
 motion.wake();      /* 每画一次（第一次、数据变了原地重画）都放一段动效 */
 /* 翻到某一组设置：选中管它的那块磁贴，打开它的设置面板（设置窗口里「到配置全景里改」经网址传来） */

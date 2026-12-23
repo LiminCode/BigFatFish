@@ -3,7 +3,7 @@
 
 拆分后的主对话框模块：ModernSettingsDialog 及对话框装配/配置写回逻辑留守本文件。
 控件库 / 菜单布局编辑器 / AI 设置页 / 主题 QSS 已按结构线拆至
-settings_widgets / settings_menu_layout_editor / chat/ai_settings_page / settings_theme_qss。
+settings_widgets / settings_menu_layout_editor / settings_theme_qss。
 本文件保留这些符号的 re-export，供 tests 与 pet/ 既有调用向后兼容。
 """
 
@@ -187,7 +187,6 @@ class ModernSettingsDialog(QDialog):
         # 全部行为与改动前逐位一致。
         self.standalone = bool(standalone)
         self.initial_page = str(initial_page or "").strip()
-        self.ai_page = None
         self.setProperty("modernStyle", True)
         self.setProperty("menuStyle", "modern")
         self.setWindowTitle(t("settings.dlg.fish_settings"))
@@ -252,13 +251,6 @@ class ModernSettingsDialog(QDialog):
 
         self._build_pet_controls()
         # 「随肥鱼启动 dsh 服务」「自启目标」2026-10-14 从设置页下线（DeepSeek Harness 不再暴露入口；配置键保留）
-
-        if include_ai:
-            # 延迟 import：no-chat 打包变体 excludes=['pet.chat']，顶层导入会在
-            # 产物运行时抛 ModuleNotFoundError，导致设置界面整体打不开。
-            from .chat.ai_settings_page import _AiSettingsPage
-
-            self.ai_page = _AiSettingsPage(config, self)
 
         general_content = QWidget()
         general_layout = QVBoxLayout(general_content)
@@ -1049,12 +1041,12 @@ class ModernSettingsDialog(QDialog):
         desktop_components = page_content([(t("settings.dlg.desktop_capsule_dynamic_island"), [moved_row(self, "island")])])
 
         ai_sections = None
-        if self.ai_page is not None:
+        if self.include_ai:
             ai_sections = page_content(
                 [
-                    # 模型服务的各项 2026-12-23 搬到配置全景（每个服务一组，pet/model_services.py）；加和删还在这里
-                    (t("settings.dlg.api_list"), [*claim("provider_list"), moved_row(
-                        self, "model_service", group=model_services.blank(), focus=self.ai_page.focus_group)]),
+                    # 模型服务 2026-12-23 搬到配置全景（每个服务一组，pet/model_services.py）；按钮翻到使用中的那个
+                    (t("settings.dlg.api_list"), [moved_row(self, "model_service", group=model_services.blank(),
+                                                            focus=lambda: model_services.in_use(self.config))]),
                     # 人设、关于我、两个「聊天能不能查」的开关 2026-12-23 搬到配置全景（设置表的 chat_persona 组）
                     (t("settings.chat_persona.section"), [moved_row(self, "chat_persona")]),
                     # 对话窗口的背景和不透明度、系统通知 2026-12-23 搬到配置全景（设置表的 chat_look 组）
@@ -1064,10 +1056,6 @@ class ModernSettingsDialog(QDialog):
                 ]
             )
             ai_sections.setObjectName("settingsDomain_ai")
-            # Keep the control owner alive for save/dependency behavior, but
-            # visible rows now belong directly to the shared domain layout.
-            self.ai_page.setParent(self)
-            self.ai_page.hide()
 
         dialogue_rows = claim_prefix("dialogue_")
         automation = page_content(
@@ -1149,7 +1137,7 @@ class ModernSettingsDialog(QDialog):
         )
 
         # Preserve any newly added row until it receives an explicit domain decision.
-        leftovers = [row for row in all_rows if row not in claimed and (self.ai_page is None or not self.ai_page.isAncestorOf(row))]
+        leftovers = [row for row in all_rows if row not in claimed]
         if leftovers:
             layout = automation.layout()
             layout.insertWidget(max(0, layout.count() - 1), SettingsSection(t("settings.dlg.unsorted_development"), leftovers, automation))
@@ -1442,8 +1430,6 @@ class ModernSettingsDialog(QDialog):
                 "image_dir": store_fun_asset(self.egg_image_dir_picker.text(), oijingjing_image_path().parent),
             },
         )
-        if self.ai_page is not None:
-            self.ai_page.save()
         settings_vscode.save_workspace_settings(self)
         # 工作简报、Slack 关注、工作笔记、个人助理、会话记忆蒸馏不在这里存了：设置搬到了配置全景（那几节只剩跳转），
         # 这扇窗保存时不碰那几个键

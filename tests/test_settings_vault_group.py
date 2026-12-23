@@ -408,7 +408,7 @@ def test_the_settings_window_only_points_at_the_page(tmp_path, monkeypatch):
     config.save()
     dialog = settings_mod.ModernSettingsDialog(config)
     try:
-        assert dialog.findChild(SettingRow, "settingRow_github_token") is None and not hasattr(dialog.ai_page, "github_token")
+        assert dialog.findChild(SettingRow, "settingRow_github_token") is None
         moved = dialog.findChild(SettingRow, "settingRow_vault_moved")
         assert "GitHub 与知识库" in moved.hint_label.text() and "GitHub Token" in moved.property("searchAliases")
         dialog.vault_open_panorama.click()
