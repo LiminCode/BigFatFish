@@ -168,6 +168,7 @@ import {filterNotes, countsHtml, filterChips, rowsHtml, detailHtml, repoHtml, wa
   });
 
   follow(api, '/api/report/' + name, {
+    goto: function (noteName) { selected = noteName; if (current()) select(noteName, true); },   /* 已经开着，又从提醒里点了「查看」 */
     show: function (data, first) { show(data); if (first && selected) select(selected, true); },
     trouble: banner(el('lost'), gone)});
 })();

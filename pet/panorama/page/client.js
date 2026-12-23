@@ -70,9 +70,11 @@ var FOLLOW_RECONNECT_MS = 3000;     /* 连不上之后隔多久再试一次 */
    肥鱼更新后重启，页面还开着：数据是新的、脚本是载入那一刻的旧的，新东西会画错（2026-12-21：看板把 Antigravity 的回答标成
    Claude）。数据里带着页面文件的指纹（page.code），和第一份的不一样就重新载入这一页；正在打字就先照旧显示，下一份来时再看。
 
-   hooks.show(data, first)：拿到一份（第一份 first 为真，页面在这时做只做一次的事）。 */
+   hooks.show(data, first)：拿到一份（第一份 first 为真，页面在这时做只做一次的事）。
+   hooks.goto(to)：这一页已经开着、用户又从肥鱼里点了「翻到某处」：肥鱼把窗口调到前面，要翻到哪跟着数据来（page.goto = {id, to}）。
+   每个编号只翻一次；刚载入时带着的是以前那次的（这次要翻到哪在网址里），只记下、不翻。 */
 export function follow(api, path, hooks) {
-  var revision = 0, waiting = false, sleeping = false, dead = false, fresh = true, first = true, troubled = false, code = '';
+  var revision = 0, waiting = false, sleeping = false, dead = false, fresh = true, first = true, troubled = false, code = '', went = '';
   function typing() {
     var at = document.activeElement;
     return !!at && (at.tagName === 'INPUT' || at.tagName === 'TEXTAREA') && !!at.value;
@@ -102,6 +104,8 @@ export function follow(api, path, hooks) {
       fresh = false; first = false; revision = data.revision;
       if (troubled) { troubled = false; hooks.trouble('ok'); }
       hooks.show(data, wasFirst);
+      var goto_ = (data.page || {}).goto;
+      if (goto_ && goto_.id !== went) { went = goto_.id; if (!wasFirst && hooks.goto) hooks.goto(goto_.to); }
       step();
     }).then(null, fail);
   }

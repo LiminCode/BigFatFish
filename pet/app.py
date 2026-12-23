@@ -3742,7 +3742,7 @@ class AppShell:
         QTimer.singleShot(self.PANORAMA_RESUME_DELAY_MS, resume)
 
     def open_config_panorama(self, focus: str = "") -> None:
-        """打开「配置全景」：后台采一轮本机的 AI 配置，写成本地页面，用默认浏览器打开。
+        """打开「配置全景」：后台采一轮本机的 AI 配置，写成本地页面，在自己的窗口里打开（已经开着就调到前面）。
 
         ``focus``：页面画完就直接翻到的那一组设置（设置窗口里「到配置全景里改」经指令通道传来）。"""
         self._panorama().open(focus=focus)

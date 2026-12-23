@@ -33,7 +33,7 @@ from .. import work_briefing as wb
 from ..i18n import t
 from . import markdown
 from .actions import ActionError
-from .render import report_window_title
+from .render import own_window
 
 WORK_BRIEFING = "work_briefing"
 WORK_BRIEFING_ICON = "briefing-icon.svg"      # 工作简报那扇应用窗口的图标（page/ 下，render.ASSETS 里登记）
@@ -78,11 +78,7 @@ def work_briefing(service_of: Callable[[], object], config) -> Callable[[], dict
         data["details"] = trace_sections(getattr(service, "last_trace", dict)() or {})
         return data
 
-    # 和会话看板一样开在独立的应用窗口里、有自己的图标（service.open_report、window_icon.py）
-    build.window = "app"                                 # type: ignore[attr-defined]
-    build.icon = WORK_BRIEFING_ICON                      # type: ignore[attr-defined]
-    build.window_title = lambda: report_window_title(t("briefing.app"))   # type: ignore[attr-defined]
-    return build
+    return own_window(build, WORK_BRIEFING_ICON, lambda: t("briefing.app"))
 
 
 def personal_briefing(service_of: Callable[[], object], config, review_of: Callable[[], object] | None = None) -> Callable[[], dict]:
@@ -123,7 +119,7 @@ def personal_briefing(service_of: Callable[[], object], config, review_of: Calla
             data.update(summary=briefing.summary, generated=generated_line(briefing.generated_at, "personal.generated"),
                         usage=usage(briefing), html=rendered, sections=split_sections(rendered), details=personal_details(briefing))
         return data
-    return build
+    return own_window(build, "personal-icon.svg", lambda: t("personal.app"))
 
 
 def personal_details(briefing) -> list[dict]:
@@ -289,7 +285,7 @@ def review_page(service_of: Callable[[], object], config, *, now: Callable[[], d
         data["sync"] = {"text": review_sync_text(service), "failed": service.sync_state == "failed", "pending": len(service.pending())}
         return data
     build.page = REVIEW_PAGE  # type: ignore[attr-defined]
-    return build
+    return own_window(build, "review-icon.svg", lambda: t("review.title"))
 
 
 def review_action(service_of: Callable[[], object]) -> Callable[[object], dict]:

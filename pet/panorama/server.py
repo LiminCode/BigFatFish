@@ -238,6 +238,7 @@ class PanoramaServer:
         self._thread: threading.Thread | None = None
         self._halt = threading.Event()
         self._token = ""
+        self.resumed = False            # 这次起来用的是上次的端口和令牌（以前开着的页面还接得上）
 
     # ------------------------------------------------------------ 状态
 
@@ -292,7 +293,8 @@ class PanoramaServer:
             halt = threading.Event()
             self._httpd, self._halt = httpd, halt
             self._token = remembered[1] if remembered is not None else secrets.token_urlsafe(32)
-            if self._session is not None and remembered != (self.port, self._token):
+            self.resumed = remembered == (self.port, self._token)
+            if self._session is not None and not self.resumed:
                 try:
                     save_session(self._session, self.port, self._token)
                 except OSError:                     # 记不下来只是重启后旧标签页接不上，服务照开
@@ -300,7 +302,7 @@ class PanoramaServer:
             self._thread = threading.Thread(target=self._serve, args=(httpd, halt), daemon=True,
                                             name="pet-panorama-server")
             self._thread.start()
-            log.info("配置全景服务已启动：%s（%s）", self.base_url, "接着上次的端口和令牌" if remembered == (self.port, self._token) else "新端口或新令牌")
+            log.info("配置全景服务已启动：%s（%s）", self.base_url, "接着上次的端口和令牌" if self.resumed else "新端口或新令牌")
             return self.base_url
 
     def stop(self) -> None:
