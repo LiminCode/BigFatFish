@@ -256,13 +256,11 @@ def _default_agent_link_data() -> dict:
         "session_card_theme": DEFAULT_CARD_THEME,
         # 详情卡文字大小（85 / 100 / 115 / 130，百分比）；不再跟气泡文字大小走
         "session_card_text_size": DEFAULT_TEXT_SIZE,
-        # 灵动岛「最近的对话」：记下每个会话在哪打开的（只存路径 / 标题，不存内容）；
+        # 最近的对话：记下每个会话在哪打开的（只存路径 / 标题，不存内容）；
         # 最多留几天（1~30）、几条（1~200）。见 pet/claude_session_history.py
         "session_history": True,
         "session_history_days": 7,
         "session_history_max": 30,
-        # 列表展开后最多露几行（3~20），超出的在框里滚动
-        "session_history_rows": 10,
         # 提示音：四个时刻（开始干活 / 等批准 / 停下来 / 出错）各一个开关和一个声音（``builtin:<id>`` 见 click_sound.BUILTIN_AGENT_SOUNDS，
         # 或音频文件的完整路径）；在配置全景「会话提示音」里改（settings_table 的 link_sounds 组）。
         "sound_enabled": False,
@@ -329,6 +327,7 @@ _AGENT_LINK_REMOVED_KEYS = (
     "exploration_watchdog_control_threshold", "exploration_watchdog_cooldown_steps",
     "exploration_watchdog_early_grace_minutes", "exploration_watchdog_long_run_minutes",
     "exploration_watchdog_long_think_seconds",
+    "session_history_rows",          # 灵动岛「最近的对话」露几行：列表 2026-12-23 没有了
 )
 
 
@@ -400,7 +399,7 @@ def _clean_agent_link_data(raw: Any) -> dict:
 
     result["crown_models"] = _normalize_crown_tokens(raw.get("crown_models", result.get("crown_models")))
     for key, low, high in (("session_history_days", 1, 30), ("session_history_max", 1, 200),
-                           ("session_history_rows", 3, 20), ("session_fish_keep_days", 1, 30)):
+                           ("session_fish_keep_days", 1, 30)):
         try:
             result[key] = max(low, min(high, int(raw.get(key, defaults[key]))))
         except (TypeError, ValueError):

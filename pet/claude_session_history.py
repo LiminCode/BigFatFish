@@ -9,8 +9,8 @@
 
 - ``SessionHistory``：一个会话一行（同一个会话再打开 = 就地更新），按最后活动时间
   留最近 N 天、最多 M 条；落盘到肥鱼配置目录的一个 JSON 文件。**只存路径、标题、
-  入口这类信息，不存对话内容。** 置顶（``set_pinned``，2026-10-20）的行一直排在最前、
-  不过期、不被条数上限挤掉，直到取消置顶。
+  入口这类信息，不存对话内容。** 置顶（2026-10-20）的行排在最前、不过期、不被条数上限挤掉；
+  置顶的入口随岛上那张列表一起没有了（2026-12-23），以前标过的照读照存。
 - 回填（``scan_local`` / ``scan_wsl``）：肥鱼没开着时打开过的对话，从 Claude Code 自己
   的 transcript 里补出来。那是它的**内部格式**（字段随版本变），所以读不到就跳过，
   绝不因此出错。目录取会话**开头**那一条的 ``cwd``——那才是这份记录归属的目录
@@ -194,7 +194,6 @@ class SessionHistory:
         self._path = Path(path) if path else None
         self._clock = clock
         self._entries: dict[tuple[str, str], HistoryEntry] = {}
-        self.ui_open = False             # 灵动岛上那个折叠框开着没有（界面状态，跟着数据一起存）
         self.max_age_days = DEFAULT_MAX_AGE_DAYS
         self.max_entries = DEFAULT_MAX_ENTRIES
         self.configure(max_age_days, max_entries)
@@ -255,9 +254,6 @@ class SessionHistory:
             changed = self.record(agent, session_id, **item) or changed
         return changed
 
-    def remove(self, key: tuple[str, str]) -> bool:
-        return self._entries.pop(tuple(key), None) is not None
-
     def set_pinned(self, key: tuple[str, str], pinned: bool) -> bool:
         """置顶 / 取消置顶。返回有没有变化（没这一行、或本来就是这个状态 = False）。"""
         entry = self._entries.get(tuple(key))
@@ -265,11 +261,6 @@ class SessionHistory:
             return False
         entry.pinned = bool(pinned)
         return True
-
-    def clear(self) -> bool:
-        had = bool(self._entries)
-        self._entries.clear()
-        return had
 
     # ---------------------------------------------------------------- 读取
     def _prune(self) -> list[HistoryEntry]:
@@ -300,7 +291,6 @@ class SessionHistory:
             return
         if not isinstance(data, dict):
             return
-        self.ui_open = bool(data.get("ui_open", False))
         rows = data.get("entries")
         for row in rows if isinstance(rows, list) else []:
             if not isinstance(row, dict):
@@ -318,8 +308,7 @@ class SessionHistory:
     def save(self) -> bool:
         if self._path is None:
             return False
-        data = {"version": 1, "ui_open": bool(self.ui_open),
-                "entries": [asdict(entry) for entry in self._prune()]}
+        data = {"version": 1, "entries": [asdict(entry) for entry in self._prune()]}
         temp = self._path.with_name(self._path.name + ".tmp")
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)

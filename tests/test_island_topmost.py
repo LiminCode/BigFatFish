@@ -103,7 +103,7 @@ def test_island_returns_to_front_when_own_topmost_window_takes_focus(
 
 
 def test_own_popup_menu_does_not_pull_the_island_above_it(tmp_path, monkeypatch):
-    """复现（2026-10-20 用户截图）：岛上「最近的对话」的右键菜单弹出来却被岛挡住。
+    """复现（2026-10-20 用户截图）：岛上列表的右键菜单弹出来却被岛挡住。
 
     菜单是本进程的 Popup 窗，弹出时 ``focusWindowChanged`` 报的是它 → 岛当成「别的 topmost
     窗盖住了我」去重申置顶 → 岛的 HWND 插到菜单上面（Windows 实机探针：重申 2 次、
@@ -113,14 +113,13 @@ def test_own_popup_menu_does_not_pull_the_island_above_it(tmp_path, monkeypatch)
     island = _island(tmp_path)
     island.show()
     _settle(app)
-    island.set_session_history([{"key": ("claude", "a"), "label": "web", "where": "终端", "host": "terminal",
-                                 "path": "C:\\w", "ago": "昨天", "live": False}], is_open=True)
+    island.set_messages([{"key": 1, "title": "web", "text": "好了", "ago": "昨天", "session": True}], is_open=True)
     island.expand_card()
     island._finish_animations()
     _settle(app)
     calls = _spy_native_reassert(monkeypatch)
-    island._history_panel.popup_row_menu(("claude", "a"), QPoint(500, 400))
-    menu = island._history_panel._menu
+    island._message_panel.popup_row_menu(1, QPoint(500, 400))
+    menu = island._message_panel._menu
     _settle(app)
     try:
         handle = menu.windowHandle()

@@ -125,6 +125,9 @@ class _FakeIsland:
     def set_briefing_state(self, state):
         pass
 
+    def set_page_buttons(self, *, board, panorama):
+        pass
+
     def set_personal_state(self, state):
         pass
 

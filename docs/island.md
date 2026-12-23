@@ -1,7 +1,7 @@
 # 灵动岛
 
-> 屏幕上一枚置顶的胶囊（头像、名字、今日用量、会话计数、连接图标、简报 / 个人助理 / 铃铛），点开是一张卡片：
-> 「消息记录」和「最近的对话」两个折叠框加按钮。可拖到任意位置（包括盖在任务栏上），拖到屏幕边缘收成细条。
+> 屏幕上一枚置顶的胶囊（头像、名字、今日用量、会话计数、连接图标、简报 / 个人助理 / 铃铛 / 会话看板 / 配置全景），点开是一张卡片：
+> 会话汇总、「消息记录」折叠框加按钮。可拖到任意位置（包括盖在任务栏上），拖到屏幕边缘收成细条。
 
 ## 模块
 
@@ -9,9 +9,7 @@
 |---|---|
 | `pet/dynamic_island.py` | 岛本体：胶囊 / 卡片绘制、夹屏、停靠、展开收起动画、置顶保活、Metro 磁贴、命中测试 |
 | `pet/platform_win.py`（「置顶看门狗」一节） | `occluder_above`（z 序里谁压着岛）、`topmost_hold_off`（真全屏 / 系统外壳在前台） |
-| `pet/island_history_panel.py` | 「最近的对话」折叠框：行卡片、置顶图钉、右键菜单、`style_island_menu`、行数预算 |
-| `pet/island_message_panel.py` | 「消息记录」折叠框（与上一个是孪生类，接口一致） |
-| `pet/claude_session_history.py` / `pet/session_history_service.py` | 「最近的对话」的数据与落盘（`claude-session-history.json`）、置顶、过期与上限 |
+| `pet/island_message_panel.py` | 「消息记录」折叠框：行卡片、右键菜单、`style_island_menu`、行数预算 |
 | `pet/message_log.py` | 消息记录的数据与落盘（`message-log.json`）：去重、未读水位 |
 | `pet/host_icons.py` | 来源图标：从本机程序取真图标，取不到退回手绘记号 |
 | `pet/claude_usage.py` / `pet/claude_week.py` | 今日 / 近 7 天用量统计（零 Qt）：多根、分账号、WSL 根的发现、文案拼装 |
@@ -58,13 +56,12 @@
 
 ### 卡片高度与行数预算
 
-`_fit_card_to_screen`：预算 = 工作区高度 − 上下各 `_CARD_SCREEN_MARGIN`（16）− 胶囊 44。超出多少，就从
-「行数 × `ROW_HEIGHT`」更大的那个折叠框一行一行拿（消息行 58、历史行 40），各自最少 `_CARD_FIT_MIN_ROWS`（2）行，
-多出的行在框里滚动；两框都到 2 行还放不下（工作区不到约 480 高）只能顶到顶边、底部被截。
+`_fit_card_to_screen`：预算 = 工作区高度 − 上下各 `_CARD_SCREEN_MARGIN`（16）− 胶囊 44。超出多少，「消息记录」就少露
+几行（一行 58，默认最多 6 行），最少 `_CARD_FIT_MIN_ROWS`（2）行，多出的行在框里滚动；到 2 行还放不下只能顶到顶边、底部被截。
 
-- 预算（`set_row_budget`）与用户配置的行数（`set_max_visible`，来自 `agent_link.session_history_rows`）**分开存**，
+- 预算（`set_row_budget`）与想露的行数（`set_max_visible`）**分开存**，
   `row_cap()` 取小；放得下的屏预算撤成 `None`。合成一个值的话，在矮屏压过一次，换到高屏行数回不来。
-- 用整数算术一次算出各框行数，不逐步重排：面板每改一次预算要重填全部行（50 行约 8.5 ms），预算不变时
+- 用整数算术一次算出行数，不逐步重排：面板每改一次预算要重填全部行（50 行约 8.5 ms），预算不变时
   整个拟合只有几微秒。折着的框不占高度也不参与。
 - 重算点：`expand_card`、`_update_size`（`_refresh` 的所有来路：框开合、数据推送、30 s 心跳）、
   `_apply_position` 挪完之后再算一次（开头那次用的是旧位置所在的屏）。
@@ -88,21 +85,22 @@ Windows 又不通知「你被盖住了」，所以岛要自己重申。唯一入
 - `platform_win` 里自备一份 `ctypes.WinDLL("user32")`：进程共享的 `windll.user32` 改了 `restype` 会影响别处
   按 int 用它的代码，而 64 位下 HWND 按 int 收会截断。
 
-### 「最近的对话」
+### 胶囊右边那排按钮
 
-- 历史文件只存路径、标题、入口这类信息，**不存对话内容**（测试有字段白名单）。标题 / 路径按纯文本显示。
-- **排序归数据层**：`_prune` 的排序键是 `(not pinned, -last_seen)`，界面只画不排。置顶的行不受
-  `session_history_days` 过期；因为排在最前，`session_history_max` 切掉的总是队尾没置顶的。取消置顶立刻按原
-  规则走。`set_pinned` 返回「有没有变化」，没变化不发信号、不落盘。旧文件没有 `pinned` 键 = 没置顶。
-- 行首 16 px 来源图标（`HistoryEntry.host`：`vscode` / `desktop` / `terminal` / `wsl` / `script` / 空，WSL 里的
-  VS Code 仍算 `vscode`）；不知道来源留空位，文字仍对齐。图标与手绘回退见 `host_icons.host_icon`，按
-  （种类, 尺寸, 缩放）缓存，面板建好 2.5 s 后预热——VS Code 的图标首次要外壳解包约 150 ms，在 GUI 线程。
-- 图钉用 `pin_pixmap` 按 accent 色自己画：`vector_widget_icon` 的颜色跟控件调色板走，而岛的文字色是配置定的。
-- 行是「透明外框 + 卡片」两层：QSS 的 `margin` 对 QFrame 背景不生效，缝只能靠外框留。卡片底色按主文字色
-  明暗取薄膜（`tile_colors`）：浅字 = 深底岛用白膜，深字用黑膜。
-- 点一行 / 恢复会话见 [跳到对话](session-jump.md)；胶囊上的会话计数（`set_session_counts`）见 [会话小鱼](session-fish.md)。
+- 从左到右：简报、个人助理、铃铛、会话看板、配置全景。有哪些、各多宽只有 `_toolbar_buttons()` 一份，胶囊宽度、图标位置、
+  可点区、Metro 磁贴都从它来；加一个按钮 = 在那里加一项、在 `_paint_toolbar_icon` 里画、两份内容缓存的键里带上它的状态。
+- 会话看板、配置全景（`_PAGE_BUTTONS`，2026-12-23）点一下打开浏览器里那张页，不展开卡片；记号和叫法与右键菜单里那两项
+  相同。全景一直有；看板要壳上挂了 `session_board` 才有（`AppShell._push_island_page_buttons`），旧 `PetWindow` 拓扑没有。
+- 岛上原来的「最近的对话」列表同一天去掉：会话看板列的是全部对话，也能打开、接着聊。**记录还在**
+  （`claude-session-history.json`）——冻结的小鱼（[会话小鱼](session-fish.md)）、消息记录的跳转、看板的工作区都查它，
+  别当成死数据删掉。以前置顶过的行照读照存（不过期），只是没有地方再改。
+- 胶囊上的会话计数（`set_session_counts`）见 [会话小鱼](session-fish.md)。
 
 ### 「消息记录」
+
+行是「透明外框 + 卡片」两层：QSS 的 `margin` 对 QFrame 背景不生效，缝只能靠外框留。卡片底色按主文字色明暗取薄膜
+（`tile_colors`）：浅字 = 深底岛用白膜，深字用黑膜。行首来源图标见 `host_icons.host_icon`，按（种类, 尺寸, 缩放）缓存，
+面板建好 2.5 s 后预热——VS Code 的图标首次要外壳解包约 150 ms，在 GUI 线程。
 
 肥鱼头上冒过的通知气泡都留一笔：`message-log.json` 留最近 200 条，岛上只铺最近 50 条（200 行首次建控件
 226 ms，50 行 12.5 ms）；铃铛 = 未读条数，打开框即看过（`seen_uid` 水位，跨重启）。

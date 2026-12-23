@@ -532,7 +532,7 @@ class SpriteMenuFacade:
             controller.clear()
 
     def toggle_session_history(self, on: bool) -> None:
-        """「记录最近的对话」开关：落盘；岛上的列表立刻跟着出现 / 收走。"""
+        """「记录最近的对话」开关：落盘；冻结的小鱼立刻跟着回来 / 离场。"""
         ag_data = dict(self.cfg.get("agent_link", {}) or {})
         ag_data["session_history"] = bool(on)
         self.cfg.set("agent_link", ag_data)
@@ -545,7 +545,7 @@ class SpriteMenuFacade:
 
     def open_session_fish_settings(self) -> None:
         """「会话小鱼设置…」：配置全景翻到「会话小鱼」那一组（上限 / 保留天数 / 配色 / 字号 / 桂冠都在那里改，
-        「最近的对话」的行数 / 天数 / 条数在它旁边那组）。改完由 AppShell 的应用链经 ``OverlayShell.refresh_settings`` 当场生效。"""
+        「最近的对话」的天数 / 条数在它旁边那组）。改完由 AppShell 的应用链经 ``OverlayShell.refresh_settings`` 当场生效。"""
         opener = self.on_open_config_panorama
         if callable(opener):
             opener(focus="session_fish")
