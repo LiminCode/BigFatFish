@@ -134,7 +134,7 @@ def test_rows_hints_and_buttons_speak_english(tmp_path, monkeypatch):
 
         items = {select.itemText(i) for select in dialog.findChildren(ModernSelect) for i in range(select.count())}
         # 报时频率的下拉搬到配置全景了（选项文字在那边照样走字表，见 tests/test_settings_flat_groups.py）
-        for expected in ("Classic warm yellow · above", "Fish widescreen", "Follow system"):
+        for expected in ("Classic warm yellow · above", "Custom image", "Follow system"):
             assert expected in items, expected
     finally:
         _close(dialog)

@@ -1,9 +1,6 @@
 """共享聊天窗定位几何：候选点 / clamp / overlap 选择。
 
-Modern（pet/chat/widgets.py）与 Classic（pet/chat/legacy_widgets.py）两套 UI
-各自维护过一份完全相同的候选点/clamp/overlap 逻辑；本模块是其唯一共享实现。
-UI 布局差异（Modern 的紧凑屏两栏缩窗、Legacy 的 phone layout）保留在各 UI 类中，
-不进入本模块。
+纯几何，不碰窗口；紧凑屏的两栏缩窗留在 ``widgets.py``。
 """
 
 from __future__ import annotations
@@ -14,7 +11,7 @@ from PySide6.QtCore import QPoint, QRect, QSize
 def candidate_points_near_pet(pet_rect: QRect, size: QSize, gap: int = 14) -> list[QPoint]:
     """围绕可见宠物体边界生成 4 个候选窗口左上角坐标。
 
-    顺序与两套 UI 的历史行为一致：右侧、左侧、下方、上方。
+    顺序：右侧、左侧、下方、上方。
     """
     y = pet_rect.center().y() - size.height() // 2
     return [

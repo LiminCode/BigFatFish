@@ -78,3 +78,4 @@ PR 满足下面**任意一条**才新增一份 ADR：
 | [0028](0028-flat-settings-groups-no-config-migration.md) | 设置表直接读写顶层配置键（平铺的组），搬设置不做配置迁移 |
 | [0029](0029-other-clients-read-only-no-hooks.md) | 别家 AI 客户端（Antigravity 这类）的对话只读地看，不往它们里面装东西，也不碰凭据 |
 | [0030](0030-drop-festival-reminders.md) | 节日提醒连代码一起删；放假日查询（峰谷计价用）单独留下 |
+| [0031](0031-one-chat-window-widescreen-only.md) | 聊天窗只留宽屏一种；背景固定铺满，去掉填充方式和裁切取景 |

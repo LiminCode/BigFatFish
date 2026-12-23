@@ -105,12 +105,9 @@ def _make_instance(tmp_path) -> PetInstance:
     return inst
 
 
-def _open(kind: str, inst: PetInstance):
-    if kind == "modern":
-        inst.open_modern_chat()
-        return inst.modern_chat_window
-    inst.open_legacy_chat()
-    return inst.legacy_chat_window
+def _open(inst: PetInstance):
+    inst.open_chat()
+    return inst.chat_window
 
 
 def _close(win) -> None:
@@ -124,24 +121,19 @@ def _close_if_alive(window) -> None:
         window.close()
 
 
-def _open_close_cycle(kind: str, inst: PetInstance):
+def _open_close_cycle(inst: PetInstance):
     """开→关一轮，只把 weakref 交回来：不留强引用，才能判定对象真被回收。"""
-    win = _open(kind, inst)
+    win = _open(inst)
     refs = (weakref.ref(win), weakref.ref(win.service))
     _close(win)
     return refs
 
 
-@pytest.fixture(params=["modern", "legacy"])
-def kind(request):
-    return request.param
-
-
 # ---------------------------------------------------------------- 契约 1：关闭即销毁
-def test_chat_window_is_destroyed_on_close(tmp_path, kind):
-    """关窗之后窗口对象必须真的没了，实例上的三个引用位一起清空。"""
+def test_chat_window_is_destroyed_on_close(tmp_path):
+    """关窗之后窗口对象必须真的没了，实例上的引用位一起清空。"""
     inst = _make_instance(tmp_path)
-    win = _open(kind, inst)
+    win = _open(inst)
     try:
         assert win.isVisible()
         assert win.isWindow()
@@ -149,23 +141,20 @@ def test_chat_window_is_destroyed_on_close(tmp_path, kind):
         _close(win)
 
         assert not shiboken6.isValid(win), "关窗后 C++ 对象仍存活（还是缓存单例）"
-        assert inst.modern_chat_window is None
-        assert inst.legacy_chat_window is None
         assert inst.chat_window is None
     finally:
-        for attr in ("modern_chat_window", "legacy_chat_window"):
-            obj = getattr(inst, attr, None)
-            if obj is not None and shiboken6.isValid(obj):
-                obj.deleteLater()
+        obj = inst.chat_window
+        if obj is not None and shiboken6.isValid(obj):
+            obj.deleteLater()
         _pump_deferred()
 
 
-def test_close_detaches_pet_position_listener(tmp_path, kind):
+def test_close_detaches_pet_position_listener(tmp_path):
     """销毁前必须解除桌宠位置监听（对齐点：set_pet_window(None)），否则监听表常驻。"""
     inst = _make_instance(tmp_path)
     inst.config.set("chat_follow_pet", True)
     inst.config.save()
-    win = _open(kind, inst)
+    win = _open(inst)
     try:
         assert len(inst.win.position_listeners) == 1, "跟随桌宠应先注册一个位置监听"
 
@@ -177,22 +166,22 @@ def test_close_detaches_pet_position_listener(tmp_path, kind):
 
 
 # ---------------------------------------------------------------- 契约 2：重开可用
-def test_open_twice_while_visible_reuses_the_same_window(tmp_path, kind):
+def test_open_twice_while_visible_reuses_the_same_window(tmp_path):
     """窗口没关时再点一次「AI 对话」：复用同一只，不许叠出第二个窗口。"""
     inst = _make_instance(tmp_path)
-    first = _open(kind, inst)
+    first = _open(inst)
     try:
-        second = _open(kind, inst)
+        second = _open(inst)
         assert second is first, "重复打开叠出了第二个聊天窗"
     finally:
         _close_if_alive(first)
         _pump_deferred()
 
 
-def test_reopen_builds_fresh_window_and_message_path_still_works(tmp_path, kind):
+def test_reopen_builds_fresh_window_and_message_path_still_works(tmp_path):
     """重开必须是新对象，且「发一条消息」的完整链路仍然通到 provider 并落库。"""
     inst = _make_instance(tmp_path)
-    first = _open(kind, inst)
+    first = _open(inst)
     first_id = id(first)
     _close(first)
 
@@ -203,7 +192,7 @@ def test_reopen_builds_fresh_window_and_message_path_still_works(tmp_path, kind)
             type(self).calls += 1
             yield "重开后的回答"
 
-    win = _open(kind, inst)
+    win = _open(inst)
     try:
         assert id(win) != first_id, "重开复用了旧对象（销毁路径没生效）"
         win.service.provider = _Provider()
@@ -220,7 +209,7 @@ def test_reopen_builds_fresh_window_and_message_path_still_works(tmp_path, kind)
 
 
 # ---------------------------------------------------------------- 契约 3：反复开关不涨
-def test_repeated_open_close_does_not_leak_widgets_or_subscriptions(tmp_path, kind):
+def test_repeated_open_close_does_not_leak_widgets_or_subscriptions(tmp_path):
     """开-关 三轮：存活控件回到基线，进程级「回复完成」订阅数不翻倍。"""
     inst = _make_instance(tmp_path)
     _pump_deferred()
@@ -231,12 +220,12 @@ def test_repeated_open_close_does_not_leak_widgets_or_subscriptions(tmp_path, ki
     service_refs: list[weakref.ref] = []
 
     for _ in range(3):
-        win = _open(kind, inst)
+        win = _open(inst)
         assert len(QApplication.allWidgets()) > baseline_widgets, "开窗没有建出控件（前置不成立）"
         window_refs.append(weakref.ref(win))
         service_refs.append(weakref.ref(win.service))
         del win
-        _open_close_cycle(kind, inst)  # 每轮再多走一次「关→再开→再关」
+        _open_close_cycle(inst)  # 每轮再多走一次「关→再开→再关」
         _pump_deferred()
 
     assert len(QApplication.allWidgets()) == baseline_widgets, "关窗后存活控件没有回到基线"
@@ -250,7 +239,7 @@ def test_repeated_open_close_does_not_leak_widgets_or_subscriptions(tmp_path, ki
 
 # ---------------------------------------------------------------- 契约 4：重开仍走分页
 @pytest.mark.skip(reason="依赖上游 #318 的聊天分页（_hidden_count），本仓库没有搬")
-def test_reopen_keeps_history_paging(tmp_path, kind):
+def test_reopen_keeps_history_paging(tmp_path):
     """销毁重建不得绕过分页（#318）：重开首屏仍只渲染最新一页。"""
     from pet.chat.models import ChatMessage
     from pet.chat.session_store import SessionStore
@@ -266,12 +255,12 @@ def test_reopen_keeps_history_paging(tmp_path, kind):
     assert store.flush(), "历史消息没有落盘（前置不成立）"
 
     inst = _make_instance(tmp_path)
-    first = _open(kind, inst)
+    first = _open(inst)
     assert len(first._bubbles) == page
     _close(first)
     store.flush()
 
-    win = _open(kind, inst)
+    win = _open(inst)
     try:
         assert len(win._bubbles) == page, "重开后首屏不再是分页后的最新一页"
         assert win._hidden_count == total - page
@@ -281,10 +270,10 @@ def test_reopen_keeps_history_paging(tmp_path, kind):
 
 
 # ---------------------------------------------------------------- 收口细节
-def test_close_while_streaming_still_destroys_window(tmp_path, kind):
+def test_close_while_streaming_still_destroys_window(tmp_path):
     """在飞请求关窗：先 stop 再销毁，不许带着运行中的 QThread 一起死。"""
     inst = _make_instance(tmp_path)
-    win = _open(kind, inst)
+    win = _open(inst)
 
     class _SlowProvider:
         def stream(self, messages, config, cancel):
@@ -303,45 +292,39 @@ def test_close_while_streaming_still_destroys_window(tmp_path, kind):
     assert _pump_until(lambda: not shiboken6.isValid(win), budget=8.0), (
         "在飞请求关窗后窗口没有销毁（等 worker 的分支没接上）"
     )
-    assert inst.modern_chat_window is None and inst.legacy_chat_window is None
+    assert inst.chat_window is None
     _pump_deferred()
 
 
-def test_flash_hint_timer_uses_context_object(tmp_path, kind, monkeypatch):
+def test_flash_hint_timer_uses_context_object(tmp_path, monkeypatch):
     """提示栏 5s 复位定时器必须带上下文对象：关闭即销毁后定时器自动取消，
     不回调已删控件（ubuntu CI 实测 RuntimeError: QLabel already deleted——
     缓存单例时代窗口永不销毁，这条是潜伏隐患，关闭即销毁把它变成生产路径）。"""
-    import pet.chat.legacy_widgets as legacy_mod
     import pet.chat.widgets as widgets_mod
 
     inst = _make_instance(tmp_path)
-    win = _open(kind, inst)
+    win = _open(inst)
     try:
         calls = []
         monkeypatch.setattr(widgets_mod.QTimer, "singleShot",
-                            lambda *a, **kw: calls.append(a))
-        monkeypatch.setattr(legacy_mod.QTimer, "singleShot",
                             lambda *a, **kw: calls.append(a))
         flash = getattr(win, "_flash_notice", None) or getattr(win, "_flash_hint", None)
         if flash is None:
             composer = getattr(win, "composer", None)
             flash = getattr(composer, "_flash_notice", None) or getattr(composer, "_flash_hint", None)
-        if flash is None and kind == "legacy":
-            pytest.skip("经典窗没有提示栏复位定时器（上游的 _flash_hint 来自记忆功能，本仓库没有搬）")
         assert flash is not None
         flash("测试提示")
         timed = [a for a in calls if a and a[0] == 5000]
         assert timed, "没有找到 5s 复位定时器"
         assert all(len(a) >= 3 for a in timed), f"定时器未带上下文对象（销毁即取消）: {timed}"
     finally:
-        for attr in ("modern_chat_window", "legacy_chat_window"):
-            obj = getattr(inst, attr, None)
-            if obj is not None and shiboken6.isValid(obj):
-                obj.deleteLater()
+        obj = inst.chat_window
+        if obj is not None and shiboken6.isValid(obj):
+            obj.deleteLater()
         inst.chat_window = None
 
 
-def test_esc_close_also_runs_full_cleanup(tmp_path, kind):
+def test_esc_close_also_runs_full_cleanup(tmp_path):
     """Esc 关窗（reject→done，不经 closeEvent）必须跑完整收尾：销毁窗口、
     清缓存槽、停止生成、解除桌宠位置监听——发版终审 A1：Esc 曾绕过
     closeEvent 里的全部收尾，留下指向已销毁窗口的监听（pet 每移动一次
@@ -352,7 +335,7 @@ def test_esc_close_also_runs_full_cleanup(tmp_path, kind):
     inst = _make_instance(tmp_path)
     inst.config.set("chat_follow_pet", True)
     inst.config.save()
-    win = _open(kind, inst)
+    win = _open(inst)
     try:
         assert len(inst.win.position_listeners) == 1
         esc = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
@@ -360,6 +343,6 @@ def test_esc_close_also_runs_full_cleanup(tmp_path, kind):
         _pump_deferred()
         assert not shiboken6.isValid(win), "Esc 后窗口仍存活"
         assert inst.win.position_listeners == [], "Esc 后位置监听没解除"
-        assert inst.modern_chat_window is None and inst.legacy_chat_window is None
+        assert inst.chat_window is None
     finally:
         _pump_deferred()

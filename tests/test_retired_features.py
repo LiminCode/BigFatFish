@@ -8,6 +8,7 @@
   桌面探测函数（光标可见性、前台窗口信息、系统空闲秒数）留着。
 - 右键菜单的「快捷启动」和「工具与帮助」（里面只有一项「GitHub 项目页」，打开的是上游仓库）：连同快捷启动的设置页、
   编辑器和 ``quick_launch_apps`` 配置键一起删。裁图标的 ``fitted_application_icon`` 别处还在用，挪到了 ``context_menus/icons.py``。
+- 聊天窗的「肥鱼牌小手机」风格、背景填充方式和裁切取景（ADR 0031）：只留宽屏窗口，背景固定铺满、按主题主体取景。
 - 节日提醒（ADR 0030）：服务、设置、文案库、菜单动作。放假日查询（``statutory_holidays``，余额的峰谷计价用）留着，
   见 ``tests/test_balance.py``。
 """
@@ -27,12 +28,15 @@ RETIRED_FEATURE_MODULES = ("file_interpret", "settings_file_interpret", "proacti
                            "context_menus.quick_launch",
                            "festival", "festival_calendar", "festival_data", "festival_quotes_cn", "festival_quotes_west",
                            "festival_quotes_west_game", "festival_quotes_west_movie", "festival_quotes_west_song", "festival_service",
-                           "festival_settings")
+                           "festival_settings",
+                           "chat.legacy_widgets", "chat.crop_dialog")
 #: 已删除的配置键：读进来就丢，下一次保存从 config.json 里消失
 RETIRED_CONFIG_KEYS = ("file_interpret", "proactive_screen", "quick_launch_apps",
                        "festival_reminder_enabled", "festival_reminder_cn", "festival_reminder_solar_terms", "festival_reminder_west",
                        "festival_reminder_mode", "festival_reminder_count", "festival_reminder_times", "festival_reminder_show_quote",
-                       "festival_reminder_speak", "festival_custom_quotes_cn", "festival_custom_quotes_west")
+                       "festival_reminder_speak", "festival_custom_quotes_cn", "festival_custom_quotes_west",
+                       "chat_ui_style", "chat_background", "chat_background_opacity", "chat_background_fill",
+                       "modern_chat_background_fill", "chat_bg_crops")
 #: 已删除的文案前缀
 RETIRED_TEXT_PREFIXES = ("file_interpret.", "settings.file.", "settings.domain.file", "panorama.feature.file",
                          "proactive.", "vision.", "panorama.feature.screen", "panorama.note.screen", "panorama.page.automation_screen",
@@ -43,7 +47,10 @@ RETIRED_TEXT_PREFIXES = ("file_interpret.", "settings.file.", "settings.domain.f
                          "settings.dlg.quick_launch", "settings.ui.no_quick_launch_items_yet", "menu.registry.github_project_page",
                          "menu.registry.no_quick_launch_apps_configured",
                          "settings.festival.", "settings.dlg.festival_reminders", "menu.registry.today_festival", "menu.toggle.festival_",
-                         "panorama.feature.festival", "panorama.note.festival")
+                         "panorama.feature.festival", "panorama.note.festival",
+                         "chat.classic.", "chat.crop.", "settings.ai.style_", "settings.ai.crop_", "settings.ai.fill_",
+                         "settings.ai.no_background_crop", "settings.ai.drag_move_scroll", "settings.ai.stretch", "settings.ai.fit",
+                         "settings.ai.both_fish_widescreen", "settings.ai.fish_widescreen_wide")
 #: 已删除的右键菜单动作：旧的菜单编排里有它们，加载时清掉
 RETIRED_MENU_ACTIONS = ("look_screen", "proactive_screen", "quick_launch", "github_project", "festival_now", "festival_toggle")
 #: 已删除的右键子菜单（整组连壳清掉）
@@ -69,10 +76,13 @@ def test_an_old_config_loses_the_retired_keys_on_the_next_save(tmp_path):
         "proactive_screen": {"enabled": True, "whitelist": ["code.exe"]},
         "quick_launch_apps": [{"name": "记事本", "path": "C:/Windows/notepad.exe", "kind": "application"}],
         "festival_reminder_enabled": True, "festival_reminder_times": "09:00", "festival_custom_quotes_cn": "一句",
+        "chat_ui_style": "classic", "chat_background": "builtin:whale", "chat_bg_crops": {"builtin:whale": [0, 0, 0.5, 1]},
+        "modern_chat_background": "builtin:furina", "modern_chat_background_fill": "stretch", "modern_chat_background_opacity": 70,
     }), encoding="utf-8")
     config = Config(tmp_path)
     assert all(config.get(key) is None for key in RETIRED_CONFIG_KEYS)
     assert config.get("playback_speed") == 1.5, "别的设置照常读进来"
+    assert config.get("modern_chat_background") == "builtin:furina" and config.get("modern_chat_background_opacity") == 70, "宽屏窗口的背景还在"
     assert config.save()
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert not set(RETIRED_CONFIG_KEYS) & set(saved)

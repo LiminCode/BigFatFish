@@ -12,7 +12,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from pet import i18n
-from pet.chat import legacy_widgets, widgets
+from pet.chat import widgets
 from pet.claude_session_info import ENTRY_CLI, ENTRY_VSCODE, SessionDetail
 from pet.config import Config
 from pet.quick_chat import QuickChatBubble
@@ -74,17 +74,15 @@ def test_the_modern_chat_window_speaks_english(tmp_path):
         _close(window)
 
 
-def test_the_classic_chat_window_and_quick_chat_speak_english(tmp_path):
+def test_quick_chat_speaks_english(tmp_path):
     config = _config(tmp_path, "en")
-    window = legacy_widgets.ChatWindow(config, "shenshen")
     bubble = QuickChatBubble(config)
     try:
-        assert _chinese_in(_visible_texts(window)) == []
         assert _chinese_in(_visible_texts(bubble)) == []
         bubble_texts = _visible_texts(bubble)
         assert "Send" in bubble_texts and "Open chat window" in bubble_texts
     finally:
-        _close(window, bubble)
+        _close(bubble)
 
 
 def test_the_chinese_chat_window_is_unchanged(tmp_path):
@@ -109,6 +107,6 @@ def test_session_origin_follows_the_language():
 def test_every_new_key_has_both_languages_and_no_chinese_in_english():
     zh, en = i18n.table("zh"), i18n.table("en")
     keys = [key for key in zh if key.startswith(NEW_PREFIXES)]
-    assert len(keys) >= 250
+    assert len(keys) >= 200
     assert [key for key in keys if key not in en] == []
     assert [key for key in keys if CJK.search(en[key])] == []

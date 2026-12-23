@@ -1,7 +1,6 @@
 """共享聊天纯函数：会话标题等字符串/数据变换。
 
-两套 UI 各自维护过一份几乎相同的 _short_title；本模块统一实现，通过
-`localize_time` 参数保留两边的历史行为差异（详见函数 docstring）。
+聊天窗、快速对话都从这里取会话标题。
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ def _safe_emit(obj, signal_name: str, *args) -> None:
 def _short_title(session, *, localize_time: bool = True) -> str:
     """返回会话的显示标题。
 
-    规则（与两套 UI 历史实现一致）：
+    规则：
     1. 自定义标题优先（去空白后为空则忽略）；
     2. 否则取第一条非空 user 消息内容，压缩空白后截断到 24 字符（超长加 …）；
     3. 否则回退为「新会话 · HH:MM」，created_at 解析失败则仅「新会话」。

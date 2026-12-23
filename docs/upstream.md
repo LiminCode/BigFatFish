@@ -88,7 +88,7 @@ Metro 设置页，试算整体合并有 130 个文件冲突。
 
 ## 聊天窗的生命周期（从上游搬来，仍然生效）
 
-- **关闭即销毁。** 两套聊天窗（`chat/widgets.py`、`chat/legacy_widgets.py`）的收尾统一挂在 `QDialog.done()`，
+- **关闭即销毁。** 聊天窗（`chat/widgets.py`）的收尾统一挂在 `QDialog.done()`，
   `closeEvent` 只转发。Esc 走 `reject() → done()` 不经过 `closeEvent`，只写后者会留下指向已销毁窗口的监听器。
 - **`WA_DeleteOnClose` 必须保持 False。** 销毁时机由 `chat/lifecycle.release_window_when_idle` 决定：`QThread` 运行中
   被销毁会崩进程，所以有在飞的 worker 时等它的 `finished` 再 `deleteLater`；连上信号后要再查一次（worker 可能恰好在

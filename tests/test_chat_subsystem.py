@@ -632,64 +632,6 @@ def test_chat_window_uses_modern_two_pane_ai_chat_layout(tmp_path: Path):
     app.processEvents()
 
 
-def test_legacy_chat_window_renames_current_session(tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QApplication, QInputDialog
-
-    from pet.chat.legacy_widgets import ChatWindow
-    from pet.config import Config
-
-    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *args, **kwargs: ("新名字", True)))
-    app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
-    assert window.rename_session_button is not None
-    window.rename_current_session()
-    assert window.session.custom_title == "新名字"
-    assert window.session_combo.currentText() == "新名字"
-    # 取消不修改
-    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *args, **kwargs: ("不应生效", False)))
-    window.rename_current_session()
-    assert window.session.custom_title == "新名字"
-    window.close()
-    app.processEvents()
-
-
-def test_legacy_and_modern_chat_windows_use_independent_modules_and_styles(tmp_path: Path):
-    from PySide6.QtWidgets import QApplication
-    from pet.chat.legacy_widgets import ChatWindow as LegacyChatWindow
-    from pet.chat.widgets import ChatWindow as ModernChatWindow
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    legacy = LegacyChatWindow(Config(tmp_path), "shenshen")
-    modern = ModernChatWindow(Config(tmp_path), "shenshen")
-    assert legacy.minimumWidth() == 380
-    assert legacy.maximumWidth() == 560
-    assert modern.minimumWidth() >= 520
-    assert "#1d2634" in legacy.styleSheet()
-    assert "QFrame#deepseek-sidebar" in modern.styleSheet()
-    assert legacy.styleSheet() != modern.styleSheet()
-    legacy.close()
-    modern.close()
-    app.processEvents()
-
-
-def test_chat_ui_style_defaults_modern_and_dispatches_classic_on_request(tmp_path: Path):
-    from pet.app import AppShell
-    from pet.config import Config
-
-    config = Config(tmp_path)
-    assert config.get("chat_ui_style") == "modern"
-    manager = AppShell(object(), config, enable_chat=True).instance
-    manager.win = object()
-    calls = []
-    manager.open_modern_chat = lambda: calls.append("modern")
-    manager.open_legacy_chat = lambda: calls.append("classic")
-    manager.open_chat()
-    config.set("chat_ui_style", "classic")
-    manager.open_chat()
-    assert calls == ["modern", "classic"]
-
-
 def test_single_modern_menu_routes_to_selected_chat_dispatcher():
     from PySide6.QtWidgets import QApplication, QMenu
     from pet.context_menu import populate_context_menu
@@ -708,7 +650,6 @@ def test_single_modern_menu_routes_to_selected_chat_dispatcher():
         def __init__(self):
             self.calls = []
             self.on_open_chat = lambda: self.calls.append("selected")
-            self.on_open_modern_chat = lambda: self.calls.append("unexpected")
 
         def __getattr__(self, _name):
             return lambda *_args, **_kwargs: None
@@ -1300,42 +1241,40 @@ def test_image_payloads_skips_deleted_attachments(tmp_path: Path):
 
 
 def test_enter_while_ime_composing_does_not_send():
-    """输入法组合中回车用于上屏候选，不得触发发送（现代+经典两套）。"""
+    """输入法组合中回车用于上屏候选，不得触发发送。"""
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QInputMethodEvent, QKeyEvent
     from PySide6.QtWidgets import QApplication
 
-    from pet.chat.legacy_widgets import ChatComposer as LegacyComposer
-    from pet.chat.widgets import ChatComposer as ModernComposer
+    from pet.chat.widgets import ChatComposer
 
     app = QApplication.instance() or QApplication([])
-    for composer_type in (ModernComposer, LegacyComposer):
-        composer = composer_type()
-        sent = []
-        composer.send_requested.connect(lambda: sent.append(1))
-        enter = QKeyEvent(
-            QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier
-        )
+    composer = ChatComposer()
+    sent = []
+    composer.send_requested.connect(lambda: sent.append(1))
+    enter = QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier
+    )
 
-        # 未组合：回车直接发送
-        assert composer.eventFilter(composer.input, enter) is True
-        assert sent == [1]
+    # 未组合：回车直接发送
+    assert composer.eventFilter(composer.input, enter) is True
+    assert sent == [1]
 
-        # 组合中：回车不发送，交给输入法
-        im = QInputMethodEvent("拼音候选", [])
-        composer.eventFilter(composer.input, im)
-        assert composer._ime_composing is True
-        assert composer.eventFilter(composer.input, enter) is False
-        assert sent == [1]
+    # 组合中：回车不发送，交给输入法
+    im = QInputMethodEvent("拼音候选", [])
+    composer.eventFilter(composer.input, im)
+    assert composer._ime_composing is True
+    assert composer.eventFilter(composer.input, enter) is False
+    assert sent == [1]
 
-        # 提交后：恢复发送
-        commit = QInputMethodEvent()
-        commit.setCommitString("候选")
-        composer.eventFilter(composer.input, commit)
-        assert composer._ime_composing is False
-        assert composer.eventFilter(composer.input, enter) is True
-        assert sent == [1, 1]
-        composer.deleteLater()
+    # 提交后：恢复发送
+    commit = QInputMethodEvent()
+    commit.setCommitString("候选")
+    composer.eventFilter(composer.input, commit)
+    assert composer._ime_composing is False
+    assert composer.eventFilter(composer.input, enter) is True
+    assert sent == [1, 1]
+    composer.deleteLater()
     app.processEvents()
 
 
@@ -2344,22 +2283,6 @@ def test_delete_current_session_during_streaming_resets_typewriter(tmp_path: Pat
     app.processEvents()
 
 
-def test_legacy_delete_current_session_calls_reset(tmp_path: Path, monkeypatch):
-    """审查 DS-M6 回归（legacy）：删除当前会话同样走 _reset 收口。"""
-    from PySide6.QtWidgets import QApplication
-    from pet.chat.legacy_widgets import ChatWindow as LegacyChatWindow
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    window = LegacyChatWindow(Config(tmp_path), "shenshen")
-    calls = []
-    monkeypatch.setattr(window, "_reset", lambda: calls.append(1))
-    window.delete_current_session()
-    assert calls == [1]
-    window.close()
-    app.processEvents()
-
-
 def test_append_message_atomic_across_store_instances(tmp_path: Path):
     """审查 R3 P1 回归：append_message 原子「读-追加-提交」——两个
     SessionStore 实例（模拟 modern/legacy/QuickChat 各持一份）交错发送
@@ -2461,641 +2384,26 @@ def _make_ai_page(tmp_path, monkeypatch, *, modern_bg="builtin:whale"):
     return app, cfg, page
 
 
-def test_crop_entry_edits_buffer_and_persists_on_save(tmp_path, monkeypatch):
-    """主设置窗的裁切取景：编辑器结果记编辑集，save() 时按背景值合并写 config。"""
-    app, cfg, page = _make_ai_page(tmp_path, monkeypatch)
-    import pet.chat.crop_dialog as crop_mod
-
-    class FakeDlg:
-        def __init__(self, pix, initial, parent, style_name='', view_aspect=None):
-            assert pix is not None
-            self.initial = initial
-
-        def exec(self):
-            return True
-
-        def result_box(self):
-            return False, (0.1, 0.2, 0.5, 0.6)
-
-        def deleteLater(self):
-            pass
-
-    monkeypatch.setattr(crop_mod, "CropDialog", FakeDlg)
-    page._crop_background()
-    assert page._bg_crop_edits["builtin:whale"] == [0.1, 0.2, 0.5, 0.6]
-    # 未保存前不落盘
-    from pet.config import Config
-    assert Config(tmp_path).get("chat_bg_crops", {}) == {}
-    page.save()
-    assert cfg.get("chat_bg_crops", {})["builtin:whale"] == [0.1, 0.2, 0.5, 0.6]
-    page.close()
-    app.processEvents()
-
-
-def test_crop_entry_reset_removes_custom_crop(tmp_path, monkeypatch):
+def test_background_keeps_external_edit_when_untouched(tmp_path, monkeypatch):
+    """没动过背景控件时，save() 不得把打开那一刻的背景写回去盖掉别的进程的改动；动过就写。"""
     app, cfg, page = _make_ai_page(tmp_path, monkeypatch)
     from pet.config import Config
     other = Config(tmp_path)
-    other.set("chat_bg_crops", {"builtin:whale": [0.1, 0.2, 0.5, 0.6], "builtin:furina": [0.9, 0.0, 0.1, 1.0]})
-    other.save()  # 磁盘上的已有自定义裁切（编辑器打开时 reload 读磁盘最新）
-    import pet.chat.crop_dialog as crop_mod
-
-    class FakeDlg:
-        def __init__(self, pix, initial, parent, style_name='', view_aspect=None):
-            # 已有自定义裁切时编辑器初始框应带上它
-            assert list(initial) == [0.1, 0.2, 0.5, 0.6]
-
-        def exec(self):
-            return True
-
-        def result_box(self):
-            return True, None
-
-        def deleteLater(self):
-            pass
-
-    monkeypatch.setattr(crop_mod, "CropDialog", FakeDlg)
-    page._crop_background()
-    assert page._bg_crop_edits["builtin:whale"] is None  # None = 重置删除标记
-    page.save()
-    cfg.save()
-    crops = Config(tmp_path).get("chat_bg_crops", {})
-    assert "builtin:whale" not in crops, "重置必须从落盘结果里删除该键"
-    assert crops["builtin:furina"] == [0.9, 0.0, 0.1, 1.0], "外部其他键必须保留"
-    page.close()
-    app.processEvents()
-
-
-def test_crop_entry_initial_box_falls_back_to_theme_focus(tmp_path, monkeypatch):
-    """无自定义裁切时，编辑器初始框 = 主题默认 focus。"""
-    app, cfg, page = _make_ai_page(tmp_path, monkeypatch)
-    import pet.chat.crop_dialog as crop_mod
-    from pet.chat.themes import get_theme
-
-    seen = {}
-
-    class FakeDlg:
-        def __init__(self, pix, initial, parent, style_name='', view_aspect=None):
-            seen["initial"] = initial
-
-        def exec(self):
-            return False
-
-        def deleteLater(self):
-            pass
-
-    monkeypatch.setattr(crop_mod, "CropDialog", FakeDlg)
-    page._crop_background()
-    assert tuple(seen["initial"]) == tuple(get_theme("whale")["focus"])
-    page.close()
-    app.processEvents()
-
-
-def test_crop_entry_needs_a_background(tmp_path, monkeypatch):
-    """纯色（无背景）时不得打开编辑器。"""
-    app, cfg, page = _make_ai_page(tmp_path, monkeypatch, modern_bg="")
-    import pet.chat.crop_dialog as crop_mod
-    opened = []
-    monkeypatch.setattr(crop_mod, "CropDialog", lambda *a: opened.append(1))
-    page._crop_background()
-    assert opened == []
-    page.close()
-    app.processEvents()
-
-
-def test_crop_row_visibility_follows_background(tmp_path, monkeypatch):
-    """裁切取景行：选了背景才可见，纯色隐藏。"""
-    app, cfg, page = _make_ai_page(tmp_path, monkeypatch)
-    rows = page.appearance_rows()  # 宿主（外观页）挂行时才构建行引用；持有防 GC 带走控件
-    row = page._background_detail_rows[-1]  # 裁切取景是细节行组最后一行
-    page.background_select.setCurrentData("builtin:whale")
-    assert row.isVisibleTo(page) or not row.isHidden()
-    page.background_select.setCurrentData("")
-    assert row.isHidden()
-    page.close()
-    app.processEvents()
-
-
-def test_crop_row_label_refreshes_with_style(tmp_path, monkeypatch):
-    """裁切行标签随对话窗口风格刷新，accessibleName 同步；填充方式提示说明只有填充裁剪支持取景。"""
-    app, cfg, page = _make_ai_page(tmp_path, monkeypatch)
-    rows = page.appearance_rows()  # 宿主（外观页）挂行时才构建行引用；持有防 GC 带走控件
-    row = page._background_crop_row
-    assert row.label.text() == "裁切取景（肥鱼版宽屏）"
-    assert "肥鱼版宽屏" in row.control.accessibleName()
-    assert row.control.accessibleName() == row.label.text(), "屏幕阅读器读到的风格必须与标签一致"
-    assert "仅「填充裁剪」支持自定义取景" in page._background_detail_rows[1].hint_label.text()
-    page.chat_ui_style.setCurrentData("classic")  # 风格切换即刷新，不用重开窗口
-    assert row.label.text() == "裁切取景（肥鱼牌小手机）"
-    assert "肥鱼牌小手机" in row.control.accessibleName()
-    assert row.control.accessibleName() == row.label.text()
-    page.chat_ui_style.setCurrentData("modern")
-    assert row.label.text() == "裁切取景（肥鱼版宽屏）"
-    assert "肥鱼版宽屏" in row.control.accessibleName()
-    assert row.control.accessibleName() == row.label.text()
-    assert row is rows[-2]  # 裁切取景是细节行组最后一行
-    page.close()
-    app.processEvents()
-
-
-def test_crop_row_hidden_when_fill_not_cover(tmp_path, monkeypatch):
-    """fill=contain/stretch 时取景框被渲染路径忽略，裁切行隐藏；切回 cover 重现。"""
-    app, cfg, page = _make_ai_page(tmp_path, monkeypatch)
-    rows = page.appearance_rows()  # 宿主（外观页）挂行时才构建行引用；持有防 GC 带走控件
-    row = page._background_crop_row
-    assert not row.isHidden()
-    page.background_fill.setCurrentData("contain")  # 走真实信号链路评估可见性
-    assert row.isHidden()
-    page.background_fill.setCurrentData("stretch")
-    assert row.isHidden()
-    assert not page._background_detail_rows[0].isHidden(), "只隐藏裁切行，其余细节行仍在"
-    page.background_fill.setCurrentData("cover")
-    assert not row.isHidden()
-    assert row is rows[-2]
-    page.close()
-    app.processEvents()
-
-
-def test_crop_row_visibility_reevaluated_on_style_switch(tmp_path):
-    """切换对话窗口风格后按新风格的 fill 重估裁切行：另一风格 contain 时隐藏，切回 cover 复现。"""
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.ai_settings_page import _AiSettingsPage
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    cfg = Config(tmp_path)
-    cfg.set("modern_chat_background", "builtin:whale")
-    cfg.set("modern_chat_background_fill", "cover")
-    cfg.set("chat_background", "builtin:whale")
-    cfg.set("chat_background_fill", "contain")
-    cfg.save()
-    page = _AiSettingsPage(cfg)
-    rows = page.appearance_rows()  # 宿主（外观页）挂行时才构建行引用；持有防 GC 带走控件
-    row = page._background_crop_row
-    try:
-        assert not row.isHidden(), "现代风格 fill=cover：裁切行可见"
-        page.chat_ui_style.setCurrentData("classic")  # 走到经典风格，其 fill=contain
-        assert page._background_style == "classic"
-        assert page.background_fill.currentData() == "contain"
-        assert row.isHidden(), "切风格后必须按新风格的 fill 重估（contain 隐藏）"
-        page.chat_ui_style.setCurrentData("modern")
-        assert page.background_fill.currentData() == "cover"
-        assert not row.isHidden(), "切回 cover 风格必须复现裁切行"
-        assert row is rows[-2]
-    finally:
-        page.close()
-        app.processEvents()
-
-
-def test_crop_editor_receives_current_style_name(tmp_path, monkeypatch):
-    """打开编辑器时把当前风格名传给 CropDialog（窗口标题据此区分风格）。"""
-    from PySide6.QtWidgets import QApplication
-    from pet.chat.ai_settings_page import _AiSettingsPage
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    cfg = Config(tmp_path)
-    cfg.set("chat_background", "builtin:whale")
-    cfg.set("modern_chat_background", "builtin:whale")
-    cfg.save()
-    page = _AiSettingsPage(cfg)
-    import pet.chat.crop_dialog as crop_mod
-
-    seen = {}
-
-    class FakeDlg:
-        def __init__(self, pix, initial, parent, style_name='', view_aspect=None):
-            seen["style"] = style_name
-
-        def exec(self):
-            return False
-
-        def deleteLater(self):
-            pass
-
-    monkeypatch.setattr(crop_mod, "CropDialog", FakeDlg)
-    page._crop_background()
-    assert seen["style"] == "肥鱼版宽屏"
-    page.chat_ui_style.setCurrentData("classic")
-    page._crop_background()
-    assert seen["style"] == "肥鱼牌小手机"
-    page.close()
-    app.processEvents()
-
-
-def test_crop_dialog_title_carries_style_name():
-    """编辑器窗口标题带调用方传入的风格名。"""
-    from PySide6.QtGui import QPixmap
-    from PySide6.QtWidgets import QApplication
-    from pet.chat.crop_dialog import CropDialog
-
-    app = QApplication.instance() or QApplication([])
-    dlg = CropDialog(QPixmap(40, 60), None, None, "肥鱼牌小手机")
-    try:
-        assert "肥鱼牌小手机" in dlg.windowTitle()
-    finally:
-        dlg.deleteLater()
-        app.processEvents()
-
-
-def test_chat_ui_view_aspect_table_matches_window_defaults():
-    """比例表锚点：数值必须等于各风格窗口默认尺寸比，表值被改必红。"""
-    from pet.chat.themes import CHAT_UI_VIEW_ASPECT
-
-    assert CHAT_UI_VIEW_ASPECT["modern"] == 960.0 / 700.0
-    assert CHAT_UI_VIEW_ASPECT["classic"] == 430.0 / 780.0
-
-
-def test_clamp_box_uses_passed_aspect():
-    """clamp_box 的保比由传入 aspect 决定；缺省退回经典窗比例（430/780）。"""
-    from pet.chat.crop_dialog import clamp_box
-    from pet.chat.themes import CHAT_UI_VIEW_ASPECT
-
-    # 1:1 底图：选区像素 w/h 直接等于传入的 aspect
-    _x, _y, w, h = clamp_box(0.0, 0.0, 0.5, 1.0, CHAT_UI_VIEW_ASPECT["modern"])
-    assert w / h == pytest.approx(CHAT_UI_VIEW_ASPECT["modern"])
-    # 竖版比例在 1:1 底图上先顶满高，宽度由 clamp 反向收紧
-    _x, _y, w, h = clamp_box(0.0, 0.0, 1.0, 1.0, CHAT_UI_VIEW_ASPECT["classic"])
-    assert h == pytest.approx(1.0)
-    assert w / h == pytest.approx(CHAT_UI_VIEW_ASPECT["classic"])
-    # 不传 aspect 时行为与显式传经典比例一致（兼容旧调用）
-    assert clamp_box(0.35, 0.2, 0.4, 1.0) == clamp_box(
-        0.35, 0.2, 0.4, 1.0, CHAT_UI_VIEW_ASPECT["classic"]
-    )
-
-
-def test_clamp_box_falls_back_to_view_aspect_when_aspect_not_positive():
-    """aspect 非正数（0/负）时回退缺省比例，不得除零或产出负尺寸。"""
-    from pet.chat.crop_dialog import VIEW_ASPECT, clamp_box
-
-    expected = clamp_box(0.1, 0.2, 0.5, 1.0, VIEW_ASPECT)
-    assert clamp_box(0.1, 0.2, 0.5, 1.0, 0.0) == expected
-    assert clamp_box(0.1, 0.2, 0.5, 1.0, -VIEW_ASPECT) == expected
-
-
-def test_crop_dialog_normalizes_existing_box_to_view_aspect():
-    """既有框（另一风格存下的横版框）在当前风格打开时被归一到当前比例。"""
-    from PySide6.QtGui import QPixmap
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.crop_dialog import CropDialog
-    from pet.chat.themes import CHAT_UI_VIEW_ASPECT
-
-    app = QApplication.instance() or QApplication([])
-    pix = QPixmap(400, 400)
-    stale = (0.05, 0.3, 0.9, 0.6562)  # modern 横版默认框，像素比例 ≈ 1.371
-    dlg = CropDialog(pix, stale, None, "肥鱼牌小手机", CHAT_UI_VIEW_ASPECT["classic"])
-    try:
-        x, y, w, h = dlg.canvas.box()
-        assert (w * pix.width()) / (h * pix.height()) == pytest.approx(
-            CHAT_UI_VIEW_ASPECT["classic"], rel=1e-9
-        )
-        assert (x, y, w, h) != stale
-        assert x >= 0.0 and y >= 0.0 and x + w <= 1.0 and y + h <= 1.0
-    finally:
-        dlg.deleteLater()
-        app.processEvents()
-    # 已是当前比例的框再开一次保持不变（归一幂等）
-    same = (0.2244, 0.0, CHAT_UI_VIEW_ASPECT["classic"], 1.0)
-    again = CropDialog(pix, same, None, "", CHAT_UI_VIEW_ASPECT["classic"])
-    try:
-        assert again.canvas.box() == pytest.approx(same)
-    finally:
-        again.deleteLater()
-        app.processEvents()
-
-
-def test_crop_dialog_default_box_is_vertically_centered():
-    """默认框竖向居中（clamp 之后按最终 h 取 (1-h)/2），水平居中保持。"""
-    from PySide6.QtGui import QPixmap
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.crop_dialog import CropDialog
-    from pet.chat.themes import CHAT_UI_VIEW_ASPECT
-
-    app = QApplication.instance() or QApplication([])
-    pix = QPixmap(400, 400)  # 1:1 底图 + modern：默认框不满高，居中可观测
-    dlg = CropDialog(pix, None, None, "肥鱼版宽屏", CHAT_UI_VIEW_ASPECT["modern"])
-    try:
-        x, y, w, h = dlg.canvas.box()
-        assert h < 1.0
-        assert y == pytest.approx((1 - h) / 2)
-        assert y > 0.0
-        assert x == pytest.approx((1 - w) / 2)
-    finally:
-        dlg.deleteLater()
-        app.processEvents()
-
-
-@pytest.mark.parametrize(
-    ("style_id", "style_name", "landscape"),
-    [("modern", "肥鱼版宽屏", True), ("classic", "肥鱼牌小手机", False)],
-)
-def test_crop_dialog_box_keeps_style_view_aspect(style_id, style_name, landscape):
-    """编辑器默认选区与滚轮缩放后的像素纵横比 = 当前风格窗口比例，方向也正确。"""
-    from PySide6.QtCore import QPoint, QPointF, Qt
-    from PySide6.QtGui import QPixmap, QWheelEvent
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.crop_dialog import CropDialog
-    from pet.chat.themes import CHAT_UI_VIEW_ASPECT
-
-    app = QApplication.instance() or QApplication([])
-    pix = QPixmap(400, 400)  # 1:1 底图：选区像素比例由 view_aspect 唯一决定
-    expected = CHAT_UI_VIEW_ASPECT[style_id]
-    assert (expected > 1.0) is landscape
-    dlg = CropDialog(pix, None, None, style_name, expected)
-    try:
-        dlg.canvas.resize(360, 480)
-        _x, _y, w, h = dlg.canvas.box()
-        assert (w * pix.width()) / (h * pix.height()) == pytest.approx(expected, rel=1e-9)
-        wheel = QWheelEvent(
-            QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, -120),
-            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
-            Qt.ScrollPhase.NoScrollPhase, False,
-        )
-        dlg.canvas.wheelEvent(wheel)
-        _x, _y, w, h = dlg.canvas.box()
-        assert (w * pix.width()) / (h * pix.height()) == pytest.approx(expected, rel=1e-9)
-    finally:
-        dlg.deleteLater()
-        app.processEvents()
-
-
-def test_crop_editor_receives_style_view_aspect(tmp_path, monkeypatch):
-    """两个调用方之一：主设置窗按当前编辑风格把窗口纵横比传给编辑器。"""
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.ai_settings_page import _AiSettingsPage
-    from pet.chat.themes import CHAT_UI_VIEW_ASPECT
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    cfg = Config(tmp_path)
-    cfg.set("chat_background", "builtin:whale")
-    cfg.set("modern_chat_background", "builtin:whale")
-    cfg.save()
-    page = _AiSettingsPage(cfg)
-    import pet.chat.crop_dialog as crop_mod
-
-    seen = []
-
-    class FakeDlg:
-        def __init__(self, pix, initial, parent, style_name='', view_aspect=None):
-            seen.append(view_aspect)
-
-        def exec(self):
-            return False
-
-        def deleteLater(self):
-            pass
-
-    monkeypatch.setattr(crop_mod, "CropDialog", FakeDlg)
-    page._crop_background()
-    page.chat_ui_style.setCurrentData("classic")
-    page._crop_background()
-    assert seen == pytest.approx([CHAT_UI_VIEW_ASPECT["modern"], CHAT_UI_VIEW_ASPECT["classic"]])
-    page.close()
-    app.processEvents()
-
-
-def test_crop_entry_preserves_external_edits_when_untouched(tmp_path, monkeypatch):
-    """用户没动裁切编辑器时，save() 不得把构造期快照写回覆盖外部改动。
-
-    别的进程在主设置窗打开期间改了 chat_bg_crops，
-    主设置窗保存时若无条件回写构造期快照，外部改动被静默回滚。
-    """
-    app, cfg, page = _make_ai_page(tmp_path, monkeypatch)
-    from pet.config import Config
-    other = Config(tmp_path)
-    other.set("chat_bg_crops", {"builtin:whale": [0.9, 0.0, 0.1, 1.0]})
-    other.save()  # 外部即存改动（磁盘；对本窗口内存不可见）
-    cfg.reload()  # 镜像宿主契约：_write_config 先 reload 再 save（Config.save 整体写内存视图）
-    page.save()
-    cfg.save()
-    assert Config(tmp_path).get("chat_bg_crops") == {"builtin:whale": [0.9, 0.0, 0.1, 1.0]}
-    page.close()
-    app.processEvents()
-
-
-def test_crop_dialog_released_after_use(tmp_path, monkeypatch):
-    """裁切编辑器用完必须释放（deleteLater），不随使用次数累积泄漏。"""
-    app, cfg, page = _make_ai_page(tmp_path, monkeypatch)
-    import pet.chat.crop_dialog as crop_mod
-
-    released = []
-
-    class FakeDlg:
-        def __init__(self, pix, initial, parent, style_name='', view_aspect=None):
-            pass
-
-        def exec(self):
-            return False
-
-        def deleteLater(self):
-            released.append(1)
-
-    monkeypatch.setattr(crop_mod, "CropDialog", FakeDlg)
-    page._crop_background()
-    assert released == [1], "CropDialog 使用后必须 deleteLater"
-    page.close()
-    app.processEvents()
-
-
-def test_crop_persists_through_disk_roundtrip(tmp_path, monkeypatch):
-    """保存链路落到磁盘：page.save() → config.save() → 新 Config 可读回。"""
-    app, cfg, page = _make_ai_page(tmp_path, monkeypatch)
-    import pet.chat.crop_dialog as crop_mod
-
-    class FakeDlg:
-        def __init__(self, pix, initial, parent, style_name='', view_aspect=None):
-            pass
-
-        def exec(self):
-            return True
-
-        def result_box(self):
-            return False, (0.3, 0.3, 0.4, 0.4)
-
-        def deleteLater(self):
-            pass
-
-    monkeypatch.setattr(crop_mod, "CropDialog", FakeDlg)
-    page._crop_background()
-    page.save()
-    cfg.save()
-    from pet.config import Config
-    assert Config(tmp_path).get("chat_bg_crops", {})["builtin:whale"] == [0.3, 0.3, 0.4, 0.4]
-    page.close()
-    app.processEvents()
-
-
-def test_crop_button_disabled_state_for_no_background(tmp_path, monkeypatch):
-    """纯色无可裁背景：按钮进入禁用态（不是仍可点的文案提示）。"""
-    app, cfg, page = _make_ai_page(tmp_path, monkeypatch, modern_bg="")
-    page._crop_background()
-    assert page.background_crop_btn.isEnabled() is False
-    page.close()
-    app.processEvents()
-
-
-def test_crop_save_merges_only_edited_keys(tmp_path, monkeypatch):
-    """动过编辑器后，save() 只覆盖编辑/重置过的键，不得整字典回写快照。
-
-    主设置窗保存前先 config.reload()（磁盘最新），若整字典回写构造期
-    快照，打开期间外部对**其他背景**的即存裁切改动会被静默回滚。
-    """
-    app, cfg, page = _make_ai_page(tmp_path, monkeypatch)
-    import pet.chat.crop_dialog as crop_mod
-
-    class FakeDlg:
-        def __init__(self, pix, initial, parent, style_name='', view_aspect=None):
-            pass
-
-        def exec(self):
-            return True
-
-        def result_box(self):
-            return False, (0.1, 0.1, 0.5, 0.5)
-
-        def deleteLater(self):
-            pass
-
-    monkeypatch.setattr(crop_mod, "CropDialog", FakeDlg)
-    page._crop_background()  # 编辑了 builtin:whale
-    # 外部（别的进程）在主设置窗打开期间改了另一个背景的裁切
-    from pet.config import Config
-    other = Config(tmp_path)
-    other.set("chat_bg_crops", {"builtin:furina": [0.9, 0.0, 0.1, 1.0]})
+    other.set("modern_chat_background", "builtin:furina")
+    other.set("modern_chat_background_opacity", 55)
     other.save()
-    cfg.reload()  # 镜像宿主契约：_write_config 先 reload 再 ai_page.save()
+    cfg.reload()  # 镜像宿主契约：_write_config 先 reload 再 save
     page.save()
-    crops = cfg.get("chat_bg_crops", {})
-    assert crops["builtin:furina"] == [0.9, 0.0, 0.1, 1.0], "外部对其他背景的改动必须保留"
-    assert crops["builtin:whale"] == [0.1, 0.1, 0.5, 0.5], "本窗口编辑的键必须生效"
-    page.close()
-    app.processEvents()
-
-
-def test_crop_editor_reads_fresh_crops_at_open(tmp_path, monkeypatch):
-    """编辑器初始框读打开时的磁盘最新配置，不是构造期/内存快照。"""
-    app, cfg, page = _make_ai_page(tmp_path, monkeypatch)
-    import pet.chat.crop_dialog as crop_mod
-    from pet.config import Config
-    other = Config(tmp_path)
-    other.set("chat_bg_crops", {"builtin:whale": [0.7, 0.0, 0.3, 1.0]})
-    other.save()  # 构造后外部写入磁盘——只有 reload 才看得见
-
-    seen = {}
-
-    class FakeDlg:
-        def __init__(self, pix, initial, parent, style_name='', view_aspect=None):
-            seen["initial"] = initial
-
-        def exec(self):
-            return False
-
-        def deleteLater(self):
-            pass
-
-    monkeypatch.setattr(crop_mod, "CropDialog", FakeDlg)
-    page._crop_background()
-    assert list(seen["initial"]) == [0.7, 0.0, 0.3, 1.0]
-    page.close()
-    app.processEvents()
-
-
-def test_crop_merge_uses_disk_latest_via_host_reload(tmp_path, monkeypatch):
-    """走宿主 _write_config 的真实时序（reload → 各页写键 → ai_page.save()）：
-    对话框打开期间外部即存的其他背景裁切必须保留。宿主若丢掉 reload 时序，
-    合并读不到磁盘最新，本用例即红。"""
-    from PySide6.QtWidgets import QApplication
-    import pet.modern_settings_dialog as settings_mod
-    import pet.chat.crop_dialog as crop_mod
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    cfg = Config(tmp_path)
-    cfg.set("modern_chat_background", "builtin:whale")
-    dialog = settings_mod.ModernSettingsDialog(cfg, include_ai=True)
-    page = dialog.ai_page
-
-    class FakeDlg:
-        def __init__(self, pix, initial, parent, style_name='', view_aspect=None):
-            pass
-
-        def exec(self):
-            return True
-
-        def result_box(self):
-            return False, (0.1, 0.1, 0.5, 0.5)
-
-        def deleteLater(self):
-            pass
-
-    monkeypatch.setattr(crop_mod, "CropDialog", FakeDlg)
-    page._crop_background()  # 本窗口编辑 whale 的裁切
-    # 外部（别的进程）在对话框打开期间改了另一个背景的裁切
-    other = Config(tmp_path)
-    other.set("chat_bg_crops", {"builtin:furina": [0.9, 0.0, 0.1, 1.0]})
-    other.save()
-    assert dialog._write_config() is True
-    crops = Config(tmp_path).get("chat_bg_crops", {})
-    assert crops["builtin:furina"] == [0.9, 0.0, 0.1, 1.0], "外部对其他背景的改动必须保留"
-    assert crops["builtin:whale"] == [0.1, 0.1, 0.5, 0.5], "本窗口编辑的键必须生效"
-    dialog.close()
-    dialog.deleteLater()
-    app.processEvents()
-
-
-def test_background_keys_merge_by_edited_style(tmp_path, monkeypatch):
-    """两种对话风格的背景键按脏标记落盘：没编辑过的风格不得回写构造期快照。
-
-    别的进程在主设置窗打开期间改了另一风格的背景，
-    主设置窗保存时若整体回写快照，外部改动被静默回滚。
-    """
-    from PySide6.QtWidgets import QApplication
-    from pet.chat.ai_settings_page import _AiSettingsPage
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    cfg = Config(tmp_path)
-    cfg.set("chat_background", "builtin:whale")
-    cfg.set("modern_chat_background", "builtin:furina")
     cfg.save()
-    page = _AiSettingsPage(cfg)
-    # 外部（别的进程）在主设置窗打开期间改了 classic 风格背景
-    other = Config(tmp_path)
-    other.set("chat_background", "builtin:external")
-    other.save()
-    # 本窗口只编辑 modern 风格的不透明度
+    saved = Config(tmp_path)
+    assert (saved.get("modern_chat_background"), saved.get("modern_chat_background_opacity")) == ("builtin:furina", 55)
+
     page.background_opacity.setValue(42)
-    cfg.reload()  # 镜像宿主契约：_write_config 先 reload 再 save（Config.save 整体写内存视图）
+    cfg.reload()
     page.save()
     cfg.save()
-    disk = Config(tmp_path)
-    assert disk.get("chat_background") == "builtin:external", "未编辑的风格不得回写构造期快照"
-    assert disk.get("modern_chat_background_opacity") == 42, "编辑过的风格键必须生效"
-    page.close()
-    app.processEvents()
-
-
-def test_crop_button_reenabled_after_background_fixed(tmp_path, monkeypatch):
-    """禁用态的裁切按钮：用户修好背景选择/路径后必须恢复可点（不用切走再切回）。"""
-    app, cfg, page = _make_ai_page(tmp_path, monkeypatch, modern_bg="")
-    page._crop_background()  # 纯色 → 禁用
-    assert page.background_crop_btn.isEnabled() is False
-    rows = page.appearance_rows()  # 宿主（外观页）挂行时才构建行引用；持有防 GC 带走控件
-    page.background_select.setCurrentData("builtin:whale")
-    assert page.background_crop_btn.isEnabled() is True
-    # 自定义图片：路径为空禁用，用户手填路径后恢复可点
-    page.background_select.setCurrentData("custom")
-    page.background_picker.setText("")
-    page._crop_background()
-    assert page.background_crop_btn.isEnabled() is False
-    page.background_picker.edit.setText("C:/some/image.png")
-    assert page.background_crop_btn.isEnabled() is True
+    saved = Config(tmp_path)
+    assert (saved.get("modern_chat_background"), saved.get("modern_chat_background_opacity")) == ("builtin:whale", 42)
     page.close()
     app.processEvents()
 
@@ -3134,50 +2442,20 @@ def test_system_notify_toggle_persists_on_save(tmp_path, monkeypatch):
     app.processEvents()
 
 
-def test_classic_chat_window_uses_the_renamed_character(tmp_path):
-    """经典聊天窗（肥鱼牌小手机）的标题 / 头像 / 气泡署名都跟着用户给角色起的名字走。
-
-    实机：角色已改名「大肥鱼」，灵动岛与新版聊天窗都显示新名字，经典聊天窗仍写着
-    shenshen、头像是 S、气泡署名是「肥鱼」。
-    """
+def test_chat_window_uses_the_renamed_character(tmp_path):
+    """聊天窗的名字跟着用户给角色起的名字走；没起名字时不变。"""
     from PySide6.QtWidgets import QApplication
 
-    from pet.chat.legacy_widgets import ChatWindow as LegacyChatWindow
-    from pet.chat.legacy_widgets import MessageBubble
+    from pet.chat.widgets import ChatWindow
     from pet.config import Config
 
-    QApplication.instance() or QApplication([])
+    app = QApplication.instance() or QApplication([])
     config = Config(tmp_path)
+    before = ChatWindow(config, "shenshen")
+    assert "大肥鱼" not in before.brand_label.text()
+    before.close()
     config.set_character_alias("shenshen", "大肥鱼")
-    window = LegacyChatWindow(config, "shenshen")
-    try:
-        assert window.title_label.text() == "大肥鱼 · AI 对话"
-        assert window.avatar_label.text() == "大"
-        window._add("assistant", "你好")
-        replies = [b for b in window.findChildren(MessageBubble) if b.role == "assistant"]
-        assert replies, "消息气泡应已加入窗口"
-        assert replies[-1].avatar.text() == "大" and replies[-1].meta.text() == "大肥鱼"
-    finally:
-        window.close()
-        window.deleteLater()
-
-
-def test_classic_chat_window_without_an_alias_keeps_the_old_labels(tmp_path):
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.legacy_widgets import ChatWindow as LegacyChatWindow
-    from pet.chat.legacy_widgets import MessageBubble
-    from pet.config import Config
-
-    QApplication.instance() or QApplication([])
-    window = LegacyChatWindow(Config(tmp_path), "shenshen")
-    try:
-        assert window.title_label.text().endswith(" · AI 对话")
-        assert "大肥鱼" not in window.title_label.text()
-        window._add("assistant", "你好")
-        replies = [b for b in window.findChildren(MessageBubble) if b.role == "assistant"]
-        assert replies[-1].meta.text() == "肥鱼", "没起名字时署名不变"
-        assert MessageBubble("user", "hi", "shenshen").meta.text() == "你"
-    finally:
-        window.close()
-        window.deleteLater()
+    window = ChatWindow(config, "shenshen")
+    assert window.character_name == "大肥鱼" and window.brand_label.text() == "大肥鱼 AI"
+    window.close()
+    app.processEvents()

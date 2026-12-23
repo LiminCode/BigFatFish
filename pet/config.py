@@ -996,20 +996,14 @@ class Config:
             # 面向"环境特殊又不想改环境变量"的用户，属于开发者向高级键，不进设置页。
             "pnpm_bin": "",
             "stream_capture_mode": False,  # 直播捕获兼容模式（Windows：Tool 窗口直播姬/OBS 枚举不到）
-            "chat_background": "",  # 肥鱼牌小手机背景：空=纯色；builtin:* = 内置主题；否则为图片路径
-            "modern_chat_background": "",  # 肥鱼版宽屏 背景：空=纯色；否则为自定义图片路径
-            "chat_background_opacity": 100,
-            "chat_background_fill": "cover",
+            "modern_chat_background": "",  # 聊天窗背景：空=纯色；builtin:* = 内置主题；否则为图片路径
             "modern_chat_background_opacity": 100,
-            "modern_chat_background_fill": "cover",
             "modern_chat_card_opacity": 84,
-            "chat_bg_crops": {},  # 每个背景的用户自定义取景框 {背景标识: [x,y,w,h] 归一化}
             "character_aliases": {},  # 角色显示名别名 {角色id: 自定义名}，空名=恢复默认
             "character_profiles": {},  # 角色档案：{角色id: {click_talk_bindings: {动画id: [台词]}}}
             "chat_always_on_top": False,  # 聊天窗置顶
             "dynamic_island": _default_dynamic_island_data(),
             "agent_link": _default_agent_link_data(),
-            "chat_ui_style": "modern",  # modern / classic（仅聊天窗口保留双实现）
             "chat_follow_pet": False,  # 聊天窗口是否跟随肥鱼移动
             "system_notifications_enabled": True,  # 对话完成/失败/需要授权时弹桌面系统通知
             "todo_reminder_enabled": True,  # 待办提醒总开关
@@ -1265,15 +1259,9 @@ class Config:
             "balance_tier_label_peak",
             "balance_tier_label_idle",
             "balance_tier_color_enabled",
-            "chat_background",
             "modern_chat_background",
-            "chat_background_opacity",
-            "chat_background_fill",
             "modern_chat_background_opacity",
-            "modern_chat_background_fill",
             "modern_chat_card_opacity",
-            "chat_bg_crops",
-            "chat_ui_style",
             "chat_follow_pet",
             "system_notifications_enabled",
             "todo_reminder_enabled",
@@ -1535,21 +1523,14 @@ class Config:
         self.data["context_menu_layout"] = _clean_menu_layout_override(self.data.get("context_menu_layout"))
         self.data["context_menu_appearance"] = _clean_menu_appearance(self.data.get("context_menu_appearance"))
         self.data["menu_easter_egg"] = _clean_menu_easter_egg(self.data.get("menu_easter_egg"))
-        if self.data.get("chat_ui_style") not in {"modern", "classic"}:
-            self.data["chat_ui_style"] = "modern"
         self.data["character_profiles"] = _clean_character_profiles(self.data.get("character_profiles"))
         self.data["chat_always_on_top"] = bool(self.data.get("chat_always_on_top", False))
         self.data["dynamic_island"] = _clean_dynamic_island_data(self.data.get("dynamic_island"))
-        for prefix in ("chat_background", "modern_chat_background"):
-            opacity_key = f"{prefix}_opacity"
-            fill_key = f"{prefix}_fill"
-            try:
-                opacity = int(self.data.get(opacity_key, 100))
-            except (TypeError, ValueError):
-                opacity = 100
-            self.data[opacity_key] = max(10, min(100, opacity))
-            fill = str(self.data.get(fill_key, "cover") or "cover")
-            self.data[fill_key] = fill if fill in {"cover", "contain", "stretch"} else "cover"
+        try:
+            opacity = int(self.data.get("modern_chat_background_opacity", 100))
+        except (TypeError, ValueError):
+            opacity = 100
+        self.data["modern_chat_background_opacity"] = max(10, min(100, opacity))
         try:
             card_opacity = int(self.data.get("modern_chat_card_opacity", 84))
         except (TypeError, ValueError):

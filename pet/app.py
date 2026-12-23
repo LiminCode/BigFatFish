@@ -361,8 +361,6 @@ class PetInstance:
         self._spawn_offset = max(0, int(spawn_offset if spawn_offset is not None else 0))
         self.win: PetWindow | None = None
         self.chat_window = None
-        self.legacy_chat_window = None
-        self.modern_chat_window = None
         self.modern_settings_dialog = None
         self.quick_chat = None
         self._pending_dialog_opens: set[str] = set()
@@ -590,10 +588,9 @@ class PetInstance:
         # 主窗热切换才换托盘（进程级单托盘）；非主窗热切换不动共享托盘。
         self._build_window(character_id, lib=lib, build_tray=(self is self.shell.instance))
         if self.enable_chat:
-            for chat_window in (self.legacy_chat_window, self.modern_chat_window):
-                if chat_window is not None:
-                    chat_window.set_pet_window(self.win)
-                    chat_window.switch_character(character_id)
+            if self.chat_window is not None:
+                self.chat_window.set_pet_window(self.win)
+                self.chat_window.switch_character(character_id)
         if getattr(self.shell, "island", None) is not None:
             self.shell.island.refresh_from_config()
         # P1-4：任一窗切换后刷新托盘菜单（per-window 区闭包指向新窗，防陈旧窗）
@@ -650,13 +647,6 @@ class PetInstance:
             return None
         return _OverlayChatHost(shell)
 
-    def open_chat(self) -> None:
-        """Open the configured chat UI; menus only need this stable dispatcher."""
-        if str(self.config.get("chat_ui_style", "modern")) == "classic":
-            self.open_legacy_chat()
-        else:
-            self.open_modern_chat()
-
     def open_quick_chat(self) -> None:
         """打开快速对话气泡；与完整聊天窗共用会话历史。"""
         if not self.enable_chat or self.win is None:
@@ -692,50 +682,27 @@ class PetInstance:
             self.win.set_quick_chat_capture_widget(self.quick_chat)
         self.quick_chat.show_for_pet(self.win)
 
-    def open_legacy_chat(self) -> None:
+    def open_chat(self) -> None:
+        """打开完整聊天窗（菜单、托盘、快速对话、灵动岛都走这里）。"""
         host = self._chat_host()
         if not self.enable_chat or host is None:
             return
-        if self._defer_while_popup_active("legacy-chat", self.open_chat):
-            return
-        from .chat.legacy_widgets import ChatWindow
-        if not self._chat_window_usable(self.legacy_chat_window):
-            self.legacy_chat_window = ChatWindow(
-                self.config,
-                str(self.config.get('character', catalog.DEFAULT_CHARACTER)),
-                pet_window=host,
-                notifier=self.shell.system_notify,
-                auth_callback=self.open_chat_settings,
-            )
-            self._own_chat_window(self.legacy_chat_window)
-        else:
-            self.legacy_chat_window.set_pet_window(host)
-            self.legacy_chat_window.sync_from_store()  # 窗口还开着时别的入口可能聊过
-        self.chat_window = self.legacy_chat_window
-        window = self.legacy_chat_window
-        self._present_dialog(window, lambda: window.position_near_pet(host))
-
-    def open_modern_chat(self) -> None:
-        host = self._chat_host()
-        if not self.enable_chat or host is None:
-            return
-        if self._defer_while_popup_active("modern-chat", self.open_modern_chat):
+        if self._defer_while_popup_active("chat", self.open_chat):
             return
         from .chat.widgets import ChatWindow
-        if not self._chat_window_usable(self.modern_chat_window):
-            self.modern_chat_window = ChatWindow(
+        if not self._chat_window_usable(self.chat_window):
+            self.chat_window = ChatWindow(
                 self.config,
                 str(self.config.get('character', catalog.DEFAULT_CHARACTER)),
                 pet_window=host,
                 notifier=self.shell.system_notify,
                 auth_callback=self.open_chat_settings,
             )
-            self._own_chat_window(self.modern_chat_window)
+            self._own_chat_window(self.chat_window)
         else:
-            self.modern_chat_window.set_pet_window(host)
-            self.modern_chat_window.sync_from_store()  # 窗口还开着时别的入口可能聊过
-        self.chat_window = self.modern_chat_window
-        window = self.modern_chat_window
+            self.chat_window.set_pet_window(host)
+            self.chat_window.sync_from_store()  # 窗口还开着时别的入口可能聊过
+        window = self.chat_window
         self._present_dialog(window, lambda: window.position_near_pet(host))
 
     @staticmethod
@@ -757,24 +724,22 @@ class PetInstance:
         window.finished.connect(lambda _result=0, window=window: self._forget_chat_window(window))
 
     def _forget_chat_window(self, window) -> None:
-        for attr in ("modern_chat_window", "legacy_chat_window", "chat_window"):
-            if getattr(self, attr, None) is window:
-                setattr(self, attr, None)
+        if self.chat_window is window:
+            self.chat_window = None
 
     def sync_chat_windows(self, session_id: str, *, focus: bool = False) -> None:
         """快速对话 / 灵动岛气泡往会话里写了东西：让完整聊天窗跟上。
 
-        ``focus=True``（气泡里点了「去聊天窗」）：当前聊天窗切到这个会话并重读。
-        否则只刷新**开着且正停在这个会话上**的聊天窗——不把用户正在看的别的
-        会话换掉。
+        ``focus=True``（气泡里点了「去聊天窗」）：聊天窗切到这个会话并重读。
+        否则只在它**开着且正停在这个会话上**时刷新——不把用户正在看的别的会话换掉。
         """
-        for window in (self.legacy_chat_window, self.modern_chat_window):
-            if window is None or not shiboken6.isValid(window):
-                continue
-            if focus and window is self.chat_window:
-                window.sync_from_store(session_id)
-            elif window.isVisible() and window.session.session_id == session_id:
-                window.sync_from_store()
+        window = self.chat_window
+        if not self._chat_window_usable(window):
+            return
+        if focus:
+            window.sync_from_store(session_id)
+        elif window.isVisible() and window.session.session_id == session_id:
+            window.sync_from_store()
 
     def _defer_while_popup_active(self, key: str, callback) -> bool:
         """Avoid constructing a heavy dialog inside QMenu.exec()."""
@@ -831,9 +796,8 @@ class PetInstance:
 
     def _refresh_chat_windows(self) -> None:
         """Refresh both independently styled chat windows after shared settings change."""
-        for chat_window in (self.legacy_chat_window, self.modern_chat_window):
-            if chat_window is not None:
-                chat_window.refresh_settings()
+        if self.chat_window is not None:
+            self.chat_window.refresh_settings()
 
     def _update_bubble_suppression_for_settings(self) -> None:
         """任一设置窗口打开/独立设置进程存活时暂停肥鱼气泡，避免气泡盖住设置界面。"""
@@ -2366,7 +2330,7 @@ class AppShell:
                     except Exception:
                         logging.exception("退出时关闭 Agent 失败")
                 # 各聊天窗当前会话提交保存（写盘 worker 将在下方永久关闭）
-                for _w in (inst.legacy_chat_window, inst.modern_chat_window, inst.quick_chat):
+                for _w in (inst.chat_window, inst.quick_chat):
                     _session = getattr(_w, 'session', None)
                     _store = getattr(_w, 'store', None)
                     if _session is not None and _store is not None:
@@ -2868,10 +2832,9 @@ class AppShell:
                 return
             # 完整聊天窗已打开：回复已有去处，不再弹岛预览
             for inst in getattr(self, "_instances", []):
-                for _attr in ("legacy_chat_window", "modern_chat_window"):
-                    _w = getattr(inst, _attr, None)
-                    if _w is not None and shiboken6.isValid(_w) and _w.isVisible():
-                        return
+                _w = getattr(inst, "chat_window", None)
+                if _w is not None and shiboken6.isValid(_w) and _w.isVisible():
+                    return
             self._show_island_chat(activate=False, reply_text=text)
 
     def _aggregate_pet_visible(self) -> bool:
@@ -4384,9 +4347,9 @@ class AppShell:
                         agent_mgr.shutdown()
                     except Exception:
                         logging.exception("退出这只：关闭 Agent 失败")
-        # 批5.2 P0-2：先保存本窗三聊天窗的 live session，再关写盘 writer
+        # 批5.2 P0-2：先保存本窗聊天窗与快速对话的 live session，再关写盘 writer
         #（对齐 aboutToQuit 安全网：退出该窗不丢内存态会话）。
-        for _w in (instance.legacy_chat_window, instance.modern_chat_window, instance.quick_chat):
+        for _w in (instance.chat_window, instance.quick_chat):
             _session = getattr(_w, 'session', None)
             _store = getattr(_w, 'store', None)
             if _session is not None and _store is not None:
@@ -4475,8 +4438,7 @@ class AppShell:
         是为了覆盖「程序内直接退出这只」这条不走用户关窗的路径（且 writer 关闭后残留顶层窗会
         复活写盘 worker）。
         """
-        for attr in ('legacy_chat_window', 'modern_chat_window', 'quick_chat',
-                     'modern_settings_dialog'):
+        for attr in ('chat_window', 'quick_chat', 'modern_settings_dialog'):
             dialog = getattr(instance, attr, None)
             if dialog is None:
                 continue

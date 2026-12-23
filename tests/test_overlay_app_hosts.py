@@ -65,15 +65,13 @@ class _HostInstance(PetInstance):
         return lib
 
 
-def _make_overlay_app(tmp_path, *, chat_ui_style: str | None = None):
+def _make_overlay_app(tmp_path):
     """真 AppShell + 真 PetInstance + 真 OverlayShell（sprite 工厂真 PetSprite）。
 
     共享子系统注入与自言自语朗读接线逐条对齐 ``AppShell.start()`` 的 overlay 分支
     （不注入的话壳是"空转形态"，与实机运行形态不一致）。
     """
     config = Config(base=tmp_path)
-    if chat_ui_style is not None:
-        config.set("chat_ui_style", chat_ui_style)
     shell = AppShell(app, config)
     inst = _HostInstance(shell, config)
     shell.instance = inst
@@ -105,26 +103,27 @@ def test_full_chat_opens_with_overlay_host(tmp_path):
 
         overlay.open_full_chat()
 
-        assert inst.modern_chat_window is not None, "完整聊天窗在 overlay 下打不开"
-        assert inst.chat_window is inst.modern_chat_window
-        host = inst.modern_chat_window.pet_link.pet_window
+        assert inst.chat_window is not None, "完整聊天窗在 overlay 下打不开"
+        host = inst.chat_window.pet_link.pet_window
         assert host is not None, "聊天窗必须拿到 pet 形宿主（否则定位/头像全丢）"
         assert host.visible_content_rect().isValid(), "宿主身体框无效（定位会退化）"
     finally:
         _teardown(overlay)
 
 
-def test_classic_chat_dispatcher_opens_with_overlay_host(tmp_path):
-    """``PetInstance.open_chat`` 的 classic 分支同样要能在 overlay 下开出。"""
-    shell, inst, overlay = _make_overlay_app(tmp_path, chat_ui_style="classic")
+def test_an_old_config_that_chose_the_phone_window_opens_the_widescreen_one(tmp_path):
+    """「肥鱼牌小手机」下线（ADR 0031）：配置里还写着 classic 的，点「AI 对话」开出宽屏窗口。"""
+    from pet.chat.widgets import ChatWindow
+
+    path = Config(base=tmp_path).path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"version": 4, "chat_ui_style": "classic"}', encoding="utf-8")
+    shell, inst, overlay = _make_overlay_app(tmp_path)
     try:
         overlay.overlay.show()
-
         inst.open_chat()
-
-        assert inst.legacy_chat_window is not None
-        assert inst.chat_window is inst.legacy_chat_window
-        assert inst.legacy_chat_window.pet_link.pet_window is not None
+        assert isinstance(inst.chat_window, ChatWindow)
+        assert inst.chat_window.pet_link.pet_window is not None
     finally:
         _teardown(overlay)
 

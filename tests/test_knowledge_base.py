@@ -427,7 +427,7 @@ class _RecordingService:
         pass
 
 
-@pytest.mark.parametrize("window_path", ["pet.chat.widgets:ChatWindow", "pet.chat.legacy_widgets:ChatWindow"])
+@pytest.mark.parametrize("window_path", ["pet.chat.widgets:ChatWindow"])
 def test_chat_windows_send_with_the_knowledge_tools_attached(tmp_path, store, window_path):
     import importlib
 

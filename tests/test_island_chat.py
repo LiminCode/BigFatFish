@@ -351,8 +351,7 @@ def test_shell_no_auto_pop_when_full_chat_window_open(tmp_path):
 
     class _Inst:
         win = _Win()
-        modern_chat_window = _ChatWin()
-        legacy_chat_window = None
+        chat_window = _ChatWin()
 
     shell._instances = [_Inst()]
     try:

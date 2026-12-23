@@ -22,10 +22,6 @@ def test_modern_message_card_opacity_is_configurable_and_persisted(tmp_path, mon
         settings_mod.SettingRow, "settingRow_modern_chat_card_opacity"
     )
     assert row is not None and not row.isHidden()
-    dialog.ai_page.chat_ui_style.setCurrentData("classic")
-    assert row.isHidden()
-    dialog.ai_page.chat_ui_style.setCurrentData("modern")
-    assert not row.isHidden()
     dialog.ai_page.message_card_opacity.setValue(65)
     dialog._save()
 
