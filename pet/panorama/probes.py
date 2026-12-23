@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
 
-from .. import claude_hooks, config_backup, data_stores, minimax_tts, personal_vault, run_journal, tts_health, vault_sync, work_notes
+from .. import claude_hooks, config_backup, connector_health, data_stores, minimax_tts, personal_vault, run_journal, tts_health, vault_sync, work_notes
 from . import claude_home_probe, features, storage_probe, store_walk
 
 SecretGet = Callable[[str], str]
@@ -253,7 +253,8 @@ def windows_side(cfg: dict, *, cfg_path: str | Path, secret_get: SecretGet, api_
         "taken_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "computer": os.environ.get("COMPUTERNAME", ""),
         "cfg_path": str(cfg_path), "cfg_mtime": cfg_mtime,
         "providers": providers(cfg, secret_get), "api_health": {"state": api_health[0], "detail": api_health[1]},
-        "github_token": secret_tail(secret_get(personal_vault.GITHUB_TOKEN_REF)),
+        "github_token": {**secret_tail(secret_get(personal_vault.GITHUB_TOKEN_REF)),
+                         "chat_problem": connector_health.problem(secret_get(personal_vault.GITHUB_TOKEN_REF).strip())},
         "voice": {"key": secret_tail(secret_get(minimax_tts.SECRET_REF)), "health": tts_health.snapshot()},
         "config_backup": config_backup.normalize(cfg.get("config_backup")),
         "features": features.read_all(cfg),

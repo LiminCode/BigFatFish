@@ -20,7 +20,8 @@
   Anthropic 推荐的备用模型重跑，按备用模型计费。
 - **连接器**：``config.mcp_servers`` 非空时请求带上 MCP 服务器与对应 toolset（MCP
   connector，beta），由 Anthropic 的服务器替模型调用工具；回合以 ``pause_turn`` 收尾时
-  自动续跑。挂不挂、挂哪些由 ``pet/chat/connectors.py`` 决定，识屏不挂。
+  自动续跑。挂不挂、挂哪些由 ``pet/chat/connectors.py`` 决定，识屏不挂。连接器自己出错（Token 失效、服务器连不上）时
+  API 会把整条请求打回 400：去掉它重发，回答照常，末尾说一句查不了（``pet/connector_health.py``）。
 - **本地工具**：``config.client_tools`` 非空时带上它的工具定义与用法说明；模型要调用时
   （``stop_reason == "tool_use"``）在本线程执行，把结果接回去再请求，直到模型说完。
   目前只有本地知识库（``pet/chat/knowledge_base.py``）。
@@ -42,6 +43,7 @@ from urllib.parse import urlparse
 from . import providers as _openai_compat
 from .models import ProviderConfig
 from .providers import ProviderError
+from .. import connector_health
 from ..i18n import t
 
 DEFAULT_MODEL = "claude-sonnet-5"
@@ -246,7 +248,7 @@ def _translate_error(sdk, exc: Exception, model: str) -> ProviderError:
     if isinstance(exc, sdk.APIStatusError):
         status = getattr(exc, "status_code", None)
         message = str(getattr(exc, "message", "") or exc)
-        if "mcp_servers" in message:      # 连接器的服务器连不上 / Token 被拒：整条请求 400
+        if connector_health.is_connector_error(message):      # 话说到一半才出错，没法去掉它重来（见 stream）
             return ProviderError(t("chat.claude.connector_failed_check_its_token", message=message),
                                  status)
         return ProviderError(message, status)
@@ -256,6 +258,14 @@ def _translate_error(sdk, exc: Exception, model: str) -> ProviderError:
         # 没有任何凭据时 SDK 抛的是 TypeError（不是它自己的异常基类），且要到发请求时才抛
         return ProviderError(t("chat.claude.no_api_key_configured_settings"))
     return ProviderError(t("chat.claude.claude_request_failed_exc", exc=exc))
+
+
+def _joined(*parts: str) -> str:
+    return "\n\n".join(part for part in parts if part)
+
+
+def _connector_token(mcp_servers: list[dict]) -> str:
+    return str(mcp_servers[0].get("authorization_token") or "") if mcp_servers else ""
 
 
 def _run_client_tools(client_tools, content) -> list[dict]:
@@ -290,22 +300,39 @@ class AnthropicProvider:
         mcp_servers = list(getattr(config, "mcp_servers", None) or [])
         client_tools = getattr(config, "client_tools", None)
         note = str(getattr(client_tools, "system_note", "") or "").strip()
-        if note:
-            system = f"{system}\n\n{note}" if system else note
+        system = _joined(system, note)
+        token = _connector_token(mcp_servers)
+        trouble = connector_health.resting(token) if mcp_servers else ""       # 刚失败过：这条先不带它
         pauses = tool_rounds = 0
+        spoken = False
         try:
             while pauses <= _MAX_PAUSE_RESUMES and tool_rounds <= _MAX_TOOL_ROUNDS:
-                with _open_stream(client, model, system, convo, config.max_tokens,
-                                  getattr(config, "effort", DEFAULT_EFFORT), mcp_servers, client_tools) as stream:
-                    if response_holder is not None:
-                        response_holder.append(stream)      # 取消时由 ChatService 调它的 close()
-                    for text in stream.text_stream:
+                attached = [] if trouble else mcp_servers
+                try:
+                    with _open_stream(client, model, _joined(system, t(f"chat.connector.model_note_{trouble}")) if trouble else system,
+                                      convo, config.max_tokens, getattr(config, "effort", DEFAULT_EFFORT), attached,
+                                      client_tools) as stream:
+                        if response_holder is not None:
+                            response_holder.append(stream)      # 取消时由 ChatService 调它的 close()
+                        for text in stream.text_stream:
+                            if cancel_event.is_set():
+                                return
+                            spoken = True
+                            yield text
                         if cancel_event.is_set():
                             return
-                        yield text
-                    if cancel_event.is_set():
-                        return
-                    final = stream.get_final_message()
+                        final = stream.get_final_message()
+                except sdk.APIStatusError as exc:
+                    message = str(getattr(exc, "message", "") or exc)
+                    if cancel_event.is_set() or not (attached and connector_health.is_connector_error(message)):
+                        raise
+                    kind = connector_health.failed(token, message)
+                    if spoken or pauses or tool_rounds:         # 已经说了话 / 前文里有连接器的工具记录：不能去掉它重来
+                        raise
+                    trouble = kind
+                    continue
+                if attached:
+                    connector_health.worked(token)
                 _check_final(final)
                 reason = getattr(final, "stop_reason", None)
                 if reason == "pause_turn":
@@ -320,6 +347,8 @@ class AnthropicProvider:
                     convo = [*convo, {"role": "assistant", "content": final.content},
                              {"role": "user", "content": results}]
                 else:
+                    if trouble and connector_health.tell_once(token):
+                        yield "\n\n" + t(f"chat.connector.user_note_{trouble}")
                     return
             raise ProviderError(t("chat.claude.claude_never_finished_turn_too"))
         except ProviderError:

@@ -241,7 +241,7 @@ def test_windows_side_collects_everything_without_touching_wsl(tmp_path):
     facts = probes.windows_side(cfg, cfg_path=cfg_path, secret_get=lambda ref: SECRET if ref == "connector/github" else "",
                                 api_health=("ok", "fine"), home=home, run_git=lambda *a, **k: (1, ""))
     assert "wsl" not in facts and facts["api_health"] == {"state": "ok", "detail": "fine"}
-    assert facts["github_token"] == {"present": True, "tail": SECRET[-4:]} and facts["features"]["chat"]["uses"]["github"] is True
+    assert facts["github_token"] == {"present": True, "tail": SECRET[-4:], "chat_problem": ""} and facts["features"]["chat"]["uses"]["github"] is True
     assert facts["personal_vault"]["exists"] is False and facts["win"]["memory_count"] == 1
     assert facts["work_mirror"]["exists"] is False
     assert set(facts["features"]) == {"link_win", "session_fish", "session_history", "link_sounds", "chat", "distill_personal",

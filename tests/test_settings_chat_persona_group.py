@@ -219,11 +219,11 @@ def test_a_quick_chat_bubble_that_is_already_open_uses_the_new_persona(env):
 
 # ───────────────────────── 图上的「聊天」磁贴 ─────────────────────────
 
-def _chat_facts(github=True, vault=True, token=True, cloned=True):
+def _chat_facts(github=True, vault=True, token=True, cloned=True, problem=""):
     cfg = samples.all_on_config()
     cfg["chat"].update(github_connector=github, knowledge_base_enabled=vault)
     facts = samples.facts(cfg=cfg)
-    facts["github_token"] = {"present": token, "tail": "abcd" if token else ""}
+    facts["github_token"] = {"present": token, "tail": "abcd" if token else "", "chat_problem": problem}
     facts["personal_vault"] = {**facts["personal_vault"], "exists": cloned}
     graph = sources.build(facts)
     nodes = {node["id"]: node for node in graph["nodes"]}
@@ -240,7 +240,10 @@ def test_the_chat_tile_opens_this_group_and_says_where_the_rest_still_is():
     ({}, "不读 4-Work", "只读"),
     ({"github": False, "vault": False}, "关", "关"),
     ({"token": False, "cloned": False}, "没有克隆", "没有存 GitHub Token"),
-    ({"github": False, "vault": False, "token": False, "cloned": False}, "关", "关")])
+    ({"github": False, "vault": False, "token": False, "cloned": False}, "关", "关"),
+    ({"problem": "rejected"}, "不读 4-Work", "GitHub 不认存着的 Token"),
+    ({"problem": "failed"}, "不读 4-Work", "没连上"),
+    ({"problem": "rejected", "github": False}, "不读 4-Work", "关")])
 def test_the_chat_tile_says_when_a_switch_is_on_but_cannot_work(states, vault, github):
     _node, facts, _github = _chat_facts(**states)
     assert vault in facts["查知识库"] and github in facts["查 GitHub"]
