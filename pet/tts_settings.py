@@ -10,6 +10,7 @@ MiniMax 的音色另选 ``minimax_voice``（两边的音色名互不相通）。
 
 同一个键下还有长材料朗读（``pet/reading.py``，ADR 0025）的三项：朗读目录、朗读缓存的上限、朗读库多大时提醒。
 朗读**总是**用 MiniMax（音色 / 模型 / 平台就是上面那三项），不管 ``provider`` 选的是谁——那个选择只管肥鱼自己出声。
+``minimax_voice`` 是默认音色；朗读的每次请求可以另带一个（页面上选），``paste_voice`` / ``inbox_voice`` 记的是上次选的。
 
 不依赖 Qt：配置全景的设置表要在没有 Qt 的进程里导入它。归一化是纯的：朗读目录只当一段文字收下，盘符在不在、
 文件夹有没有，到用的时候才看（``reading.locate``）。
@@ -20,6 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import minimax_tts
+from .i18n import t
 from .voice_chime import clean_pitch, clean_rate, clean_voice, clean_volume
 
 CONFIG_KEY = "tts"
@@ -40,6 +42,20 @@ READING_WARN_GB_RANGE = (1, 500)
 DEFAULT_READING_WARN_GB = 5
 
 
+#: MiniMax 内置音色 → 界面上的名字（文案键）
+VOICE_KEYS = {voice: "settings.tts.voice." + voice.split("_", 1)[1].lower() for voice in minimax_tts.VOICES}
+
+
+def voice_name(voice: str) -> str:
+    """一个 MiniMax 音色写给人看叫什么：内置的有名字，自己克隆的就是 voice_id。"""
+    return t(VOICE_KEYS[voice]) if voice in VOICE_KEYS else voice
+
+
+def clean_voice_id(value: Any) -> str:
+    """配置或页面请求里的 MiniMax 音色：去首尾空白、限长，不是文字算没给（空串 = 用设置里的默认音色）。"""
+    return value.strip()[:_VOICE_MAX].strip() if isinstance(value, str) else ""
+
+
 def _whole(value: Any, default: int, bounds: tuple[int, int]) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return default
@@ -55,20 +71,15 @@ def normalize(raw: Any) -> dict:
     provider = raw.get("provider")
     model = raw.get("minimax_model")
     region = raw.get("minimax_region")
-    voice = raw.get("minimax_voice")
-    voice = voice.strip()[:_VOICE_MAX] if isinstance(voice, str) else ""
     folder = raw.get("reading_dir")
     folder = folder.strip()[:_DIR_MAX].strip() if isinstance(folder, str) else ""
-    pasted = raw.get("paste_dir")
-    pasted = pasted.strip()[:_DIR_MAX].strip() if isinstance(pasted, str) else ""
-    last_model = raw.get("paste_model")
     pasted = raw.get("paste_dir")
     pasted = pasted.strip()[:_DIR_MAX].strip() if isinstance(pasted, str) else ""
     last_model = raw.get("paste_model")
     return {
         "provider": provider if provider in PROVIDERS else DEFAULT_PROVIDER,
         "minimax_model": model if model in minimax_tts.MODELS else minimax_tts.DEFAULT_MODEL,
-        "minimax_voice": voice or minimax_tts.DEFAULT_VOICE,
+        "minimax_voice": clean_voice_id(raw.get("minimax_voice")) or minimax_tts.DEFAULT_VOICE,
         "minimax_region": region if region in minimax_tts.REGIONS else minimax_tts.DEFAULT_REGION,
         "edge_voice": clean_voice(raw.get("edge_voice")),
         "rate": clean_rate(raw.get("rate")),
@@ -80,4 +91,7 @@ def normalize(raw: Any) -> dict:
         # 朗读页「长文转语音」上次用的目录和模型；空 = 还没用过，跟着朗读目录和上面的模型
         "paste_dir": pasted,
         "paste_model": last_model if last_model in minimax_tts.MODELS else "",
+        # 朗读的两张页上次给请求带的音色；空 = 跟着 minimax_voice
+        "paste_voice": clean_voice_id(raw.get("paste_voice")),
+        "inbox_voice": clean_voice_id(raw.get("inbox_voice")),
     }

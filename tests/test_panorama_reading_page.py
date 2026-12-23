@@ -45,9 +45,10 @@ document.documentElement.dataset = {};
 location.pathname = '/report/reading';
 location.origin = 'http://127.0.0.1:1';
 var clicks = {};
-['inbox', 'library', 'cancel'].forEach(function (id) {
+['inbox', 'library', 'cancel', 'paste-start', 'paste-voice', 'inbox-voice'].forEach(function (id) {
   document.getElementById(id).addEventListener = function (type, fn) { clicks[id + ':' + type] = fn; };
 });
+['paste-text', 'paste-voice-id', 'inbox-voice-id', 'paste-bar'].forEach(function (id) { document.getElementById(id).setAttribute = document.getElementById(id).removeAttribute = function () {}; });
 var press = function (list, op, id) { clicks[list + ':click']({target: {closest: function () { return {disabled: false, dataset: {op: op, id: id}}; }}}); };
 var dom = function () { var el = document.getElementById; return {title: el('title').textContent, status: el('status').textContent,
   statusClass: el('status').className, unavailable: el('unavailable').textContent, unavailableHidden: el('unavailable').hidden,
@@ -56,7 +57,9 @@ var dom = function () { var el = document.getElementById; return {title: el('tit
   inboxEmpty: el('inbox-empty').textContent, libraryEmpty: el('library-empty').textContent, storage: el('storage').innerHTML,
   settings: el('settings').href, settingsText: el('settings').textContent, nowHidden: el('now').hidden, now: el('now-name').textContent,
   inboxTitle: el('inbox-title').textContent, libraryTitle: el('library-title').textContent, storageTitle: el('storage-title').textContent,
-  lost: el('lost').hidden}; };
+  other: el('other').href, otherText: el('other').textContent, pasteHidden: el('paste').hidden, pasteTitleHidden: el('paste-title').hidden,
+  pasteVoices: el('paste-voice').innerHTML, pasteVoice: el('paste-voice').value, pasteIdHidden: el('paste-voice-id').hidden,
+  inboxVoice: el('inbox-voice').value, inboxVoiceHidden: el('inbox-voice-line').hidden, lost: el('lost').hidden}; };
 """
 
 
@@ -127,12 +130,12 @@ def test_a_cheap_file_starts_at_once_and_an_expensive_one_asks_first_with_the_nu
     started = '{"status": 200, "data": {"op": "start", "state": "started"}}'
     cheap = _page(engine, [_payload(_report()), HANG, started], "\npress('inbox', 'start', 'i-aaa');")
     assert cheap["requests"][-1] == {"path": "/api/actions/reading", "method": "POST", "token": "tok-1",
-                                     "body": {"op": "start", "source": "inbox", "id": "i-aaa", "confirmed": False}}
+                                     "body": {"op": "start", "source": "inbox", "id": "i-aaa", "voice": "", "confirmed": False}}
     assert cheap["player"]["confirms"] == [] and cheap["dom"]["status"].startswith("开始生成") and cheap["dom"]["statusClass"] == "status ok"
     no = _page(engine, [_payload(_report()), HANG], "\nconfirmAnswer = false; press('inbox', 'start', 'i-bbb');")
     assert no["player"]["confirms"] == [QUESTION] and "$0.24" in QUESTION and len(no["requests"]) == 2, "点了取消：什么都不发"
     yes = _page(engine, [_payload(_report()), HANG, started], "\npress('inbox', 'start', 'i-bbb');")
-    assert yes["player"]["confirms"] == [QUESTION] and yes["requests"][-1]["body"] == {"op": "start", "source": "inbox", "id": "i-bbb", "confirmed": True}
+    assert yes["player"]["confirms"] == [QUESTION] and yes["requests"][-1]["body"] == {"op": "start", "source": "inbox", "id": "i-bbb", "voice": "", "confirmed": True}
     asked = '{"status": 200, "data": {"op": "start", "state": "needs_confirm", "confirm": "念完大约要 $0.31。现在开始吗？"}}'
     late = _page(engine, [_payload(_report()), HANG, asked, started], "\npress('inbox', 'start', 'i-aaa');")
     assert late["player"]["confirms"] == ["念完大约要 $0.31。现在开始吗？"] and [r["body"]["confirmed"] for r in late["requests"][2:]] == [False, True]
@@ -211,3 +214,60 @@ def test_the_page_script_follows_the_rules_the_bundler_and_the_tests_rely_on():
         assert "async " not in text and "await " not in text, f"{name}：只用 .then"
         assert "innerHTML = " not in text or "esc(" in text
     assert render.bundle(render.READING_MODULES) and render.bundle(render.REVIEW_MODULES)
+
+
+# ───────────────────────── 每次请求带一个音色 ─────────────────────────
+
+def _voice(value="") -> dict:
+    return {"label": "音色", "custom": "自定义…", "hint": "填 voice_id", "value": value,
+            "options": [{"value": "", "text": "跟设置一样（甲）"}, {"value": "v <1>", "text": "绅士 <男>"}]}
+
+
+def _paste_report(**changes) -> dict:
+    return _report(id="reading_paste", title="长文转语音", lists=False, inbox=[], library=[], other={"report": "reading", "text": "朗读"},
+                   paste={"words": {"title": "", "start": "开始生成"}, "models": ["m1"], "model": "m1", "folder": "D:\\Out", "picked": 0,
+                          "busy": False, "voice": _voice(), "result": "", "bad": False, "can_open": False, "bill": "", "progress": None, **changes})
+
+
+STARTED = '{"status": 200, "data": {"op": "start", "state": "started"}}'
+STATS = '{"status": 200, "data": {"stats": "x"}}'
+SAY = "document.getElementById('%s').value = %s;"
+
+
+def test_the_paste_page_sends_the_chosen_voice_with_the_request(engine):
+    here = "location.pathname = '/report/reading_paste';"
+    def run(steps):
+        page = [_payload(_paste_report()), STATS, HANG, STARTED]
+        return _evaluate(engine, FAKE_DOM + FAKE_BROWSER + READING_DOM + PLAYER_DOM + here + "location.hash = '#tok-1'; responses = [" + ",".join(page) +
+                         "];\n" + render.bundle(render.READING_MODULES) + steps + "\nreturn JSON.stringify({dom: dom(), requests: requests.map("
+                         "function (r) { return {path: r.path, body: r.body ? JSON.parse(r.body) : undefined}; })});")
+
+    start = "clicks['paste-start:click']();"
+    out = run(start)
+    assert out["requests"][0]["path"] == "/api/report/reading_paste", "哪一页的数据由地址定"
+    dom = out["dom"]
+    assert dom["listsHidden"] is True and dom["pasteHidden"] is False and dom["pasteTitleHidden"] is True, "页面标题已经是这几个字"
+    assert dom["other"] == "http://127.0.0.1:1/report/reading#tok-1" and dom["otherText"] == "朗读"
+    assert "绅士 &lt;男&gt;" in dom["pasteVoices"] and "自定义…" in dom["pasteVoices"] and dom["pasteIdHidden"] is True
+    assert out["requests"][-1]["body"]["voice"] == "", "没动过 = 跟设置一样"
+
+    chosen = run(SAY % ("paste-voice", "'v <1>'") + "clicks['paste-voice:change']();" + start)
+    assert chosen["requests"][-1]["body"]["voice"] == "v <1>"
+    custom = run(SAY % ("paste-voice", "'__custom__'") + "clicks['paste-voice:change']();" + SAY % ("paste-voice-id", "' my-clone '") + start)
+    assert custom["dom"]["pasteIdHidden"] is False and custom["requests"][-1]["body"]["voice"] == "my-clone"
+
+
+def test_the_inbox_has_one_voice_for_what_is_started_from_it(engine):
+    out = _page(engine, [_payload(_report(voice=_voice("v <1>"))), HANG, STARTED], "press('inbox', 'start', 'i-aaa');")
+    assert out["dom"]["inboxVoice"] == "v <1>" and out["dom"]["inboxVoiceHidden"] is False and out["dom"]["pasteHidden"] is True
+    assert out["requests"][-1]["body"] == {"op": "start", "source": "inbox", "id": "i-aaa", "confirmed": False, "voice": "v <1>"}
+    empty = _page(engine, [_payload(_report(voice=_voice(), inbox=[])), HANG])
+    assert empty["dom"]["inboxVoiceHidden"] is True, "没有文件可念时不摆音色"
+
+
+def test_new_data_does_not_undo_a_voice_picked_but_not_sent_yet(engine):
+    fresh = _payload(_report(voice=_voice()), 2)
+    out = _page(engine, [_payload(_report(voice=_voice())), fresh, HANG], "")
+    assert out["dom"]["inboxVoice"] == ""
+    changed = "document.getElementById('inbox-voice').value = 'v <1>'; clicks['inbox-voice:change'](); responses = [" + fresh + ", " + HANG + "]; timers.splice(0).forEach(function (f) { f(); });"
+    assert _page(engine, [_payload(_report(voice=_voice())), '{"status": 500, "data": {}}'], changed)["dom"]["inboxVoice"] == "v <1>"

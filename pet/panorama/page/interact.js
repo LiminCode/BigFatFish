@@ -60,8 +60,9 @@ function select(id) { selected = id; lineOn = null; document.getElementById('q')
   if (!id) { paint(null, null); detail(null); return; }
   const n = N[id], seeds = n.head ? G.nodes.filter(m => m.group === n.group).map(m => m.id) : [id], ns = new Set(), es = new Set();
   seeds.forEach(k => { const t = trace(k); t.ns.forEach(x => ns.add(x)); t.es.forEach(x => es.add(x)); });
-  /* 会展开的磁贴和它的子磁贴没有连线，没有什么可追踪：只描边，不把整张图压暗 */
-  if (n.folder || n.parent) paint(null, null); else paint(ns, es);
+  /* 子磁贴和「大肥鱼设置」没有连线，没有什么可追踪：只描边，不把整张图压暗。会展开又有连线的（语音）：线照样亮，它里面的卡片也亮着 */
+  if ((n.folder || n.parent) && !es.size) paint(null, null);
+  else { G.nodes.forEach(m => { if (n.folder && m.parent === id) ns.add(m.id); }); paint(ns, es); }
   detail(id);
   if (drawn) { toTop(); cam.reveal(flies.find(f => f.id === folderOf(id)) || n); } }      /* 从右栏跳过去的可能在视野外面 */
 function detail(id) { const box = document.getElementById('detail');
@@ -86,7 +87,7 @@ function detail(id) { const box = document.getElementById('detail');
     (rows.some(r => r.more) ? `<button class="peek" data-expand-all="1">${esc(expandAll ? S.collapse_all : S.expand_all)}</button>` : '') + '</div>';
   const nb = (list, key) => list.map(e => `<button data-go="${e[key]}"><i class="dot ${e.state === 'broken' ? 'bad' : e.state}"></i>${esc(N[e[key]].title)}${e.label ? ' · ' + esc(e.label) : ''}<span style="color:var(--muted)">${ESTATE[e.state]}</span></button>`).join('');
   box.innerHTML = `<h2>${esc(k.name || n.kind)} · ${esc(R[n.region].title)}</h2><h3>${esc(n.title)}</h3>
-    ${n.folder ? '' : `<div style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-top:4px"><i class="dot ${n.state}"></i>${STATE[n.state] || ''}</div>`}
+    ${n.folder && !out.length && !inn.length ? '' : `<div style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-top:4px"><i class="dot ${n.state}"></i>${STATE[n.state] || ''}</div>`}
     <dl class="kv">${(n.facts || []).filter(f => f[1] !== undefined && f[1] !== null && f[1] !== '').map(([a, b]) => `<dt>${esc(a)}</dt><dd>${when(b)}</dd>`).join('')}</dl>
     ${rows.length ? tools + `<div class="list">${rows.map(r => `<div class="item" data-row="${esc(r.name)}"${rowMatches(r, q) ? '' : ' hidden'}><div class="row">` +
       (r.more ? `<button class="fold" data-toggle="${esc(r.name)}" aria-expanded="${open(r)}">${open(r) ? '▾' : '▸'}</button>` : '<i class="fold-gap"></i>') +
@@ -95,8 +96,9 @@ function detail(id) { const box = document.getElementById('detail');
     ${src.path ? `<div class="path">${esc(src.path)}${src.key ? '<br>→ ' + esc(src.key) : ''}</div>` : ''}
     <div class="btns">${(n.actions ? n.actions.map(a => ({action: a})) : todo ? [todo] : []).map(q => actionButton(S, q, api).replace(' mini', '')).join('')}${n.settings ? `<button class="btn" data-settings="${esc(n.settings)}" data-title="${esc(n.title)}"${api ? '' : ` disabled title="${esc(S.settings_needs_service)}"`}>${esc(S.settings_open)}</button>` : ''}${n.view ? viewBtn(n.view, n.title, 'btn') : ''}${n.memory ? `<button class="btn" data-memory="1">${esc(S.memory_button)}</button>` : ''}${link ? `<a class="btn" href="${esc(link)}">${esc(S.open_vscode)}</a>` : ''}${src.path ? `<button class="btn" data-copy="${esc(src.path)}">${esc(S.copy_path)}</button>` : ''}
       ${n.page ? `<span class="btn ghost" title="${esc(S.settings_hint)}">${esc(S.settings_at.replace('{page}', n.page))}</span>` : ''}</div>
-    ${n.folder ? `<h2 style="margin-top:14px">${esc(S.folder_inside)}</h2><div class="nb">${G.nodes.filter(m => m.parent === id).map(m =>
-      `<button data-settings="${esc(m.settings)}" data-title="${esc(m.title)}"${api ? '' : ` disabled title="${esc(S.settings_needs_service)}"`}><i class="dot ${m.state}"></i>${esc(m.title)}</button>`).join('')}</div>` : ''}
+    ${n.folder ? `<h2 style="margin-top:14px">${esc(S.folder_inside)}</h2><div class="nb">${G.nodes.filter(m => m.parent === id).map(m => m.face      /* 有自己的页的：去它那张卡片；只有设置的：直接打开设置 */
+      ? `<button data-go="${m.id}"><i class="dot ${m.state}"></i>${esc(m.title)}</button>`
+      : `<button data-settings="${esc(m.settings)}" data-title="${esc(m.title)}"${api ? '' : ` disabled title="${esc(S.settings_needs_service)}"`}><i class="dot ${m.state}"></i>${esc(m.title)}</button>`).join('')}</div>` : ''}
     ${out.length ? `<h2 style="margin-top:14px">${esc(S.uses)}</h2><div class="nb">${nb(out, 'to')}</div>` : ''}
     ${inn.length ? `<h2 style="margin-top:14px">${esc(S.used_by)}</h2><div class="nb">${nb(inn, 'from')}</div>` : ''}`; }
 function pickLine(k) { select(null); lineOn = k;

@@ -486,8 +486,13 @@ def _sound_event(event: str, title: str, hint: str) -> tuple[Setting, Setting]:
 
 
 #: MiniMax 内置音色在下拉里显示的名字：``Chinese (Mandarin)_Warm_Bestie`` → ``settings.tts.voice.warm_bestie``
-_MINIMAX_VOICE_LABELS = tuple((voice, "settings.tts.voice." + voice.split("_", 1)[1].lower()) for voice in minimax_tts.VOICES)
+_MINIMAX_VOICE_LABELS = tuple(tts.VOICE_KEYS.items())
 
+
+#: ``tts`` 一个配置键分两组：肥鱼的声音 / 朗读。朗读的两张页上次选的几样由页面自己记，哪一组都不列
+_SPEECH_KEYS = ("provider", "edge_voice", "rate", "pitch", "volume", "minimax_voice", "minimax_model", "minimax_region")
+_READING_KEYS = ("reading_dir", "reading_cache_mb", "reading_warn_gb")
+_READING_REMEMBERED = {key: "朗读的页面上选，记的是上次的" for key in ("paste_dir", "paste_model", "paste_voice", "inbox_voice")}
 
 #: edge-tts 的内置音色在下拉里显示的名字：键和设置窗口原来用的那组一样
 _EDGE_VOICE_LABELS = tuple((voice, "settings.voice.option_" + re.sub(r"[^a-z0-9]+", "_", voice.lower()).strip("_"))
@@ -661,12 +666,17 @@ GROUPS: tuple[Group, ...] = (
         Setting("minimax_model", "choice", choices=minimax_tts.MODELS),
         Setting("minimax_region", "choice", choices=minimax_tts.REGIONS, disclosure="advanced",
                 labels=tuple((region, f"settings.tts.region.{region}") for region in minimax_tts.REGIONS)),
-        Setting("reading_dir", "text"),
-        Setting("reading_cache_mb", "number", bounds=tts.READING_CACHE_MB_RANGE, unit="settings.unit.mb"),
-        Setting("reading_warn_gb", "number", bounds=tts.READING_WARN_GB_RANGE, unit="settings.unit.gb"),
     ), title_key="settings.tts.section",
-          not_editable={"paste_dir": "朗读页「长文转语音」里选，记的是上次的目录",
-                        "paste_model": "朗读页「长文转语音」里选，记的是上次的模型"}),
+          not_editable={**_READING_REMEMBERED, **{key: "朗读那一组（reading）里改" for key in _READING_KEYS}}),
+    # 朗读（2026-12-22 从上面那一组分出来，「语音」磁贴里的「朗读」卡片）：同一个配置键，只管朗读目录和两个容量数字
+    Group("reading", "voice", tts.CONFIG_KEY, "personal", tts.normalize, (
+        Setting("reading_dir", "text", text="settings.tts.reading_dir", hint="settings.tts.reading_dir_hint"),
+        Setting("reading_cache_mb", "number", bounds=tts.READING_CACHE_MB_RANGE, unit="settings.unit.mb",
+                text="settings.tts.reading_cache_mb", hint="settings.tts.reading_cache_mb_hint"),
+        Setting("reading_warn_gb", "number", bounds=tts.READING_WARN_GB_RANGE, unit="settings.unit.gb",
+                text="settings.tts.reading_warn_gb", hint="settings.tts.reading_warn_gb_hint"),
+    ), title_key="settings.tts.reading_section",
+          not_editable={**_READING_REMEMBERED, **{key: "语音那一组（tts）里改" for key in _SPEECH_KEYS}}),
     # 语言、窗口与系统（2026-12-20 从设置窗口「常规」搬来）：平铺的组，7 个顶层键，键名和读它们的地方都没动。
     # 这是第一组带「这台机器上有没有」的：三项只有 Windows 有，一项只有 macOS 有（available）。存了就生效——应用链里
     # overlay 壳重应用窗口能力和托盘图标、主进程换界面语言；页面自己的文字要刷新一次才换。托盘图标填图片的完整路径

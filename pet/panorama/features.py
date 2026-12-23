@@ -106,8 +106,29 @@ def _tts(cfg):
     """语音合成来源：一直「开着」（语音通道总要有个来源）；「模型」一栏写实际在用的——MiniMax 的模型名或 edge-tts。"""
     s = tts_settings.normalize(cfg.get(tts_settings.CONFIG_KEY))
     row = _settings(True, s["minimax_model"] if s["provider"] == "minimax" else "edge-tts")
+    row["sub"] = row["model"]
     row["tts"] = s                  # 语音那两块来源磁贴要知道选的是谁、哪个平台和音色（改设置后跟着功能这一段一起重读）
     return row
+
+
+def _reading_paste(cfg):
+    """长文转语音：没有开关；磁贴上写上次用的模型。"""
+    s = tts_settings.normalize(cfg.get(tts_settings.CONFIG_KEY))
+    return {**_settings(True), "sub": s["paste_model"] or s["minimax_model"]}
+
+
+def _reading(cfg):
+    """朗读（收件箱、朗读库）：没有开关，用设置里的模型。"""
+    return {**_settings(True), "sub": tts_settings.normalize(cfg.get(tts_settings.CONFIG_KEY))["minimax_model"]}
+
+
+def _reading_facts(voice_key, folder_key=""):
+    """详情里两行：下一次请求带哪个音色（没另选就是设置里的那个）、音频放哪。"""
+    def read(cfg):
+        s = tts_settings.normalize(cfg.get(tts_settings.CONFIG_KEY))
+        return [("fact.speech_voice", {"name": tts_settings.voice_name(s[voice_key] or s["minimax_voice"])}),
+                ("fact.speech_folder", {"path": s.get(folder_key) or s["reading_dir"]})]
+    return read
 
 
 def _voice_chime(cfg):
@@ -185,7 +206,7 @@ class Feature:
     report: str = ""                      # 它在浏览器里那张页（PanoramaService 登记的报告名）：有了磁贴正面就有「查看」；
                                           # activity = 时间轴，在右栏里看
     more: tuple = ()                      # 详情里「查看」后面的动作按钮（页面上的动作 dict，见 repair.js）；没有页的功能也可以有
-    in_folder: bool = False               # 收在「大肥鱼设置」那块磁贴里（点开才展开）：只通到一组设置、图上没有线的那种
+    inside: str = ""                      # 收在哪块磁贴里（点开才展开）：``settings`` = 「大肥鱼设置」，别的是功能 id（「语音」）。图上没有线的才行
     facts: Callable[[dict], list] | None = None     # 详情里多几行：cfg → [(文案键, 参数)]，键在 panorama.* 下
 
 
@@ -199,14 +220,14 @@ FEATURES: tuple[Feature, ...] = (
     Feature("link_win", "link", "link", "agent_link.claude", _link("claude", True), settings_group="link_win",
             writes=(("set_win", "config", _always),), note="link_win"),
     Feature("general", "link", "gear", "ui_language / on_top / tray_icon …", _general, settings_group="general", note="general",
-            in_folder=True),
+            inside="settings"),
     Feature("session_fish", "link", "fish", "agent_link.session_*", _link("session_pets", True), settings_group="session_fish",
-            note="session_fish", in_folder=True),
+            note="session_fish", inside="settings"),
     Feature("session_history", "link", "stack", "agent_link.session_history*", _link("session_history", True),
-            settings_group="session_history", note="session_history", in_folder=True),
+            settings_group="session_history", note="session_history", inside="settings"),
     # 会话提示音：开始干活 / 等批准 / 停下来 / 出错各一声。不调模型，吃的是联动事件，所以和会话小鱼一样走 link 这条路
     Feature("link_sounds", "link", "bell", "agent_link.sound_*", _link("sound_enabled", False), settings_group="link_sounds",
-            note="link_sounds", in_folder=True),
+            note="link_sounds", inside="settings"),
     Feature("chat", "personal", "chat", "chat", _chat, page="ai_chat", follows_provider=True,
             writes=(("gh_personal", "github", _chat_uses_github),)),
     # 会话记忆蒸馏的设置也搬到了配置全景；一个配置键分两组，所以两块磁贴各自写明是哪一组
@@ -228,18 +249,21 @@ FEATURES: tuple[Feature, ...] = (
     Feature("desktop_layout", "link", "window", dlay.CONFIG_KEY, _desktop_layout, note="desktop_layout", jobs=(dlay.JOB,),
             more=LAYOUT_ACTIONS, facts=_desktop_layout_facts),
     # 语音合成来源：整条语音通道用哪个服务出声（edge-tts / MiniMax）。不调大模型，所以走 link 这条路。
-    # 「查看」开朗读页（长材料朗读，ADR 0025：收件箱、朗读库、占用）；每次合成在运行记录里是一行 reading
-    Feature("tts", "link", "bell", tts_settings.CONFIG_KEY, _tts, note="tts", jobs=("reading",), report="reading",
-            more=({"name": "open_reading_paste", "words": "voice_paste", "ask": False, "body": {}},)),
+    # 点开是两张卡片（长材料朗读，ADR 0025），各开各的页；每次合成在运行记录里是一行 reading，历史画在这一块上，合着也看得见
+    Feature("tts", "link", "bell", tts_settings.CONFIG_KEY, _tts, note="tts", settings_group="tts", jobs=("reading",)),
+    Feature("reading_paste", "link", "note", "tts.paste_*", _reading_paste, note="reading_paste", report="reading_paste",
+            facts=_reading_facts("paste_voice", "paste_dir"), inside="tts"),
+    Feature("reading", "link", "book", "tts.reading_*", _reading, note="reading", settings_group="reading", report="reading",
+            facts=_reading_facts("inbox_voice"), inside="tts"),
     # 语音报时（2026-12-20 从设置窗口「语音」搬来）：平铺的顶层键，没有「那一个配置键」，所以写明是哪一组；
     # 详情里「config.json →」后面写的是这一组键的前缀。出声走上面那块语音磁贴选的来源。
     Feature("voice_chime", "link", "clock", "voice_chime_*", _voice_chime, settings_group="voice_chime", note="voice_chime",
-            in_folder=True),
+            inside="settings"),
     # 通知（2026-12-22 从设置窗口搬来）：读 Windows 通知中心，肥鱼自己弹卡片。不调模型，也不写到哪去，所以没有线
     Feature("notifications", "link", "bell", nc.CONFIG_KEY, _notifications, settings_group="notifications", note="notifications",
-            in_folder=True),
+            inside="settings"),
     # 灵动岛（2026-12-22 从设置窗口「桌面组件」搬来）：桌面上那个胶囊，读的都是别处已有的状态，所以没有线
-    Feature("island", "link", "island", island_settings.CONFIG_KEY, _island, settings_group="island", note="island", in_folder=True),
+    Feature("island", "link", "island", island_settings.CONFIG_KEY, _island, settings_group="island", note="island", inside="settings"),
     Feature("link_wsl", "link", "link", "agent_link.claude_wsl", _link("claude_wsl", sys.platform == "win32"),
             settings_group="link_wsl", writes=(("set_wsl", "config", _always),), note="link_wsl"),
     # 设置已经搬到配置全景（settings_table 里登记了这个键）：磁贴上是「设置」按钮，不再指向设置窗口的哪一页

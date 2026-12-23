@@ -15,6 +15,7 @@
     </div>
     <div class="tr">
       <span class="status" id="status"></span>
+      <a class="btn ghost" id="other" hidden></a>
       <a class="btn ghost" id="settings" hidden></a>
     </div>
   </div>
@@ -38,9 +39,9 @@
       <textarea id="paste-text" rows="10"></textarea>
       <p class="stats" id="paste-stats"></p>
       <div class="line"><span class="label" id="paste-model-label"></span><div class="choices" id="paste-models"></div></div>
+      <div class="line"><label class="label" for="paste-voice" id="paste-voice-label"></label><select id="paste-voice"></select><input id="paste-voice-id" type="text" spellcheck="false" hidden></div>
       <div class="line"><label class="label" for="paste-folder" id="paste-folder-label"></label><input id="paste-folder" type="text" spellcheck="false"><button class="btn ghost" id="paste-browse"></button></div>
       <div class="line"><label class="label" for="paste-name" id="paste-name-label"></label><input id="paste-name" type="text"></div>
-      <p class="stats" id="paste-voice"></p>
       <div class="line"><button class="btn" id="paste-start"></button><span class="result" id="paste-result"></span><button class="btn ghost" id="paste-open" hidden></button></div>
       <div class="progress" id="paste-progress" hidden><progress id="paste-bar"></progress><span id="paste-progress-text"></span></div>
       <p class="bill" id="paste-bill" hidden></p>
@@ -48,6 +49,7 @@
   </section>
   <section id="lists" hidden>
     <h2 id="inbox-title"></h2>
+    <div class="line voice" id="inbox-voice-line" hidden><label class="label" for="inbox-voice" id="inbox-voice-label"></label><select id="inbox-voice"></select><input id="inbox-voice-id" type="text" spellcheck="false" hidden></div>
     <div class="rows" id="inbox"></div>
     <p class="hint" id="inbox-empty" hidden></p>
     <h2 id="library-title"></h2>

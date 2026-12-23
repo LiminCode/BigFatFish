@@ -42,7 +42,6 @@ PREVIEW_SOUND_ACTION = "preview_sound"
 PREVIEW_VOICE_ACTION = "preview_voice"
 #: 语音来源磁贴上的「现在检查」
 CHECK_VOICE_ACTION = "check_voice"
-OPEN_PASTE_ACTION = "open_reading_paste"
 #: 语音报时总开关旁边的「试听」：现在报一次
 PREVIEW_CHIME_ACTION = "preview_chime"
 #: 灵动岛「图标」旁边的两个：弹系统对话框挑一张图、打开放副本的文件夹
@@ -128,13 +127,6 @@ def preview_now(group_id: str, trigger: Callable[[], object]) -> Callable[[objec
             raise ActionError(400, "bad_setting")
         trigger()
         return {"group": group_id, "id": str(body.get("id") or ""), "state": "played"}
-    return run
-
-
-def open_reading_paste(open_window: Callable[[], bool]) -> Callable[[object], dict]:
-    """「长文转语音」：在浏览器里打开朗读页（贴一段字的那一块）。要起服务，只在界面线程上跑。"""
-    def run(_body) -> dict:
-        return {"state": "opened" if open_window() else "failed"}
     return run
 
 

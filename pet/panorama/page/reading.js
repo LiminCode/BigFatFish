@@ -1,10 +1,11 @@
-/* 朗读页的脚本（/report/reading）：取令牌 → 向 /api/report/reading 要数据 → 摆出来 → 带着编号去等更新
+/* 朗读页（/report/reading）和长文转语音（/report/reading_paste）的脚本，外壳也共用；是哪一页由地址定，摆什么由数据定：取令牌 → 向 /api/report/reading 要数据 → 摆出来 → 带着编号去等更新
    （任务开始、每合成完一段、结束，服务都发布一份新的）。
 
    从上到下：要用户动手的说明（没有密钥、朗读目录或盘不在、还没有 inbox）、正在跑的任务（能取消）、播放器、
    贴一段字（切段合成、接成一个 mp3；目录用系统对话框挑，浏览器拿不到本机路径）、
    收件箱（每个文件多少字、大约多少钱、「朗读」）、朗读库（每个 mp3 多大、「播放」）、占用。
-   动作一律 POST /api/actions/reading：{op: start, source: inbox, id, confirmed?} / {op: cancel}。
+   动作一律 POST /api/actions/reading：{op: start, source: inbox, id, voice, confirmed?} / {op: cancel}。
+   voice 是下拉里选的音色，只管这一次请求；空 = 跟设置一样。
    估价超过两毛的那一行带着 confirm（一句带数字的话）：点「朗读」先 confirm()，点了「是」才发、并带上 confirmed。
    播放走 player.js：带令牌把 /api/audio/<标识> 取成 blob 交给 <audio>。
 
@@ -34,12 +35,41 @@ export function libraryHtml(rows, S, playing, dead) {
   }).join('');
 }
 
+/* 音色下拉的选项：服务给的那几个，最后是「自定义…」（露出输入框填 voice_id） */
+const CUSTOM = '__custom__';
+export function voiceHtml(V) {
+  return V.options.concat({value: CUSTOM, text: V.custom}).map(function (o) { return '<option value="' + esc(o.value) + '">' + esc(o.text) + '</option>'; }).join('');
+}
+
+/* 一个音色下拉 + 输入框。show(V)：只有服务那边的值真的变了才盖掉用户正在选的；value()：这一次请求带什么 */
+function voicePicker(select, input, label) {
+  var server = null, shown = '';
+  function toggle() { input.hidden = select.value !== CUSTOM; }
+  select.addEventListener('change', toggle);
+  return {
+    show: function (V) {
+      if (!V) return;
+      var html = voiceHtml(V), kept = V.value === server ? select.value : V.value;
+      label.textContent = V.label || '';
+      input.placeholder = V.hint || '';
+      input.setAttribute('aria-label', V.hint || '');
+      if (html !== shown) { select.innerHTML = html; shown = html; }
+      select.value = kept; server = V.value;
+      toggle();
+    },
+    value: function () { return select.value === CUSTOM ? String(input.value || '').trim() : select.value || ''; }
+  };
+}
+
 (function () {
   if (typeof document === 'undefined' || !document.getElementById('inbox')) return;
   var taken = takeToken('report-token'), token = taken.token, api = makeApi(token);
   var el = function (id) { return document.getElementById(id); };
   var dead = false, S = {}, R = {}, sending = false, playingName = '', hadJob = false;
   var player = makePlayer(api, el('player'), el('speeds'));
+  var name = location.pathname.split('/').pop();
+  var pasteVoice = voicePicker(el('paste-voice'), el('paste-voice-id'), el('paste-voice-label'));
+  var inboxVoice = voicePicker(el('inbox-voice'), el('inbox-voice-id'), el('inbox-voice-label'));
   var model = '', serverModel = '', serverFolder = '', picked = 0, measureTimer = 0, measureSeq = 0;
 
   function gone() { dead = true; el('cancel').disabled = true; paint(); }   /* 令牌作废：重连也没用 */
@@ -66,6 +96,7 @@ export function libraryHtml(rows, S, playing, dead) {
     if (!P) return;
     var W = P.words || {};
     el('paste-title').textContent = W.title || '';
+    el('paste-title').hidden = !W.title;
     el('paste-text').placeholder = W.placeholder || '';
     el('paste-text').setAttribute('aria-label', W.placeholder || '');
     el('paste-model-label').textContent = W.model || '';
@@ -75,7 +106,7 @@ export function libraryHtml(rows, S, playing, dead) {
     el('paste-name').placeholder = W.name_hint || '';
     el('paste-start').textContent = W.start || '';
     el('paste-open').textContent = W.open_folder || '';
-    el('paste-voice').textContent = P.voice || '';
+    pasteVoice.show(P.voice);
     el('paste-result').textContent = P.result || '';
     el('paste-result').className = 'result' + (P.bad ? ' bad' : '');
     el('paste-open').hidden = !P.can_open;
@@ -111,7 +142,7 @@ export function libraryHtml(rows, S, playing, dead) {
   function startPaste(confirmed) {
     if (dead || sending) return;
     sending = true; paint(); say('');
-    api.post('/api/actions/reading', {op: 'start', source: 'paste', text: el('paste-text').value, model: model,
+    api.post('/api/actions/reading', {op: 'start', source: 'paste', text: el('paste-text').value, model: model, voice: pasteVoice.value(),
       folder: el('paste-folder').value, name: el('paste-name').value, confirmed: !!confirmed}).then(function (r) {
       var b = r.body || {}, state = r.status === 200 ? b.state : 'failed';
       sending = false; paint();
@@ -137,6 +168,8 @@ export function libraryHtml(rows, S, playing, dead) {
     el('settings').hidden = !on;
     el('settings').textContent = S.reading_settings || '';
     el('settings').href = location.origin + '/#' + token + (R.settings_focus ? '&settings=' + encodeURIComponent(R.settings_focus) : '');
+    el('other').hidden = !on || !R.other;
+    if (R.other) { el('other').textContent = R.other.text || ''; el('other').href = location.origin + '/report/' + encodeURIComponent(R.other.report) + '#' + token; }
     el('notices').innerHTML = (R.notices || []).map(function (n) { return '<p class="notice ' + esc(n.kind) + '">' + esc(n.text) + '</p>'; }).join('');
     var job = R.job;
     if (hadJob && !job) say('');           /* 任务结束了（念好、没成、取消）：「开始生成」「正在停」那句旧话不留，结果写在那一行上 */
@@ -145,7 +178,9 @@ export function libraryHtml(rows, S, playing, dead) {
     el('job-text').textContent = job ? job.text : '';
     el('cancel').textContent = job && job.stopping ? S.reading_stopping || '' : S.reading_cancel || '';
     el('cancel').disabled = dead || !job || !!job.stopping;
-    el('lists').hidden = !on;
+    el('lists').hidden = !on || R.lists === false;
+    inboxVoice.show(R.voice);
+    el('inbox-voice-line').hidden = !R.voice || !(R.inbox || []).length;
     showPaste(on ? R.paste : null);
     el('inbox-title').textContent = S.reading_inbox_title || '';
     el('library-title').textContent = S.reading_library_title || '';
@@ -167,7 +202,7 @@ export function libraryHtml(rows, S, playing, dead) {
     if (!row || dead || sending) return;
     if (!confirmed && row.confirm && !confirm(row.confirm)) return;      /* 估价超过两毛：先把数字给人看，点「取消」什么都不发 */
     sending = true; paint(); say('');
-    api.post('/api/actions/reading', {op: 'start', source: 'inbox', id: id, confirmed: !!(confirmed || row.confirm)}).then(function (r) {
+    api.post('/api/actions/reading', {op: 'start', source: 'inbox', id: id, voice: inboxVoice.value(), confirmed: !!(confirmed || row.confirm)}).then(function (r) {
       var b = r.body || {}, state = r.status === 200 ? b.state : 'failed';
       sending = false; paint();
       if (state === 'needs_confirm') { if (confirm(b.confirm || '')) start(id, true); return; }
@@ -225,5 +260,5 @@ export function libraryHtml(rows, S, playing, dead) {
     }).then(null, function () { el('cancel').disabled = false; say(S.report_action_lost || '', 'bad'); });
   });
 
-  follow(api, '/api/report/reading', {show: show, trouble: banner(el('lost'), gone)});
+  follow(api, '/api/report/' + name, {show: show, trouble: banner(el('lost'), gone)});
 })();

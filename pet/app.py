@@ -3519,6 +3519,7 @@ class AppShell:
             def refresh_reading_page(panorama) -> None:         # 后台线程上：朗读页的数据要读文件、读钥匙串
                 try:
                     panorama.refresh_report("reading")
+                    panorama.refresh_report("reading_paste")
                 except Exception:  # noqa: BLE001 - 界面线程正忙之类：页面留着上一份，下一次变化再来
                     logging.info("朗读页没能重画", exc_info=True)
 
@@ -3536,10 +3537,10 @@ class AppShell:
             logging.exception("长材料朗读接线失败")
 
     def open_reading_paste(self) -> bool:
-        """「长文转语音」：在浏览器里打开朗读页，贴一段字的那一块在最上面。"""
+        """「长文转语音」（右键菜单、「语音」磁贴里的那张卡片）：在浏览器里打开贴字那一页。"""
         try:
             self._start_reading()                       # 幂等；朗读服务没起来过（单宠旧拓扑）就现在起
-            return getattr(self, "_reading", None) is not None and self._open_report("reading")
+            return getattr(self, "_reading", None) is not None and self._open_report("reading_paste")
         except Exception:  # noqa: BLE001 - 菜单项和页面按钮不许抛
             logging.exception("长文转语音：朗读页打不开")
             return False
@@ -3985,7 +3986,6 @@ class AppShell:
                              lambda: self.config, lambda work: self._panorama_service.on_gui(work), folder_picker.ask_file),
                          panorama_actions.OPEN_ISLAND_ICONS_ACTION: panorama_actions.open_island_icons(
                              lambda: self.config, folder_picker.open_folder),
-                         panorama_actions.OPEN_PASTE_ACTION: panorama_actions.open_reading_paste(self.open_reading_paste),
                          panorama_actions.CHECK_VOICE_ACTION: panorama_actions.check_voice(
                              lambda: tts_settings.normalize(self.config.get(tts_settings.CONFIG_KEY)),
                              lambda work: self._panorama_service.on_gui(work),
@@ -3998,7 +3998,9 @@ class AppShell:
                              vault_repos, lambda work: self._panorama_service.on_gui(work),
                              lambda side: self._panorama_service.refresh(side), self._vault_sync(), after=timeline_changed),
                          panorama_actions.OPEN_REPORT_ACTION: panorama_actions.open_report(
-                             lambda name: self._panorama_service.open_report(name)),
+                             # 贴字那一页要用的服务可能还没起（单宠旧拓扑），走右键菜单那条路
+                             lambda name: self.open_reading_paste() if name == panorama_reading.PASTE_REPORT
+                             else self._panorama_service.open_report(name)),
                          panorama_reports.CAPTURE_ACTION: panorama_reports.add_capture(personal_service),
                          panorama_reports.ORGANIZE_ACTION: panorama_reports.organize_captures(
                              lambda: getattr(self, "_capture_organizer", None)),
@@ -4028,6 +4030,8 @@ class AppShell:
                                                                                reading_of=reading_service),
                          panorama_reading.REPORT: panorama_reading.provider(
                              reading_service, self.config, lambda work: self._panorama_service.on_gui(work)),
+                         panorama_reading.PASTE_REPORT: panorama_reading.provider(
+                             reading_service, self.config, lambda work: self._panorama_service.on_gui(work), paste=True),
                          panorama_notes.WORK_NOTES: panorama_notes.work_notes(notes_service, self.config),
                          panorama_notes.SLACK_WATCH: panorama_notes.slack_watch(slack_notes_service, slack_watch_service, self.config),
                          # 会话看板：所有 Claude Code 对话一张表。要读对话记录、起 wsl.exe，所以和时间轴页一样不在界面线程上做

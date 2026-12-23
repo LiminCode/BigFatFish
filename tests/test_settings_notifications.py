@@ -233,7 +233,7 @@ def test_the_tile_is_on_only_when_both_switches_are_on():
     assert not on() and not on(enabled=False, toast={"enabled": True})
     assert on(toast={"enabled": True})
     feature = next(f for f in features.FEATURES if f.id == "notifications")
-    assert feature.in_folder and feature.settings_group == "notifications" and not feature.writes
+    assert feature.inside == "settings" and feature.settings_group == "notifications" and not feature.writes
 
 
 @pytest.mark.parametrize("language", ["zh", "en"])

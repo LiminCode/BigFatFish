@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """配置全景的「大肥鱼设置」：只通到一组设置、图上没有线的那几块收在一块磁贴里，点开时子磁贴
-浮在地图上面，整张图的布局不动。"""
+浮在地图上面，整张图的布局不动。「语音」也是这样一块：里面是「长文转语音」和「朗读」，它自己还有连线。"""
 from __future__ import annotations
 
 import json
@@ -16,6 +16,7 @@ from tests import panorama_samples as samples
 from tests.test_panorama_page import FAKE_DOM, _evaluate
 
 FOLDER = sources.FOLDER_NODE
+SPEECH = "f_tts"
 #: 能点的地图 + 记得住东西的浏览器存储 + 有服务可问的 api（只记下问了什么）
 PAGE = FAKE_DOM + """
 var saved = {}, localStorage = {getItem: function (k) { return k in saved ? saved[k] : null; }, setItem: function (k, v) { saved[k] = v; }};
@@ -31,11 +32,11 @@ function esc_(used) { _docListeners.keydown({key: 'Escape', defaultPrevented: !!
 /* 地图里的磁贴和悬浮面板：只记 class 的开关 */
 var classes = {}, draws = 0, markup = '', map = document.getElementById('map');
 function node(kind, id) { var key = kind + id; return {dataset: kind === 'fly' ? {fly: id} : {id: id}, classList: {toggle: function (c, on) { (classes[key] = classes[key] || {})[c] = !!on; }}}; }
-map.querySelectorAll = function (sel) { return sel === '.fly' ? [node('fly', 'f_settings')] : sel === '.tile.folder' ? [node('tile', 'f_settings')]
-  : sel === '.tile' ? ['f_settings', 'f_general', 'f_tts'].map(function (id) { return node('tile', id); }) : []; };
+map.querySelectorAll = function (sel) { return sel === '.fly' ? ['f_settings', 'f_tts'].map(function (id) { return node('fly', id); }) : sel === '.tile.folder' ? ['f_settings', 'f_tts'].map(function (id) { return node('tile', id); })
+  : sel === '.tile' ? ['f_settings', 'f_general', 'f_tts', 'f_reading', 'f_chat', 'voice_edge'].map(function (id) { return node('tile', id); }) : []; };
 Object.defineProperty(map, 'innerHTML', {get: function () { return markup; }, set: function (v) { markup = v; draws++; }});
 function look(view) { var el = document.getElementById; return {map: markup, detail: el('detail').innerHTML, height: view.height, draws: draws, classes: classes,
-  open: !!(classes.flyf_settings || {}).open, pop: !!(classes.flyf_settings || {}).pop, width: view.width, selected: view.capture().selected, saved: saved, asked: asked}; }
+  open: !!(classes.flyf_settings || {}).open, speech: !!(classes.flyf_tts || {}).open, pop: !!(classes.flyf_settings || {}).pop, width: view.width, selected: view.capture().selected, saved: saved, asked: asked}; }
 """
 
 
@@ -58,8 +59,8 @@ def _graph() -> dict:
     return sources.build(samples.facts())
 
 
-def _kids(graph: dict) -> list[str]:
-    return [n["id"] for n in graph["nodes"] if n.get("parent") == FOLDER]
+def _kids(graph: dict, folder: str = FOLDER) -> list[str]:
+    return [n["id"] for n in graph["nodes"] if n.get("parent") == folder]
 
 
 def _page(engine, steps: str, *, before: str = "", graph: dict | None = None, api: str = "api") -> dict:
@@ -73,9 +74,10 @@ def _tiles(markup: str) -> dict:
     return {node_id: tuple(float(v) for v in box) for node_id, *box in found}
 
 
-def _split(markup: str) -> tuple[dict, dict, dict]:
-    """→ (地图上的磁贴, 面板里的磁贴, 面板)。面板画在最后；里面的坐标相对面板。"""
-    before, _, inside = markup.partition('<div class="fly ')
+def _split(markup: str, folder: str = FOLDER) -> tuple[dict, dict, dict]:
+    """→ (地图上的磁贴, 那块面板里的磁贴, 面板)。面板画在最后；里面的坐标相对面板。"""
+    before, *panels = markup.split('<div class="fly ')
+    inside = next(panel for panel in panels if f'data-fly="{folder}"' in panel)
     panel = re.match(r'(\w+)" data-fly="([^"]+)" style="left:([\d.]+)px;top:([\d.]+)px;width:([\d.]+)px;height:([\d.]+)px;--ay:([\d.]+)px', inside)
     side, owner, *box = panel.groups()
     return _tiles(before), _tiles(inside), {"side": side, "owner": owner, "box": tuple(map(float, box[:4])), "ay": float(box[4])}
@@ -99,11 +101,25 @@ def test_only_tiles_without_lines_and_with_a_settings_group_go_in():
     """收着的时候线画不出来，点开又只为了改设置：有线的、没有设置组的都不许收进去。"""
     graph = _graph()
     ends = {end for edge in graph["edges"] for end in (edge["from"], edge["to"])}
-    assert not ends & {FOLDER, *_kids(graph)}
+    assert not ends & {FOLDER, *_kids(graph), *_kids(graph, SPEECH)}
     groups = {group.id for group in settings_table.GROUPS}
     for feature in features.FEATURES:
-        if feature.in_folder:
-            assert feature.settings_group in groups and not feature.writes and feature.route == "link", feature.id
+        if feature.inside:
+            assert not feature.writes and feature.route == "link", feature.id
+            assert feature.settings_group in groups or feature.report, f"{feature.id}：点进去总得有事可做"
+
+
+def test_long_text_and_reading_are_cards_inside_the_voice_tile():
+    graph = _graph()
+    nodes = {n["id"]: n for n in graph["nodes"]}
+    voice, paste, listen = nodes[SPEECH], nodes["f_reading_paste"], nodes["f_reading"]
+    assert _kids(graph, SPEECH) == ["f_reading_paste", "f_reading"] and voice["folder"] is True
+    assert (paste["title"], listen["title"]) == ("长文转语音", "朗读")
+    assert [n["face"]["body"]["report"] for n in (paste, listen)] == ["reading_paste", "reading"], "正面的「查看」各开各的页"
+    assert "face" not in voice and "actions" not in voice, "两样都在卡片上了，「语音」自己只剩设置"
+    assert voice["settings"] == "tts" and listen["settings"] == "reading" and not paste.get("settings")
+    voices = {key: value for key, value in paste["facts"]}
+    assert voices["音色"] == "暖心闺蜜（女，亲切清脆）", "写给人看的名字，不是 voice_id"
 
 
 # ───────────────────────── 悬浮面板 ─────────────────────────
@@ -119,13 +135,14 @@ def test_the_tiles_inside_take_no_room_on_the_map(engine):
         assert re.findall(pattern, full["map"]) == re.findall(pattern, empty["map"]) != []
 
 
+@pytest.mark.parametrize("folder", [FOLDER, SPEECH])
 @pytest.mark.parametrize("wsl", [True, False])
-def test_the_panel_sits_beside_its_tile_inside_the_map(engine, wsl):
+def test_the_panel_sits_beside_its_tile_inside_the_map(engine, wsl, folder):
     graph = _graph() if wsl else sources.build({**samples.facts(), "wsl": None})
     out = _page(engine, "", graph=graph)
-    tiles, inside, panel = _split(out["map"])
-    (x, y, w, h), (fx, fy, fw, fh) = panel["box"], tiles[FOLDER]
-    assert panel["owner"] == FOLDER and set(inside) == set(_kids(graph))
+    tiles, inside, panel = _split(out["map"], folder)
+    (x, y, w, h), (fx, fy, fw, fh) = panel["box"], tiles[folder]
+    assert panel["owner"] == folder and set(inside) == set(_kids(graph, folder))
     assert x >= fx + fw or x + w <= fx, "不盖住它自己那块：再点一次要点得到"
     assert 0 <= x and x + w <= out["width"] and 0 <= y and y + h <= out["height"]
     assert y + panel["ay"] == fy + fh / 2 and 7 <= panel["ay"] <= h - 7, "小三角对着那块磁贴"
@@ -180,7 +197,7 @@ def test_going_to_a_tile_inside_opens_the_panel(engine):
 def test_the_folders_own_details_open_each_group_directly(engine):
     out = _page(engine, f"clickTile('{FOLDER}');")
     assert [group for group in re.findall(r'data-settings="([^"]+)"', out["detail"])] == \
-        [f.settings_group for f in features.FEATURES if f.in_folder]
+        [f.settings_group for f in features.FEATURES if f.inside == "settings"]
     snapshot = _page(engine, f"view.select('{FOLDER}');", api="null")
     assert snapshot["detail"].count("disabled") == len(_kids(_graph())), "离线快照没有服务：按钮灰着"
 
@@ -190,3 +207,23 @@ def test_searching_lights_the_folder_when_the_hit_is_inside_it(engine):
                 before="var typed; document.getElementById('q').addEventListener = function (type, fn) { typed = fn; };")
     assert out["classes"]["tile" + FOLDER]["on"] and out["classes"]["tilef_general"]["on"] and not out["classes"]["tilef_tts"]["on"]
     assert not out["open"]
+
+
+# ───────────────────────── 「语音」：会展开、自己又有连线 ─────────────────────────
+
+def test_the_voice_tile_opens_its_cards_and_still_traces_its_lines(engine):
+    out = _page(engine, f"clickTile('{SPEECH}');")
+    assert out["speech"] and not out["open"] and out["selected"] == SPEECH
+    lit = {key[4:] for key, value in out["classes"].items() if key.startswith("tile") and value.get("on")}
+    assert {SPEECH, "voice_edge", "f_reading"} <= lit and "f_chat" not in lit, "连着的来源亮着，里面的卡片不许被压暗"
+    detail = out["detail"]
+    assert 'data-settings="tts"' in detail and 'data-go="f_reading_paste"' in detail and 'data-go="f_reading"' in detail
+    assert 'class="dot ok"' in detail.split("<dl")[0], "它有自己的状态，不像「大肥鱼设置」只是个门"
+
+
+def test_the_two_folders_never_stay_open_together(engine):
+    out = _page(engine, f"clickTile('{SPEECH}'); clickTile('f_reading');")
+    assert out["speech"] and out["selected"] == "f_reading"
+    out = _page(engine, f"clickTile('{SPEECH}'); clickTile('{FOLDER}');")
+    assert out["open"] and not out["speech"]
+    assert _page(engine, "view.openSettings('reading');")["speech"], "朗读页上的「设置」跳过来：面板展开、表单打开"

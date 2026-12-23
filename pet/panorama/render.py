@@ -93,9 +93,7 @@ PAGE_KEYS = ("title", "search_placeholder", "motion_on", "motion_off", "motion_t
                "open_page", "open_page_working", "open_page_opened", "open_page_failed",
              "organize", "organize_working", "organize_started", "organize_busy", "organize_empty", "organize_missing",
              "organize_failed", "organize_lost", "voice_check", "voice_check_working", "voice_check_checked", "voice_check_failed",
-             "voice_check_busy", "voice_paste", "voice_paste_working", "voice_paste_opened",
-             "voice_paste_failed",
-             *(f"{words}{suffix}" for words in ("layout_save", "layout_add", "layout_restore")
+             "voice_check_busy", *(f"{words}{suffix}" for words in ("layout_save", "layout_add", "layout_restore")
                for suffix in ("", "_working", "_started", "_busy", "_failed", "_lost")),
              "layout_save_confirm_win", "layout_restore_empty",
              "review_open", "review_open_working", "review_open_opened", "review_open_failed",
