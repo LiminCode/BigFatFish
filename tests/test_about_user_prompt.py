@@ -94,33 +94,6 @@ def no_keyring(monkeypatch):
     monkeypatch.setattr("pet.chat.models.SecretStore", _Store)
 
 
-def test_settings_page_edits_and_persists_about_user(tmp_path, no_keyring):
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.ai_settings_page import _AiSettingsPage
-    from pet.config import Config
-    from pet.settings_widgets import SettingRow
-
-    QApplication.instance() or QApplication([])
-    config = Config(base=tmp_path)
-    page = _AiSettingsPage(config)
-    try:
-        assert page.findChild(SettingRow, "settingRow_about_user") is not None
-        assert page.about_user.toPlainText() == ""
-        page.about_user.setPlainText(f"  {ABOUT}\n")
-        page.save()
-        config.save()
-    finally:
-        page.deleteLater()
-
-    assert Config(base=tmp_path).chat_settings().about_user == ABOUT
-    reopened = _AiSettingsPage(Config(base=tmp_path))
-    try:
-        assert reopened.about_user.toPlainText() == ABOUT
-    finally:
-        reopened.deleteLater()
-
-
 def test_chat_window_sends_about_user_with_the_persona(tmp_path, no_keyring):
     from PySide6.QtWidgets import QApplication
 

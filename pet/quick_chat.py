@@ -405,6 +405,8 @@ class QuickChatBubble(QFrame):
         self._pages = []
         self.page_widget.setVisible(False)
         self.hint_label.setText(t("quick_chat.ui.thinking"))
+        # 气泡一直开着时，人设 / 模型可能刚在别处改过：发送这一刻重读，不用开气泡时那份
+        self.settings = self.config.chat_settings()
         config = self.settings.active_config
         config.api_key = self.config.resolve_api_key(config)
         config.mcp_servers = self.config.resolve_mcp_servers(config)

@@ -1502,7 +1502,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     label = texts_row.findChild(settings_mod.QLabel, "settingLabel")
     hint = texts_row.findChild(settings_mod.QLabel, "settingHint")
     assert hint.y() - (label.y() + label.height()) <= 4
-    prompt_row = dialog.findChild(settings_mod.SettingRow, "settingRow_system_prompt")
+    prompt_row = dialog.findChild(settings_mod.SettingRow, "settingRow_chat_persona_moved")
     prompt_label = prompt_row.findChild(settings_mod.QLabel, "settingLabel")
     prompt_hint = prompt_row.findChild(settings_mod.QLabel, "settingHint")
     assert prompt_hint.y() - (prompt_label.y() + prompt_label.height()) <= 4

@@ -1067,15 +1067,11 @@ class ModernSettingsDialog(QDialog):
                             "connection_test",
                         ),
                     ),
-                    # 人设与「关于我」：全局一份、不随服务商切换，所以不放在「模型与连接」里；
-                    # 紧跟一节默认收起的说明（设定在哪、怎么起作用、影响什么）。
-                    (t("settings.ai.persona_section"), claim("system_prompt", "about_user")),
-                    (t("settings.ai.persona_help"), claim("persona_help"), True),
+                    # 人设、关于我、两个「聊天能不能查」的开关 2026-12-23 搬到配置全景（设置表的 chat_persona 组）
+                    (t("settings.chat_persona.section"), [moved_row(self, "chat_persona")]),
                     (t("settings.dlg.system_notifications"), claim("system_notifications_enabled")),
-                    # GitHub Token 和克隆目录 2026-12-23 搬到配置全景（设置表的 vault 组）；两个「聊天能不能查」的开关还在这里
+                    # GitHub Token 和克隆目录 2026-12-23 搬到配置全景（设置表的 vault 组）
                     (t("settings.vault.section"), [moved_row(self, "vault")]),
-                    (t("settings.dlg.connectors"), claim("github_connector")),
-                    (t("settings.dlg.knowledge_base"), claim_prefix("knowledge_base_")),
                     (
                         t("settings.dlg.generation_parameters_advanced"),
                         claim(

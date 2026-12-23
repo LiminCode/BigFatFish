@@ -14,14 +14,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from .. import personal_vault
 from ..settings_widgets import (
     ModernSelect,
     ProviderList,
@@ -34,7 +32,6 @@ from ..settings_widgets import (
     SettingRow,
     SettingsCard,
 )
-from ..settings_help import help_row
 from .themes import theme_names
 from .utils import _safe_emit
 from ..i18n import t
@@ -50,7 +47,6 @@ class _AiSettingsPage(QWidget):
         # No-chat bundles exclude pet.chat and never construct this optional page.
         from .models import ProviderConfig, SecretStore
         from .anthropic_provider import test_connection
-        from .connectors import stored_token
 
         self.config = config
         self._provider_config_type = ProviderConfig
@@ -86,10 +82,6 @@ class _AiSettingsPage(QWidget):
         self.key_reveal.setCheckable(True)
         self.key_reveal.setAccessibleName(t("settings.ai.show_key"))
         self.key_reveal.toggled.connect(self._on_key_reveal_toggled)
-        self.prompt = QPlainTextEdit(self.settings.default_system_prompt)
-        self.prompt.setMinimumSize(240, 80)
-        self.about_user = QPlainTextEdit(self.settings.about_user)
-        self.about_user.setMinimumSize(240, 80)
         self.timeout = BrowserSpinBox()
         self.timeout.setRange(1, 600)
         self.timeout.setSuffix(t("settings.ai.s"))
@@ -114,11 +106,6 @@ class _AiSettingsPage(QWidget):
         # （脏标记）时才写；toggled 连接晚于这里的 setChecked，构造期不会误标。
         self._system_notify_dirty = False
         self.system_notify_check.setChecked(bool(config.get("system_notifications_enabled", True)))
-        self.github_connector = ToggleSwitch()
-        self.github_connector.setChecked(bool(self.settings.github_connector))
-        self.knowledge_base = ToggleSwitch()
-        self.knowledge_base.setChecked(bool(self.settings.knowledge_base_enabled))
-
         self._background_themes = list(theme_names())
         self.background_select = ModernSelect(self, width=180)
         self.background_picker = ResourcePathPicker(
@@ -180,40 +167,11 @@ class _AiSettingsPage(QWidget):
             SettingRow("api_key", "API Key", t("settings.ai.credentials_are_stored_system_keychain"), key_field),
             SettingRow("connection_test", t("settings.ai.connection_test"), self.test_result.text(), self.test_button),
         ], self))
-        # 人设与「关于我」是全局的一份，不随服务商切换；和「文案风格与模板」（固定台词，不经模型）是两套互不相干
-        # 的系统——行提示里写明各自影响哪些功能，折叠的说明行讲全貌。设置窗口会按行 id 重新分节。
-        root.addWidget(SettingsSection(t("settings.ai.persona_section"), [
-            SettingRow("system_prompt", t("settings.ai.persona_prompt"), t("settings.ai.defines_fish_identity_tone_behavior"),
-                       self.prompt, stacked=True),
-            SettingRow(
-                "about_user", t("settings.ai.about_me"),
-                t("settings.ai.tell_fish_who_you_are"),
-                self.about_user, stacked=True,
-            ),
-            help_row(self, "persona_help", t("settings.ai.persona_help_hint"), t("settings.ai.persona_help_body"),
-                     t("settings.ai.persona_help")),
-        ], self))
         root.addWidget(SettingsSection(t("settings.ai.system_notifications"), [
             SettingRow(
                 "system_notifications_enabled", t("settings.ai.system_notifications"),
                 t("settings.ai.when_reply_finishes_fails_needs"),
                 self.system_notify_check,
-            ),
-        ], self))
-        root.addWidget(SettingsSection(t("settings.ai.connectors"), [
-            SettingRow(
-                "github_connector", t("settings.ai.github_read_only"),
-                t("settings.ai.lets_fish_look_up_your") + ("" if stored_token() else t("settings.ai.connector_no_token")),
-                self.github_connector,
-            ),
-        ], self))
-        vault_dir = personal_vault.normalize(config.get(personal_vault.CONFIG_KEY))["repo_dir"]
-        kb_state = "settings.ai.kb_reads" if personal_vault.repo_ready(vault_dir) else "settings.ai.kb_no_clone"
-        root.addWidget(SettingsSection(t("settings.ai.knowledge_base"), [
-            SettingRow(
-                "knowledge_base_enabled", t("settings.ai.read_knowledge_base"),
-                t("settings.ai.read_knowledge_base_hint") + t(kb_state, path=vault_dir),
-                self.knowledge_base,
             ),
         ], self))
         # 用户拨动系统通知开关才置脏；连接晚于构造期 setChecked，程序化赋值不置脏。
@@ -577,10 +535,7 @@ class _AiSettingsPage(QWidget):
         self._in_use_provider = self.settings.active_provider
         self._relabel_providers()
         self._set_provider_hint(t("settings.ai.pick_model_service_edit_switch"))
-        self.settings.default_system_prompt = self.prompt.toPlainText().strip()
-        self.settings.about_user = self.about_user.toPlainText().strip()
-        self.settings.github_connector = self.github_connector.isChecked()
-        self.settings.knowledge_base_enabled = self.knowledge_base.isChecked()
+        # 人设、关于我、两个「聊天能不能查」的开关在配置全景「人设与我」里改：上面重取的快照里是什么就存回什么
         if self._background_dirty:
             self.config.set("modern_chat_background", self._current_background_value())
             self.config.set("modern_chat_background_opacity", self.background_opacity.value())

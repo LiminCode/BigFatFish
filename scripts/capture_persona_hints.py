@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""把「AI 与对话 → 人设与回复」和「自动化与联动 → 文案风格与模板」两处连同展开的说明节各渲染一张 PNG。
+"""把「自动化与联动 → 文案风格与模板」连同展开的说明节渲染成一张 PNG（对话人设 2026-12-23 搬到了配置全景）。
 
 用法：``python scripts/capture_persona_hints.py <输出目录> [--language zh|en]``。不碰真实数据目录；
 要看真实字体用 ``QT_QPA_PLATFORM=windows``。
@@ -49,8 +49,7 @@ def capture(out_dir: Path, language: str) -> list[Path]:
     dialog.show()
     app.processEvents()
     written = []
-    for page, anchor, help_row, suffix in (("AI 与对话", "system_prompt", "persona_help", "persona"),
-                                           ("自动化与联动", "dialogue_mode", "bubble_style_help", "bubble-style")):
+    for page, anchor, help_row, suffix in (("自动化与联动", "dialogue_mode", "bubble_style_help", "bubble-style"),):
         dialog.select_page(page)
         section = _section_of(dialog.findChild(SettingRow, f"settingRow_{help_row}"))
         toggle = getattr(section, "toggle", None)      # 折叠节的表头是一个可勾选的按钮

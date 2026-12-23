@@ -16,7 +16,7 @@
 | `pet/settings_focus.py` | 设置已开着时按锁文件的 pid 找到那扇窗并调到前台 |
 | `pet/settings_moved.py` | `moved_row`：搬到配置全景的那一组在原处留的一行跳转；行上带搜索别名（那一组每一项的标题），搜旧名字会落到这一行 |
 | `pet/settings_standalone.py` | 设置进程没有肥鱼窗口可读几何：读 runtime 状态文件避让肥鱼。原来的本地试听宿主 2026-12-20 随语音两组搬走删了 |
-| `pet/chat/ai_settings_page.py` | AI 页：模型服务列表、API Key、连接测试、人设、聊天背景。这些只在这一页改；菜单 / 托盘的「AI 设置」和聊天里鉴权失败的提醒都经 `PetInstance.open_chat_settings` 打开它（旧的 `ChatSettingsDialog` 弹窗 2026-12-22 删了） |
+| `pet/chat/ai_settings_page.py` | AI 页：模型服务列表、API Key、连接测试、聊天背景、系统通知。这些只在这一页改（人设、关于我、两个「聊天能不能查」的开关 2026-12-23 搬到了配置全景）；菜单 / 托盘的「AI 设置」和聊天里鉴权失败的提醒都经 `PetInstance.open_chat_settings` 打开它（旧的 `ChatSettingsDialog` 弹窗 2026-12-22 删了） |
 | `pet/tray_icon.py` | 自定义托盘图标的读取与裁剪（托盘、灵动岛头像共用 `fit_icon_pixmap`） |
 | `pet/menu_layout.py` | 菜单布局树：校验、把新版默认项并进用户编排、解析成可渲染的节点 |
 | `pet/menu_templates/modern-default-v1.json` | 新版菜单的默认布局树；`modern.json` / `legacy.json` 现在只提供模板切换那一项的文字 |
@@ -234,7 +234,12 @@
   信息槽和卡片内容、单击行为、外观、动效、靠边半隐藏、果冻墙、隐藏时提醒。位置和停靠边是拖岛时自己记的，写在 `not_editable`。
   GitHub 与知识库 `vault`（2026-12-23，两处合成一组：克隆目录从个人助理那组挪来，GitHub Token 从设置窗口「AI 与对话 → 连接器」搬来）——
   和个人助理同一个 `personal` 键，各自在 `not_editable` 里写明另一半；它要排在个人助理后面（`group_for_config_key("personal")` 仍指那一组）。
-  聊天能不能查知识库、能不能查 GitHub 的两个开关还在设置窗口。
+  人设与我 `chat_persona`（2026-12-23 从设置窗口「AI 与对话」搬来）——人设（清空 = 内置的那一段）、关于我、聊天时能不能查知识库 / GitHub。
+  和模型服务同在 `chat` 键下，见下面「和别人共用一个键的组」。模型服务、对话窗口外观、系统通知还在设置窗口。
+- **和别人共用一个键的组（`Group(..., shared=True)`，2026-12-23）**：`chat` 键下还有模型服务（含只在内存里的明文 Key）。这一组的
+  `normalize` 只给出自己那几项，所以邻居不进版本、不进审计、不从接口漏出去；`store` 只换改了的那几个键，邻居（连这个版本不认识的键）原样留着，
+  存不上时把原来没有的键删回去。`not_editable` 的做法（`agent_link`、`memory_distill`）是整块换掉，只适合键下全是设置表认识的东西的时候。
+  项的 `id` 不能带点号。守卫：`tests/test_settings_chat_persona_group.py`。
 - **密钥（`secret` 控件，2026-12-23，[ADR 0034](adr/0034-secrets-go-in-through-the-page.md)）**：`Setting(id, "secret", secret="<钥匙串条目>")`。
   值在系统钥匙串，不在配置里，所以 `normalize` 不给出它，`values` / `defaults` / `version` / `check_changes` 里都没有它；页面拿到的只有
   `secret: {present, tail}`。校验是 `settings_table.check_secret`（去掉首尾空白之后只许看得见的 ASCII）。守卫：`tests/test_settings_vault_group.py`。

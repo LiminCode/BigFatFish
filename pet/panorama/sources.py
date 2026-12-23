@@ -408,6 +408,13 @@ def voice_services(g: Graph, f: dict) -> None:
                 "voice_edge")
 
 
+def _chat_reach(uses: dict, f: dict) -> list:
+    """聊天能替用户查什么：``[(标题的键, 说明的键)]``。开着但用不了的说清楚缺什么（没有克隆、没存 Token）。"""
+    ready = {"vault": f["personal_vault"]["exists"], "github": f["github_token"]["present"]}
+    return [(f"fact.chat_{what}", f"fact.chat_{what}" + ("_off" if not uses[what] else "" if ready[what] else "_missing"))
+            for what in ("vault", "github")]
+
+
 @source
 def fish_features(g: Graph, f: dict) -> None:
     active = next((p for p in f["providers"] if p["active"]), None)
@@ -441,6 +448,8 @@ def fish_features(g: Graph, f: dict) -> None:
                       [L("fact.prompt"), L("prompt.custom", n=s["prompt_chars"]) if s["prompt_chars"] else L("prompt.builtin")]]
         if feature.note:
             facts.append([L("fact.note"), L(f"note.{feature.note}")])
+        for key, values in _chat_reach(s["uses"], f) if "uses" in s else ():
+            facts.append([L(f"{key}_label"), L(values)])
         for key, values in s.get("facts") or []:            # 功能自己多给的几行（桌面布局：规则数、提醒）
             facts.append([L(f"{key}_label"), L(key, **values)])
         kind = {"personal": "feature_personal", "work": "feature_work", "link": "link"}[feature.route]
@@ -450,7 +459,6 @@ def fish_features(g: Graph, f: dict) -> None:
         g.node(node_id, "win", column, kind, L(f"feature.{feature.id}"), sub, "ok" if s["enabled"] else "off", "row",
                icon=feature.icon, group=FISH_NODE, parent=f"f_{feature.inside}" if feature.inside else "", folder=feature.id in folders,
                facts=facts, source=_src(f["cfg_path"], feature.config_key),
-               page=L(f"page.{feature.page}") if feature.page else "",
                settings=feature.settings_group or settings_table.group_for_config_key(feature.config_key), **view)
         if not s["enabled"]:
             off.append(L(f"feature.{feature.id}"))
@@ -720,13 +728,13 @@ def _gemini_app(g: Graph, gemini: dict) -> None:
 
 @source
 def repositories(g: Graph, f: dict) -> None:
-    token, chat, backup = f["github_token"], f["chat"], f["config_backup"]
+    token, chat, backup = f["github_token"], f["features"]["chat"], f["config_backup"]
     personal, work = f["personal_vault"], f["work_vault"]
     g.node("gh_personal", "cloud_personal", 3, "repo", L("node.github", owner=_owner(personal["remote"]) or L("zone.personal")),
            L("key.token_tail", tail=token["tail"]) if token["present"] else L("key.no_token"), "ok" if token["present"] else "warn", "big",
            icon="github", lines=[L("github.personal_uses")], settings="vault",
            facts=[[L("fact.fish_token"), L("key.token_where") if token["present"] else L("none")],
-                  [L("fact.github_connector"), L("switch.on") if chat["github_connector"] else L("switch.off")],
+                  [L("fact.github_connector"), L("switch.on") if chat["uses"]["github"] else L("switch.off")],
                   [L("fact.config_backup"), L("backup.value", repo=backup.get("repo") or L("backup.same_repo"), path=backup.get("path", ""),
                                                mode=L("backup.auto") if backup.get("auto") else L("backup.manual"))],
                   [L("fact.note"), L("github.no_probe")]])

@@ -20,6 +20,7 @@ from .session_card_themes import DEFAULT_CARD_THEME, DEFAULT_TEXT_SIZE, normaliz
 from .speech_bubble_text import SELF_TALK_IMAGE_MAX_EDGE_DEFAULT, clamp_image_max_edge
 from . import i18n
 from . import config_backup
+from .chat_persona import BUILTIN_PERSONA
 from .memory_distill import normalize as normalize_memory_distill
 from .notification_center import normalize as normalize_notifications
 from .personal_vault import normalize as normalize_personal
@@ -430,7 +431,7 @@ def _default_chat_data():
     return {
         "enabled": True,
         "active_provider": "openai-main",
-        "default_system_prompt": "\u4f60\u662f\u4e00\u53ea\u53ef\u7231\u7684\u684c\u9762\u5ba0\u7269\uff0c\u8bf7\u7528\u81ea\u7136\u3001\u53cb\u5584\u7684\u4e2d\u6587\u548c\u7528\u6237\u4ea4\u6d41\u3002",
+        "default_system_prompt": BUILTIN_PERSONA,
         "history_message_limit": 40,
         "history_char_limit": 24000,
         "providers": {

@@ -417,37 +417,6 @@ def _row(page, key):
     return page.findChild(SettingRow, f"settingRow_{key}")
 
 
-def test_settings_page_has_one_switch_and_says_which_clone_it_reads(tmp_path, store):
-    from pet.config import Config
-
-    config, page = _page(tmp_path)
-    try:
-        assert page.knowledge_base.isChecked() is False
-        assert _row(page, "knowledge_base_repo") is None and _row(page, "knowledge_base_sync") is None
-        page.knowledge_base.setChecked(True)
-        page.save()
-        config.save()
-    finally:
-        page.deleteLater()
-    assert Config(base=tmp_path).chat_settings().knowledge_base_enabled is True
-
-
-def test_settings_page_warns_when_there_is_no_clone(tmp_path, store):
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.ai_settings_page import _AiSettingsPage
-
-    QApplication.instance() or QApplication([])
-    for name, cloned, expected in (("a", True, "现在读的是"), ("b", False, "还没有克隆")):
-        config = _kb_config(tmp_path / name, store, cloned=cloned)
-        page = _AiSettingsPage(config)
-        try:
-            hint = _row(page, "knowledge_base_enabled").hint_label.text()
-            assert expected in hint and str(tmp_path / name / "vault") in hint
-        finally:
-            page.deleteLater()
-
-
 # ---------------------------------------------------------------- 旧副本
 
 def test_the_downloaded_copy_from_before_is_removed_and_nothing_else(tmp_path):
