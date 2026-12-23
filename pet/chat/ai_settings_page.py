@@ -122,8 +122,8 @@ class _AiSettingsPage(QWidget):
             self.effort.addItem(label, value)
         self.effort.setCurrentData(provider.effort)
         self.system_notify_check = ToggleSwitch()
-        # 系统通知键：构造期快照无条件回写会把打开期间外部（老聊天设置即存入口
-        # settings_dialog.py:437）对该键的改动静默回滚，所以只在用户实际拨动过
+        # 系统通知键：构造期快照无条件回写会把打开期间外部（别的进程，
+        # 比如肥鱼主进程）对该键的改动静默回滚，所以只在用户实际拨动过
         # （脏标记）时才写；toggled 连接晚于这里的 setChecked，构造期不会误标。
         self._system_notify_dirty = False
         self.system_notify_check.setChecked(bool(config.get("system_notifications_enabled", True)))
@@ -177,7 +177,7 @@ class _AiSettingsPage(QWidget):
         self.background_fill.addItem(t("settings.ai.stretch"), "stretch")
         # 裁切取景：编辑器结果按背景值记成编辑集（值为 None = 重置删除），save()
         # 时读磁盘最新配置后只合并编辑过的背景——整字典快照回写会把主设置窗打开
-        # 期间外部（老聊天设置即存入口）对其他背景的裁切改动静默回滚。本页风格键
+        # 期间外部（别的进程）对其他背景的裁切改动静默回滚。本页风格键
         # 的落盘粒度只到"按风格脏标记"（见下），裁切这一路才是按背景值合并。
         self._bg_crop_edits: dict[str, list | None] = {}
         # 背景风格键（两种对话风格各自的图片/不透明度/填充）同理：构造期快照无条件
@@ -769,7 +769,7 @@ class _AiSettingsPage(QWidget):
         self._test_thread = None
 
     def save(self) -> None:
-        # 保存前基于磁盘最新配置重取快照：另一个设置窗口（AI 设置/肥鱼设置 AI 页）
+        # 保存前基于磁盘最新配置重取快照：别的进程
         # 可能在本窗口打开期间改过 Provider 结构；先保留本窗口的 provider 草稿/
         # 新增/删除，再与磁盘快照合并，避免覆盖其它窗口新增的结构。
         old_settings = self.settings
@@ -833,7 +833,7 @@ class _AiSettingsPage(QWidget):
             self._bg_crop_edits.clear()  # 落盘后编辑集失效：页面若复用，None 删除标记不得再次删外部新写入
         self.config.set("modern_chat_card_opacity", self.message_card_opacity.value())
         # 系统通知按脏标记合并：未拨动开关保持磁盘最新值（宿主 save 前已 reload），
-        # 打开期间外部（老聊天设置即存）对该键的改动不被构造期快照回滚。
+        # 打开期间外部（别的进程）对该键的改动不被构造期快照回滚。
         if self._system_notify_dirty:
             self.config.set("system_notifications_enabled", self.system_notify_check.isChecked())
         self.config.set_chat_settings(self.settings)

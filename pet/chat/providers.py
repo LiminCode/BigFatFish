@@ -28,7 +28,7 @@ def _is_cert_verify_error(reason) -> bool:
     text = str(reason).lower()
     return 'ssl' in text or 'certificate' in text or 'tls' in text
 
-_CERT_HINT = '；如为代理/梯子拦截或自签名证书，可在 AI 设置中勾选"跳过 SSL 证书验证"后重试'
+_CERT_HINT = '；如为代理/梯子拦截或自签名证书，可在 设置 → AI 与对话 → 生成参数（高级）打开"跳过 SSL 证书验证"后重试'
 
 
 def build_browser_headers(extra: dict | None = None) -> dict[str, str]:

@@ -73,10 +73,10 @@ def test_the_persona_lives_in_its_own_section_and_says_what_it_affects(tmp_path,
         prompt_row = dialog.findChild(SettingRow, "settingRow_system_prompt")
         assert prompt_row.label.text() == "人设（System Prompt）"
         hint = prompt_row.hint_label.text()
-        assert "不随上面的服务商切换" in hint and "对话窗" in hint and "看看屏幕" in hint
+        assert "不随上面的服务商切换" in hint and "对话窗" in hint and "灵动岛对话" in hint
         assert "不影响" in hint and "文案风格与模板" in hint and "候选内容" in hint
         about = dialog.findChild(SettingRow, "settingRow_about_user").hint_label.text()
-        assert "带上它的" in about and "不带的" in about and "看看屏幕" in about
+        assert "带上它的" in about and "不带的" in about and "简报" in about
         help_section = _section_of(dialog, "persona_help")
         assert help_section.advanced, "说明默认收起"
         body = dialog.findChild(SettingRow, "settingRow_persona_help").hint_label.text()

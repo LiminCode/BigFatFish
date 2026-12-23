@@ -382,7 +382,4 @@ class TodoReminderService:
         """设置窗口打开期间暂停气泡（与 PetInstance._update_bubble_suppression_for_settings
         同一判定来源：抑制状态本就是 app 层根据对话框存在性设置的）。"""
         app = self._app
-        return (
-            getattr(app, "modern_settings_dialog", None) is not None
-            or getattr(app, "chat_settings_dialog", None) is not None
-        )
+        return getattr(app, "modern_settings_dialog", None) is not None
