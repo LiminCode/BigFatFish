@@ -1479,7 +1479,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_self_talk_texts")) == 2
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_scale")) == 1
     ai_page = [name for name, _icon in settings_mod.SETTINGS_DOMAIN_NAV].index("AI 与对话")
-    assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_chat_ui_style")) == ai_page
+    assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_chat_background")) == ai_page
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_api_url")) == ai_page
     assert "台词风格" not in [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
     expression_row = dialog.findChild(settings_mod.SettingRow, "settingRow_dialogue_mode")
@@ -1652,7 +1652,7 @@ def test_modern_settings_toggle_dependencies_hide_complete_setting_groups(tmp_pa
     app.processEvents()
 
 
-def test_chat_appearance_options_follow_selected_window_and_persist_independently(tmp_path, monkeypatch):
+def test_chat_background_options_show_what_they_need_and_persist(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
     import pet.modern_settings_dialog as settings_mod
@@ -1662,56 +1662,31 @@ def test_chat_appearance_options_follow_selected_window_and_persist_independentl
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     config = Config(tmp_path)
     dialog = settings_mod.ModernSettingsDialog(config, include_ai=True)
+    page = dialog.ai_page
+    options = [page.background_select.itemText(index) for index in range(page.background_select.count())]
+    assert options[0] == "纯色背景" and options[-1] == "自定义图片" and len(options) > 2
+    rows = {name: dialog.findChild(settings_mod.SettingRow, f"settingRow_{name}")
+            for name in ("chat_background_file", "chat_background_opacity", "modern_chat_card_opacity")}
+    hidden = lambda: {name for name, row in rows.items() if row.isHidden()}  # noqa: E731
+    assert hidden() == {"chat_background_file", "chat_background_opacity"}
+    page.background_select.setCurrentData("builtin:whale")
+    assert hidden() == {"chat_background_file"}
+    page.background_select.setCurrentData("custom")
+    assert hidden() == set()
 
-    assert [dialog.ai_page.chat_ui_style.itemText(index) for index in range(2)] == [
-        "肥鱼版宽屏", "肥鱼牌小手机",
-    ]
-    assert dialog.ai_page.chat_ui_style.width() >= 180
-    window_row = dialog.findChild(settings_mod.SettingRow, "settingRow_chat_ui_style")
-    assert "宽屏现代体验" in window_row.hint_label.text()
-    assert "紧凑经典体验" in window_row.hint_label.text()
-    # 内置主题两种风格都可选（肥鱼版宽屏 与肥鱼牌小手机一致）
-    modern_options = [
-        dialog.ai_page.background_select.itemText(index)
-        for index in range(dialog.ai_page.background_select.count())
-    ]
-    assert modern_options[0] == "纯色背景"
-    assert modern_options[-1] == "自定义图片"
-    assert len(modern_options) > 2
-    opacity_row = dialog.findChild(settings_mod.SettingRow, "settingRow_chat_background_opacity")
-    fill_row = dialog.findChild(settings_mod.SettingRow, "settingRow_chat_background_fill")
-    assert opacity_row.isHidden()
-    assert fill_row.isHidden()
-
-    dialog.ai_page.chat_ui_style.setCurrentData("classic")
-    classic_options = [
-        dialog.ai_page.background_select.itemText(index)
-        for index in range(dialog.ai_page.background_select.count())
-    ]
-    assert classic_options[0] == "纯色背景"
-    assert classic_options[-1] == "自定义图片"
-    assert len(classic_options) > 2
-    dialog.ai_page.background_select.setCurrentData("builtin:whale")
-    assert not opacity_row.isHidden()
-    assert not fill_row.isHidden()
-    dialog.ai_page.background_opacity.setValue(68)
-    dialog.ai_page.background_fill.setCurrentData("contain")
-
-    dialog.ai_page.chat_ui_style.setCurrentData("modern")
-    dialog.ai_page.background_select.setCurrentData("custom")
-    modern_background = str((tmp_path / "modern.png").resolve())
-    dialog.ai_page.background_picker.setText(modern_background)
-    dialog.ai_page.background_opacity.setValue(92)
-    dialog.ai_page.background_fill.setCurrentData("stretch")
+    picture = str((tmp_path / "modern.png").resolve())
+    page.background_picker.setText(picture)
+    page.background_opacity.setValue(92)
     dialog._save()
-
-    assert config.get("chat_background") == "builtin:whale"
-    assert config.get("modern_chat_background") == modern_background
-    assert config.get("chat_background_opacity") == 68
-    assert config.get("chat_background_fill") == "contain"
+    assert config.get("modern_chat_background") == picture
     assert config.get("modern_chat_background_opacity") == 92
-    assert config.get("modern_chat_background_fill") == "stretch"
     dialog.close()
+    app.processEvents()
+
+    again = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
+    assert again.ai_page.background_select.currentData() == "custom"
+    assert again.ai_page.background_picker.text() == picture and again.ai_page.background_opacity.value() == 92
+    again.close()
     app.processEvents()
 
 

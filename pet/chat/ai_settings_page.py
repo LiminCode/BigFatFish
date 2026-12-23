@@ -34,16 +34,9 @@ from ..settings_widgets import (
     SettingsCard,
 )
 from ..settings_help import help_row
-from .themes import CHAT_UI_STYLE_LABELS, CHAT_UI_VIEW_ASPECT, theme_names
+from .themes import theme_names
 from .utils import _safe_emit
 from ..i18n import t
-
-
-def chat_style_label(style_id: str) -> str:
-    """对话窗口风格的展示名（跟随界面语言）；themes.CHAT_UI_STYLE_LABELS 里的中文是 zh 原文。"""
-    if style_id in CHAT_UI_STYLE_LABELS:
-        return t(f"settings.ai.style_{style_id}")
-    return style_id
 
 
 class _AiSettingsPage(QWidget):
@@ -127,11 +120,6 @@ class _AiSettingsPage(QWidget):
         # （脏标记）时才写；toggled 连接晚于这里的 setChecked，构造期不会误标。
         self._system_notify_dirty = False
         self.system_notify_check.setChecked(bool(config.get("system_notifications_enabled", True)))
-        self.chat_ui_style = ModernSelect(self, width=190)
-        # 展示名与顺序（modern 在前 classic 在后）都取自 themes 的单一来源
-        for style_id in CHAT_UI_STYLE_LABELS:
-            self.chat_ui_style.addItem(chat_style_label(style_id), style_id)
-        self.chat_ui_style.setCurrentData(str(config.get("chat_ui_style", "modern")))
         self.github_connector = ToggleSwitch()
         self.github_connector.setChecked(bool(self.settings.github_connector))
         self.github_token = _line_edit(password=True)
@@ -142,21 +130,6 @@ class _AiSettingsPage(QWidget):
         self.knowledge_base_sync.clicked.connect(self._run_kb_sync)
 
         self._background_themes = list(theme_names())
-        self._background_values = {
-            "classic": str(config.get("chat_background", "") or ""),
-            "modern": str(config.get("modern_chat_background", "") or ""),
-        }
-        self._background_display = {
-            "classic": {
-                "opacity": int(config.get("chat_background_opacity", 100) or 100),
-                "fill": str(config.get("chat_background_fill", "cover") or "cover"),
-            },
-            "modern": {
-                "opacity": int(config.get("modern_chat_background_opacity", 100) or 100),
-                "fill": str(config.get("modern_chat_background_fill", "cover") or "cover"),
-            },
-        }
-        self._background_style = str(self.chat_ui_style.currentData() or "modern")
         self.background_select = ModernSelect(self, width=180)
         self.background_picker = ResourcePathPicker(
             "",
@@ -165,39 +138,20 @@ class _AiSettingsPage(QWidget):
         self.background_opacity = BrowserSpinBox(self)
         self.background_opacity.setRange(10, 100)
         self.background_opacity.setSuffix(" %")
+        self.background_opacity.setValue(int(config.get("modern_chat_background_opacity", 100) or 100))
         self.message_card_opacity = BrowserSpinBox(self)
         self.message_card_opacity.setRange(10, 100)
         self.message_card_opacity.setSuffix(" %")
         self.message_card_opacity.setValue(
             int(config.get("modern_chat_card_opacity", 84) or 84)
         )
-        self.background_fill = ModernSelect(self, width=160)
-        self.background_fill.addItem(t("settings.ai.fill_crop"), "cover")
-        self.background_fill.addItem(t("settings.ai.fit"), "contain")
-        self.background_fill.addItem(t("settings.ai.stretch"), "stretch")
-        # 裁切取景：编辑器结果按背景值记成编辑集（值为 None = 重置删除），save()
-        # 时读磁盘最新配置后只合并编辑过的背景——整字典快照回写会把主设置窗打开
-        # 期间外部（别的进程）对其他背景的裁切改动静默回滚。本页风格键
-        # 的落盘粒度只到"按风格脏标记"（见下），裁切这一路才是按背景值合并。
-        self._bg_crop_edits: dict[str, list | None] = {}
-        # 背景风格键（两种对话风格各自的图片/不透明度/填充）同理：构造期快照无条件
-        # 回写会把打开期间外部对另一风格的即存改动静默回滚，所以按风格脏标记只回写
-        # 本窗口实际编辑过的风格；组内三键仍是整组回写，不承诺按键粒度。
-        # _loading_background 挡住程序化赋值的误标。
-        self._bg_edited_styles: set[str] = set()
-        self._loading_background = False
-        self.background_crop_btn = QPushButton(t("settings.ai.crop_framing"), self)
-        self.background_crop_btn.clicked.connect(self._crop_background)
-        self._populate_background_options(self._background_style)
-        self.chat_ui_style.currentIndexChanged.connect(self._on_chat_ui_style_changed)
+        # 背景（图片 + 不透明度）：构造期快照无条件回写会把打开期间别的进程的改动静默回滚，所以只在
+        # 用户实际动过时才写；两个键一起写。连接晚于这里的赋值，构造期不会误标。
+        self._background_dirty = False
+        self._fill_background_options(str(config.get("modern_chat_background", "") or ""))
         self.background_select.currentIndexChanged.connect(self._on_background_edited)
         self.background_picker.edit.textChanged.connect(self._on_background_edited)
-        # 路径变化要重新评估裁切按钮可用性：禁用后修好路径必须恢复可点
-        self.background_picker.edit.textChanged.connect(self._update_background_visibility)
         self.background_opacity.valueChanged.connect(self._on_background_edited)
-        self.background_fill.currentIndexChanged.connect(self._on_background_edited)
-        # 填充方式改动要重估裁切行可见性：contain/stretch 下取景框不生效（themes.py 的 fill 语义）
-        self.background_fill.currentIndexChanged.connect(self._update_background_visibility)
         self.test_button = QPushButton(t("settings.ai.test_connection"))
         self.test_button.clicked.connect(self._run_test)
         self.test_result = QLabel(t("settings.ai.check_current_provider_api_address"))
@@ -323,29 +277,19 @@ class _AiSettingsPage(QWidget):
         """
         rows = [
             SettingRow(
-                "chat_ui_style", t("settings.ai.chat_window"),
-                t("settings.ai.fish_widescreen_wide_modern_layout"),
-                self.chat_ui_style, parent=self,
-            ),
-            SettingRow(
                 "chat_background", t("settings.ai.chat_background"),
-                t("settings.ai.both_fish_widescreen_fish_pocket"),
+                t("settings.ai.background_choices"),
                 self.background_select, parent=self,
             ),
             SettingRow("chat_background_file", t("settings.ai.custom_background_image"), t("settings.ai.common_image_formats_use_absolute"), self.background_picker, parent=self),
             SettingRow("chat_background_opacity", t("settings.ai.image_opacity"), t("settings.ai.how_strongly_background_image_shows"), self.background_opacity, parent=self),
-            SettingRow("chat_background_fill", t("settings.ai.fill_mode"), t("settings.ai.crop_fill_show_whole_stretch"), self.background_fill, parent=self),
-            SettingRow("chat_bg_crops", t("settings.ai.crop_framing_2"), t("settings.ai.drag_move_scroll_zoom_selection"), self.background_crop_btn, parent=self),
             SettingRow(
                 "modern_chat_card_opacity", t("settings.ai.message_card_opacity"),
                 t("settings.ai.how_much_fish_widescreen_message"),
                 self.message_card_opacity, parent=self,
             ),
         ]
-        self._background_file_row = rows[-5]
-        self._background_detail_rows = rows[-4:-1]
-        self._background_crop_row = self._background_detail_rows[-1]
-        self._message_card_opacity_row = rows[-1]
+        self._background_file_row, self._background_opacity_row = rows[1], rows[2]
         self.background_select.currentIndexChanged.connect(self._update_background_visibility)
         self._update_background_visibility()
         return rows
@@ -354,52 +298,22 @@ class _AiSettingsPage(QWidget):
         value = self.background_select.currentData()
         return self.background_picker.text() if value == "custom" else str(value or "")
 
-    def _capture_background_value(self) -> None:
-        self._background_values[self._background_style] = self._current_background_value()
-        self._background_display[self._background_style] = {
-            "opacity": self.background_opacity.value(),
-            "fill": str(self.background_fill.currentData() or "cover"),
-        }
-
-    def _populate_background_options(self, style: str) -> None:
-        self._loading_background = True  # 程序化赋值不得误标脏
-        try:
-            self.background_select.clear()
-            self.background_select.addItem(t("settings.ai.solid_color"), "")
-            # 内置主题两种对话窗口风格都可用（肥鱼版宽屏 与肥鱼牌小手机一致）
-            for key, label in self._background_themes:
-                self.background_select.addItem(label, f"builtin:{key}")
-            self.background_select.addItem(t("settings.ai.custom_image"), "custom")
-            value = str(self._background_values.get(style, "") or "")
-            if value.startswith("builtin:") and self.background_select.findData(value) >= 0:
-                self.background_select.setCurrentData(value)
-                self.background_picker.setText("")
-            elif value:
-                self.background_select.setCurrentData("custom")
-                self.background_picker.setText(value)
-            else:
-                self.background_select.setCurrentData("")
-                self.background_picker.setText("")
-            display = self._background_display.get(style, {})
-            self.background_opacity.setValue(int(display.get("opacity", 100)))
-            self.background_fill.setCurrentData(str(display.get("fill", "cover")))
-        finally:
-            self._loading_background = False
-        self._update_background_visibility()
+    def _fill_background_options(self, value: str) -> None:
+        self.background_select.addItem(t("settings.ai.solid_color"), "")
+        for key, label in self._background_themes:
+            self.background_select.addItem(label, f"builtin:{key}")
+        self.background_select.addItem(t("settings.ai.custom_image"), "custom")
+        if value and not (value.startswith("builtin:") and self.background_select.findData(value) >= 0):
+            self.background_picker.setText(value)
+            value = "custom"
+        self.background_select.setCurrentData(value)
 
     def _on_background_edited(self, *_args) -> None:
-        """用户在当前风格上动了背景控件 → 该风格落盘脏标记（程序化赋值除外）。"""
-        if not self._loading_background:
-            self._bg_edited_styles.add(self._background_style)
+        self._background_dirty = True
 
     def _on_system_notify_edited(self, _checked: bool = False) -> None:
         """用户拨动系统通知开关 → 该键落盘脏标记（未拨动则保留外部即存值）。"""
         self._system_notify_dirty = True
-
-    def _on_chat_ui_style_changed(self, _index: int = -1) -> None:
-        self._capture_background_value()
-        self._background_style = str(self.chat_ui_style.currentData() or "modern")
-        self._populate_background_options(self._background_style)
 
     def _update_github_visibility(self, _checked: bool = False) -> None:
         kb_on = self.knowledge_base.isChecked()
@@ -444,67 +358,12 @@ class _AiSettingsPage(QWidget):
         self.knowledge_base_status.setText(message)
         self._kb_sync_thread = None
 
-    def _background_style_label(self) -> str:
-        """当前对话窗口风格的展示名（裁切行标签、编辑器标题共用）。"""
-        return chat_style_label(self._background_style)
-
-    def _background_fill_mode(self) -> str:
-        return str(self.background_fill.currentData() or "cover")
-
     def _update_background_visibility(self, _index: int = -1) -> None:
-        crop_row = getattr(self, "_background_crop_row", None)
-        row = getattr(self, "_background_file_row", None)
-        if row is not None:
-            row.setVisible(self.background_select.currentData() == "custom")
-            has_image = bool(self.background_select.currentData())
-            for detail_row in getattr(self, "_background_detail_rows", []):
-                detail_row.setVisible(has_image)
-            # contain/stretch 下取景框被渲染路径整体忽略（见 themes.py 的 fill 语义），
-            # 裁切入口一并隐藏，免得用户存下一个不生效的框。
-            if crop_row is not None:
-                crop_row.setVisible(has_image and self._background_fill_mode() == "cover")
-            card = row.parentWidget()
-            if isinstance(card, SettingsCard):
-                card.refresh_separators()
-        card_opacity_row = getattr(self, "_message_card_opacity_row", None)
-        if card_opacity_row is not None:
-            card_opacity_row.setVisible(self._background_style == "modern")
-        if crop_row is not None:
-            title = t("settings.ai.crop_framing_v", v=self._background_style_label())
-            if crop_row.label.text() != title:
-                crop_row.label.setText(title)
-                crop_row.control.setAccessibleName(title)
-        if getattr(self, "background_crop_btn", None) is not None:
-            self.background_crop_btn.setText(t("settings.ai.crop_framing"))
-            self.background_crop_btn.setEnabled(True)
-
-    def _crop_background(self) -> None:
-        """打开裁切取景编辑器：结果记入 _bg_crop_edits，save() 时按背景值合并落盘。"""
-        from .crop_dialog import CropDialog
-        from .themes import get_theme
-        from .widgets import resolve_bg_pixmap
-
-        self.config.reload()  # 打开期间外部可能即存改动：初始框必须读磁盘最新
-        value = self._current_background_value()
-        pix = resolve_bg_pixmap(value) if value else None
-        if pix is None:
-            self.background_crop_btn.setText(t("settings.ai.no_background_crop"))
-            self.background_crop_btn.setEnabled(False)
-            return
-        _unset = object()
-        initial = self._bg_crop_edits.get(value, _unset)
-        if initial is _unset:  # 会话编辑集里没有才读配置（上面已 reload 到磁盘最新）
-            initial = (self.config.get('chat_bg_crops', {}) or {}).get(value)
-        if initial is None and value.startswith("builtin:"):
-            theme = get_theme(value[8:])
-            initial = tuple(theme["focus"]) if theme else None
-        aspect = CHAT_UI_VIEW_ASPECT.get(self._background_style, CHAT_UI_VIEW_ASPECT["classic"])
-        dlg = CropDialog(pix, initial, self, self._background_style_label(), aspect)
-        accepted = dlg.exec()
-        reset, box = dlg.result_box() if accepted else (False, None)
-        dlg.deleteLater()  # 延迟析构：对话框持有整张背景 QPixmap，不随使用次数累积
-        if accepted:
-            self._bg_crop_edits[value] = None if reset else [round(float(v), 4) for v in box]
+        self._background_file_row.setVisible(self.background_select.currentData() == "custom")
+        self._background_opacity_row.setVisible(bool(self.background_select.currentData()))
+        card = self._background_file_row.parentWidget()
+        if isinstance(card, SettingsCard):
+            card.refresh_separators()
 
     # ------------------------------------------------------------ API 列表管理
     @staticmethod
@@ -805,32 +664,9 @@ class _AiSettingsPage(QWidget):
         repo_text = self.knowledge_base_repo.text().strip()
         self.settings.knowledge_base_enabled = self.knowledge_base.isChecked()
         self.settings.knowledge_base_repo = self._kb.parse_repo(repo_text) or repo_text
-        self.config.set("chat_ui_style", self.chat_ui_style.currentData())
-        self._capture_background_value()
-        # 按风格脏标记合并：只回写本窗口编辑过的风格，未触风格保持磁盘最新值
-        # （宿主 save 前已 reload），打开期间外部对它们的即存改动不被快照回滚。
-        # 粒度是风格而非按键：动过某风格即整组写回该风格的三个键。
-        if "classic" in self._bg_edited_styles:
-            self.config.set("chat_background", self._background_values["classic"])
-            self.config.set("chat_background_opacity", self._background_display["classic"]["opacity"])
-            self.config.set("chat_background_fill", self._background_display["classic"]["fill"])
-        if "modern" in self._bg_edited_styles:
-            self.config.set("modern_chat_background", self._background_values["modern"])
-            self.config.set("modern_chat_background_opacity", self._background_display["modern"]["opacity"])
-            self.config.set("modern_chat_background_fill", self._background_display["modern"]["fill"])
-        if self._bg_crop_edits:
-            # save() 跑在宿主 config.reload() 之后，这里读到的是磁盘最新：只覆盖
-            # 本窗口编辑/重置过的键，外部对其他背景的即存改动原样保留。
-            # 注意：此处绝不能再 reload()——本页 save 之前宿主已写入其它页的键，
-            # reload 会把它们全部冲掉。
-            crops = dict(self.config.get("chat_bg_crops", {}) or {})
-            for key, box in self._bg_crop_edits.items():
-                if box is None:
-                    crops.pop(key, None)
-                else:
-                    crops[key] = box
-            self.config.set("chat_bg_crops", crops)
-            self._bg_crop_edits.clear()  # 落盘后编辑集失效：页面若复用，None 删除标记不得再次删外部新写入
+        if self._background_dirty:
+            self.config.set("modern_chat_background", self._current_background_value())
+            self.config.set("modern_chat_background_opacity", self.background_opacity.value())
         self.config.set("modern_chat_card_opacity", self.message_card_opacity.value())
         # 系统通知按脏标记合并：未拨动开关保持磁盘最新值（宿主 save 前已 reload），
         # 打开期间外部（别的进程）对该键的改动不被构造期快照回滚。

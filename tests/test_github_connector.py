@@ -286,7 +286,7 @@ def _github_ready_config(tmp_path, store):
     return config
 
 
-@pytest.mark.parametrize("window_path", ["pet.chat.widgets:ChatWindow", "pet.chat.legacy_widgets:ChatWindow"])
+@pytest.mark.parametrize("window_path", ["pet.chat.widgets:ChatWindow"])
 def test_chat_windows_send_with_the_connector_attached(tmp_path, store, window_path):
     import importlib
 

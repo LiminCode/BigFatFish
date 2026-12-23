@@ -1464,7 +1464,7 @@ class ChatWindow(QDialog):
             self._bg_scaled = None
             self._set_background_surface_transparency(self._bg_pixmap is not None)
             if self._bg_pixmap is not None:
-                overlay_theme = self._bg_theme or {"accent": self._base_accent, "dark": False}
+                overlay_theme = self._bg_theme or {"accent": self._base_accent}
                 self.accent_color = overlay_theme["accent"]
                 stylesheet += chat_themes.build_modern_custom_overlay_qss(
                     self.accent_color,
@@ -1499,9 +1499,7 @@ class ChatWindow(QDialog):
         except (TypeError, ValueError):
             opacity = 100
         self._bg_opacity = max(10, min(100, opacity)) / 100.0
-        fill = str(self.config.get("modern_chat_background_fill", "cover") or "cover")
-        self._bg_fill = fill if fill in {"cover", "contain", "stretch"} else "cover"
-        # 宽屏现代窗同样支持内置主题壁纸（与小手机一致），命中主题时套用其纱罩配色
+        # 命中内置主题时套用它的纱罩配色
         self._bg_theme = (
             chat_themes.get_theme(self._bg_value[8:])
             if self._bg_value.startswith("builtin:") else None
@@ -1520,15 +1518,13 @@ class ChatWindow(QDialog):
         painter.fillPath(clip, QColor("#ffffff"))
         if self._bg_scaled is None or self._bg_scaled_size != target.size():
             self._bg_scaled = chat_themes.scale_background_pixmap(
-                self._bg_pixmap, target.width(), target.height(), self._bg_fill,
+                self._bg_pixmap, target.width(), target.height(),
             )
             self._bg_scaled_size = target.size()
-        focus = chat_themes.background_focus_rect(
-            self._bg_theme, self.config.get('chat_bg_crops', {}), self._bg_value,
-        )
+        focus = chat_themes.background_focus_rect(self._bg_theme)
         x, y = chat_themes.background_draw_offset(
             target.x(), target.y(), target.width(), target.height(),
-            self._bg_scaled.width(), self._bg_scaled.height(), focus, self._bg_fill,
+            self._bg_scaled.width(), self._bg_scaled.height(), focus,
         )
         painter.setOpacity(self._bg_opacity)
         painter.drawPixmap(x, y, self._bg_scaled)

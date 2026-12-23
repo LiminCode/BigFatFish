@@ -38,11 +38,8 @@ def widgets():
         widget.deleteLater()
 
 
-def _window(kind, config, widgets):
-    if kind == "classic":
-        from pet.chat.legacy_widgets import ChatWindow
-    else:
-        from pet.chat.widgets import ChatWindow
+def _window(config, widgets):
+    from pet.chat.widgets import ChatWindow
     window = ChatWindow(config, "shenshen")
     widgets.append(window)
     return window
@@ -72,9 +69,8 @@ def _talk_elsewhere(config, session, *pairs):
 
 
 # ---------------------------------------------------------------- 聊天窗重读存档
-@pytest.mark.parametrize("kind", ["classic", "modern"])
-def test_chat_window_picks_up_what_was_said_in_the_bubble(kind, config, widgets):
-    window = _window(kind, config, widgets)
+def test_chat_window_picks_up_what_was_said_in_the_bubble(config, widgets):
+    window = _window(config, widgets)
     assert _shown(window) == 0
     _talk_elsewhere(config, window.session, ("在吗", "在的"))
     assert _shown(window) == 0, "前提：聊天窗手里是旧快照"
@@ -85,9 +81,8 @@ def test_chat_window_picks_up_what_was_said_in_the_bubble(kind, config, widgets)
     assert _shown(window) == 2
 
 
-@pytest.mark.parametrize("kind", ["classic", "modern"])
-def test_chat_window_switches_to_the_session_the_bubble_is_talking_in(kind, config, widgets):
-    window = _window(kind, config, widgets)
+def test_chat_window_switches_to_the_session_the_bubble_is_talking_in(config, widgets):
+    window = _window(config, widgets)
     first = window.session
     _talk_elsewhere(config, first, ("旧话题", "嗯"))
     window.sync_from_store()
@@ -101,9 +96,8 @@ def test_chat_window_switches_to_the_session_the_bubble_is_talking_in(kind, conf
     assert _shown(window) == 2
 
 
-@pytest.mark.parametrize("kind", ["classic", "modern"])
-def test_sync_is_a_no_op_when_nothing_changed_or_while_generating(kind, config, widgets):
-    window = _window(kind, config, widgets)
+def test_sync_is_a_no_op_when_nothing_changed_or_while_generating(config, widgets):
+    window = _window(config, widgets)
     _talk_elsewhere(config, window.session, ("a", "b"))
     window.sync_from_store()
     rendered = list(window._bubbles)
@@ -169,7 +163,7 @@ def test_closing_the_bubble_normally_still_stops_generation(config, widgets):
     assert stopped == [True]
 
 
-def test_instance_refreshes_only_the_window_that_should_follow():
+def test_instance_refreshes_the_chat_window_only_when_it_should_follow():
     from pet.app import PetInstance
 
     def window(session_id, visible):
@@ -178,24 +172,21 @@ def test_instance_refreshes_only_the_window_that_should_follow():
             session=SimpleNamespace(session_id=session_id), synced=synced,
             isVisible=lambda: visible, sync_from_store=lambda sid=None: synced.append(sid))
 
-    current, other = window("b", True), window("a", True)
-    hidden = window("a", False)
-    inst = SimpleNamespace(legacy_chat_window=current, modern_chat_window=other,
-                           chat_window=current)
+    def host(chat_window):
+        return SimpleNamespace(chat_window=chat_window, _chat_window_usable=lambda w: w is not None)
 
-    PetInstance.sync_chat_windows(inst, "a", focus=True)
-    assert current.synced == ["a"], "点了「去聊天窗」：当前聊天窗切到气泡的会话"
-    assert other.synced == [None], "另一只窗口正停在这个会话上：原地重读"
+    elsewhere, same, hidden = window("b", True), window("a", True), window("a", False)
+    PetInstance.sync_chat_windows(host(elsewhere), "a", focus=True)
+    assert elsewhere.synced == ["a"], "点了「去聊天窗」：聊天窗切到气泡的会话"
 
-    current.synced.clear()
-    other.synced.clear()
-    PetInstance.sync_chat_windows(inst, "a")
-    assert current.synced == [], "后台落库：不把用户正在看的别的会话换掉"
-    assert other.synced == [None]
-
-    inst.modern_chat_window = hidden
-    PetInstance.sync_chat_windows(inst, "a")
+    elsewhere.synced.clear()
+    PetInstance.sync_chat_windows(host(elsewhere), "a")
+    assert elsewhere.synced == [], "后台落库：不把用户正在看的别的会话换掉"
+    PetInstance.sync_chat_windows(host(same), "a")
+    assert same.synced == [None], "正停在这个会话上：原地重读"
+    PetInstance.sync_chat_windows(host(hidden), "a")
     assert hidden.synced == [], "没开着的窗口不管——它重新打开时自己会重读"
+    PetInstance.sync_chat_windows(host(None), "a", focus=True)
 
 
 # ---------------------------------------------------------------- 尺寸

@@ -382,7 +382,6 @@ class PetWindow(QWidget, WindowFeatureGateMixin):
         self.on_switch_character = None  # 由 app 注入，用于运行时切换角色
         self.on_open_chat = None
         self.on_open_quick_chat = None
-        self.on_open_modern_chat = None
         self.on_open_chat_settings = None
         self.on_show_balance = None
         self.on_open_legacy_settings = None
