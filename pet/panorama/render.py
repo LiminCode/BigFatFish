@@ -72,7 +72,8 @@ ASSETS = {**{name: "text/css; charset=utf-8"
           **{name: "text/javascript; charset=utf-8"
              for name in MODULES + REPORT_MODULES + NOTES_MODULES + REVIEW_MODULES + SESSIONS_MODULES + READING_MODULES},
           # 开在 --app 窗口里的页面：浏览器拿页面图标当任务栏图标（没有就是一个地球）。一扇窗一张，底色各不相同
-          "sessions-icon.svg": "image/svg+xml", "panorama-icon.svg": "image/svg+xml", "briefing-icon.svg": "image/svg+xml"}
+          **{f"{name}-icon.svg": "image/svg+xml" for name in ("sessions", "panorama", "briefing", "personal", "notes", "slack", "review", "activity",
+                                                           "reading")}}
 #: 全景图自己那一页的图标，和外壳里写着它的那一行（离线快照是一个文件，没有 ``/panorama-icon.svg``：``render`` 把这行去掉）
 MAIN_ICON = "panorama-icon.svg"
 ICON_LINK = '<link rel="icon" type="image/svg+xml" href="/%s">'
@@ -176,16 +177,19 @@ def _language() -> str:
     return "zh-CN" if current_language() == "zh" else "en"
 
 
-def page_data(graph: dict, *, revision: int = 0, theme: str = "dark") -> dict:
+def page_data(graph: dict, *, revision: int = 0, theme: str = "dark", goto: dict | None = None) -> dict:
     """页面拿到的那一份：图 + 界面文字 + 摘要 + 语言与标题。``revision`` 每发布一次加一，页面靠它知道数据换了。
-    ``theme``：肥鱼的明暗，页面上没点过「浅色 / 深色」时用它；离线快照不知道，按深色。"""
+    ``theme``：肥鱼的明暗，页面上没点过「浅色 / 深色」时用它；离线快照不知道，按深色。
+    ``goto``：``{"id", "to"}``，请已经开着的那一页翻到某一组设置（``client.js`` 的 follow：编号没见过才翻）。"""
     return {**graph, "strings": page_strings(), "meta": {**(graph.get("meta") or {}), "summary": summary(graph)},
-            "page": {"lang": _language(), "title": L("ui.window_title"), "code": code_stamp(), "theme": theme}, "revision": revision}
+            "page": {"lang": _language(), "title": L("ui.window_title"), "code": code_stamp(), "theme": theme,
+                     **({"goto": goto} if goto else {})}, "revision": revision}
 
 
-def payload(graph: dict, *, revision: int = 0, theme: str = "dark") -> bytes:
+def payload(graph: dict, *, revision: int = 0, theme: str = "dark", goto: dict | None = None) -> bytes:
     """``/api/graph`` 的响应正文。"""
-    return json.dumps(page_data(graph, revision=revision, theme=theme), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return json.dumps(page_data(graph, revision=revision, theme=theme, goto=goto), ensure_ascii=False,
+                      separators=(",", ":")).encode("utf-8")
 
 
 def asset(name: str) -> bytes:
@@ -222,11 +226,12 @@ def bundle(names: tuple[str, ...] = MODULES) -> str:
     return "\n".join(parts)
 
 
-def report_payload(report: dict, *, revision: int = 0, page: str = "report") -> bytes:
-    """报告页 / 笔记页向 ``/api/report/<名字>`` 要到的那份：provider 给的字典 + 编号 + 页面信息 + 那种页面自己的几句界面文字。"""
+def report_payload(report: dict, *, revision: int = 0, page: str = "report", goto: dict | None = None) -> bytes:
+    """报告页 / 笔记页向 ``/api/report/<名字>`` 要到的那份：provider 给的字典 + 编号 + 页面信息 + 那种页面自己的几句界面文字。
+    ``goto``：请已经开着的那一页翻到某一条（见 ``page_data``）。"""
     data = {"revision": revision,
             "page": {"lang": _language(), "title": report_window_title(str(report.get("title") or "")),
-                     "code": code_stamp()},
+                     "code": code_stamp(), **({"goto": goto} if goto else {})},
             "report": report, "strings": {key: L(f"ui.{key}") for key in PAGE_STRING_KEYS.get(page, REPORT_KEYS)}}
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
@@ -236,24 +241,33 @@ def report_window_title(title: str) -> str:
     return L("ui.report_window_title", title=title)
 
 
+def own_window(build, icon: str, title):
+    """给一个报告 provider 标上：开在自己的应用窗口里（``window``）、用哪张图标（``icon``，``ASSETS`` 里登记的）、窗口标题怎么来。
+    ``title()`` 给报告名，和 provider 数据里的 ``title`` 是同一句：肥鱼按窗口标题认出已经开着的那扇（``service``）。返回 ``build``。"""
+    build.window, build.icon = "app", icon
+    build.window_title = lambda: report_window_title(title())
+    return build
+
+
 def window_title() -> str:
     """全景图那一页的窗口标题（外壳里写的、页面拿到数据后设的都是这句）：肥鱼按它找全景图的应用窗口。"""
     return L("ui.window_title")
 
 
-def report_shell(page: str = "report", *, icon: str = "") -> str:
+def report_shell(page: str = "report", *, icon: str = "", title: str = "") -> str:
     """报告页 / 笔记页的外壳：公开的静态文件，没有数据，只有结构、语言、临时标题（页面拿到数据后再换）和「正在重连」「接不上了」那两句话。
     ``page`` 是 ``PAGE_SHELLS`` 里的一种；不认识的当 report。
     ``icon``：这份报告自己的页面图标（provider 的 ``icon``，``ASSETS`` 里登记过的才认）。外壳是几份报告共用的，
-    所以图标不写死在文件里，按报告写进去；外壳自己已经带了图标的（看板）不再写第二遍。"""
+    所以图标不写死在文件里，按报告写进去；外壳自己已经带了图标的（看板）不再写第二遍。
+    ``title``：这份报告的窗口标题。数据可能要等几秒，标题先对上，这期间再点一次才认得出这扇窗；不给就是一句通用的。"""
     shell_name, script_tag = PAGE_SHELLS.get(page, PAGE_SHELLS["report"])
     page = (PAGE_DIR / shell_name).read_text(encoding="utf-8")
     if script_tag not in page:
         raise RuntimeError("report shell lost its script tag")
     if icon in ASSETS and icon.endswith(".svg") and 'rel="icon"' not in page:
         page = page.replace("</head>", ICON_LINK % icon + "\n</head>", 1)
-    return page.replace("__LANG__", _language()).replace("__TITLE__", _html(L("ui.report_shell_title"))).replace(
-        "__LOST__", _html(L("ui.report_lost"))).replace("__RETRY__", _html(L("ui.reconnecting")))
+    return page.replace("__LANG__", _language()).replace(
+        "__TITLE__", _html(title or L("ui.report_shell_title"))).replace("__LOST__", _html(L("ui.report_lost"))).replace("__RETRY__", _html(L("ui.reconnecting")))
 
 
 def shell() -> str:

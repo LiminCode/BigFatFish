@@ -29,6 +29,7 @@ from typing import Callable
 from .. import minimax_tts, reading, tts_settings
 from ..i18n import t
 from .actions import ActionError
+from .render import own_window
 
 REPORT = "reading"                      # 朗读页的报告名（/report/reading）
 PASTE_REPORT = "reading_paste"          # 长文转语音那一页（/report/reading_paste）
@@ -317,7 +318,7 @@ def provider(service_of: Callable[[], object], config, on_gui: Callable[[Callabl
 
     build.off_gui = True            # type: ignore[attr-defined]
     build.page = PAGE               # type: ignore[attr-defined]
-    return build
+    return own_window(build, "reading-icon.svg", lambda: t("reading.paste.title" if paste else "reading.title"))
 
 
 def _when(seconds: float) -> str:

@@ -120,7 +120,7 @@ def test_opening_again_while_a_round_is_running_is_an_app_window_too(tmp_path):
 
     h = box["h"] = _Harness(tmp_path, wsl=wsl)
     assert h.service.open() is True and box["again"] is False
-    assert h.in_app == [MAIN_URL, MAIN_URL] and h.opened == []
+    assert h.in_app == [MAIN_URL] and h.opened == [], "第一扇还在起：不开第二扇（见 test_panorama_window_reuse）"
 
 
 def test_the_offline_snapshot_is_a_file_and_only_the_default_browser_opens_it(tmp_path):
@@ -236,11 +236,6 @@ def test_the_work_briefing_is_marked_app_with_its_own_icon_and_window_title():
     assert build.window_title() == "Daily Briefing · Big Fat Fish"
 
 
-def test_the_personal_briefing_stays_a_browser_tab():
-    build = panorama_reports.personal_briefing(lambda: None, SimpleNamespace(data={}))
-    assert getattr(build, "window", "") == "", "只说了工作简报：个人简报照旧开标签页"
-
-
 def test_opening_the_work_briefing_is_an_app_window_with_a_looked_after_icon(tmp_path):
     build = panorama_reports.work_briefing(lambda: None, SimpleNamespace(data={}))
     h = _Harness(tmp_path, reports={"work_briefing": build})
@@ -282,13 +277,14 @@ def _tile(name: str) -> str:
 
 
 def test_each_window_has_its_own_solid_tile_icon():
-    names = ("sessions-icon.svg", "panorama-icon.svg", "briefing-icon.svg")
+    names = [name for name in render.ASSETS if name.endswith(".svg")]
+    assert len(names) == 9
     for name in names:
         assert render.ASSETS[name] == "image/svg+xml", "公开的静态文件：浏览器取页面图标时不带令牌"
         text = render.asset(name).decode("utf-8")
         assert "currentColor" not in text, "任务栏里没有字色可继承，颜色要写死"
         assert "<script" not in text and "href" not in text
-    assert len({_tile(name) for name in names}) == 3, "三扇窗在任务栏上靠底色分开"
+    assert len({_tile(name) for name in names}) == len(names), "几扇窗在任务栏上靠底色分开"
 
 
 def test_the_panorama_shell_names_its_icon_and_the_offline_snapshot_does_not():

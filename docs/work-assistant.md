@@ -11,7 +11,7 @@
 |---|---|
 | `pet/work_briefing.py` | 零 Qt。配置 `normalize`、`is_due`、放行 / 拒绝名单（含设置里的 `extra_allowed_tools`）、`claude_command`、`pr_command` / `format_pull_requests`、提示词模板与 `render_template`、`parse_output`、`parse_trace`（运行记录）、`linkify`、状态文件 |
 | `pet/work_briefing_service.py` | `WorkBriefingService`：每分钟 `check()`，到点在 daemon 线程里 `generate`，信号排队回 GUI 线程落盘 |
-| `pet/work_briefing_ui.py` | `WorkBriefingController`：提醒气泡、岛按钮状态、「查看」开浏览器里的简报页（2026-12-20 起是独立的应用窗口、有自己的图标，见[配置全景](config-panorama.md)「三扇应用窗口」）。Qt 的简报窗口 `WorkBriefingWindow` 2026-11-21 删了；主题偏好的几个函数在 `pet/window_theme.py` |
+| `pet/work_briefing_ui.py` | `WorkBriefingController`：提醒气泡、岛按钮状态、「查看」开浏览器里的简报页（2026-12-20 起是独立的应用窗口、有自己的图标，见[配置全景](config-panorama.md)「每张页一扇应用窗口」）。Qt 的简报窗口 `WorkBriefingWindow` 2026-11-21 删了；主题偏好的几个函数在 `pet/window_theme.py` |
 | `pet/panorama/reports.py` / `markdown.py` | 浏览器里的简报页：把 `WorkBriefingService` 的最近一份翻成页面数据，Markdown → HTML。见[配置全景](config-panorama.md)「报告页」 |
 | `pet/panorama/notes.py` | 浏览器里的笔记页与 Slack 关注页：把 `WorkNotesService`（和 Slack 关注的检查状态）翻成页面数据，页面的动作分发回服务。见[配置全景](config-panorama.md)「笔记页」 |
 | `pet/slack_watch.py` / `slack_watch_service.py` / `slack_watch_ui.py` | Slack 关注：`session_active`、`is_due`、`since_for`、JSON 约定、去重 `fresh_items`、总提醒与存档；控制器的 `open_report` 开浏览器里的 Slack 关注页 |

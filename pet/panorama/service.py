@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import secrets
 import threading
 import time
 from pathlib import Path
@@ -39,6 +40,8 @@ log = logging.getLogger(__name__)
 OUT_SUBDIR = "panorama"
 #: 图标照看者表里全景图自己那一页的键（报告名都不是空串）
 MAIN_PAGE = ""
+#: 刚开出去的窗要过一会儿才出现在桌面上：这几秒里再点一次当成同一次，不另开
+OPENING_S = 3.0
 
 
 def _spawn_thread(target: Callable[[], None]) -> None:
@@ -55,6 +58,18 @@ def _open_in_app_window(url: str) -> bool:
     from .app_window import open_app_window
 
     return open_app_window(url)
+
+
+def _find_windows(title: str) -> list[int]:
+    from . import app_window
+
+    return app_window.find_windows(title)
+
+
+def _focus_window(hwnd: int) -> bool:
+    from . import app_window
+
+    return app_window.focus_window(hwnd)
 
 
 def _secret_get(ref: str) -> str:
@@ -107,7 +122,8 @@ class PanoramaService(QObject):
                  windows: Callable[..., dict] | None = None,
                  wsl: Callable[[], dict] | None = None, write: Callable[[dict, Path], Path] | None = None,
                  open_page: Callable[[str], object] | None = None, open_app: Callable[[str], bool] | None = None,
-                 spawn: Callable | None = None,
+                 spawn: Callable | None = None, find_windows: Callable[[str], list[int]] | None = None,
+                 focus_window: Callable[[int], bool] | None = None, clock: Callable[[], float] = time.monotonic,
                  server=None, apply: Callable[[], object] | None = None, audit=None,
                  actions: dict | None = None, reports: dict | None = None, icon_keeper: Callable | None = None,
                  audio: Callable[[str], Path | None] | None = None, parent: QObject | None = None) -> None:
@@ -123,8 +139,17 @@ class PanoramaService(QObject):
         # 应用窗口：全景图自己那一页（_open_main）和 provider 标了 window = "app" 的报告（open_report）用它开。
         # 只换了 open_page 的调用方（测试、旧接线）没有应用窗口可开——不然会在那台机器上真起一个 Chrome。
         self._open_app = open_app or (_open_in_app_window if open_page is None else (lambda url: False))
+        # 一张页一扇窗：按标题找开着的那扇，调到前面（_open_window）。换了 open_page / open_app 的调用方同样碰不到真窗口。
+        real = open_page is None and open_app is None
+        self._find_windows = find_windows or (_find_windows if real else (lambda title: []))
+        self._focus_window = focus_window or (_focus_window if real else (lambda hwnd: False))
+        self._clock = clock
+        self._opened_at: dict[str, float] = {}  # 页 → 上一次开出新窗的时刻（见 OPENING_S）
+        self._dead_windows: set[int] = set()    # 服务换了端口 / 令牌之前就开着的窗：里面是旧地址，接不上了，不复用
+        self._goto: dict[str, dict] = {}        # 页 → 请开着的那一页翻到哪：{"id", "to"}，跟着数据发布（client.js 的 follow）
         self._spawn = spawn or _spawn_thread
         self._server = server                   # 第一次要开页面时才创建（见 _page_target）
+        self._server_started = False
         self._theme = "dark"                    # 肥鱼的明暗：只在界面线程上读（要问系统调色板），发布时带给页面
         self._feed = Feed()                     # 发布台：采集线程往上放，本机服务的请求线程来取、来等
         self._generation = 0
@@ -213,8 +238,12 @@ class PanoramaService(QObject):
                 return False
         else:
             self._focus = focus if focus and _known_group(focus) else ""
+            if self._focus:
+                self._go_to(MAIN_PAGE, self._focus)
         if self._busy:
             if self._feed.latest() is not None or self.page_path.is_file():
+                if self._focus:
+                    self._republish()           # 开着的那一页靠数据知道要翻到哪：不等这一轮跑完
                 self._open_main(self._page_target(str(self.page_path)))
             else:
                 self._show_page = True          # 在路上的是安静的一轮，还没发布过：等它第一段发布时替用户开
@@ -290,7 +319,8 @@ class PanoramaService(QObject):
         先写文件后发布：页面看到新的 ``revision`` 时，快照也已经是新的了。发布会叫醒页面挂着的「等新数据」请求。
         """
         path = str(self._write(facts, out_dir))
-        self._feed.publish(lambda revision: render.payload(sources.build(facts), revision=revision, theme=self._theme))
+        self._feed.publish(lambda revision: render.payload(sources.build(facts), revision=revision, theme=self._theme,
+                                                             goto=self._goto.get(MAIN_PAGE)))
         self._last_published = (dict(facts), Path(out_dir))
         return path
 
@@ -488,7 +518,8 @@ class PanoramaService(QObject):
         feed, provider = self._report_feeds[name], self._reports[name]
         with self._off_gui_publish:
             data = provider()
-            feed.publish(lambda revision: render.report_payload(data, revision=revision, page=self.report_page(name)))
+            feed.publish(lambda revision: render.report_payload(data, revision=revision, page=self.report_page(name),
+                                                                         goto=self._goto.get(name)))
 
     def refresh_report(self, name: str) -> bool:
         """（任何线程，但不该是界面线程）一份 ``off_gui`` 报告的内容变了（刚核对 / 同步完）：有人开过那一页就重做一份，
@@ -509,7 +540,8 @@ class PanoramaService(QObject):
         if getattr(provider, "off_gui", False):             # 这种报告不在界面线程上做：页面来要的时候在请求线程上做
             return False
         data = provider()
-        feed.publish(lambda revision: render.report_payload(data, revision=revision, page=self.report_page(name)))
+        feed.publish(lambda revision: render.report_payload(data, revision=revision, page=self.report_page(name),
+                                                                     goto=self._goto.get(name)))
         return True
 
     def _default_icon_keeper(self, svg: Path, title: Callable[[], str], watched: Callable[[], bool]):
@@ -534,12 +566,52 @@ class PanoramaService(QObject):
         return keeper
 
     def _open_main(self, target: str) -> None:
-        """（界面线程）开全景图自己那一页。本机服务的网址开成独立的应用窗口（和会话看板一样，``app_window``）并照看它的图标，
+        """（界面线程）开全景图自己那一页：已经开着就调到前面，没开着就开成独立的应用窗口（和会话看板一样，``app_window``），
         开不了退回默认浏览器；离线快照是一个文件，只交给默认浏览器。"""
-        if target.startswith("http://") and self._open_app(target):
-            self._icon_keeper(MAIN_PAGE).watch()
-            return
-        self._open_page(target)
+        if not (target.startswith("http://") and self._open_window(MAIN_PAGE, target)):
+            self._open_page(target)
+
+    def _window_title(self, name: str) -> str:
+        """这张页的窗口标题；不开成应用窗口的（provider 没标）是空串。"""
+        if name == MAIN_PAGE:
+            return render.window_title()
+        provider = self._reports.get(name)
+        return provider.window_title() if getattr(provider, "window", "") == "app" and hasattr(provider, "window_title") else ""
+
+    def _windows_of(self, name: str) -> list[int]:
+        """这张页开着的窗，最上面的在前。"""
+        title = self._window_title(name)
+        try:
+            return self._find_windows(title) if title else []
+        except Exception:  # noqa: BLE001 - 找不了窗就当没开着，照常新开
+            log.warning("配置全景：找开着的窗口失败", exc_info=True)
+            return []
+
+    def _open_window(self, name: str, url: str) -> bool:
+        """（界面线程）一张页只有一扇应用窗口：开着就调到前面，没开着才新开。没有应用窗口可用时返回 False。"""
+        hwnd = next((hwnd for hwnd in self._windows_of(name) if hwnd not in self._dead_windows), 0)
+        if hwnd:
+            front = self._focus_window(hwnd)
+            log.info("配置全景：%s 已经开着，%s", name or "全景图", "调到前面" if front else "系统没让调到前面（任务栏按钮会闪）")
+            return True
+        now = self._clock()
+        if now - self._opened_at.get(name, float("-inf")) < OPENING_S:
+            return True
+        if not self._open_app(url):
+            return False
+        self._opened_at[name] = now
+        keeper = self._icon_keeper(name)
+        if keeper is not None:
+            keeper.watch()
+        return True
+
+    def _go_to(self, name: str, to: str) -> None:
+        """请这张页翻到 ``to``：没法改别人窗口的网址，跟着下一次发布的数据过去。每次一个新编号，页面靠它分清是不是新的一次。"""
+        self._goto[name] = {"id": secrets.token_hex(4), "to": to}
+
+    def report_title(self, name: str) -> str:
+        """这份报告的窗口标题（写进外壳）；没有就是空串。请求线程上也调：只读登记表和文案。"""
+        return self._window_title(name) if name in self._reports else ""
 
     def report_icon(self, name: str) -> str:
         """这份报告自己的页面图标（provider 的 ``icon``）；没有就是空串。请求线程上也调：只读登记表。"""
@@ -564,9 +636,12 @@ class PanoramaService(QObject):
         """（界面线程）在浏览器里打开一份报告：起本机服务（**不**采集全景那一轮），开 ``/report/<名字>``。
         没登记这个名字、或服务起不来返回 False（报告没有离线快照可退）。
         ``note``：笔记页要直接选中的那一条（跟在令牌后面的 ``&note=<名字>`` 片段：不发给服务器、不进日志）。
-        provider 标了 ``window = "app"``（会话看板）：在独立的应用窗口里开（``app_window``），开不了退回默认浏览器。"""
+        provider 标了 ``window = "app"``（``render.own_window``）：在独立的应用窗口里开，已经开着就把那扇调到前面、换上最新内容；
+        开不了应用窗口退回默认浏览器。"""
         if name not in self._reports:
             return False
+        if note:
+            self._go_to(name, str(note))
         self.publish_report(name, force=True)
         url = self._server_url(f"/report/{name}")
         if not url:
@@ -575,13 +650,24 @@ class PanoramaService(QObject):
             from urllib.parse import quote
 
             url += "&note=" + quote(str(note), safe="")
-        if getattr(self._reports[name], "window", "") == "app" and self._open_app(url):
-            keeper = self._icon_keeper(name)
-            if keeper is not None:
-                keeper.watch()
+        if getattr(self._reports[name], "window", "") == "app" and self._open_window(name, url):
+            self._refresh_off_gui(name)
             return True
         self._open_page(url)
         return True
+
+    def _refresh_off_gui(self, name: str) -> None:
+        """（界面线程）``off_gui`` 的页新载入时会自己重做内容，调前面的那扇不会重新载入：在后台线程上替它重做一份。"""
+        if not getattr(self._reports[name], "off_gui", False) or self._report_feeds[name].latest() is None:
+            return
+
+        def run() -> None:
+            try:
+                self.refresh_report(name)
+            except Exception:  # noqa: BLE001 - 页面留着上一份
+                log.exception("配置全景：重做 %s 失败", name)
+
+        self._spawn(run)
 
     # ------------------------------------------------------------ 本机服务
 
@@ -600,7 +686,12 @@ class PanoramaService(QObject):
                                                            collect=lambda: self.on_gui(self.collect_quietly),
                                                            loaded=lambda: self._page_loaded.emit(MAIN_PAGE)),
                                               session=self.session_path)
+            fresh = not self._server_started
             self._server.start()
+            if fresh:
+                self._server_started = True
+                if not getattr(self._server, "resumed", True):
+                    self._dead_windows = {hwnd for page in (MAIN_PAGE, *self._reports) for hwnd in self._windows_of(page)}
             return self._server.page_url() if path == "/" else self._server.page_url(path)
         except Exception:  # noqa: BLE001 - 端口绑不上之类
             log.exception("配置全景：本机服务起不来")

@@ -28,6 +28,7 @@ from .. import work_notes as wn
 from ..i18n import t
 from . import markdown
 from .actions import ActionError
+from .render import own_window
 from .reports import GENERATE_ACTION, theme
 from .sources import L
 
@@ -116,7 +117,7 @@ def work_notes(service_of: Callable[[], object], config, *, now: Callable[[], dt
             return data
         return fill_notes(data, service, now() if now else None)
     build.page = PAGE  # type: ignore[attr-defined]
-    return build
+    return own_window(build, "notes-icon.svg", lambda: t("notes.menu.open"))
 
 
 def _ago(then: dt.datetime, now: dt.datetime) -> str:
@@ -170,7 +171,7 @@ def slack_watch(notes_of: Callable[[], object], watch_of: Callable[[], object], 
             return data
         return fill_notes(data, notes_service, at)
     build.page = PAGE  # type: ignore[attr-defined]
-    return build
+    return own_window(build, "slack-icon.svg", lambda: t("slack.app"))
 
 
 def check_slack(service_of: Callable[[], object]) -> Callable[[], str]:
