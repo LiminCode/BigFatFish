@@ -398,25 +398,6 @@ def test_quick_chat_sends_with_the_knowledge_tools_attached(tmp_path, store):
         bubble.close()
 
 
-# ---------------------------------------------------------------- 设置页
-
-def _page(tmp_path):
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.ai_settings_page import _AiSettingsPage
-    from pet.config import Config
-
-    QApplication.instance() or QApplication([])
-    config = Config(base=tmp_path)
-    return config, _AiSettingsPage(config)
-
-
-def _row(page, key):
-    from pet.settings_widgets import SettingRow
-
-    return page.findChild(SettingRow, f"settingRow_{key}")
-
-
 # ---------------------------------------------------------------- 旧副本
 
 def test_the_downloaded_copy_from_before_is_removed_and_nothing_else(tmp_path):

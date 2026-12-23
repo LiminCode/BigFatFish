@@ -111,6 +111,22 @@ def test_an_unknown_group_is_404_and_settings_need_the_token(stack):
 
 # ───────────────────────── 写 ─────────────────────────
 
+def test_a_model_service_is_reached_the_way_the_page_writes_its_address(stack, monkeypatch):
+    """本机服务的路径参数不收 ``%``：组 id 里的分隔符得是 ``encodeURIComponent`` 不会动的（冒号就不行，真机上打不开）。"""
+    class Ring:
+        def __init__(self, *_a, **_k): pass
+        def get(self, _ref): return ""
+        def set(self, _ref, _value): return False
+
+    monkeypatch.setattr("pet.chat.models.SecretStore", Ring)
+    path = "/api/settings/model_service.openai-main"
+    status, desc = _pump(stack.app, lambda: _send(stack.server, "GET", path))
+    assert status == 200 and desc["group"] == "model_service.openai-main"
+    status, out = _pump(stack.app, lambda: _send(stack.server, "PATCH", path, {"base": desc["version"], "changes": {"name": "新名字"}}))
+    assert status == 200 and out["changed"] == ["name"]
+    assert Config(base=stack.config.dir.parent).chat_settings().providers["openai-main"].name == "新名字"
+
+
 def test_a_write_from_the_page_lands_on_disk_is_applied_and_audited(stack):
     body = {"base": _version(stack), "changes": {"enabled": True, "time": "09:30"}}
     status, out = _pump(stack.app, lambda: _send(stack.server, "PATCH", "/api/settings/work_briefing", body))

@@ -489,7 +489,7 @@ sequenceDiagram
   （`install_hooks_consented`），不再弹 Qt 的问题框；菜单那条路仍是 `set_enabled` 先问再调同一个「装」。
 - **登记**：`actions.py` 里一个处理器 `handler(body) -> dict`，应用构造 `PanoramaService` 时传 `actions={"repair_hooks": ...}`；
   路由 `POST /api/actions/<名字>` 把它转到界面线程。处理器自己校验参数（只认两条 hooked 通道，400 `bad_agent`；没有管理器 503
-  `no_manager`），不认识的名字 404，处理器出错 500 `action_failed`。以后「重新测试连接」走同一个口。
+  `no_manager`），不认识的名字 404，处理器出错 500 `action_failed`。
 - **装完重探**：`_republish` 只重读功能、不重探，而 hooks 在不在是探针读文件得来的。`PanoramaService.refresh(side)` 只重探一侧
   （`win` 重跑 Windows 探针、接上上一次的 WSL 结果；`wsl` 只换那一半），在后台线程里，不开浏览器；一轮完整采集正在路上就不另起。
   WSL 那条装完由 `install_finished` 信号触发重探（处理器对同一个管理器只接一次）。
@@ -532,6 +532,11 @@ sequenceDiagram
 **检查 GitHub Token（2026-12-23，`check_vault`）**：Token 旁边的「检查」。处理器 `actions.check_vault` 标 `off_gui`，只回界面线程读一下克隆目录，
 再按**存着的** Token 跑 `pet/github_check.py`；页面打了一半、还没存的不参与，也不会随请求带过来。回 `works` / `read_only` / `rejected` /
 `hidden` / `no_token` / `no_clone` / `not_github` / `unreachable` / `busy`，各有一句话。结果不落盘，图上仍写着「平时不探测」。
+
+**测试模型服务的连接（2026-12-23，`check_service`）**：API Key 旁边的「测试连接」。同样 `off_gui`、只测**存着的**地址、模型和 Key，最多等 10 秒。
+回 `works` / `refused` / `busy`，带一句 `message`（对方怎么说的）；文案里写了 `{message}` 的状态才会显示它，页面照样转义。
+对方把 Key 抄在报错里的，在统一入口 `anthropic_provider.test_connection` 就抹成「…」——岛上的体检走的也是它，那句话会写到图上和离线快照里。
+测的是使用中的那个而且通了，就告诉体检器（`note_success`），岛上的连接图标不用等下一次体检。
 
 ```mermaid
 flowchart LR
@@ -773,7 +778,8 @@ flowchart LR
 - 岛的连接面板按钮（`pet/island_connections_ui.py` 的 `panorama_btn`）：单独一行（英文下并排会把面板撑宽），点了先收起面板。
 - 设置窗口里已经搬走的那一组原处的按钮：打开配置全景并直接翻到那一组（见「改设置：页面上的入口」）。
 - 「使用中的模型服务」那条线通不通，取[灵动岛](island.md)上 API 体检器**最近一次**的结论（`AppShell._panorama_health`），
-  不是点击那一刻现查；没开岛或走命令行入口时是 `unknown`。
+  不是点击那一刻现查；没开岛或走命令行入口时是 `unknown`。体检器改口时（换了使用中的服务、Key 失效）`PanoramaService.health_changed`
+  把新结论换到图上，不重新探测；采集正在路上也一样，每次发布都用最新的那个结论（2026-12-23）。
 
 ### 测试
 
@@ -918,7 +924,7 @@ Claude Code 升级后先核对 `claude_home_probe.py` 读的这些：
 | 页面一直在动、停不下来 | 有东西在不停地叫醒闸门：数据是不是一直在变（网络面板里 `/api/graph?after=` 是不是连着回 200）；或某个脚本在页面上合成指针 / 键盘事件 |
 | 重画一次，点一下磁贴触发两次 | `interact` 里新加的监听没带中止信号 `on`，旧的那套没被摘掉 |
 | WSL 一侧显示失败 | 探针在发行版里退出码非 0 或输出不是 JSON（那边要有 `python3`）；`python -m pet.panorama --no-mcp --no-open` 复现 |
-| 模型服务的线是灰点线 | 没开岛（没有体检器）或走的命令行入口；正常 |
+| 模型服务的线一直是灰点线 | 没开岛（没有体检器）或走的命令行入口；正常 |
 | hooks 的线是红色断线 | 如实反映：联动开着，但那一侧 `settings.json` 里没有肥鱼的 hook（被卸掉过），去重新安装 hooks |
 | 功能明明开了却显示未启用 | 显示的是生效值：看该功能的总开关 |
 | 点「在 VS Code 打开」开出一个空白窗口 | WSL 里的文件被当成文件夹开了：链接结尾少了 `:1`（来源被错标成了目录），或 VS Code 改了规则。见「外部格式依赖」 |

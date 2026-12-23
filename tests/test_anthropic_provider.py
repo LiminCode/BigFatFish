@@ -385,33 +385,6 @@ def test_unexpected_sdk_exceptions_never_escape(fake, error):
     assert ap.test_connection(_claude())[0] is False
 
 
-def test_settings_page_recovers_when_the_connection_test_blows_up(tmp_path):
-    """测试线程里无论抛什么，按钮都得恢复——否则只能关掉设置窗口重开。"""
-    import time
-
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.ai_settings_page import _AiSettingsPage
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    page = _AiSettingsPage(Config(base=tmp_path))
-    try:
-        def _boom(provider, timeout=10.0):
-            raise TypeError("Could not resolve authentication method")
-
-        page._test_connection = _boom
-        page._run_test()
-        deadline = time.monotonic() + 20.0
-        while time.monotonic() < deadline and page.test_button.text() != "测试连接":
-            app.processEvents()
-            time.sleep(0.01)
-        assert page.test_button.text() == "测试连接" and page.test_button.isEnabled()
-        assert "Could not resolve authentication method" in page.test_result.text()
-    finally:
-        page.deleteLater()
-
-
 # ---------------------------------------------------------------- effort（思考力度）
 
 def test_effort_defaults_to_medium_and_is_normalised():
@@ -446,30 +419,3 @@ def test_effort_respects_what_each_model_accepts(fake, model, effort, sent):
         assert "output_config" not in kwargs
     else:
         assert kwargs["output_config"] == {"effort": sent}
-
-
-def test_settings_page_has_an_effort_option_that_persists(tmp_path):
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.ai_settings_page import _AiSettingsPage
-    from pet.config import Config
-
-    QApplication.instance() or QApplication([])
-    config = Config(base=tmp_path)
-    page = _AiSettingsPage(config)
-    try:
-        assert page.effort.currentData() == "medium"
-        assert page.provisional_config().effort == "medium"
-        page.effort.setCurrentData("high")
-        assert page.provisional_config().effort == "high"
-        page.save()          # 页面只把值交给 config；写盘由宿主设置窗口统一做
-        config.save()
-    finally:
-        page.deleteLater()
-
-    assert Config(base=tmp_path).chat_settings().active_config.effort == "high"
-    reopened = _AiSettingsPage(Config(base=tmp_path))
-    try:
-        assert reopened.effort.currentData() == "high"
-    finally:
-        reopened.deleteLater()

@@ -1420,7 +1420,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert {
         "应用启动", "语言、窗口与系统", "动画与移动", "点击反馈", "自言自语",
         "显示", "菜单外观", "交流方式", "内容与布局",
-        "模型与连接",
+        "模型服务",
         # 「语音」总域只收 TTS 类设置（2026-09-17 定稿口径）
         "语音报时",
     }.issubset(set(section_titles))
@@ -1431,7 +1431,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
             "advancedSectionToggle",
         )
     ]
-    assert {"生成参数（高级）", "碰撞参数（高级）", "高级配色"}.issubset(
+    assert {"碰撞参数（高级）", "高级配色"}.issubset(
         set(advanced_titles)
     )
     assert {"浅色主题", "深色主题", "彩蛋入口"}.issubset(set(section_titles))
@@ -1480,7 +1480,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_scale")) == 1
     ai_page = [name for name, _icon in settings_mod.SETTINGS_DOMAIN_NAV].index("AI 与对话")
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_chat_look_moved")) == ai_page
-    assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_api_url")) == ai_page
+    assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_model_service_moved")) == ai_page
     assert "台词风格" not in [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
     expression_row = dialog.findChild(settings_mod.SettingRow, "settingRow_dialogue_mode")
     assert expression_row is not None
@@ -1512,8 +1512,6 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     dialog.bubble_style_select.setCurrentData("paper_left")
     dialog.self_talk_duration_spin.setValue(8.5)
     dialog.self_talk_image_dir_picker.setText(str(tmp_path.resolve()))
-    dialog.ai_page.url.setText("https://example.test/v1")
-    dialog.ai_page.model.setText("deepseek-test")
     dialog._save()
     assert config.get("scale") == 0.85
     assert config.get("no_move") is True
@@ -1522,8 +1520,6 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert config.get("self_talk_bubble_style") == "paper_left"
     assert config.get("self_talk_duration_seconds") == 8.5
     assert config.get("self_talk_image_dir") == str(tmp_path.resolve())
-    assert config.chat_settings().active_config.base_url == "https://example.test/v1"
-    assert config.chat_settings().active_config.model == "deepseek-test"
     assert autostart_values == [True]
     app.processEvents()
 
@@ -1741,7 +1737,7 @@ def test_modern_settings_search_locates_rows_and_return_does_not_close(tmp_path,
     dialog.search_edit.setText("API 地址")
     app.processEvents()
     assert dialog.sidebar.currentRow() == [name for name, _icon in settings_mod.SETTINGS_DOMAIN_NAV].index("AI 与对话")  # 稳定的“AI 与对话”能力域
-    api_row = dialog.findChild(settings_mod.SettingRow, "settingRow_api_url")
+    api_row = dialog.findChild(settings_mod.SettingRow, "settingRow_model_service_moved")      # 搬走了：旧名字搜到跳转行
     assert api_row.property("searchMatch") is True
     QTest.keyClick(dialog.search_edit, Qt.Key.Key_Return)
     app.processEvents()

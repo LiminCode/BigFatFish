@@ -836,28 +836,6 @@ def test_modern_settings_save_writes_autostart_wanted(tmp_path, monkeypatch):
     app.processEvents()
 
 
-def test_modern_provisional_config_falls_back_to_keyring(tmp_path, monkeypatch):
-    """测试连接未填 Key 时必须回退系统钥匙串，否则默认场景误报 401。"""
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-
-    class FakeStore:
-        def get(self, _ref):
-            return "keyring-secret"
-
-    dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
-    monkeypatch.setattr(dialog.ai_page, "_secret_store_type", FakeStore)
-    provisional = dialog.ai_page.provisional_config()
-    assert provisional.api_key == "keyring-secret"
-    dialog.close()
-    app.processEvents()
-
-
 def test_modern_settings_close_autosaves(tmp_path, monkeypatch):
     """直接关闭（X）新版设置也必须落盘，不能只靠「保存并退出」。
 
@@ -986,36 +964,6 @@ def test_modern_settings_finished_refreshes_even_on_rejected(tmp_path, monkeypat
     monkeypatch.setattr(app_mod, "_mac_set_dock_icon_visible", lambda *a, **k: None)
     PetInstance._modern_settings_finished(owner, 0)  # QDialog.Rejected（X 关闭）
     assert refreshed == [1], "Rejected 关闭也必须刷新肥鱼"
-
-
-def test_ai_page_warns_when_keyring_unavailable(tmp_path, monkeypatch):
-    """keyring 不可用时保存必须提示，且 key 仅保留内存（不落盘明文）。"""
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-
-    class FakeStore:
-        def get(self, _ref):
-            return ""
-
-        def set(self, _ref, _value):
-            return False
-
-    warnings = []
-    monkeypatch.setattr(settings_mod.QMessageBox, "warning", lambda *a, **k: warnings.append(a))
-    dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
-    monkeypatch.setattr(dialog.ai_page, "_secret_store_type", FakeStore)
-    dialog.ai_page.key.setText("sk-new")
-    dialog.ai_page.save()
-    assert len(warnings) == 1
-    assert "系统安全存储" in str(warnings[0][2])
-    assert dialog.ai_page.settings.active_config.api_key == "sk-new"
-    dialog.close()
-    app.processEvents()
 
 
 def test_modern_settings_save_warns_on_failure(tmp_path, monkeypatch):

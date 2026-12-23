@@ -69,6 +69,7 @@ from PySide6.QtWidgets import (
 
 from . import autostart as autostart_mod
 from . import catalog
+from . import model_services
 from .click_sound import warm_click_sound_effects
 from .config import (
     DEFAULT_CONTEXT_MENU_APPEARANCE,
@@ -1051,34 +1052,15 @@ class ModernSettingsDialog(QDialog):
         if self.ai_page is not None:
             ai_sections = page_content(
                 [
-                    (t("settings.dlg.api_list"), claim("provider_list")),
-                    (
-                        t("settings.dlg.model_connection"),
-                        claim(
-                            "provider_name",
-                            "api_url",
-                            "model",
-                            "api_key",
-                            "connection_test",
-                        ),
-                    ),
+                    # 模型服务的各项 2026-12-23 搬到配置全景（每个服务一组，pet/model_services.py）；加和删还在这里
+                    (t("settings.dlg.api_list"), [*claim("provider_list"), moved_row(
+                        self, "model_service", group=model_services.blank(), focus=self.ai_page.focus_group)]),
                     # 人设、关于我、两个「聊天能不能查」的开关 2026-12-23 搬到配置全景（设置表的 chat_persona 组）
                     (t("settings.chat_persona.section"), [moved_row(self, "chat_persona")]),
                     # 对话窗口的背景和不透明度、系统通知 2026-12-23 搬到配置全景（设置表的 chat_look 组）
                     (t("settings.chat_look.section"), [moved_row(self, "chat_look")]),
                     # GitHub Token 和克隆目录 2026-12-23 搬到配置全景（设置表的 vault 组）
                     (t("settings.vault.section"), [moved_row(self, "vault")]),
-                    (
-                        t("settings.dlg.generation_parameters_advanced"),
-                        claim(
-                            "timeout",
-                            "temperature",
-                            "max_tokens",
-                            "effort",
-                            "skip_ssl",
-                        ),
-                        True,
-                    ),
                 ]
             )
             ai_sections.setObjectName("settingsDomain_ai")

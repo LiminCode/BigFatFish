@@ -53,6 +53,12 @@
 - ``available``：这一项在这台机器上有没有（2026-12-20，「常规」那一组：全屏时隐藏只有 Windows 有，Dock 图标只有 macOS 有，
   直播捕获兼容在单窗口渲染下没有消费者）。是个不带参数的函数；说没有的项页面上不画（``shown``），硬写报 ``unavailable``。
   整组用不了是另一回事，那是 ``Group.available``——整组都在，只是灰着并写明原因。
+- ``step``：只给数字用——一次加减多少（Temperature 是 0.1）。不写时上下限都是整数的只收整数；写了就收小数；
+- ``check``：功能的 ``normalize`` 什么都收、但有些值存下去功能就坏了时用（模型名是空的、地址少了 ``https://``）。
+  参数是提交的值，返回错误代码（页面上 ``form_err_<代码>``），空串 = 可以；
+- ``one_way``：只给开关用——只能打开。开着时页面上是灰的，硬关报 ``one_way``（模型服务的「使用中」：总得有一个在用）。
+
+**有几组要看配置的**（每个模型服务一组）不在 ``GROUPS`` 里，由 ``resolve(config, id)`` 现生成，见 ``pet/model_services.py``。
 
 文字不在这里：标题和说明在字表里，键由 ``title_key`` / ``hint_key`` 给出（默认 ``settings.<组>.<id>`` 和它加 ``_hint``；
 从 Qt 设置窗口搬过来的那些直接沿用原来的键，不抄第二份）。
@@ -94,7 +100,7 @@ CONTROLS = ("toggle", "choice", "choice_or_text", "number", "text", "long_text",
 COMMITS = ("immediate", "on_finish", "confirm")
 DISCLOSURES = ("primary", "advanced")
 ACTIONS = ("preview_sound", "preview_voice", "preview_chime", "pick_island_icon", "open_island_icons", "check_vault",
-           "pick_chat_background")   # 一项设置旁边能放的动作按钮
+           "pick_chat_background", "check_service")   # 一项设置旁边能放的动作按钮
 _TEXT_CONTROLS = ("text", "long_text")
 
 
@@ -121,6 +127,9 @@ class Setting:
     plain: bool = False                     # 下拉选项上只写文字，不带值
     secret: str = ""                        # 钥匙串里的条目名（secret 控件）；空 = 不是密钥
     outside: tuple | None = None            # 存在这一组的键以外：(读, 写)；None = 就在这一组里
+    step: float | None = None               # 数字一次加减多少；None = 整数范围的只收整数
+    check: Callable[[Any], str] | None = None       # 存之前再问一句：值 → 错误代码，空串 = 可以
+    one_way: bool = False                   # 开关只能打开，不能关
 
     @property
     def commit_policy(self) -> str:
@@ -143,6 +152,8 @@ class Group:
     reprobe: str = ""                       # 改了之后重探图上哪一侧（win / wsl）：磁贴上写的是探针读来的东西时才要
     shared: bool = False                    # config_key 下还有不归这一组管的键：只动自己改了的那几个，见模块说明
     flat: bool = False                      # 平铺：每一项是 config.json 的一个顶层键（id = 键名），见模块说明
+    within: tuple = ()                      # 存在 config_key 下更深的哪一层（("providers", "api-2")）；只动自己改了的那几个键
+    name: str = ""                          # 同一种组有好几个时，标题后面写明是哪一个（模型服务的名称，不翻译）
 
 
 def title_key(group: Group, setting: Setting) -> str:
@@ -196,6 +207,8 @@ def stored(group: Group, config) -> Any:
     平铺的组：把它自己的顶层键凑成一个字典（键的名单 = 它的 ``normalize`` 给出的那些），别的顶层键不进来。"""
     if not group.flat:
         raw, outside = config.get(group.config_key), [s for s in group.settings if s.outside]
+        for part in group.within:
+            raw = raw.get(part) if isinstance(raw, dict) else None
         if not outside:
             return raw
         return {**(raw if isinstance(raw, dict) else {}), **{s.id: s.outside[0](config) for s in outside}}
@@ -214,6 +227,24 @@ def store(group: Group, config, raw: dict, keys=None) -> None:
             else:                           # 退回去时：改之前就没有这个键
                 kept.pop(key, None)
         config.set(group.config_key, kept)
+        return
+    if group.within:
+        whole, outside = copy.deepcopy(config.get(group.config_key)), {s.id: s.outside for s in group.settings if s.outside}
+        slot = whole
+        for part in group.within:
+            slot = slot[part]
+        changed = list(group.normalize({}) if keys is None else keys)
+        for key in changed:
+            if key in outside:
+                continue
+            if key in raw:
+                slot[key] = raw[key]
+            else:                           # 退回去时：改之前就没有这个键
+                slot.pop(key, None)
+        config.set(group.config_key, whole)
+        for key in changed:
+            if key in outside and key in raw:
+                outside[key][1](config, raw[key])
         return
     if not group.flat:
         outside = [s for s in group.settings if s.outside]
@@ -325,7 +356,7 @@ def check_changes(group: Group, raw: Any, changes: Any) -> tuple[dict | None, li
 
     错误清单一项一条 ``{"id", "code"}``：``unknown`` 表里没有这一项；``unavailable`` 这台机器上没有这一项；
     ``type`` 类型不对；``not_a_choice`` 不在可选值里；
-    ``out_of_range`` 数字超出声明的上下限；``rejected`` 功能自己的校验不认。只要有一条错误，整次改动都不存。
+    ``out_of_range`` 数字超出声明的上下限；``one_way`` 只能打开的开关不能关；``check`` 自己的代码；``rejected`` 功能自己的校验不认。只要有一条错误，整次改动都不存。
 
     **``rejected`` 是这里最要紧的一条。** 功能的 ``normalize`` 遇到不合法的值不报错，而是悄悄换成默认值（时间写错 → 09:00，
     模型名里有空格 → sonnet）。读配置时这样是对的；写的时候不行——用户以为存上了，其实存的是默认值。所以把改动合进去、
@@ -344,6 +375,10 @@ def check_changes(group: Group, raw: Any, changes: Any) -> tuple[dict | None, li
         setting = by_id.get(key) if isinstance(key, str) else None
         code = "unknown" if setting is None else _type_error(setting, value, get_path(before, key)) if usable(setting) \
             else "unavailable"
+        if not code and setting.one_way and value is False:
+            code = "one_way"
+        if not code and setting.check is not None:
+            code = setting.check(value)
         if code:
             errors.append({"id": str(key), "code": code})
             continue
@@ -377,6 +412,16 @@ def group(group_id: str) -> Group:
         if item.id == group_id:
             return item
     raise KeyError(group_id)
+
+
+def resolve(config, group_id: str) -> Group:
+    """``group`` 加上按配置现生成的那些组（每个模型服务一组）。没有就抛 ``KeyError``。"""
+    try:
+        return group(group_id)
+    except KeyError:
+        from . import model_services        # 它要用这个模块里的类型，所以在这里才导入
+
+        return model_services.group(config, group_id)
 
 
 def group_for_config_key(config_key: str) -> str:
@@ -418,6 +463,8 @@ def validate(groups: tuple[Group, ...] | None = None) -> None:
             raise bad("a flat group's setting ids are top-level config keys and cannot contain a dot")
         if item.shared and (item.flat or any("." in setting.id or setting.outside for setting in item.settings)):
             raise bad("a shared group replaces whole keys under its config_key: no dots, no outside settings, not flat")
+        if item.within and (not item.config_key or item.shared or any("." in setting.id for setting in item.settings)):
+            raise bad("a group within a config_key only replaces its own keys there: no dots, not shared, not flat")
         produced = flatten(item.normalize({}))
         by_id: dict[str, Setting] = {}
         for setting in item.settings:
@@ -442,8 +489,10 @@ def validate(groups: tuple[Group, ...] | None = None) -> None:
                 raise bad(f"{setting.id}: the feature's normalize() does not produce this key")
             if not _fits(setting.control, produced[setting.id]):
                 raise bad(f"{setting.id}: a {setting.control} cannot hold the default {produced[setting.id]!r}")
-            if (setting.bounds or setting.unit) and setting.control != "number":
-                raise bad(f"{setting.id}: only a number has bounds or a unit")
+            if (setting.bounds or setting.unit or setting.step) and setting.control != "number":
+                raise bad(f"{setting.id}: only a number has bounds, a step or a unit")
+            if setting.one_way and setting.control != "toggle":
+                raise bad(f"{setting.id}: only a toggle is one_way")
             if setting.live_choices is not None and (setting.control != "choice" or produced[setting.id] not in setting.choices):
                 raise bad(f"{setting.id}: live_choices belong to a choice whose default is one of its fixed choices")
             if setting.labels and (setting.control not in ("choice", "choice_or_text")

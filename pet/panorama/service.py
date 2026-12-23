@@ -84,12 +84,12 @@ def _secret_set(ref: str, value: str) -> bool:
     return bool(SecretStore().set(ref, value))
 
 
-def _known_group(group_id: str) -> bool:
-    """这个组 id 在设置表里吗（网址里只放认识的组名）。"""
+def _known_group(config, group_id: str) -> bool:
+    """有这一组设置吗（网址里只放认识的组名）。"""
     from .. import settings_table
 
     try:
-        settings_table.group(group_id)
+        settings_table.resolve(config, group_id)
     except KeyError:
         return False
     return True
@@ -165,6 +165,7 @@ class PanoramaService(QObject):
         # 每份报告用哪种外壳 / 哪套界面文字：provider 函数的 page 属性（report = 简报那张页，notes = 笔记页）
         self._report_pages = {name: str(getattr(provider, "page", "") or "report") for name, provider in self._reports.items()}
         self._off_gui_publish = threading.Lock()            # off_gui 的报告在请求线程上发布：排队，一次一个
+        self._api_health: dict | None = None                       # 体检器此刻的结论：每次发布都用它，见 health_changed
         self._last_published: tuple[dict, Path] | None = None       # 上一次发布用的事实和快照目录：设置改了之后拿它重画
         self._settings_dirty = False            # 设置在一轮采集途中被改过：那一轮回来时要按新设置再发布一次
         self._focus = ""                        # 这次打开要直接翻到的那一组设置（只用一次）
@@ -237,7 +238,7 @@ class PanoramaService(QObject):
             if self._busy:
                 return False
         else:
-            self._focus = focus if focus and _known_group(focus) else ""
+            self._focus = focus if focus and _known_group(self._config, focus) else ""
             if self._focus:
                 self._go_to(MAIN_PAGE, self._focus)
         if self._busy:
@@ -252,6 +253,7 @@ class PanoramaService(QObject):
             cfg = copy.deepcopy(self._config.data)
             cfg_path, out_dir = Path(self._config.path), self.page_path.parent
             health = tuple(self._health())
+            self._note_health(health)
             self._theme = reports.theme(self._config)
         except Exception:  # noqa: BLE001 - 配置读坏了也不能让菜单项抛异常
             log.exception("配置全景：读取配置失败")
@@ -318,6 +320,7 @@ class PanoramaService(QObject):
 
         先写文件后发布：页面看到新的 ``revision`` 时，快照也已经是新的了。发布会叫醒页面挂着的「等新数据」请求。
         """
+        facts = {**facts, "api_health": self._api_health or facts.get("api_health")}     # 采集途中体检可能已经改口了
         path = str(self._write(facts, out_dir))
         self._feed.publish(lambda revision: render.payload(sources.build(facts), revision=revision, theme=self._theme,
                                                              goto=self._goto.get(MAIN_PAGE)))
@@ -428,6 +431,7 @@ class PanoramaService(QObject):
         try:
             cfg = copy.deepcopy(self._config.data)
             cfg_path, health = Path(self._config.path), tuple(self._health())
+            self._note_health(health)
             self._theme = reports.theme(self._config)
         except Exception:  # noqa: BLE001
             log.exception("配置全景：读取配置失败")
@@ -470,10 +474,19 @@ class PanoramaService(QObject):
                     log.exception("配置全景：应用设置改动时出错")
             self._settings_dirty = self._busy       # 有一轮采集正在路上：它是拿旧设置开的头，回来时要再盖一次
             self._republish()
-            side = settings_api.st.group(group_id).reprobe
+            side = settings_api.st.resolve(self._config, group_id).reprobe
             if side:                                # 磁贴上写的是探针读来的（末 4 位、克隆在不在）：只重画功能不会变
                 self.refresh(side)
         return out
+
+    def health_changed(self, *_verdict) -> None:
+        """（界面线程）岛上的体检器改口了：把新结论换到图上，不重新探测。没有它，切了使用中的模型服务之后，
+        那条线会一直停在「不知道」——切换那一刻体检才刚开始。还没有页面看过就只记下。"""
+        self._note_health(tuple(self._health()))
+        self._republish()
+
+    def _note_health(self, health: tuple) -> None:
+        self._api_health = {"state": health[0], "detail": health[1]}
 
     def _republish(self) -> None:
         """（界面线程）设置变了：拿上一次发布用的事实，把「功能」那一段按现在的配置重读，再发布一次。不重新探测。"""

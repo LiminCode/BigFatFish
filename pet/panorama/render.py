@@ -105,6 +105,8 @@ PAGE_KEYS = ("title", "search_placeholder", "motion_on", "motion_off", "motion_t
                  "using_builtin", "dirty", "custom", "custom_label", "help", "advanced", "err_unknown", "err_type", "err_not_a_choice",
                  "err_rejected", "err_out_of_range", "err_bad_secret", "add_row", "delete_row",
                  "secret_saved", "secret_saved_plain", "secret_none", "secret_placeholder", "secret_failed",
+                 "err_one_way", "err_empty_text", "err_bad_url", "gone",
+                 *(f"check_service{suffix}" for suffix in ("", "_working", "_busy", "_failed", "_works", "_refused")),
                  *(f"check_vault{suffix}" for suffix in ("", "_working", "_busy", "_failed", *(f"_{s}" for s in github_check.STATES))),
                  "preview", "preview_working", "preview_played", "preview_missing", "preview_failed",
                  *(f"{pick}{suffix}" for pick in ("pick_island_icon", "pick_chat_background")

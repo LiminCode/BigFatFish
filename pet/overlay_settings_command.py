@@ -58,8 +58,8 @@ CMD_EXIT_SPAWNED_PETS = "exit_spawned_pets"
 # ``focus`` 是要直接翻到的那一组设置（设置表里的组 id），空 = 只打开。
 CMD_OPEN_PANORAMA = "open_panorama"
 KNOWN_COMMANDS = frozenset({CMD_EXIT_SPAWNED_PETS, CMD_OPEN_PANORAMA})
-# focus 只许是个干净的名字：它会被拼进浏览器打开的网址
-_FOCUS_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+# focus 只许是个干净的名字：它会被拼进浏览器打开的网址。点号后面是「这种组里的哪一个」（model_service.api-2）
+_FOCUS_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}(\.[A-Za-z0-9_-]{1,64})?$")
 
 # 指令保鲜窗口：超过即视为"写下时主进程不在跑"。
 DEFAULT_MAX_AGE_S = 120.0

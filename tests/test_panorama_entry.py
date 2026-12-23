@@ -151,7 +151,7 @@ def test_shell_opens_the_panorama_from_the_island_panel_and_reuses_one_service(t
         assert len(fake_service.made) == 1 and fake_service.made[0].opened == 1
         assert fake_service.made[0].config is shell.config
         assert fake_service.made[0].apply == shell._apply_external_config_change      # 页面改了设置后跑的应用链，和设置进程存盘后的是同一条
-        assert set(fake_service.made[0].actions) == {"repair_hooks", "generate_report", "add_capture", "open_obsidian", "note", "preview_sound", "preview_voice", "preview_chime", "check_voice", "check_remote", "sync_vault", "open_report", "organize_captures", "review", "session_board", "reading", "save_desktop_layout", "restore_desktop_layout", "pick_island_icon", "open_island_icons", "pick_chat_background", "check_vault"}   # 「修复」、「重新生成」、随手记、开 Obsidian、笔记动作、试听、现在核对、朗读
+        assert set(fake_service.made[0].actions) == {"repair_hooks", "generate_report", "add_capture", "open_obsidian", "note", "preview_sound", "preview_voice", "preview_chime", "check_voice", "check_remote", "sync_vault", "open_report", "organize_captures", "review", "session_board", "reading", "save_desktop_layout", "restore_desktop_layout", "pick_island_icon", "open_island_icons", "pick_chat_background", "check_vault", "check_service"}   # 「修复」、「重新生成」、随手记、开 Obsidian、笔记动作、试听、现在核对、朗读
         assert set(fake_service.made[0].reports) == {"activity", "work_briefing", "personal_briefing", "review", "work_notes", "slack_watch", "sessions", "reading", "reading_paste"}   # 报告页与笔记页都登记进了服务
         assert fake_service.made[0].audio("l-not-issued") is None                  # 取音频的入口也接上了；没发过的标识什么都拿不到
         shell._api_key_monitor.status_changed.emit("bad", "DeepSeek · 认证失败")

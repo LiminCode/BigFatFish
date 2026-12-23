@@ -103,9 +103,10 @@ def test_the_settings_button_is_on_the_briefing_tile_and_opens_the_form(engine):
     assert 'data-settings="work_briefing"' in out["detail"]               # 磁贴也跟着选中了
 
 
-def test_tiles_whose_settings_are_still_in_the_settings_window_have_no_button(engine):
-    out = _page(engine, "view.select('prov_api-1');")                # 模型服务还没搬
-    assert "data-settings" not in out["detail"]
+def test_every_model_service_tile_opens_its_own_group(engine):
+    out = _page(engine, "view.select('prov_api-2');")
+    assert 'data-settings="model_service.api-2"' in out["detail"]
+    assert _page(engine, "view.openSettings('model_service.api-2');")["gets"] == ["/api/settings/model_service.api-2"]
 
 
 def test_in_the_offline_snapshot_the_button_is_grey_and_explains_why(engine):
