@@ -853,7 +853,7 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
     assert owner("self_talk_image_chance") == "互动"
     assert owner("menu_theme") == "菜单"
     assert owner("island_moved") == "桌面组件"
-    assert owner("api_url") == "AI 与对话"
+    assert owner("model_service_moved") == "AI 与对话"
     assert owner("voice_chime_moved") == "语音"
     assert owner("music_lyric") == "肥鱼"
     assert "待分类（开发期）" not in [

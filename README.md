@@ -37,8 +37,9 @@ python -m venv .venv
    **Claude Code (WSL)**. The fish adds a few hooks to `~/.claude/settings.json`.
 3. Open a new Claude Code conversation and ask something. A fish for it appears on the desktop.
 
-To use Claude for the pet's own chat: Settings → **AI and chat**, set the provider URL to
-`https://api.anthropic.com` and paste an API key. Leave the model empty to use `claude-sonnet-5`.
+To use Claude for the pet's own chat: right-click the fish → **Config panorama**, click the tile of the model
+service in use → **Settings**. Set the API URL (under Advanced) to `https://api.anthropic.com`, the model to a
+Claude model such as `claude-sonnet-5`, then paste an API key and save.
 
 The interface follows **Settings → General → Language** (中文 / English).
 

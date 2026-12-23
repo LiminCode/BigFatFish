@@ -462,7 +462,10 @@ class RoutingProvider:
 
 
 def test_connection(config, timeout: float = 10.0) -> tuple[bool, str]:
-    """设置页「测试连接」的统一入口：返回 (是否成功, 说明)。"""
-    if uses_anthropic(config):
-        return _test_anthropic(config, timeout)
-    return _openai_compat.test_connection(config, timeout=timeout)
+    """测一次连接的统一入口（配置全景的「测试连接」、岛上的体检、连接面板）：返回 (是否成功, 说明)。
+
+    说明里不会有 Key：有的服务把收到的 Key 抄在报错里，而这句话会显示在岛上、图上，还会写进离线快照。"""
+    ok, message = _test_anthropic(config, timeout) if uses_anthropic(config) \
+        else _openai_compat.test_connection(config, timeout=timeout)
+    key = str(getattr(config, "api_key", "") or "")
+    return ok, str(message).replace(key, "…") if key else message

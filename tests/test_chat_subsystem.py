@@ -2157,7 +2157,7 @@ def test_stream_surfaces_certificate_hint(monkeypatch):
     with pytest.raises(ProviderError) as excinfo:
         list(provider.stream([{"role": "user", "content": "hi"}], ProviderConfig("t"), threading.Event()))
     assert "网络连接失败" in str(excinfo.value)
-    assert "跳过 SSL 证书验证" in str(excinfo.value)
+    assert "校验证书" in str(excinfo.value)
 
 
 def test_connection_test_reports_certificate_hint(monkeypatch):
@@ -2171,7 +2171,7 @@ def test_connection_test_reports_certificate_hint(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     ok, msg = test_connection(ProviderConfig("t"))
     assert ok is False
-    assert "跳过 SSL 证书验证" in msg
+    assert "校验证书" in msg
 
 
 def test_chat_window_system_notification_when_not_active(tmp_path):

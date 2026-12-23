@@ -59,8 +59,8 @@ function buttons(r) {
 }
 
 const bounded = r => r.min != null && r.max != null;
-const whole = r => bounded(r) && Number.isInteger(r.min) && Number.isInteger(r.max);
-const range = r => bounded(r) ? ` min="${esc(r.min)}" max="${esc(r.max)}"${whole(r) ? ' step="1"' : ''}` : '';
+const whole = r => bounded(r) && !r.step && Number.isInteger(r.min) && Number.isInteger(r.max);
+const range = r => bounded(r) ? ` min="${esc(r.min)}" max="${esc(r.max)}"${r.step ? ` step="${esc(r.step)}"` : whole(r) ? ' step="1"' : ''}` : '';
 
 /** 一个数字放不放得进声明的范围：放不进返回错误代码（和服务那边同名），放得进返回空串。 */
 function numberError(r, n) {
@@ -85,7 +85,8 @@ const tall = text => Math.min(12, Math.max(4, String(text).split('\n').reduce((n
 
 function control(r) {
   const id = idOf(r), key = esc(r.id), off = locked(r) ? ' disabled' : '', value = shown(r);
-  if (r.control === 'toggle') return `<input type="checkbox" role="switch" data-set="${key}"${value === true ? ' checked' : ''}${off} id="${id}">`;
+  /* one_way：只能打开的开关（使用中的模型服务）——开着就锁住 */
+  if (r.control === 'toggle') return `<input type="checkbox" role="switch" data-set="${key}"${value === true ? ' checked' : ''}${r.one_way && value === true ? ' disabled' : off} id="${id}">`;
   if (r.control === 'number') return `<input type="number" data-set="${key}" value="${esc(value)}"${range(r)}${off} id="${id}">` +
     (r.unit ? `<span class="funit">${esc(r.unit)}</span>` : '');
   if (r.control === 'choice' || r.control === 'choice_or_text') {
@@ -156,6 +157,7 @@ function land(reply, ids) {
   else if (status === 409 && body.error === 'stale' && body.current) { st.desc = body.current; say(S.form_stale, 'warn'); }
   else if (status === 422) { (body.errors || []).forEach(e => { st.errors[e.id] = e.code; }); say(S.form_invalid, 'bad'); }
   else if (status === 409 && body.error === 'unavailable') { st.desc.available = false; say(S.form_unavailable, 'bad'); }
+  else if (status === 404 && body.error === 'unknown_group') { st.desc.available = false; st.desc.unavailable = S.form_gone; say(S.form_gone, 'bad'); }
   else if (status === 503) say(S.form_busy, 'warn');
   else if (body.error === 'secret_store') say(S.form_secret_failed, 'bad');
   else say(S.form_failed, 'bad');
@@ -218,7 +220,9 @@ function runAct(r, name) {
   act(name, {group: st.desc.group, id: r.id, value: shown(r)}).then(reply => {
     const state = reply && reply.status === 200 && reply.body && reply.body.state ? reply.body.state : 'failed';
     if (state === 'picked') return commit({[r.id]: reply.body.value});
-    say(actWords(name, state) || actWords(name, 'failed'), state === 'played' || state === 'opened' || state === 'works' ? 'ok' : state === 'cancelled' ? '' : 'bad');
+    /* 动作可以带一句话回来（测试连接：对方怎么说的）；文案里写了 {message} 的才显示 */
+    const words = actWords(name, state) || actWords(name, 'failed');
+    say(words && words.split('{message}').join((reply && reply.body && reply.body.message) || ''), state === 'played' || state === 'opened' || state === 'works' ? 'ok' : state === 'cancelled' ? '' : 'bad');
     draw();
   }, () => { say(S.form_lost, 'bad'); draw(); });
 }

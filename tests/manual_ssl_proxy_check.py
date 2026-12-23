@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""手动端到端验证「跳过 SSL 证书验证」：
+"""手动端到端验证「校验证书」开和关：
 本地起一个自签名 HTTPS 服务器，模拟代理/梯子 MITM 拦截（证书不被信任）的场景。
 - verify_ssl=True  -> 应报 SSL 证书错误且附带跳过的指引
 - verify_ssl=False -> 应能连接成功（勾选跳过 SSL 后可用）
@@ -72,7 +72,7 @@ def main():
     print(f'\n[不勾选跳过 SSL] verify_ssl=True  -> ok={ok}  msg={msg}')
     assert not ok, '自签名证书下 verify_ssl=True 不应通过'
     assert 'SSL' in msg or '证书' in msg, '错误信息应包含 SSL/证书字样'
-    assert '跳过 SSL 证书验证' in msg, '错误信息应附上勾选跳过的指引'
+    assert '校验证书' in msg, '错误信息应附上关掉校验的指引'
     print('  ✓ 报证书错误且附指引')
 
     cfg_skip = ProviderConfig('t', base_url=base, api_key='x', verify_ssl=False)

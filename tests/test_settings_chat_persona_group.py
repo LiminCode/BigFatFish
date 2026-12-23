@@ -230,10 +230,10 @@ def _chat_facts(github=True, vault=True, token=True, cloned=True, problem=""):
     return nodes["f_chat"], dict(map(tuple, nodes["f_chat"]["facts"])), dict(map(tuple, nodes["gh_personal"]["facts"]))
 
 
-def test_the_chat_tile_opens_this_group_and_says_where_the_rest_still_is():
+def test_the_chat_tile_opens_this_group_and_says_where_the_rest_is():
     node, facts, _github = _chat_facts()
     assert node["settings"] == GROUP and "page" not in node
-    assert "设置窗口" in facts["说明"] and "模型服务" in facts["说明"]
+    assert "模型服务" in facts["说明"] and "设置窗口" not in facts["说明"]
 
 
 @pytest.mark.parametrize("states, vault, github", [
@@ -285,7 +285,6 @@ def test_the_settings_window_only_points_at_the_page(dialog):
     assert all(word in moved.property("searchAliases") for word in ("人设", "关于我", "知识库", "GitHub"))
     dialog.chat_persona_open_panorama.click()
     assert cmd.consume_command(dialog.config.dir)["focus"] == GROUP
-    assert dialog.findChild(SettingRow, "settingRow_api_url") is not None, "模型服务还没搬"
 
 
 def test_saving_the_settings_window_keeps_what_the_page_changed_meanwhile(dialog):
@@ -293,8 +292,8 @@ def test_saving_the_settings_window_keeps_what_the_page_changed_meanwhile(dialog
     mine = {"default_system_prompt": "你是一条严肃的鱼。", "about_user": "我叫小明。", "knowledge_base_enabled": True,
             "github_connector": True}
     config.set("chat", {**config.get("chat"), **mine})      # 页面在主进程里存的，窗口保存前会先重读
-    dialog.ai_page.model.setText("another-model")
+    dialog.ai_page._add_provider()
     dialog.ai_page.save()
     chat = config.get("chat")
     assert {key: chat[key] for key in mine} == mine
-    assert chat["providers"][chat["active_provider"]]["model"] == "another-model"
+    assert len(chat["providers"]) == 2, "加的那个服务存进去了"

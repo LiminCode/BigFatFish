@@ -1,444 +1,115 @@
 # -*- coding: utf-8 -*-
-"""Modern settings AI 设置页 _AiSettingsPage。
+"""设置窗口「AI 与对话」里剩下的那一块：模型服务的列表，只管加和删。
 
-从 modern_settings_dialog.py 纯机械搬移。现位于 pet/chat/ 下，原 `from .chat.xxx`
-相对导入改为 `from .xxx`（级别变化）。
+每个服务的名称、模型、Key、思考力度、地址……和「哪个在用」2026-12-23 都搬到了配置全景（``pet/model_services.py``），
+这里不再有它们的控件，也不存它们：保存时只把攒着的增删合进盘上最新的配置，页面刚改的值不会被盖回去。
+加和删等下一步也搬过去之后，这个文件就可以删掉。
 """
 from __future__ import annotations
 
-import threading
+from PySide6.QtWidgets import QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QMessageBox,
-    QPushButton,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
-
-from ..settings_widgets import (
-    ModernSelect,
-    ProviderList,
-    _line_edit,
-    BrowserSpinBox,
-    BrowserDoubleSpinBox,
-    ToggleSwitch,
-    SettingsSection,
-    SettingRow,
-)
-from .utils import _safe_emit
+from .. import model_services
 from ..i18n import t
+from ..settings_widgets import ProviderList, SettingRow, SettingsSection
 
 
 class _AiSettingsPage(QWidget):
-    test_done = Signal(bool, str)
-
     def __init__(self, config, parent=None):
         super().__init__(parent)
         self.setObjectName("aiSettingsContent")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        # No-chat bundles exclude pet.chat and never construct this optional page.
-        from .models import ProviderConfig, SecretStore
-        from .anthropic_provider import test_connection
-
         self.config = config
-        self._provider_config_type = ProviderConfig
-        self._secret_store_type = SecretStore
-        self._test_connection = test_connection
-        self.settings = config.chat_settings()
-        provider = self.settings.active_config
-        self._test_thread = None
-        self._tested_unsaved = False   # 正在测的是不是还没保存的表单（通过时提醒「保存后才生效」）
-        self._provider_drafts: dict[str, dict] = {}
-        self._deleted_provider_ids: set[str] = set()
-        self._loading_provider = False
-        self.test_done.connect(self._on_test_done)
+        self._added: dict[str, dict] = {}       # 这扇窗里新加、还没保存的
+        self._deleted: list[str] = []           # 这扇窗里删掉、还没保存的
 
-        # 模型服务一行一个（2026-11-14：「每添加一个模型 API，都放在一个列表中」）
         self.provider_combo = ProviderList(self, width=300)
         self.add_provider_btn = QPushButton(t("settings.ai.add"), self)
         self.delete_provider_btn = QPushButton(t("settings.ai.delete"), self)
-        #: 聊天在用的那一项（盘上的 active_provider）：下拉框里标「使用中」，保存后跟着选中项走
-        self._in_use_provider = self.settings.active_provider
-        for pid, provider_item in self.settings.providers.items():
-            self._add_provider_row(provider_item)
-        self.provider_combo.setCurrentData(self.settings.active_provider)
-
-        self.name = _line_edit(provider.name)
-        self.url = _line_edit(provider.base_url)
-        self.model = _line_edit(provider.model)
-        # 保存过的 Key 打开时就填好（遮着）；「显示」看明文。2026-11-14：用户以为 Key 没存上——
-        # 其实一直在系统钥匙串里，只是输入框打开时永远是空的。
-        self.key = _line_edit(self._stored_key(provider), password=True)
-        self.key_reveal = QPushButton(t("settings.ai.show_key"), self)
-        self.key_reveal.setObjectName("apiKeyReveal")
-        self.key_reveal.setCheckable(True)
-        self.key_reveal.setAccessibleName(t("settings.ai.show_key"))
-        self.key_reveal.toggled.connect(self._on_key_reveal_toggled)
-        self.timeout = BrowserSpinBox()
-        self.timeout.setRange(1, 600)
-        self.timeout.setSuffix(t("settings.ai.s"))
-        self.timeout.setValue(int(provider.timeout))
-        self.temperature = BrowserDoubleSpinBox()
-        self.temperature.setRange(0.0, 2.0)
-        self.temperature.setSingleStep(0.1)
-        self.temperature.setValue(provider.temperature)
-        self.tokens = BrowserSpinBox()
-        self.tokens.setRange(1, 32768)
-        self.tokens.setValue(provider.max_tokens)
-        self.skip_ssl = ToggleSwitch()
-        self.skip_ssl.setChecked(not provider.verify_ssl)
-        self.effort = ModernSelect(self, width=160)
-        for label, value in ((t("settings.ai.low"), "low"), (t("settings.ai.medium_default"), "medium"), (t("settings.ai.high"), "high"),
-                             (t("settings.ai.very_high"), "xhigh"), (t("settings.ai.max"), "max")):
-            self.effort.addItem(label, value)
-        self.effort.setCurrentData(provider.effort)
-        self.test_button = QPushButton(t("settings.ai.test_connection"))
-        self.test_button.clicked.connect(self._run_test)
-        self.test_result = QLabel(t("settings.ai.check_current_provider_api_address"))
-        self.test_result.setWordWrap(True)
-
+        services = QWidget(self)
+        layout = QVBoxLayout(services)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        layout.addWidget(self.provider_combo)
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.addWidget(self.add_provider_btn)
+        buttons.addWidget(self.delete_provider_btn)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+        self._list_row = SettingRow("provider_list", t("settings.ai.api_list"), t("settings.ai.list_hint"), services, stacked=True)
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(18)
-        provider_row = QWidget(self)
-        provider_layout = QVBoxLayout(provider_row)
-        provider_layout.setContentsMargins(0, 0, 0, 0)
-        provider_layout.setSpacing(8)
-        provider_layout.addWidget(self.provider_combo)
-        provider_buttons = QHBoxLayout()
-        provider_buttons.setContentsMargins(0, 0, 0, 0)
-        provider_buttons.addWidget(self.add_provider_btn)
-        provider_buttons.addWidget(self.delete_provider_btn)
-        provider_buttons.addStretch(1)
-        provider_layout.addLayout(provider_buttons)
-        self._provider_list_row = SettingRow(
-            "provider_list", t("settings.ai.api_list"),
-            t("settings.ai.pick_model_service_edit_switch"),
-            provider_row, stacked=True,
-        )
-        key_field = QWidget(self)
-        key_layout = QHBoxLayout(key_field)
-        key_layout.setContentsMargins(0, 0, 0, 0)
-        key_layout.setSpacing(6)
-        key_layout.addWidget(self.key, 1)
-        key_layout.addWidget(self.key_reveal)
-        root.addWidget(SettingsSection(t("settings.ai.api_list"), [self._provider_list_row], self))
-        root.addWidget(SettingsSection(t("settings.ai.model_connection"), [
-            SettingRow("provider_name", t("settings.ai.provider_name"), t("settings.ai.tells_model_services_apart"), self.name),
-            SettingRow("api_url", t("settings.ai.api_address"), t("settings.ai.address_openai_chat_completions_compatib"), self.url),
-            SettingRow("model", t("settings.ai.model"), t("settings.ai.model_identifier_sent_each_request"), self.model),
-            SettingRow("api_key", "API Key", t("settings.ai.credentials_are_stored_system_keychain"), key_field),
-            SettingRow("connection_test", t("settings.ai.connection_test"), self.test_result.text(), self.test_button),
-        ], self))
-        self._test_row = self.findChild(SettingRow, "settingRow_connection_test")
-        if self._test_row is not None:
-            self.test_result = self._test_row.hint_label
-        root.addWidget(SettingsSection(t("settings.ai.generation_parameters_advanced"), [
-            SettingRow("timeout", t("settings.ai.request_timeout"), t("settings.ai.longest_wait_model_service_respond"), self.timeout),
-            SettingRow("temperature", "Temperature", t("settings.ai.higher_values_give_more_random"), self.temperature),
-            SettingRow("max_tokens", t("settings.ai.max_output_tokens"), t("settings.ai.caps_length_single_reply"), self.tokens),
-            SettingRow("effort", t("settings.ai.effort"), t("settings.ai.claude_channel_only_higher_thinks"), self.effort),
-            SettingRow("skip_ssl", t("settings.ai.skip_ssl_certificate_verification"), t("settings.ai.only_local_gateways_self_signed"), self.skip_ssl),
-        ], self, advanced=True))
-        self.provider_combo.currentIndexChanged.connect(self._on_provider_changed)
-        # 下拉框里那一项跟着名称 / 模型的编辑走（2026-11-13：「添加了模型，保存后看不到在哪里」）
-        self.name.textChanged.connect(self._refresh_current_label)
-        self.model.textChanged.connect(self._refresh_current_label)
-        self.add_provider_btn.clicked.connect(self._add_provider)
-        self.delete_provider_btn.clicked.connect(self._delete_provider)
-        self._update_provider_buttons()
+        root.addWidget(SettingsSection(t("settings.ai.api_list"), [self._list_row], self))
         root.addStretch(1)
 
-    # ------------------------------------------------------------ API 列表管理
-    @staticmethod
-    def _provider_label(p) -> str:
-        name = str(p.name or p.provider_id)
-        model = str(p.model or '').strip()
-        return f"{name} · {model}" if model else name
+        self._fill(self._in_use())
+        self.provider_combo.currentIndexChanged.connect(self._selected)
+        self.add_provider_btn.clicked.connect(self._add_provider)
+        self.delete_provider_btn.clicked.connect(self._delete_provider)
 
-    def _combo_label(self, p, *, name: str | None = None, model: str | None = None) -> str:
-        """下拉框里的一项：「名称 · 模型」，聊天在用的那一项后面加「（使用中）」。"""
-        name = (p.name if name is None else name) or p.provider_id
-        model = ((p.model if model is None else model) or "").strip()
-        label = f"{name} · {model}" if model else str(name)
-        return label + t("settings.ai.in_use") if p.provider_id == self._in_use_provider else label
+    # ------------------------------------------------------------ 列表
+    def _saved(self) -> dict:
+        return self.config.get("chat")["providers"]
 
-    def _add_provider_row(self, p) -> None:
-        self.provider_combo.addItem(self._combo_label(p), p.provider_id)
-        self.provider_combo.setItemToolTip(self.provider_combo.count() - 1, p.base_url)
+    def _in_use(self) -> str:
+        """聊天在用的那个，按配置里的说；和这里选中哪一行无关。"""
+        return str(self.config.get("chat")["active_provider"])
 
-    def _stored_key(self, p) -> str:
-        """这一项保存过的 API Key：系统钥匙串优先，钥匙串不可用时是本次运行内存里的那份。"""
-        return self._secret_store_type().get(p.api_key_ref) or p.api_key
+    def _services(self) -> dict:
+        """列表上该有的：配置里的，去掉要删的，加上新加的。"""
+        kept = {service_id: raw for service_id, raw in self._saved().items() if service_id not in self._deleted}
+        return {**kept, **self._added}
 
-    def _on_key_reveal_toggled(self, shown: bool) -> None:
-        self.key.setEchoMode(QLineEdit.EchoMode.Normal if shown else QLineEdit.EchoMode.Password)
-        label = t("settings.ai.hide_key") if shown else t("settings.ai.show_key")
-        self.key_reveal.setText(label)
-        self.key_reveal.setAccessibleName(label)
+    def _label(self, service_id: str, raw: dict) -> str:
+        """「名称 · 模型」，聊天在用的那一项后面加「（使用中）」。"""
+        text = " · ".join(part for part in (str(raw.get("name") or service_id), str(raw.get("model") or "").strip()) if part)
+        return text + t("settings.ai.in_use") if service_id == self._in_use() else text
 
-    def _refresh_current_label(self, _text: str = "") -> None:
-        pid = self.provider_combo.currentData()
-        p = self.settings.providers.get(pid)
-        if p is None:
-            return
-        self.provider_combo.setItemText(
-            self.provider_combo.currentIndex(),
-            self._combo_label(p, name=self.name.text().strip(), model=self.model.text().strip()))
+    def _fill(self, selected: str) -> None:
+        self.provider_combo.blockSignals(True)
+        self.provider_combo.clear()
+        for service_id, raw in self._services().items():
+            self.provider_combo.addItem(self._label(service_id, raw), service_id)
+            self.provider_combo.setItemToolTip(self.provider_combo.count() - 1, str(raw.get("base_url") or ""))
+        self.provider_combo.setCurrentData(selected if selected in self._services() else self._in_use())
+        self.provider_combo.blockSignals(False)
+        self._update_buttons()
 
-    def _relabel_providers(self) -> None:
-        for index in range(self.provider_combo.count()):
-            p = self.settings.providers.get(self.provider_combo.itemData(index))
-            if p is not None:
-                self.provider_combo.setItemText(index, self._combo_label(p))
+    def _selected(self, _index: int = -1) -> None:
+        self._list_row.hint_label.setText(t("settings.ai.list_hint"))
+        self._update_buttons()
 
-    def _set_provider_hint(self, text: str) -> None:
-        self._provider_list_row.hint_label.setText(text)
+    def _update_buttons(self) -> None:
+        self.delete_provider_btn.setEnabled(self.provider_combo.currentData() not in (None, self._in_use()))
 
-    def _capture_current_draft(self) -> None:
-        pid = self.settings.active_provider
-        if not pid or pid not in self.settings.providers:
-            return
-        existing = self._provider_drafts.get(pid, {})
-        key_text = self.key.text()
-        self._provider_drafts[pid] = {
-            "name": self.name.text().strip(),
-            "base_url": self.url.text().strip(),
-            "model": self.model.text().strip(),
-            # 输入框为空表示“不修改/不覆盖”，保留草稿里已录入但尚未保存的 Key；
-            # 否则 _load_provider_ui() 清空输入框后会把草稿 Key 覆盖成空。
-            "key": key_text if key_text else existing.get("key", ""),
-            "timeout": float(self.timeout.value()),
-            "temperature": float(self.temperature.value()),
-            "max_tokens": int(self.tokens.value()),
-            "effort": str(self.effort.currentData() or "medium"),
-            "verify_ssl": not self.skip_ssl.isChecked(),
-        }
+    def focus_group(self) -> str:
+        """「到配置全景里改」翻到哪一个：选中的那个；新加的还没存，页面上没有它，就翻到使用中的。"""
+        chosen = self.provider_combo.currentData()
+        return model_services.group_id(chosen if chosen in self._saved() else self._in_use())
 
-    def _load_provider_ui(self, provider_id: str) -> None:
-        p = self.settings.providers.get(provider_id)
-        if p is None:
-            return
-        draft = self._provider_drafts.get(provider_id, {})
-        self.settings.active_provider = provider_id
-        self.name.setText(draft.get("name") if draft.get("name") is not None else p.name)
-        self.url.setText(draft.get("base_url") if draft.get("base_url") is not None else p.base_url)
-        self.model.setText(draft.get("model") if draft.get("model") is not None else p.model)
-        self.key.setText(draft.get("key") or self._stored_key(p))
-        self.key_reveal.setChecked(False)           # 换一项就重新遮上
-        self.timeout.setValue(int(draft.get("timeout", p.timeout)))
-        self.temperature.setValue(float(draft.get("temperature", p.temperature)))
-        self.tokens.setValue(int(draft.get("max_tokens", p.max_tokens)))
-        self.effort.setCurrentData(str(draft.get("effort", p.effort) or "medium"))
-        self.skip_ssl.setChecked(not bool(draft.get("verify_ssl", p.verify_ssl)))
-        self._update_provider_buttons()
-
-    def _on_provider_changed(self, _index: int = -1) -> None:
-        if self._loading_provider:
-            return
-        self._capture_current_draft()
-        pid = self.provider_combo.currentData()
-        if pid and pid in self.settings.providers:
-            self._load_provider_ui(pid)
-        self._set_provider_hint(t("settings.ai.pick_model_service_edit_switch"))
-
-    def _new_provider_id(self) -> str:
-        # 避免复用已删除的 provider_id：否则保存合并时新建项会被删除集合过滤掉。
-        used = set(self.settings.providers) | set(self._deleted_provider_ids)
-        i = len(self.settings.providers) + 1
-        while f"api-{i}" in used:
-            i += 1
-        return f"api-{i}"
-
+    # ------------------------------------------------------------ 加和删（存的时候才生效）
     def _add_provider(self) -> None:
-        self._capture_current_draft()
-        base = self.settings.active_config
-        new_id = self._new_provider_id()
-        new = self._provider_config_type(
-            new_id,
-            name=t("settings.ai.name_copy", name=base.name),
-            base_url=base.base_url,
-            chat_path=base.chat_path,
-            model=base.model,
-            api_key_ref=f"provider/{new_id}",
-            timeout=base.timeout,
-            temperature=base.temperature,
-            max_tokens=base.max_tokens,
-            effort=base.effort,
-            verify_ssl=base.verify_ssl,
-        )
-        self.settings.providers[new_id] = new
-        self._provider_drafts[new_id] = {
-            "name": new.name,
-            "base_url": new.base_url,
-            "model": new.model,
-            "key": "",
-            "timeout": new.timeout,
-            "temperature": new.temperature,
-            "max_tokens": new.max_tokens,
-            "effort": new.effort,
-            "verify_ssl": new.verify_ssl,
-        }
-        self._loading_provider = True
-        try:
-            self._add_provider_row(new)
-            self.provider_combo.setCurrentIndex(self.provider_combo.count() - 1)
-        finally:
-            self._loading_provider = False
-        self.settings.active_provider = new_id
-        self._load_provider_ui(new_id)
-        self._update_provider_buttons()
-        # 告诉用户下一步，并把名称全选：直接打字就替换掉「副本」
-        self._set_provider_hint(t("settings.ai.added_next_step", name=self.name.text()))
-        self.name.setFocus(Qt.FocusReason.OtherFocusReason)
-        self.name.selectAll()
+        """照选中的那个抄一份（同一家换个模型最常见），Key 不抄。"""
+        base = self._services()[self.provider_combo.currentData()]
+        service_id = model_services.new_id({*self._saved(), *self._added, *self._deleted})
+        made = model_services.copy_of(base, service_id, t("settings.ai.name_copy", name=str(base.get("name") or "")))
+        self._added[service_id] = made
+        self._fill(service_id)
+        self._list_row.hint_label.setText(t("settings.ai.added_next_step", name=made["name"]))
 
     def _delete_provider(self) -> None:
-        if len(self.settings.providers) <= 1:
+        service_id = self.provider_combo.currentData()
+        if service_id in (None, self._in_use()):
             return
-        pid = self.provider_combo.currentData()
-        if not pid or pid not in self.settings.providers:
-            return
-        self.settings.providers.pop(pid, None)
-        self._provider_drafts.pop(pid, None)
-        self._deleted_provider_ids.add(pid)
-        self._loading_provider = True
-        try:
-            self.provider_combo.clear()
-            for p in self.settings.providers.values():
-                self._add_provider_row(p)
-            self.settings.active_provider = next(iter(self.settings.providers))
-            self.provider_combo.setCurrentData(self.settings.active_provider)
-        finally:
-            self._loading_provider = False
-        self._load_provider_ui(self.settings.active_provider)
-        self._update_provider_buttons()
-
-    def _update_provider_buttons(self) -> None:
-        self.delete_provider_btn.setEnabled(len(self.settings.providers) > 1)
-
-    def _apply_draft_to_provider(self, provider_id: str) -> None:
-        p = self.settings.providers.get(provider_id)
-        draft = self._provider_drafts.get(provider_id)
-        if p is None or not draft:
-            return
-        if draft.get("name"):
-            p.name = draft["name"]
-        p.base_url = draft.get("base_url") or p.base_url
-        p.model = draft.get("model") or p.model
-        p.timeout = float(draft.get("timeout", p.timeout))
-        p.temperature = float(draft.get("temperature", p.temperature))
-        p.max_tokens = int(draft.get("max_tokens", p.max_tokens))
-        p.effort = str(draft.get("effort", p.effort) or "medium")
-        p.verify_ssl = bool(draft.get("verify_ssl", p.verify_ssl))
-        key = str(draft.get("key") or "")
-        if key and key != self._stored_key(p):     # 输入框里是原样的 Key：不重写钥匙串
-            p.api_key_ref = p.api_key_ref or f"provider/{provider_id}"
-            if not self._secret_store_type().set(p.api_key_ref, key):
-                p.api_key = key
-                QMessageBox.warning(self, t("settings.ai.secure_storage_unavailable"), t("settings.ai.system_secure_storage_can_t"))
-
-    def provisional_config(self):
-        provider = self.settings.active_config
-        return self._provider_config_type(
-            provider.provider_id,
-            self.name.text().strip() or provider.name,
-            self.url.text().strip(),
-            provider.chat_path,
-            self.model.text().strip(),
-            provider.api_key_ref,
-            # 表单未填时回退钥匙串：凭据默认存系统钥匙串，直接读 api_key 为空
-            self.key.text() or provider.api_key or self._secret_store_type().get(provider.api_key_ref),
-            float(self.timeout.value()),
-            float(self.temperature.value()),
-            int(self.tokens.value()),
-            verify_ssl=not self.skip_ssl.isChecked(),
-            api_format=provider.api_format,
-            effort=str(self.effort.currentData() or "medium"),
-        )
-
-    def _form_differs_from_saved(self) -> bool:
-        """表单里这一项和聊天 / 灵动岛此刻在用的（盘上的 ``active_provider``）连接是否不同。
-
-        只比影响连接的字段（地址、模型、Key、证书校验）：名称改了不影响连不连得上。
-        """
-        pid = self.provider_combo.currentData()
-        if pid != self._in_use_provider:
-            return True                         # 选中的不是在用的那一项：保存后才切过去
-        saved = self.config.chat_settings().providers.get(pid)
-        if saved is None:
-            return True                         # 新加的，还没写进配置
-        key = self.key.text()
-        stored_key = self._secret_store_type().get(saved.api_key_ref) or saved.api_key
-        return (self.url.text().strip() != saved.base_url
-                or self.model.text().strip() != saved.model
-                or (bool(key) and key != stored_key)
-                or self.skip_ssl.isChecked() == bool(saved.verify_ssl))
-
-    def _run_test(self) -> None:
-        if self._test_thread is not None and self._test_thread.is_alive():
-            return
-        self._tested_unsaved = self._form_differs_from_saved()
-        self.test_button.setEnabled(False)
-        self.test_button.setText(t("settings.ai.testing"))
-        self.test_result.setText(t("settings.ai.connecting_model_service"))
-        self._test_thread = threading.Thread(
-            target=self._run_test_worker,
-            args=(self.provisional_config(),),
-            daemon=True,
-            name="pet-modern-settings-connection-test",
-        )
-        self._test_thread.start()
-
-    def _run_test_worker(self, provider) -> None:
-        try:
-            result = self._test_connection(provider, timeout=10.0)
-        except Exception as exc:
-            # 无论测试抛什么都要把结果送回去：否则这个线程悄悄死掉，按钮永远停在
-            # 「测试中…」（且是禁用态），只能关掉设置窗口重开。
-            result = (False, t("settings.ai.test_failed_exc", exc=exc))
-        # 对话框可能在测试在飞时被关闭销毁（WA_DeleteOnClose）：直接
-        # self.test_done.emit 会对已删 C++ 对象 RuntimeError。
-        _safe_emit(self, "test_done", *result)
-
-    def _on_test_done(self, ok: bool, message: str) -> None:
-        self.test_button.setEnabled(True)
-        self.test_button.setText(t("settings.ai.test_connection"))
-        if ok and self._tested_unsaved:
-            # 2026-11-14：测试通过了，岛还是红的——岛查的是已保存的那一项。说清楚要保存。
-            message = f"{message}\n{t('settings.ai.test_ok_not_saved')}"
-        self.test_result.setText(message)
-        self.test_result.setStyleSheet("color: #16843b;" if ok else "color: #c9362b;")
-        self._test_thread = None
+        self._added.pop(service_id, None)
+        self._deleted.append(service_id)        # 没存过的也记下：它的 id 不再给后面新加的用
+        self._fill(self._in_use())
 
     def save(self) -> None:
-        # 保存前基于磁盘最新配置重取快照：别的进程
-        # 可能在本窗口打开期间改过 Provider 结构；先保留本窗口的 provider 草稿/
-        # 新增/删除，再与磁盘快照合并，避免覆盖其它窗口新增的结构。
-        old_settings = self.settings
-        self._capture_current_draft()
-        self.settings = self.config.chat_settings()
-        for pid in list(self.settings.providers):
-            if pid in self._deleted_provider_ids:
-                self.settings.providers.pop(pid, None)
-        for pid, provider in old_settings.providers.items():
-            if pid not in self.settings.providers and pid not in self._deleted_provider_ids:
-                self.settings.providers[pid] = provider
-        active_pid = self.provider_combo.currentData()
-        if active_pid in self.settings.providers:
-            self.settings.active_provider = active_pid
-        elif self.settings.providers:
-            self.settings.active_provider = next(iter(self.settings.providers))
-        for pid in list(self.settings.providers):
-            self._apply_draft_to_provider(pid)
-        # 保存后选中的那一项就是聊天在用的：「使用中」标记跟过去，各项文字换成存下的值
-        self._in_use_provider = self.settings.active_provider
-        self._relabel_providers()
-        self._set_provider_hint(t("settings.ai.pick_model_service_edit_switch"))
-        # 人设与我、交流方式在配置全景里改：上面重取的快照里是什么就存回什么
-        self.config.set_chat_settings(self.settings)
+        """宿主窗口写盘前叫：把增删合进配置（它刚重读过盘上的）。没有增删就一个字不碰。"""
+        selected = self.provider_combo.currentData()
+        model_services.apply_list(self.config, self._added, self._deleted)
+        self._added = {}
+        self._fill(selected)                    # 页面上改过的名字、换过的「使用中」也跟着显示出来
+        self._list_row.hint_label.setText(t("settings.ai.list_hint"))

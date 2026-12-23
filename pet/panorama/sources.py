@@ -15,6 +15,7 @@ from typing import Callable
 
 from .. import data_stores as ds
 from .. import minimax_tts
+from ..model_services import group_id as service_settings
 from .. import settings_table
 from ..i18n import t
 from . import activity, features, files, memory_scope, places
@@ -330,7 +331,7 @@ def model_services(g: Graph, f: dict) -> None:
                       [L("fact.effort"), p["effort"]], [L("fact.protocol"), p["api_format"]],
                       [L("fact.key"), L("key.where", ref=p["key_ref"], tail=key["tail"]) if key["present"] else L("key.missing")],
                       [L("fact.health"), (health["detail"] or L("health.none")) if p["active"] else L("health.only_active")]],
-               source=_src(f["cfg_path"], f"chat.providers.{p['id']}"), page=L("page.ai_services"))
+               source=_src(f["cfg_path"], f"chat.providers.{p['id']}"), settings=service_settings(p["id"]))
         if not key["present"]:
             g.quest("bad", L("quest.no_key", name=p["name"]), f"prov_{p['id']}")
         elif p["active"] and health["state"] == "bad":

@@ -33,8 +33,8 @@ python -m venv .venv
    肥鱼会在 `~/.claude/settings.json` 里登记几条 hook。
 3. 新开一个 Claude Code 对话并提问，桌面上就会出现它的那条小鱼。
 
-想让肥鱼自己的聊天用 Claude：设置 → **AI 与对话**，服务商地址填 `https://api.anthropic.com`，
-填入 API Key，模型留空即用 `claude-sonnet-5`。
+想让肥鱼自己的聊天用 Claude：右键肥鱼 → **配置全景**，点使用中的那个模型服务的磁贴 → **设置**，API 地址（在「高级」里）
+填 `https://api.anthropic.com`，模型填 `claude-sonnet-5` 这样的 Claude 模型名，再贴上 API Key 保存。
 
 界面语言在 **设置 → 常规 → 语言 / Language** 里切换（中文 / English）。
 

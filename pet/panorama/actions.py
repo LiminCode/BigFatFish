@@ -19,7 +19,7 @@ import weakref
 from pathlib import Path
 from typing import Callable
 
-from .. import chat_background, github_check, minimax_tts, personal_vault, tts_health, vault_sync
+from .. import chat_background, github_check, minimax_tts, model_services, personal_vault, tts_health, vault_sync
 from ..i18n import t
 from .. import settings_table as st
 from ..click_sound import play_sound, resolve_builtin_sound
@@ -51,6 +51,9 @@ OPEN_ISLAND_ICONS_ACTION = "open_island_icons"
 PICK_CHAT_BACKGROUND_ACTION = "pick_chat_background"
 #: GitHub Token 旁边的「检查」：克隆在不在、Token 认不认、让不让推
 CHECK_VAULT_ACTION = "check_vault"
+#: 模型服务的 API Key 旁边的「测试连接」
+CHECK_SERVICE_ACTION = "check_service"
+CHECK_SERVICE_TIMEOUT_S = 10.0
 
 
 def _only(body, group_id: str, setting_id: str) -> dict:
@@ -193,6 +196,51 @@ def check_vault(repo_dir_of: Callable[[], str], on_gui: Callable[[Callable[[], o
             return {"state": "busy"}
         try:
             return {"state": check(str(on_gui(repo_dir_of)), token())}
+        finally:
+            running.release()
+
+    run.off_gui = True
+    return run
+
+
+def check_service(config_of: Callable[[], object], on_gui: Callable[[Callable[[], object]], object], *,
+                  test: Callable | None = None, passed: Callable[[], object] | None = None) -> Callable[[object], dict]:
+    """「测试连接」：按这个模型服务**存着的**地址、模型和 Key 发一个最小的请求。回 ``works`` / ``refused``（带 ``message``：
+    对方怎么说的）/ ``busy``。页面上打了一半、还没存的不参与——存下的那一份才是聊天真正在用的。
+
+    要联网，不占界面线程，只回去读一下配置。回答里不会有 Key：对方把它抄在报错里也会被抹掉；测试自己抛的异常只报类型
+    （它的文字里可能带着请求头）。``passed``：测的是使用中的那个、而且通了时在界面线程上叫一声（岛上的体检结论跟着改）。"""
+    running = threading.Lock()
+
+    def run(body) -> dict:
+        gid = body.get("group") if isinstance(body, dict) else None
+        if not isinstance(gid, str) or not gid.startswith(model_services.PREFIX) or body.get("id") != "key":
+            raise ActionError(400, "bad_setting")
+        if not running.acquire(blocking=False):
+            return {"group": gid, "id": "key", "state": "busy", "message": ""}
+        try:
+            try:
+                provider, in_use = on_gui(lambda: model_services.provider(config_of(), gid))
+            except KeyError:
+                raise ActionError(404, "unknown_group") from None
+            try:
+                if test is None:
+                    from ..chat.anthropic_provider import test_connection as probe
+                else:
+                    probe = test
+                ok, message = probe(provider, timeout=CHECK_SERVICE_TIMEOUT_S)
+            except Exception as exc:  # noqa: BLE001 - 不论抛什么都要给页面一个回答
+                log.warning("配置全景：测试模型服务 %s 时出错（%s）", gid, type(exc).__name__)
+                ok, message = False, type(exc).__name__
+            message = str(message)
+            if provider.api_key:
+                message = message.replace(provider.api_key, "…")
+            if ok and in_use and passed is not None:
+                try:
+                    on_gui(passed)
+                except Exception:  # noqa: BLE001 - 岛没跟上不算测试失败
+                    log.info("配置全景：测试通过之后没能更新体检结论", exc_info=True)
+            return {"group": gid, "id": "key", "state": "works" if ok else "refused", "message": message}
         finally:
             running.release()
 

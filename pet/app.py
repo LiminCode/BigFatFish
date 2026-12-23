@@ -790,9 +790,11 @@ class PetInstance:
 
     # ------------------------------------------------------------ 设置
     def open_chat_settings(self) -> None:
-        """「AI 设置」（菜单、托盘、聊天里鉴权失败的提醒）：打开设置窗口的「AI 与对话」那一页。"""
+        """「AI 设置」（菜单、托盘、聊天里鉴权失败的提醒）：打开配置全景，直接翻到使用中的那个模型服务。"""
         if self.enable_chat:
-            self.open_modern_settings("AI 与对话")
+            from .model_services import group_id
+
+            self.shell.open_config_panorama(focus=group_id(self.config.chat_settings().active_provider))
 
     def _refresh_chat_windows(self) -> None:
         """Refresh both independently styled chat windows after shared settings change."""
@@ -2606,6 +2608,7 @@ class AppShell:
             self._api_key_monitor = ApiKeyMonitor(
                 self.config, chat_enabled=bool(getattr(self, "enable_chat", True)), parent=self.island)
             self._api_key_monitor.status_changed.connect(self.island.set_api_status)
+            self._api_key_monitor.status_changed.connect(self._panorama_health_changed)
             # 信息槽「今日用量」的数据来源（同样挂在岛下面）
             from .claude_usage_monitor import ClaudeUsageMonitor
 
@@ -2820,9 +2823,7 @@ class AppShell:
             return
         island.set_last_message(text)
         island.notify_event("reply")
-        monitor = self._live_api_key_monitor()
-        if monitor is not None:
-            monitor.note_success()  # 回复都到了：API 肯定是通的
+        self._model_service_works()  # 回复都到了：API 肯定是通的
         # 肥鱼隐藏时岛是唯一常驻交互面：回复到达在岛上弹预览气泡（不抢焦点，
         # 超时自动收回）。岛气泡在场时跳过——多半是气泡自己刚回完话，别再弹。
         if not self._aggregate_pet_visible() and self._island_chat_available():
@@ -3866,6 +3867,9 @@ class AppShell:
                          # GitHub 与知识库：Token 旁边的「检查」（联网，只回界面线程读目录）
                          panorama_actions.CHECK_VAULT_ACTION: panorama_actions.check_vault(
                              vault_repos["personal"], lambda work: self._panorama_service.on_gui(work)),
+                         # 模型服务：Key 旁边的「测试连接」。使用中的那个通了，岛上的连接图标不用等下一次体检
+                         panorama_actions.CHECK_SERVICE_ACTION: panorama_actions.check_service(
+                             lambda: self.config, lambda work: self._panorama_service.on_gui(work), passed=self._model_service_works),
                          panorama_actions.CHECK_VOICE_ACTION: panorama_actions.check_voice(
                              lambda: tts_settings.normalize(self.config.get(tts_settings.CONFIG_KEY)),
                              lambda work: self._panorama_service.on_gui(work),
@@ -3938,6 +3942,17 @@ class AppShell:
         """岛上那个体检器对「使用中的模型服务」的最近结论；没有体检器（没开岛）就是不知道。"""
         monitor = self._live_api_key_monitor()
         return (str(monitor.state), str(monitor.detail)) if monitor is not None else ("unknown", "")
+
+    def _model_service_works(self) -> None:
+        monitor = self._live_api_key_monitor()
+        if monitor is not None:
+            monitor.note_success()
+
+    def _panorama_health_changed(self, *_verdict) -> None:
+        """体检器改口了：配置全景上「使用中的模型服务」那条线跟着变（没开过页面就没有服务，什么都不做）。"""
+        service = getattr(self, "_panorama_service", None)
+        if service is not None and shiboken6.isValid(service):
+            service.health_changed()
 
     def _live_api_key_monitor(self):
         """API 体检器；没建过或已随岛销毁返回 None。"""

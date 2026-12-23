@@ -21,18 +21,21 @@ def open_in_panorama(dialog, group_id: str) -> bool:
     return command.write_command(dialog.config.dir, command.CMD_OPEN_PANORAMA, focus=group_id)
 
 
-def moved_row(dialog, group_id: str) -> SettingRow:
-    """「搬走了」那一行；按钮挂在 ``dialog.<组 id>_open_panorama`` 上。点过之后说明换成「已经请肥鱼打开了」或写不成的原因。"""
-    group = settings_table.group(group_id)
+def moved_row(dialog, group_id: str, *, group=None, focus=None) -> SettingRow:
+    """「搬走了」那一行；按钮挂在 ``dialog.<组 id>_open_panorama`` 上。点过之后说明换成「已经请肥鱼打开了」或写不成的原因。
+
+    同一种组有好几个时（模型服务）：``group`` 给样板，``focus()`` 在点的那一刻说翻到哪一个；这时 ``group_id`` 只是这一行的名字。"""
+    settings = settings_table.shown(settings_table.group(group_id)) if group is None else group.settings
+    group = group or settings_table.group(group_id)
     name = t(group.title_key)
     button = TiltButton(t("settings.moved.open"), dialog)
     button.setAccessibleName(t("settings.moved.open_accessible", name=name))
     row = SettingRow(f"{group_id}_moved", t("settings.moved.title"), t("settings.moved.hint", name=name), button)
     # 搜索别名：这一组里每一项的标题。用户照旧名字搜（「报时频率」），设置窗口的搜索就落到这一行上，按钮带他过去
-    row.setProperty("searchAliases", " ".join(t(settings_table.title_key(group, setting)) for setting in settings_table.shown(group)))
+    row.setProperty("searchAliases", " ".join(t(settings_table.title_key(group, setting)) for setting in settings))
 
     def clicked() -> None:
-        sent = open_in_panorama(dialog, group_id)
+        sent = open_in_panorama(dialog, focus() if focus is not None else group_id)
         row.hint_label.setText(t("settings.moved.sent" if sent else "settings.moved.not_sent"))
 
     button.clicked.connect(clicked)

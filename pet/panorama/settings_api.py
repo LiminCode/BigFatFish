@@ -43,9 +43,9 @@ class SettingsError(Exception):
         self.status, self.code, self.detail = status, code, detail
 
 
-def _group(group_id: str) -> st.Group:
+def _group(config, group_id: str) -> st.Group:
     try:
-        return st.group(str(group_id))
+        return st.resolve(config, str(group_id))
     except KeyError:
         raise SettingsError(404, "unknown_group") from None
 
@@ -74,7 +74,7 @@ def describe(group: st.Group, raw, secret_get: SecretGet | None = None) -> dict:
     available = st.is_available(group)
     offered = {setting.id: _choices(setting, current.get(setting.id)) for setting in st.shown(group)}
     return {
-        "group": group.id, "title": _text(group.title_key), "zone": group.zone, "available": available,
+        "group": group.id, "title": " · ".join(filter(None, (_text(group.title_key), group.name))), "zone": group.zone, "available": available,
         "unavailable": "" if available else _text(group.unavailable_text), "help": _text(group.help),
         "version": st.version(group, raw),
         "settings": [{
@@ -84,7 +84,7 @@ def describe(group: st.Group, raw, secret_get: SecretGet | None = None) -> dict:
             "choices": offered[setting.id][0], "commit": setting.commit_policy, "disclosure": setting.disclosure,
             "depends_on": setting.depends_on, "builtin": setting.builtin(effective) if setting.builtin else None,
             "min": setting.bounds[0] if setting.bounds else None, "max": setting.bounds[1] if setting.bounds else None,
-            "unit": _text(setting.unit),
+            "step": setting.step, "one_way": setting.one_way, "unit": _text(setting.unit),
             "labels": offered[setting.id][1],
             "fields": [{"id": name, "title": _text(key)} for name, key in setting.fields],
             "action": setting.action, "more_actions": list(setting.more_actions), "plain": setting.plain,
@@ -93,18 +93,19 @@ def describe(group: st.Group, raw, secret_get: SecretGet | None = None) -> dict:
 
 
 def read(config, group_id: str, *, secret_get: SecretGet | None = None) -> dict:
-    group = _group(group_id)
+    group = _group(config, group_id)
     return describe(group, st.stored(group, config), secret_get)
 
 
 def write(config, group_id: str, body, *, audit, source: str = "page", secret_get: SecretGet | None = None,
           secret_set: SecretSet | None = None) -> dict:
     """按页面提交的 ``{"base": 版本, "changes": {项: 值}}`` 改这一组。成功返回新的描述，外加 ``changed``（真的变了的那几项）。"""
-    group = _group(group_id)
+    group = _group(config, group_id)
     if not isinstance(body, dict) or not isinstance(body.get("base"), str) or not isinstance(body.get("changes"), dict) \
             or not body["changes"]:
         raise SettingsError(400, "bad_request")
     config.reload()                                         # 先吸收盘上别的进程存下的改动
+    group = _group(config, group_id)                        # 按配置现生成的组（模型服务）可能刚在别处变了、删了
     raw = st.stored(group, config)
     if body["base"] != st.version(group, raw):
         raise SettingsError(409, "stale", current=describe(group, raw, secret_get))
@@ -126,6 +127,7 @@ def write(config, group_id: str, body, *, audit, source: str = "page", secret_ge
             st.store(group, config, previous, changed)      # 没存上：内存里的值退回去，免得运行中的功能用上没落盘的设置
             raise SettingsError(500, "save_failed")
         audit.append([{"group": group.id, "setting": key, "old": before[key], "new": after[key], "source": source} for key in changed])
+    group = _group(config, group_id)                        # 改了地址，有哪几项也可能跟着变
     return {"changed": changed, **describe(group, st.stored(group, config), secret_get)}
 
 

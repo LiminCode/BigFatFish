@@ -20,7 +20,6 @@ from pet.config import Config  # noqa: E402
 from pet.modern_settings_dialog import (  # noqa: E402
     ModernSettingsDialog,
     SettingRow,
-    SettingsDisclosureHeader,
     SettingsTabContainer,
 )
 
@@ -124,29 +123,6 @@ def capture(args: argparse.Namespace) -> None:
             if not dialog.grab().save(str(target)):
                 raise RuntimeError(f"failed to save screenshot: {target}")
 
-        if args.expanded_ai:
-            ai_index = next(
-                index
-                for index in range(dialog.sidebar.count())
-                if dialog.sidebar.item(index).text() == "AI 与对话"
-            )
-            dialog.sidebar.setCurrentRow(ai_index)
-            page = dialog.pages.currentWidget()
-            header = next(
-                item
-                for item in dialog.findChildren(SettingsDisclosureHeader)
-                if item.text() == "生成参数（高级）" and page.isAncestorOf(item)
-            )
-            if not header.isChecked():
-                header.click()
-            scroll = page.findChild(QScrollArea, "settingsScroll")
-            if scroll is not None:
-                header_y = header.mapTo(scroll.widget(), QPoint(0, 0)).y()
-                scroll.verticalScrollBar().setValue(max(0, header_y - 48))
-            app.processEvents()
-            target = destination / "08-AI 与对话-高级展开.png"
-            if not dialog.grab().save(str(target)):
-                raise RuntimeError(f"failed to save screenshot: {target}")
         if args.menu_details:
             menu_index = next(
                 index
@@ -277,7 +253,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--width", type=int, default=1100)
     parser.add_argument("--height", type=int, default=760)
     parser.add_argument("--dark", action="store_true")
-    parser.add_argument("--expanded-ai", action="store_true")
     parser.add_argument("--font-scale", type=float, default=1.0)
     parser.add_argument("--extreme-copy", action="store_true")
     parser.add_argument("--expanded-toggles", action="store_true")

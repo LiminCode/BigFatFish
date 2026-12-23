@@ -16,7 +16,8 @@
 | `pet/settings_focus.py` | 设置已开着时按锁文件的 pid 找到那扇窗并调到前台 |
 | `pet/settings_moved.py` | `moved_row`：搬到配置全景的那一组在原处留的一行跳转；行上带搜索别名（那一组每一项的标题），搜旧名字会落到这一行 |
 | `pet/settings_standalone.py` | 设置进程没有肥鱼窗口可读几何：读 runtime 状态文件避让肥鱼。原来的本地试听宿主 2026-12-20 随语音两组搬走删了 |
-| `pet/chat/ai_settings_page.py` | AI 页：模型服务列表、API Key、连接测试。这些只在这一页改（人设、关于我、两个「聊天能不能查」的开关 2026-12-23 搬到了配置全景）；菜单 / 托盘的「AI 设置」和聊天里鉴权失败的提醒都经 `PetInstance.open_chat_settings` 打开它（旧的 `ChatSettingsDialog` 弹窗 2026-12-22 删了） |
+| `pet/chat/ai_settings_page.py` | AI 页里剩下的模型服务列表：只管加和删，保存时合进盘上最新的配置（各项设置和「使用中」2026-12-23 搬到了配置全景） |
+| `pet/model_services.py` | 每个模型服务一组设置，按配置现生成（见「按配置现生成的组」）；加和删合进配置的那几步也在这里 |
 | `pet/tray_icon.py` | 自定义托盘图标的读取与裁剪（托盘、灵动岛头像共用 `fit_icon_pixmap`） |
 | `pet/menu_layout.py` | 菜单布局树：校验、把新版默认项并进用户编排、解析成可渲染的节点 |
 | `pet/menu_templates/modern-default-v1.json` | 新版菜单的默认布局树；`modern.json` / `legacy.json` 现在只提供模板切换那一项的文字 |
@@ -76,14 +77,16 @@
 
 ### 模型服务列表与 API Key
 
-- 「模型服务」是 `ProviderList`（`QListWidget`），接口与 `ModernSelect` 同名同义，页面里挂在 `provider_combo` 上的增删改逻辑不用动。
-  每行「名称 · 模型」，随名称 / 模型输入框实时变；点一行，下面「模型与连接」编辑的就是它。
-- 「（使用中）」标的是**盘上的 `active_provider`**，不是当前选中行；选中只表示「正在编辑」。保存时选中的那一项成为 `active_provider`。
-- 「添加」复制当前项（同一家服务商换模型最常见），名称全选等着被改。
-- Key 存系统钥匙串，条目名 `provider/<id>`；钥匙串不可用时只在本次运行的内存里，写盘前剔除，
-  `reload()` 也不会把内存里的 Key 冲成空。
-- Key 输入框打开时遮着填好已存的 Key，「显示 / 隐藏」切明文，换一行自动遮回。保存语义：
-  **和已存的一样 → 不重写钥匙串；清空 → 不改（不会删 Key）；改了 → 只写这一项**。
+- 每个服务的名称、模型、Key、思考力度、「使用中」、地址、超时……在配置全景里改：点那个服务的磁贴 →「设置」。菜单 / 托盘的「AI 设置」和
+  聊天里鉴权失败的提醒经 `PetInstance.open_chat_settings` 直接翻到**使用中**的那一个。机制见下面「按配置现生成的组」。
+- 设置窗口里只剩列表（`ProviderList`，每行「名称 · 模型」，「（使用中）」标的是盘上的 `active_provider`）和「添加 / 删除」，等下一步搬走。
+  行下面的「到配置全景里改」翻到选中的那个；新加的还没存，页面上没有它，就翻到使用中的。
+- 「添加」照选中的那个抄一份（同一家服务商换模型最常见），**Key 不抄**；使用中的那个和最后一个不能删。
+- 加和删先攒着，保存时 `model_services.apply_list` 合进**刚重读过的**配置：只加没有的、只删有的；窗口开着的时候页面上刚把要删的那个
+  换成使用中，就不删它。没有增删时这扇窗一个字不碰 `chat`。
+- 新的 id 不复用刚删掉的（它的 Key 还在钥匙串里，不能让新服务接过去）。
+- Key 存系统钥匙串，条目名 `provider/<id>`；存不进就明说没存上（[ADR 0034](adr/0034-secrets-go-in-through-the-page.md)）。旧版本留在内存里的
+  明文写盘前仍会剔除，`reload()` 也不会把它冲成空。
 - 以前每个服务商还有一组「视觉模型 / 视觉地址 / 视觉 Key」，只给看屏幕用；2026-11-18 随看屏幕删掉（ADR 0016）。
   旧配置里的这几项加载时丢掉，下次保存从文件里消失。钥匙串里以前存过的 `provider/<id>/vision` 条目没人再读，也没有自动删。
 
@@ -235,8 +238,22 @@
   GitHub 与知识库 `vault`（2026-12-23，两处合成一组：克隆目录从个人助理那组挪来，GitHub Token 从设置窗口「AI 与对话 → 连接器」搬来）——
   和个人助理同一个 `personal` 键，各自在 `not_editable` 里写明另一半；它要排在个人助理后面（`group_for_config_key("personal")` 仍指那一组）。
   人设与我 `chat_persona`（2026-12-23 从设置窗口「AI 与对话」搬来）——人设（清空 = 内置的那一段）、关于我、聊天时能不能查知识库 / GitHub。
-  和模型服务同在 `chat` 键下，见下面「和别人共用一个键的组」。模型服务还在设置窗口。
-- **和别人共用一个键的组（`Group(..., shared=True)`，2026-12-23）**：`chat` 键下还有模型服务（含只在内存里的明文 Key）。这一组的
+  和模型服务同在 `chat` 键下，见下面「和别人共用一个键的组」。
+- **按配置现生成的组（2026-12-23，模型服务）**：有几个服务要看配置，写不进静态的 `GROUPS`。`settings_table.resolve(config, id)` 先查表，
+  查不到再问 `pet/model_services.py`；id 是 `model_service.<服务 id>`（用点号：本机服务的路径参数不收 `%`，冒号会被浏览器编码）。
+  不缓存，每次按此刻的配置生成；写入时重读配置之后再生成一次（服务可能刚在别处删了，回 404 `unknown_group`，页面说「已经不在了」），
+  存完再生成一次（改了地址，有哪几项会跟着变）。凡是手里只有组 id 的地方都用 `resolve`，不要用 `group`。
+  - 存在哪：`Group(..., within=("providers", id))`——`config_key` 下更深的一层，和 `shared` 一样只换改了的那几个键。
+  - 标题后面带上是哪一个：`Group.name`。磁贴上的东西靠探针，所以 `reprobe="win"`。
+  - 只有 Claude 有「思考力度」，只有别家有 Temperature 和最大输出：用 `Setting.available`，走不走 Claude 通道由 `uses_anthropic` 判断。
+  - 「使用中」是 `outside`（存在 `chat.active_provider`）加 `one_way`：只能打开，开着时灰着，硬关报 `one_way`。版本里有它，
+    所以换过使用中的之后，另一扇还开着的面板先回 409。
+  - 历史长度、接口路径、接口格式不放出来，留在配置文件里。
+  - 守卫：`tests/test_settings_model_service_group.py`。
+- **数字可以有小数（`Setting.step`）、存之前再问一句（`Setting.check`）**：上下限都是整数的数字页面上只收整数，要收小数就写 `step`
+  （Temperature 是 0.1）。`check(值) -> 错误代码` 给「功能的 `normalize` 什么都收、但存下去功能就坏了」的项用：空的模型名 `empty_text`、
+  不完整的地址 `bad_url`；代码对应页面文字 `form_err_<代码>`，要登记进 `render.PAGE_KEYS`。
+- **和别人共用一个键的组（`Group(..., shared=True)`，2026-12-23）**：`chat` 键下还有模型服务（可能含旧版本留在内存里的明文 Key）。这一组的
   `normalize` 只给出自己那几项，所以邻居不进版本、不进审计、不从接口漏出去；`store` 只换改了的那几个键，邻居（连这个版本不认识的键）原样留着，
   存不上时把原来没有的键删回去。`not_editable` 的做法（`agent_link`、`memory_distill`）是整块换掉，只适合键下全是设置表认识的东西的时候。
   项的 `id` 不能带点号。守卫：`tests/test_settings_chat_persona_group.py`。
