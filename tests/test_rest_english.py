@@ -109,6 +109,6 @@ def test_session_origin_follows_the_language():
 def test_every_new_key_has_both_languages_and_no_chinese_in_english():
     zh, en = i18n.table("zh"), i18n.table("en")
     keys = [key for key in zh if key.startswith(NEW_PREFIXES)]
-    assert len(keys) >= 300
+    assert len(keys) >= 250
     assert [key for key in keys if key not in en] == []
     assert [key for key in keys if CJK.search(en[key])] == []

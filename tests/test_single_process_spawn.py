@@ -448,12 +448,10 @@ def test_exit_window_closes_subwindows(tmp_path, app, monkeypatch):
     sub_legacy = _Subwindow()
     sub_modern = _Subwindow()
     sub_quick = _Subwindow()
-    sub_settings = _Subwindow()
     sub_mod_settings = _Subwindow()
     shell.instance.legacy_chat_window = sub_legacy
     shell.instance.modern_chat_window = sub_modern
     shell.instance.quick_chat = sub_quick
-    shell.instance.chat_settings_dialog = sub_settings
     shell.instance.modern_settings_dialog = sub_mod_settings
     shell.instance.chat_window = sub_legacy
     closed = []
@@ -474,14 +472,13 @@ def test_exit_window_closes_subwindows(tmp_path, app, monkeypatch):
     shell._on_window_exit_requested(shell.instance)
 
     # 从属窗全部被 close + deleteLater 调度
-    assert set(closed) == {sub_legacy, sub_modern, sub_quick, sub_settings, sub_mod_settings}
+    assert set(closed) == {sub_legacy, sub_modern, sub_quick, sub_mod_settings}
     # 三聊天窗 live session 被保存（P0-2）
     assert len(saves) == 3
     # 实例引用被清空（P1-5 防止 writer 复活的关键——窗口被解除持有/复用）
     assert shell.instance.legacy_chat_window is None
     assert shell.instance.modern_chat_window is None
     assert shell.instance.quick_chat is None
-    assert shell.instance.chat_settings_dialog is None
     assert shell.instance.modern_settings_dialog is None
     assert shell.instance.chat_window is None
     # 主窗提升为 sec，未触发 app.quit（第二窗仍在）

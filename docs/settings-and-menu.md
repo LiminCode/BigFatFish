@@ -16,7 +16,7 @@
 | `pet/settings_focus.py` | 设置已开着时按锁文件的 pid 找到那扇窗并调到前台 |
 | `pet/settings_moved.py` | `moved_row`：搬到配置全景的那一组在原处留的一行跳转；行上带搜索别名（那一组每一项的标题），搜旧名字会落到这一行 |
 | `pet/settings_standalone.py` | 设置进程没有肥鱼窗口可读几何：读 runtime 状态文件避让肥鱼。原来的本地试听宿主 2026-12-20 随语音两组搬走删了 |
-| `pet/chat/ai_settings_page.py` | AI 页：模型服务列表、API Key、连接测试 |
+| `pet/chat/ai_settings_page.py` | AI 页：模型服务列表、API Key、连接测试、人设、聊天背景。这些只在这一页改；菜单 / 托盘的「AI 设置」和聊天里鉴权失败的提醒都经 `PetInstance.open_chat_settings` 打开它（旧的 `ChatSettingsDialog` 弹窗 2026-12-22 删了） |
 | `pet/tray_icon.py` | 自定义托盘图标的读取与裁剪（托盘、灵动岛头像共用 `fit_icon_pixmap`） |
 | `pet/menu_layout.py` | 菜单布局树：校验、把新版默认项并进用户编排、解析成可渲染的节点 |
 | `pet/menu_templates/modern-default-v1.json` | 新版菜单的默认布局树；`modern.json` / `legacy.json` 现在只提供模板切换那一项的文字 |
@@ -313,7 +313,7 @@
 - **换控件不换接口**：手风琴沿用旧标签容器的 API，模型服务列表沿用下拉框的方法名——搜索深链、增删改 / 保存逻辑和既有用例都不用动。
 - **托盘图标不做缓存、不复制文件**：配置变更不频繁，缓存要处理「文件被替换」；原文件挪走后回到默认是有意的退路。
 - **有意没做**：系统 reduced-motion 探测（Qt 没有现成 API，倾斜只有几度且不自动运动）；Metro 的全大写标题和动态磁贴；
-  托盘图标「居中裁成方形」；旧的 `ChatSettingsDialog`（`pet/chat/settings_dialog.py`，旧拓扑的 AI 设置）仍是下拉框、Key 框为空；旧版菜单不画软阴影。
+  托盘图标「居中裁成方形」；旧版菜单不画软阴影。
 
 ## 外部格式依赖
 

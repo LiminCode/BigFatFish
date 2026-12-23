@@ -292,7 +292,6 @@ def test_open_modern_settings_falls_back_when_launch_fails(tmp_path, monkeypatch
     owner.shell.open_settings_process = lambda instance: False
     owner.win = mock.Mock()
     owner.modern_settings_dialog = None
-    owner.chat_settings_dialog = None
     created = []
     monkeypatch.setattr(
         settings_mod, "ModernSettingsDialog",
@@ -318,7 +317,6 @@ def test_open_modern_settings_does_not_build_inprocess_dialog_when_launched(tmp_
     owner.shell.open_settings_process = lambda instance: True
     owner.win = mock.Mock()
     owner.modern_settings_dialog = None
-    owner.chat_settings_dialog = None
     created = []
     monkeypatch.setattr(settings_mod, "ModernSettingsDialog", lambda *a, **k: created.append(1))
     owner.open_modern_settings()
@@ -369,7 +367,6 @@ def test_bubble_suppressed_while_external_settings_process_runs(tmp_path):
     owner.shell = AppShell.__new__(AppShell)
     owner.shell._settings_child_active = True
     owner.modern_settings_dialog = None
-    owner.chat_settings_dialog = None
     calls = []
     owner.win = mock.Mock()
     owner.win.set_bubble_suppressed = lambda value: calls.append(value)
@@ -388,7 +385,6 @@ def test_poll_settings_process_clears_suppression_after_child_exit(tmp_path):
     owner.config = config
     owner.shell = shell
     owner.modern_settings_dialog = None
-    owner.chat_settings_dialog = None
     suppressed = []
     owner.win = mock.Mock()
     owner.win.set_bubble_suppressed = lambda value: suppressed.append(value)

@@ -2,6 +2,8 @@
 """API/Provider 列表：设置页可添加、切换、删除多套 API 配置。"""
 from __future__ import annotations
 
+import threading
+
 from PySide6.QtWidgets import QApplication
 
 from pet.config import Config
@@ -9,106 +11,6 @@ from pet.config import Config
 
 def _app():
     return QApplication.instance() or QApplication([])
-
-
-def test_chat_settings_provider_list_add_switch_delete(tmp_path):
-    """AI 设置对话框：API 列表添加后能切换并保留编辑，删除后回到默认项。"""
-    from pet.chat.settings_dialog import ChatSettingsDialog
-
-    _app()
-    cfg = Config(tmp_path)
-    dlg = ChatSettingsDialog(cfg)
-    try:
-        assert dlg.provider_combo.count() == 1
-        assert dlg.settings.active_provider == "openai-main"
-
-        dlg._add_provider()
-        new_pid = dlg.settings.active_provider
-        assert dlg.provider_combo.count() == 2
-        assert new_pid != "openai-main"
-        assert new_pid in dlg.settings.providers
-
-        # 修改新 API 后切到默认项再切回，草稿应保留
-        dlg.name.setText("Second API")
-        dlg.provider_combo.setCurrentIndex(dlg.provider_combo.findData("openai-main"))
-        assert dlg.settings.active_provider == "openai-main"
-        dlg.provider_combo.setCurrentIndex(dlg.provider_combo.findData(new_pid))
-        assert dlg.name.text() == "Second API"
-
-        # 删除新 API 后回到唯一默认项
-        dlg._delete_provider()
-        assert dlg.provider_combo.count() == 1
-        assert dlg.settings.active_provider == "openai-main"
-        assert dlg.settings.providers.keys() == {"openai-main"}
-    finally:
-        dlg.close()
-        _app().processEvents()
-
-
-def test_chat_settings_provider_id_not_reused_after_delete(tmp_path):
-    """删除后再次添加不能复用已删除 provider_id，避免保存合并误过滤。"""
-    from pet.chat.settings_dialog import ChatSettingsDialog
-
-    _app()
-    cfg = Config(tmp_path)
-    dlg = ChatSettingsDialog(cfg)
-    try:
-        dlg._add_provider()
-        first_pid = dlg.settings.active_provider
-        dlg._delete_provider()
-        dlg._add_provider()
-        second_pid = dlg.settings.active_provider
-        assert second_pid != first_pid
-        assert first_pid not in dlg.settings.providers
-        assert second_pid in dlg.settings.providers
-    finally:
-        dlg.close()
-        _app().processEvents()
-
-
-def test_chat_settings_provider_switch_keeps_key_draft(tmp_path):
-    """切走再切回后，已录入但未保存的 API Key 不应被空输入框覆盖丢失。"""
-    from pet.chat.settings_dialog import ChatSettingsDialog
-
-    _app()
-    cfg = Config(tmp_path)
-    dlg = ChatSettingsDialog(cfg)
-    try:
-        dlg._add_provider()
-        new_pid = dlg.settings.active_provider
-        dlg.key.setText("sk-draft")
-
-        # 切到默认项再切回：_load_provider_ui 会清空 Key 输入框
-        dlg.provider_combo.setCurrentIndex(dlg.provider_combo.findData("openai-main"))
-        assert dlg.settings.active_provider == "openai-main"
-        dlg.provider_combo.setCurrentIndex(dlg.provider_combo.findData(new_pid))
-        assert dlg.key.text() == ""
-        assert dlg._provider_drafts[new_pid]["key"] == "sk-draft"
-    finally:
-        dlg.close()
-        _app().processEvents()
-
-
-def test_chat_settings_provider_list_save_persists_active_provider(tmp_path):
-    """保存后 active_provider 与新增 Provider 应写入配置。"""
-    from pet.chat.settings_dialog import ChatSettingsDialog
-
-    _app()
-    cfg = Config(tmp_path)
-    dlg = ChatSettingsDialog(cfg)
-    try:
-        dlg._add_provider()
-        new_pid = dlg.settings.active_provider
-        dlg.name.setText("Second API")
-        dlg.save()
-
-        reloaded = cfg.chat_settings()
-        assert reloaded.active_provider == new_pid
-        assert new_pid in reloaded.providers
-        assert reloaded.providers[new_pid].name == "Second API"
-    finally:
-        dlg.close()
-        _app().processEvents()
 
 
 def test_modern_ai_page_provider_list_add_switch_delete(tmp_path, monkeypatch):
@@ -300,5 +202,98 @@ def test_modern_connection_test_says_save_before_it_is_used(tmp_path, monkeypatc
         page._test_connection = lambda provider, timeout=10.0: (False, "认证失败")
         assert reminder not in _run_test_and_wait(page), "没通过就不谈保存"
     finally:
+        dlg.close()
+        _app().processEvents()
+
+
+def test_modern_provider_id_is_not_reused_after_delete(tmp_path, monkeypatch):
+    """删除后再次添加不能复用已删除的 provider_id：保存合并时会被当成删掉的那一项过滤掉。"""
+    dlg = _modern_dialog(tmp_path, monkeypatch)
+    try:
+        page = dlg.ai_page
+        page._add_provider()
+        first = page.settings.active_provider
+        page._delete_provider()
+        page._add_provider()
+        second = page.settings.active_provider
+        assert second != first
+        assert first not in page.settings.providers and second in page.settings.providers
+    finally:
+        dlg.close()
+        _app().processEvents()
+
+
+def test_modern_switching_providers_keeps_an_unsaved_key(tmp_path, monkeypatch):
+    """切走再切回：填了还没保存的 Key 还在。"""
+    monkeypatch.setattr("pet.chat.models.SecretStore", _MemoryStore)
+    _MemoryStore.values = {}
+    dlg = _modern_dialog(tmp_path, monkeypatch)
+    try:
+        page = dlg.ai_page
+        page._add_provider()
+        added = page.settings.active_provider
+        page.key.setText("sk-draft")
+        page.provider_combo.setCurrentData("openai-main")
+        assert page.key.text() == ""
+        page.provider_combo.setCurrentData(added)
+        assert page.key.text() == "sk-draft"
+    finally:
+        dlg.close()
+        _app().processEvents()
+
+
+def test_modern_page_warns_when_the_keychain_is_unavailable(tmp_path, monkeypatch):
+    """钥匙串用不了：提示一次，Key 只留在内存里，配置文件里没有明文。"""
+    import pet.chat.ai_settings_page as page_mod
+
+    class NoStore(_MemoryStore):
+        def set(self, _ref, _value):
+            return False
+
+    warnings = []
+    monkeypatch.setattr("pet.chat.models.SecretStore", NoStore)
+    monkeypatch.setattr(page_mod.QMessageBox, "warning", lambda *args, **_kwargs: warnings.append(args))
+    NoStore.values = {}
+    dlg = _modern_dialog(tmp_path, monkeypatch)
+    try:
+        page = dlg.ai_page
+        page.key.setText("sk-new")
+        dlg.save_button.click()
+        assert len(warnings) == 1
+        assert page.settings.active_config.api_key == "sk-new"
+        assert "sk-new" not in dlg.config.path.read_text(encoding="utf-8")
+    finally:
+        dlg.close()
+        _app().processEvents()
+
+
+def test_modern_connection_test_ignores_clicks_while_running(tmp_path, monkeypatch):
+    """测试进行中再点不发第二个请求；完成后可以再测。"""
+    monkeypatch.setattr("pet.chat.models.SecretStore", _MemoryStore)
+    _MemoryStore.values = {}
+    dlg = _modern_dialog(tmp_path, monkeypatch)
+    release = threading.Event()
+    calls = []
+
+    def probe(_provider, timeout=10.0):
+        calls.append(timeout)
+        release.wait(10)
+        return True, "ok"
+
+    try:
+        page = dlg.ai_page
+        page._test_connection = probe
+        page._run_test()
+        page._run_test()
+        page._run_test()
+        release.set()
+        page._test_thread.join(10)
+        for _ in range(20):
+            _app().processEvents()
+        assert len(calls) == 1 and page.test_button.isEnabled()
+        _run_test_and_wait(page)
+        assert len(calls) == 2
+    finally:
+        release.set()
         dlg.close()
         _app().processEvents()

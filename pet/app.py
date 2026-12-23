@@ -363,7 +363,6 @@ class PetInstance:
         self.chat_window = None
         self.legacy_chat_window = None
         self.modern_chat_window = None
-        self.chat_settings_dialog = None
         self.modern_settings_dialog = None
         self.quick_chat = None
         self._pending_dialog_opens: set[str] = set()
@@ -826,32 +825,9 @@ class PetInstance:
 
     # ------------------------------------------------------------ 设置
     def open_chat_settings(self) -> None:
-        """Open settings without blocking the desktop pet window.
-
-        QDialog.exec() makes the dialog application-modal, which prevents the
-        user from dragging or interacting with the pet while editing settings.
-        Keep one modeless dialog alive instead, and refresh the chat window
-        after the dialog reports an accepted save.
-        """
-        if not self.enable_chat:
-            return
-        from .chat.settings_dialog import ChatSettingsDialog
-        if self.chat_settings_dialog is None:
-            dialog = ChatSettingsDialog(self.config, self.chat_window)
-            dialog.setModal(False)
-            dialog.setWindowModality(Qt.WindowModality.NonModal)
-            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-            dialog.finished.connect(self._chat_settings_finished)
-            self.chat_settings_dialog = dialog
-        self._update_bubble_suppression_for_settings()
-        self._present_dialog(self.chat_settings_dialog)
-
-    def _chat_settings_finished(self, result: int) -> None:
-        dialog = self.chat_settings_dialog
-        self.chat_settings_dialog = None
-        self._update_bubble_suppression_for_settings()
-        if result:
-            self._refresh_chat_windows()
+        """「AI 设置」（菜单、托盘、聊天里鉴权失败的提醒）：打开设置窗口的「AI 与对话」那一页。"""
+        if self.enable_chat:
+            self.open_modern_settings("AI 与对话")
 
     def _refresh_chat_windows(self) -> None:
         """Refresh both independently styled chat windows after shared settings change."""
@@ -869,7 +845,6 @@ class PetInstance:
         external_settings = bool(getattr(shell, "_settings_child_active", False)) if shell is not None else False
         any_open = (
             getattr(self, "modern_settings_dialog", None) is not None
-            or getattr(self, "chat_settings_dialog", None) is not None
             or external_settings
         )
         self.win.set_bubble_suppressed(any_open)
@@ -1251,12 +1226,6 @@ class AppShell:
         """转发主窗实例的设置对话框引用（TodoReminderService 气泡抑制判定用）。"""
         inst = getattr(self, 'instance', None)
         return getattr(inst, 'modern_settings_dialog', None) if inst is not None else None
-
-    @property
-    def chat_settings_dialog(self):
-        """转发主窗实例的对话设置引用（TodoReminderService 气泡抑制判定用）。"""
-        inst = getattr(self, 'instance', None)
-        return getattr(inst, 'chat_settings_dialog', None) if inst is not None else None
 
     # ------------------------------------------------------------ 功能门控（待办提醒）
     def _todo_wanted(self) -> bool:
@@ -4507,7 +4476,7 @@ class AppShell:
         复活写盘 worker）。
         """
         for attr in ('legacy_chat_window', 'modern_chat_window', 'quick_chat',
-                     'chat_settings_dialog', 'modern_settings_dialog'):
+                     'modern_settings_dialog'):
             dialog = getattr(instance, attr, None)
             if dialog is None:
                 continue
