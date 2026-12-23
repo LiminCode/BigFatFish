@@ -162,16 +162,6 @@ def test_record_reports_whether_anything_worth_saving_changed():
     assert history.record("claude", SID_A, title="T2") is True
 
 
-def test_remove_and_clear():
-    history = _history()
-    history.record("claude", SID_A, cwd="C:\\a")
-    history.record("claude", SID_B, cwd="C:\\b")
-    assert history.remove(("claude", SID_A)) is True
-    assert history.remove(("claude", SID_A)) is False
-    assert [e.cwd for e in history.entries()] == ["C:\\b"]
-    assert history.clear() is True and history.entries() == []
-
-
 # ---------------------------------------------------------------- 置顶（2026-10-20）
 
 def test_pinned_rows_stay_on_top_until_unpinned():
@@ -240,7 +230,6 @@ def test_round_trip_through_disk(tmp_path):
     history = _history(tmp_path)
     history.record("claude", SID_A, cwd="C:\\work\\api", title="Fix login loop", entrypoint="cli", git_branch="main")
     history.record("claude_wsl", SID_B, cwd="/home/limin/work", distro="Ubuntu", entrypoint="claude-vscode")
-    history.ui_open = True
     assert history.save() is True
 
     again = _history(tmp_path, clock=history.clock)
@@ -249,7 +238,6 @@ def test_round_trip_through_disk(tmp_path):
             for e in again.entries()] == [
         (e.agent, e.session_id, e.cwd, e.title, e.entrypoint, e.git_branch, e.distro)
         for e in history.entries()]
-    assert again.ui_open is True, "折叠框开着还是合着也记住"
 
 
 def test_file_holds_paths_and_titles_only(tmp_path):

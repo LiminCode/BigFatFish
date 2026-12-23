@@ -53,7 +53,7 @@ _CARD_HEADLINE_LINES = 2     # 标题行最多折几行
 _CARD_DETAIL_LINES = 3       # 详情行最多折几行（再多就省略，悬停看全文）
 _CARD_MESSAGE_LINES = 2      # 最近消息最多折几行
 _CARD_AUTO_COLLAPSE_MS = 15_000
-_CARD_FIT_MIN_ROWS = 2       # 卡片放不下时「消息记录」/「最近的对话」最少还露几行（多出的在框里滚动）
+_CARD_FIT_MIN_ROWS = 2       # 卡片放不下时「消息记录」最少还露几行（多出的在框里滚动）
 _CARD_SCREEN_MARGIN = 16     # 展开的卡片离工作区上下边至少留这么多
 _DOCK_BACK_MS = 800
 _BREATHE_AFTER_EVENT_S = 5.0
@@ -124,12 +124,17 @@ _PERSON_TOOLTIPS = {"idle": "island.personal.idle", "unread": "island.personal.u
 _BELL_ICON_W = 14
 _BELL_ICON_H = 15
 _BELL_UNREAD_COLOR = QColor("#e8a33b")
+# 打开浏览器页的两个按钮：会话看板、配置全景（见 set_page_buttons），排在最右边。（名字, 记号名, 悬停说明的 i18n 键），
+# 记号和叫法都与右键菜单里那两项相同
+_PAGE_ICON_PX = 16
+_PAGE_BUTTONS = (("board", "multi_select", "menu.action.session_board"),
+                 ("panorama", "globe", "menu.registry.config_panorama"))
+_PAGE_GLYPHS = {key: glyph for key, glyph, _text in _PAGE_BUTTONS}
 # Metro 样式（style="metro"）：方角平条，每个图标一块方磁贴，磁贴之间留缝；悬停的那块朝光标倾斜
 _METRO_BLOCK = 28        # 磁贴边长（胶囊条高 32，上下各留 2）
 _METRO_GAP = 3           # 相邻两块磁贴之间的缝
 _METRO_TEXT_GAP = 8      # 磁贴与文字、文字与文字之间
 _METRO_PAD = 2           # 条的左右内边距
-_METRO_BLOCKS = ("icon", "usage", "link", "briefing", "personal", "bell")
 # 磁贴倾斜：设置页大磁贴的 ±4° / 900px 视距放到 28px 的小块上不到 1px，看不出来；小块要更大的角度、更近的视点
 _METRO_TILT_DEG = (24.0, 34.0)       # 悬停, 按下（为 28px 方块调的；更大的磁贴按长边等比缩小，见 metro_tilt_params）
 _METRO_TILT_DISTANCE = 80.0
@@ -340,15 +345,12 @@ class DynamicIsland(QWidget):
     open_chat_requested = Signal()
     open_settings_requested = Signal()
     card_expanded = Signal()  # 卡片展开（AppShell 借此静默刷新余额）
-    # 卡片里的「最近的对话」折叠框（island_history_panel）：点了一行 / 右键菜单选了一项 /
-    # 用户折叠或展开了
-    history_activated = Signal(object)
-    history_action = Signal(str, object)
-    history_toggled = Signal(bool)
     briefing_requested = Signal()  # 点了胶囊最右边的「工作简报」按钮
     personal_requested = Signal()  # 点了「个人助理」按钮（简报图标右边的小人形）
     usage_dashboard_requested = Signal()  # 点了信息槽里的「今日用量」数字（近 7 天仪表盘）
     connections_requested = Signal()  # 点了连接图标：列出全部模型服务和各自的连接状态
+    session_board_requested = Signal()  # 点了「会话看板」图标
+    panorama_requested = Signal()  # 点了「配置全景」图标
     # 「消息记录」：点了胶囊上的铃铛（卡片已展开并把消息框打开）/ 点了一条 / 右键菜单选了一项 / 折叠或展开了
     messages_requested = Signal()
     message_activated = Signal(object)
@@ -383,6 +385,7 @@ class DynamicIsland(QWidget):
         self._api_detail = ""
         self._briefing_state = "hidden"   # hidden 不画 / idle / unread 有一份没看过的
         self._personal_state = "hidden"   # 同上，「个人助理」
+        self._page_buttons: tuple[str, ...] = ()   # 此刻显示哪几个开页图标（_PAGE_BUTTONS 的名字，按那张表的顺序）
         self._message_count: int | None = None   # None 不画铃铛；0 安静；>0 有这么多条新的
         # 信息槽「今日用量」：文案与悬停说明由 claude_usage_monitor 喂进来
         self._usage_text = t("island.usage.placeholder")
@@ -698,8 +701,29 @@ class DynamicIsland(QWidget):
             return t("island.messages.unread", n=self._message_count)
         return t("island.messages.idle")
 
+    def set_page_buttons(self, *, board: bool, panorama: bool) -> None:
+        """「会话看板」「配置全景」两个开页图标各显不显示（没接看板的拓扑只有全景）。排在铃铛右边，没有未读态。"""
+        wanted = {"board": board, "panorama": panorama}
+        shown = tuple(key for key, _glyph, _text in _PAGE_BUTTONS if wanted[key])
+        if shown != self._page_buttons:
+            self._page_buttons = shown
+            self._sync_card_labels()
+            self._refresh()
+
+    def _toolbar_buttons(self) -> list[tuple[str, int]]:
+        """状态区右边那排小按钮此刻有哪些，从左到右：[(名字, 图标宽)]。胶囊宽度、图标位置、可点区、
+        Metro 磁贴都从这一份来——加一个按钮只改这里和画它的地方。"""
+        buttons = []
+        if self._briefing_state != "hidden":
+            buttons.append(("briefing", _BRIEF_ICON_W))
+        if self._personal_state != "hidden":
+            buttons.append(("personal", _PERSON_ICON_W))
+        if self._message_count is not None:
+            buttons.append(("bell", _BELL_ICON_W))
+        return buttons + [(key, _PAGE_ICON_PX) for key in self._page_buttons]
+
     def _toolbar_left(self) -> float:
-        """状态区右边那排小按钮（简报、消息记录）的起点。排法与 ``_content_cache`` 逐项一致。"""
+        """状态区右边那排小按钮的起点。排法与 ``_content_cache`` 逐项一致。"""
         icon, name, info, status = self._visible_parts()
         fm = self.fontMetrics()
         x = _CAPSULE_INSET + 13.0
@@ -715,31 +739,14 @@ class DynamicIsland(QWidget):
             x += _LINK_ICON_W + _BRIEF_GAP
         return x
 
-    def _briefing_icon_left(self) -> float | None:
-        """简报图标的左边界；不显示返回 None。"""
-        if self._briefing_state == "hidden":
-            return None
-        return self._toolbar_left()
-
-    def _personal_icon_left(self) -> float | None:
-        """「个人助理」图标的左边界；不显示返回 None。排在简报图标右边。"""
-        if self._personal_state == "hidden":
-            return None
+    def _toolbar_icon_left(self, wanted: str) -> float | None:
+        """那排按钮里某一个的图标左边界；不显示返回 None。"""
         x = self._toolbar_left()
-        if self._briefing_state != "hidden":
-            x += _BRIEF_ICON_W + _BRIEF_GAP
-        return x
-
-    def _bell_icon_left(self) -> float | None:
-        """消息记录铃铛的左边界；不显示返回 None。排在简报、个人助理图标右边。"""
-        if self._message_count is None:
-            return None
-        x = self._toolbar_left()
-        if self._briefing_state != "hidden":
-            x += _BRIEF_ICON_W + _BRIEF_GAP
-        if self._personal_state != "hidden":
-            x += _PERSON_ICON_W + _BRIEF_GAP
-        return x
+        for key, icon_w in self._toolbar_buttons():
+            if key == wanted:
+                return x
+            x += icon_w + _BRIEF_GAP
+        return None
 
     @staticmethod
     def _button_rect(left: float | None, icon_w: int, width: float) -> QRectF | None:
@@ -749,21 +756,24 @@ class DynamicIsland(QWidget):
         right = min(width, left + icon_w + _BRIEF_GAP / 2)
         return QRectF(left - _BRIEF_GAP / 2, 0, right - (left - _BRIEF_GAP / 2), _CAPSULE_HEIGHT)
 
-    def briefing_button_rect(self) -> QRectF | None:
+    def _toolbar_button_rect(self, key: str) -> QRectF | None:
         """按钮的可点区域（比图标大一圈，整条胶囊高度）；不显示返回 None。"""
         if self._metro():
-            return self._metro_hit_rect("briefing")
-        return self._button_rect(self._briefing_icon_left(), _BRIEF_ICON_W, float(self.width()))
+            return self._metro_hit_rect(key)
+        return self._button_rect(self._toolbar_icon_left(key), dict(self._toolbar_buttons()).get(key, 0), float(self.width()))
+
+    def briefing_button_rect(self) -> QRectF | None:
+        return self._toolbar_button_rect("briefing")
 
     def personal_button_rect(self) -> QRectF | None:
-        if self._metro():
-            return self._metro_hit_rect("personal")
-        return self._button_rect(self._personal_icon_left(), _PERSON_ICON_W, float(self.width()))
+        return self._toolbar_button_rect("personal")
 
     def message_button_rect(self) -> QRectF | None:
-        if self._metro():
-            return self._metro_hit_rect("bell")
-        return self._button_rect(self._bell_icon_left(), _BELL_ICON_W, float(self.width()))
+        return self._toolbar_button_rect("bell")
+
+    def page_button_rect(self, key: str) -> QRectF | None:
+        """``board`` / ``panorama`` 图标的可点区域。"""
+        return self._toolbar_button_rect(key)
 
     def _button_hit(self, rect: QRectF | None, pos) -> bool:
         if self._mode == "docked" and not self._hover_peek:
@@ -778,6 +788,10 @@ class DynamicIsland(QWidget):
 
     def _personal_hit(self, pos) -> bool:
         return self._button_hit(self.personal_button_rect(), pos)
+
+    def _page_hit(self, pos) -> str | None:
+        """这一点落在哪个开页图标上。"""
+        return next((key for key in self._page_buttons if self._button_hit(self.page_button_rect(key), pos)), None)
 
     def link_rect(self) -> QRectF | None:
         """连接图标的可点区域（左右各延半个间距，整条胶囊高度）；不显示状态时返回 None。"""
@@ -838,12 +852,8 @@ class DynamicIsland(QWidget):
             for index, (_tone, text) in enumerate(self._session_counts):
                 place(f"count{index}", "text", fm.horizontalAdvance(text))
             place("link", "block", _METRO_BLOCK)
-        if self._briefing_state != "hidden":
-            place("briefing", "block", _METRO_BLOCK)
-        if self._personal_state != "hidden":
-            place("personal", "block", _METRO_BLOCK)
-        if self._message_count is not None:
-            place("bell", "block", _METRO_BLOCK)
+        for key, _icon_w in self._toolbar_buttons():
+            place(key, "block", _METRO_BLOCK)
         width = round(x) + _METRO_PAD + _CAPSULE_INSET
         return items, max(120, width)
 
@@ -952,16 +962,16 @@ class DynamicIsland(QWidget):
                     for glyph, text in glyphs)
         return width + _ACCOUNT_SEG_GAP * (len(glyphs) - 1) + 16
 
-    def _glyph_pixmap(self, glyph: str, ink: QColor) -> QPixmap:
-        """账号记号的位图，按 (记号, 颜色, 缩放) 缓存（和磁贴文字同色）。"""
+    def _glyph_pixmap(self, glyph: str, ink: QColor, size: int = _ACCOUNT_ICON_PX) -> QPixmap:
+        """手绘记号（账号、开页图标）的位图，按 (记号, 颜色, 尺寸, 缩放) 缓存（和磁贴文字同色）。"""
         from .context_menus.icons import vector_widget_icon
 
         dpr = float(self.devicePixelRatioF() or 1.0)
-        key = (glyph, ink.name(), dpr)
+        key = (glyph, ink.name(), size, dpr)
         pm = self._glyph_pixmaps.get(key)
         if pm is None:
-            icon = vector_widget_icon(self, glyph, _ACCOUNT_ICON_PX, ink.name())
-            pm = icon.pixmap(QSize(_ACCOUNT_ICON_PX, _ACCOUNT_ICON_PX), dpr)
+            icon = vector_widget_icon(self, glyph, size, ink.name())
+            pm = icon.pixmap(QSize(size, size), dpr)
             self._glyph_pixmaps[key] = pm
         return pm
 
@@ -1002,7 +1012,7 @@ class DynamicIsland(QWidget):
         return self._button_hit(self.usage_rect(), pos)
 
     def event(self, event) -> bool:  # noqa: N802
-        # 悬停在简报 / 个人助理 / 消息记录按钮上时说出它是什么；别处仍是整条胶囊的那条提示（API 体检结论）
+        # 悬停在简报 / 个人助理 / 消息记录 / 看板 / 全景按钮上时说出它是什么；别处仍是整条胶囊的那条提示（API 体检结论）
         if event.type() == QEvent.Type.ToolTip:
             if self._briefing_hit(event.pos()):
                 QToolTip.showText(event.globalPos(), self.briefing_tooltip(), self)
@@ -1012,6 +1022,11 @@ class DynamicIsland(QWidget):
                 return True
             if self._message_hit(event.pos()):
                 QToolTip.showText(event.globalPos(), self.message_tooltip(), self)
+                return True
+            page = self._page_hit(event.pos())
+            if page is not None:
+                text = t(next(text_key for key, _glyph, text_key in _PAGE_BUTTONS if key == page))
+                QToolTip.showText(event.globalPos(), text, self)
                 return True
             if self._link_hit(event.pos()):
                 text = "\n".join(line for line in (self._api_detail, t("island.connections.hint")) if line)
@@ -1167,15 +1182,6 @@ class DynamicIsland(QWidget):
         self._message_panel.activated.connect(self.message_activated)
         self._message_panel.action_requested.connect(self.message_action)
         layout.addWidget(self._message_panel)
-        # 「最近的对话」：没有记录时整个不出现，卡片与原来一模一样
-        from .island_history_panel import SessionHistoryPanel
-
-        self._history_panel = SessionHistoryPanel(self._card_box)
-        self._history_panel.hide()
-        self._history_panel.toggled.connect(self._on_history_toggled)
-        self._history_panel.activated.connect(self.history_activated)
-        self._history_panel.action_requested.connect(self.history_action)
-        layout.addWidget(self._history_panel)
         layout.addSpacing(2)
         button_row = QHBoxLayout()
         button_row.setSpacing(8)
@@ -1227,12 +1233,9 @@ class DynamicIsland(QWidget):
             btn.setStyleSheet(button_style)
         # 标题行 / 详情行：放不下就折行（卡片随之长高，见 _card_height），绝不让文字
         # 从卡片右边溢出；折到上限还放不下才省略，全文挂在悬停提示上
-        self._history_panel.set_look(primary=primary_hex, secondary=secondary_hex, accent=accent_hex, menu_appearance=menu_appearance,
-                                     width=self._card_width() - 2 * _CARD_MARGIN_X)
-        self._history_panel.retranslate()      # 语言可能刚换过；没换时只是重填一遍文字
         self._message_panel.set_look(primary=primary_hex, secondary=secondary_hex, accent=accent_hex, menu_appearance=menu_appearance,
                                     width=self._card_width() - 2 * _CARD_MARGIN_X)
-        self._message_panel.retranslate()
+        self._message_panel.retranslate()      # 语言可能刚换过；没换时只是重填一遍文字
         text_width = self._card_width() - 2 * _CARD_MARGIN_X - 2
         for label, text, max_lines in (
                 (self._card_balance_label, self._balance_text, _CARD_HEADLINE_LINES),
@@ -1290,32 +1293,6 @@ class DynamicIsland(QWidget):
         self._sync_collapse_timer()
         self.card_expanded.emit()
 
-    # ------------------------------------------------------------ 最近的对话
-    def set_session_history(self, rows, *, is_open: bool | None = None,
-                            max_rows: int | None = None) -> None:
-        """卡片里的「最近的对话」：``rows`` 见 ``island_history_panel``；空 = 不显示。
-
-        ``is_open`` 给了就把折叠状态设成它（恢复上次的状态，不回发 ``history_toggled``）；
-        ``max_rows`` 给了就改列表最多露几行。
-        """
-        panel = self._history_panel
-        if max_rows is not None:
-            panel.set_max_visible(max_rows)
-        panel.set_rows(rows)
-        if is_open is not None:
-            panel.set_open(is_open)
-        panel.setVisible(bool(rows))
-        self._sync_collapse_timer()
-        self._refresh()
-
-    def show_history_status(self, text: str) -> None:
-        self._history_panel.show_status(text)
-
-    def _on_history_toggled(self, is_open: bool) -> None:
-        self._sync_collapse_timer()
-        self._refresh()                      # 卡片高度跟着列表长 / 缩
-        self.history_toggled.emit(bool(is_open))
-
     # ------------------------------------------------------------ 消息记录
     def set_messages(self, rows, *, is_open: bool | None = None, visible: bool = True) -> None:
         """卡片里的「消息记录」折叠框：``rows`` 见 ``island_message_panel``；``visible=False``
@@ -1346,10 +1323,10 @@ class DynamicIsland(QWidget):
         self.messages_requested.emit()
 
     def _sync_collapse_timer(self) -> None:
-        """卡片的自动收起计时：「最近的对话」或「消息记录」开着时不计（用户正在列表里找）。"""
+        """卡片的自动收起计时：「消息记录」开着时不计（用户正在列表里找）。"""
         if self._mode != "expanded":
             return
-        if any(panel.is_open() and not panel.isHidden() for panel in (self._history_panel, self._message_panel)):
+        if self._message_panel.is_open() and not self._message_panel.isHidden():
             self._card_collapse_timer.stop()
         else:
             self._card_collapse_timer.start()
@@ -1687,12 +1664,7 @@ class DynamicIsland(QWidget):
             for _tone, text in self._session_counts:
                 width += fm.horizontalAdvance(text) + 8
             width += _LINK_ICON_W
-        if self._briefing_state != "hidden":
-            width += _BRIEF_GAP + _BRIEF_ICON_W
-        if self._personal_state != "hidden":
-            width += _BRIEF_GAP + _PERSON_ICON_W
-        if self._message_count is not None:
-            width += _BRIEF_GAP + _BELL_ICON_W
+        width += sum(_BRIEF_GAP + icon_w for _key, icon_w in self._toolbar_buttons())
         return max(120, width + _CAPSULE_INSET * 2)
 
     def _update_size(self) -> None:
@@ -1754,35 +1726,26 @@ class DynamicIsland(QWidget):
         return max(_CARD_HEIGHT, self._card_box.layout().sizeHint().height())
 
     def _fit_card_to_screen(self) -> None:
-        """展开的卡片要整块放进所在屏幕的工作区：放不下先压两个折叠框的可见行数。
+        """展开的卡片要整块放进所在屏幕的工作区：放不下先压「消息记录」的可见行数。
 
-        实机卡片 1182 px、主屏工作区 1232：此前展开被 _clamp_rect 顶到顶边，1080 的屏直接截掉
-        卡片底部。预算 = 工作区高度 − 上下各 _CARD_SCREEN_MARGIN − 胶囊。先算「不限行数」时卡片
-        会有多高（现高 + 两框被预算压掉的行），超出多少就从更高的那个框一行一行拿，各自最少
-        _CARD_FIT_MIN_ROWS 行（多出的在框里滚动）；两框都到底还放不下就只能这样，_clamp_rect
-        兜底。放得下的屏预算撤掉、配置的行数原样回来，所以换屏也跟着变。只看开着且有行的框：
-        折着的不占高度，打开时 _on_*_toggled → _refresh 会再算。按 ROW_HEIGHT 直接算、不逐步
+        预算 = 工作区高度 − 上下各 _CARD_SCREEN_MARGIN − 胶囊。先算「不限行数」时卡片会有多高（现高 +
+        被预算压掉的行），超出多少就少露几行，最少 _CARD_FIT_MIN_ROWS 行（多出的在框里滚动）；到底还放不下
+        就只能这样，_clamp_rect 兜底。放得下的屏预算撤掉、行数原样回来，所以换屏也跟着变。框折着、没有行时
+        不用管：折着不占高度，打开时 _on_message_toggled → _refresh 会再算。按 ROW_HEIGHT 直接算、不逐步
         重排——面板每改一次预算都要重填全部行，预算不变时这里只是一次 sizeHint + 整数算术。
         """
         screen = self._current_screen()
         if screen is None or not hasattr(self, "_card_box"):
             return
+        panel = self._message_panel
+        if panel.isHidden() or not panel.is_open() or panel.visible_rows() <= 0:
+            return
         budget = screen.availableGeometry().height() - 2 * _CARD_SCREEN_MARGIN - _CAPSULE_HEIGHT
-        panels = [panel for panel in (self._message_panel, self._history_panel)
-                  if not panel.isHidden() and panel.is_open() and panel.visible_rows() > 0]
-        rows = {panel: panel.unbudgeted_rows() for panel in panels}
-        unbudgeted_height = self._card_height() + sum(
-            (rows[panel] - panel.visible_rows()) * panel.ROW_HEIGHT for panel in panels)
-        excess = unbudgeted_height - budget
-        while excess > 0:
-            shrinkable = [panel for panel in panels if rows[panel] > _CARD_FIT_MIN_ROWS]
-            if not shrinkable:
-                break
-            tallest = max(shrinkable, key=lambda panel: rows[panel] * panel.ROW_HEIGHT)
-            rows[tallest] -= 1
-            excess -= tallest.ROW_HEIGHT
-        for panel in panels:
-            panel.set_row_budget(None if rows[panel] >= panel.unbudgeted_rows() else rows[panel])
+        wanted = panel.unbudgeted_rows()
+        excess = self._card_height() + (wanted - panel.visible_rows()) * panel.ROW_HEIGHT - budget
+        drop = max(0, math.ceil(excess / panel.ROW_HEIGHT))
+        rows = max(min(_CARD_FIT_MIN_ROWS, wanted), wanted - drop)
+        panel.set_row_budget(None if rows >= wanted else rows)
 
     def _apply_fixed_size(self) -> None:
         size = self._rest_size()
@@ -2214,6 +2177,7 @@ class DynamicIsland(QWidget):
             (self._briefing_state, secondary_color.name()),
             self._personal_state,
             self._message_count,
+            self._page_buttons,
             self.font().toString(), dpr, self.width(),
         )
         if self._content_pixmap is not None and self._content_cache_key == key:
@@ -2286,20 +2250,25 @@ class DynamicIsland(QWidget):
                 )
                 x += advance + 8
             self._paint_link_icon(painter, x, (_CAPSULE_HEIGHT - _LINK_ICON_H) / 2)
-        briefing_x = self._briefing_icon_left()
-        if briefing_x is not None:
-            self._paint_briefing_icon(painter, briefing_x, (_CAPSULE_HEIGHT - _BRIEF_ICON_H) / 2,
-                                      secondary_color)
-        personal_x = self._personal_icon_left()
-        if personal_x is not None:
-            self._paint_personal_icon(painter, personal_x, (_CAPSULE_HEIGHT - _PERSON_ICON_H) / 2, secondary_color)
-        bell_x = self._bell_icon_left()
-        if bell_x is not None:
-            self._paint_bell_icon(painter, bell_x, (_CAPSULE_HEIGHT - _BELL_ICON_H) / 2, secondary_color)
+        for button, icon_w in self._toolbar_buttons():
+            self._paint_toolbar_icon(painter, button, self._toolbar_icon_left(button) + icon_w / 2.0,
+                                     _CAPSULE_HEIGHT / 2.0, secondary_color)
         painter.end()
         self._content_pixmap = pm
         self._content_cache_key = key
         return pm
+
+    def _paint_toolbar_icon(self, painter: QPainter, key: str, cx: float, cy: float, ink: QColor, *, plain: bool = False) -> None:
+        """那排小按钮里的一个，以 (cx, cy) 为中心。``plain``：Metro 由整块磁贴的底色表达未读，图标本身不变色、不带圆点。"""
+        if key == "briefing":
+            self._paint_briefing_icon(painter, cx - _BRIEF_ICON_W / 2.0, cy - _BRIEF_ICON_H / 2.0, ink, plain=plain)
+        elif key == "personal":
+            self._paint_personal_icon(painter, cx - _PERSON_ICON_W / 2.0, cy - _PERSON_ICON_H / 2.0, ink, plain=plain)
+        elif key == "bell":
+            self._paint_bell_icon(painter, cx - _BELL_ICON_W / 2.0, cy - _BELL_ICON_H / 2.0, ink, plain=plain)
+        elif key in _PAGE_GLYPHS:
+            painter.drawPixmap(QPointF(cx - _PAGE_ICON_PX / 2.0, cy - _PAGE_ICON_PX / 2.0),
+                               self._glyph_pixmap(_PAGE_GLYPHS[key], ink, _PAGE_ICON_PX))
 
     def _paint_metro_block(self, painter: QPainter, key: str, rect: QRectF, tokens: dict) -> None:
         """一块 Metro 磁贴：实色方块 + 居中的图标 / 文字。未读的磁贴整块换成那个状态的颜色、图标白色。"""
@@ -2340,12 +2309,8 @@ class DynamicIsland(QWidget):
                 painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._info_text())
         elif key == "link":
             self._paint_link_icon(painter, cx - _LINK_ICON_W / 2.0, cy - _LINK_ICON_H / 2.0)
-        elif key == "briefing":
-            self._paint_briefing_icon(painter, cx - _BRIEF_ICON_W / 2.0, cy - _BRIEF_ICON_H / 2.0, ink, plain=True)
-        elif key == "personal":
-            self._paint_personal_icon(painter, cx - _PERSON_ICON_W / 2.0, cy - _PERSON_ICON_H / 2.0, ink, plain=True)
-        elif key == "bell":
-            self._paint_bell_icon(painter, cx - _BELL_ICON_W / 2.0, cy - _BELL_ICON_H / 2.0, ink, plain=True)
+        else:
+            self._paint_toolbar_icon(painter, key, cx, cy, ink, plain=True)
         painter.restore()
 
     def _metro_content_cache(self) -> QPixmap:
@@ -2361,7 +2326,7 @@ class DynamicIsland(QWidget):
         key = ("metro", tuple((k, kind, rect.getRect()) for k, kind, rect in items), self._metro_hover,
                self._character_name(), self._info_text(), self._usage_segments, tuple(self._session_counts),
                self._api_state,
-               self._briefing_state, self._personal_state, self._message_count, tuple(sorted(tokens.items())),
+               self._briefing_state, self._personal_state, self._message_count, self._page_buttons, tuple(sorted(tokens.items())),
                self._accent_color().name(), self._icon_text(), self.font().toString(), dpr, self.width(),
                self._icon_pixmap_token)
         if self._content_pixmap is not None and self._content_cache_key == key:
@@ -2597,6 +2562,8 @@ class DynamicIsland(QWidget):
                 self.personal_requested.emit()
             elif self._message_hit(event.position()):
                 self._on_bell_clicked()
+            elif (page := self._page_hit(event.position())) is not None:
+                (self.session_board_requested if page == "board" else self.panorama_requested).emit()
             elif self._usage_hit(event.position()):
                 self.usage_dashboard_requested.emit()
             elif self._link_hit(event.position()):
@@ -2604,7 +2571,7 @@ class DynamicIsland(QWidget):
             elif self._click_action() == "toggle_pet":
                 self.clicked.emit()
             else:
-                # 肥鱼隐藏时也照常展开卡片（Claude Code 会话、最近的对话都在这里），
+                # 肥鱼隐藏时也照常展开卡片（Claude Code 会话、消息记录都在这里），
                 # 恢复肥鱼的入口是卡片上的「显示肥鱼」。此前隐藏时单击改弹岛对话
                 # 气泡，卡片就点不开了（2026-10-11 按用户要求去掉这条路由）。
                 self.expand_card()

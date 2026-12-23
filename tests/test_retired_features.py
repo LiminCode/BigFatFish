@@ -10,6 +10,7 @@
   编辑器和 ``quick_launch_apps`` 配置键一起删。裁图标的 ``fitted_application_icon`` 别处还在用，挪到了 ``context_menus/icons.py``。
 - 聊天窗的「肥鱼牌小手机」风格、背景填充方式和裁切取景（ADR 0031）：只留宽屏窗口，背景固定铺满、按主题主体取景。
 - 聊天用的知识库 zip 副本（ADR 0032）：下载、每日同步、仓库名设置。聊天改成直接读个人知识库的 git 克隆，见 ``tests/test_knowledge_base.py``。
+- 灵动岛卡片里的「最近的对话」列表（ADR 0033）：会话看板替掉。背后的记录（``claude_session_history``）留着，冻结鱼和消息跳转在用。
 - 节日提醒（ADR 0030）：服务、设置、文案库、菜单动作。放假日查询（``statutory_holidays``，余额的峰谷计价用）留着，
   见 ``tests/test_balance.py``。
 """
@@ -30,7 +31,8 @@ RETIRED_FEATURE_MODULES = ("file_interpret", "settings_file_interpret", "proacti
                            "festival", "festival_calendar", "festival_data", "festival_quotes_cn", "festival_quotes_west",
                            "festival_quotes_west_game", "festival_quotes_west_movie", "festival_quotes_west_song", "festival_service",
                            "festival_settings",
-                           "chat.legacy_widgets", "chat.crop_dialog", "chat.knowledge_sync")
+                           "chat.legacy_widgets", "chat.crop_dialog", "chat.knowledge_sync",
+                           "island_history_panel")
 #: 已删除的配置键：读进来就丢，下一次保存从 config.json 里消失
 RETIRED_CONFIG_KEYS = ("file_interpret", "proactive_screen", "quick_launch_apps",
                        "festival_reminder_enabled", "festival_reminder_cn", "festival_reminder_solar_terms", "festival_reminder_west",

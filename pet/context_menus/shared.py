@@ -369,14 +369,14 @@ def add_agent_link_menu(menu: QMenu, pet) -> None:
         act.setCheckable(True)
         act.setChecked(bool(agent_cfg.get("session_pets", True)))
         act.toggled.connect(lambda on: toggle_session_pets(on))
-    # 灵动岛「最近的对话」：记下每个会话在哪打开的（同样只有 overlay 拓扑有）
+    # 最近的对话：记下每个会话在哪打开的，冻结的小鱼和消息记录靠它回去（同样只有 overlay 拓扑有）
     toggle_session_history = getattr(pet, "toggle_session_history", None)
     if callable(toggle_session_history):
         act = sub.addAction(t("menu.shared.remember_recent_chats"))
         act.setCheckable(True)
         act.setChecked(bool(agent_cfg.get("session_history", True)))
         act.toggled.connect(lambda on: toggle_session_history(on))
-    # 会话小鱼 / 最近的对话的选值项（上限、保留天数、配色、字号、桂冠、行数）都在配置全景的「会话小鱼」「最近的对话」两组里
+    # 会话小鱼 / 最近的对话的选值项（上限、保留天数、配色、字号、桂冠）都在配置全景的「会话小鱼」「最近的对话」两组里
     open_fish_settings = getattr(pet, "open_session_fish_settings", None)
     if callable(open_fish_settings) and (callable(toggle_session_pets) or callable(toggle_session_history)):
         add_action(sub, t("menu.shared.session_fish_settings"), None, open_fish_settings, close_on_trigger=True)

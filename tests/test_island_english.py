@@ -18,7 +18,6 @@ from pet import i18n
 from pet.claude_session_history import HistoryEntry, ago_text
 from pet.config import Config
 from pet.dynamic_island import DynamicIsland
-from pet.island_history_panel import SessionHistoryPanel
 
 app = QApplication.instance() or QApplication([])
 
@@ -100,33 +99,17 @@ def test_the_card_buttons_and_placeholders_follow_the_language(tmp_path, english
         island.close()
 
 
-def test_the_history_panel_follows_the_language(english):
-    panel = SessionHistoryPanel()
-    panel.set_look(primary="#e5eaf5", secondary="#a0aabe", accent="#40b8ff", width=308)
-    panel.set_rows([{"key": ("claude", "a"), "label": "web", "where": "Terminal", "host": "terminal",
-                     "path": "C:\\w", "ago": "yesterday", "live": True}])
-    assert panel.header_text == "Recent chats (1) · Expand"
-    panel.set_open(True)
-    assert panel.header_text == "Recent chats (1) · Collapse"
-    assert panel.row_widgets()[0].ago.text() == "Live"
-    labels = [a.text() for a in panel.row_menu(("claude", "a")).actions() if not a.isSeparator()]
-    assert labels == ["Pin to top", "Resume in terminal", "Open in VS Code", "Open folder", "Copy path",
-                      "Copy resume command", "Remove from list", "Clear list"]
-    panel.deleteLater()
-
-
 def test_switching_language_re_renders_the_open_island(tmp_path):
     """语言是运行中改的（设置窗口保存 → 配置重载）：岛上已经摆着的文字要跟着换。"""
     island = _island(tmp_path)
     try:
         island.expand_card()
-        island.set_session_history([{"key": ("claude", "a"), "label": "web", "where": "终端", "host": "terminal",
-                                     "path": "C:\\w", "ago": "昨天", "live": False}], is_open=True)
+        island.set_messages([{"key": 1, "title": "web", "text": "好了", "ago": "昨天"}], is_open=True)
         assert island._card_chat_btn.text() == "聊天"
         i18n.set_language("en")
         island.refresh_from_config()
         assert island._card_chat_btn.text() == "Chat"
-        assert island._history_panel.header_text == "Recent chats (1) · Collapse"
+        assert island._message_panel.header_text == "Messages (1) · Collapse"
         assert island._card_toggle_btn.text() in ("Hide the fish", "Show the fish")
     finally:
         i18n.set_language("zh")

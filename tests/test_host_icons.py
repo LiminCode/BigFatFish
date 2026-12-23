@@ -120,11 +120,11 @@ def test_warming_fetches_every_kind_once_so_the_first_expand_does_not_pay():
 
 
 def test_the_panel_schedules_the_warm_up(monkeypatch):
-    from pet import island_history_panel as panel_mod
+    from pet import island_message_panel as panel_mod
 
     scheduled = []
     monkeypatch.setattr(panel_mod.QTimer, "singleShot", lambda ms, fn: scheduled.append((ms, fn)))
-    panel = panel_mod.SessionHistoryPanel()
+    panel = panel_mod.MessagePanel()
     try:
         assert [ms for ms, _fn in scheduled] == [panel_mod._ICON_WARM_DELAY_MS]
         warmed = []
