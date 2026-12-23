@@ -13,9 +13,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from pet import i18n
+from pet import claude_hooks, i18n
 from pet import overlay_settings_command as cmd
-from pet import settings_work_briefing as swb
 from pet import work_briefing as wb
 from pet.config import Config
 from pet.settings_widgets import SettingRow
@@ -37,7 +36,7 @@ def _dialog(tmp_path, monkeypatch, *, language: str = "zh", **settings):
     from pet import modern_settings_dialog as settings_mod
 
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(swb.claude_hooks, "wsl_exe", lambda: r"C:\Windows\System32\wsl.exe")
+    monkeypatch.setattr(claude_hooks, "wsl_exe", lambda: r"C:\Windows\System32\wsl.exe")
     config = Config(tmp_path)
     config.set("ui_language", language)
     if settings:
@@ -65,7 +64,7 @@ def _close(dialog):
     app.processEvents()
 
 
-def test_the_section_only_says_where_the_settings_went_and_keeps_the_flow_help(tmp_path, monkeypatch):
+def test_the_section_only_says_where_the_settings_went(tmp_path, monkeypatch):
     config, dialog = _dialog(tmp_path, monkeypatch, enabled=True, time="08:30")
     try:
         assert all(_row(dialog, row_id) is None for row_id in OLD_ROWS), "控件留在这里就是两个编辑入口"
@@ -74,10 +73,6 @@ def test_the_section_only_says_where_the_settings_went_and_keeps_the_flow_help(t
         assert "配置全景" in moved.label.text() + moved.hint_label.text()
         assert dialog.work_briefing_open_panorama.text() == "到配置全景里改"
         assert dialog.work_briefing_open_panorama.accessibleName()
-        body = _row(dialog, "work_briefing_flow").hint_label.text()
-        for piece in ("什么时候", "发给 Claude 什么", "它能用什么", "结果放哪", "只读"):
-            assert piece in body, piece
-        assert dialog.work_briefing_flow_section.advanced, "说明默认收起"
     finally:
         _close(dialog)
 
@@ -121,8 +116,6 @@ def test_the_section_speaks_english(tmp_path, monkeypatch):
     try:
         assert dialog.work_briefing_open_panorama.text() == "Change them in Config panorama"
         assert "Config panorama" in _row(dialog, "work_briefing_moved").hint_label.text()
-        body = _row(dialog, "work_briefing_flow").hint_label.text()
-        assert "What is sent to Claude" in body and "read-only" in body
     finally:
         _close(dialog)
 
@@ -142,10 +135,12 @@ def test_the_ai_assisted_sections_have_their_own_page_in_order(tmp_path, monkeyp
         labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
         # 紧挨在「自动化与联动」前面（本夹具 include_ai=False，没有「AI 与对话」页）
         assert labels.index("简报与笔记") == labels.index("自动化与联动") - 1
-        titles = _section_titles(dialog.pages.widget(labels.index("简报与笔记")))
-        assert titles[:1] == ["这一页是什么"]
-        wanted = ("工作简报", "Slack 关注", "工作笔记", "个人助理")
-        assert [x for x in titles if x in wanted] == list(wanted)
+        page = dialog.pages.widget(labels.index("简报与笔记"))
+        titles = _section_titles(page)
+        wanted = ("工作简报", "Slack 关注", "工作笔记", "个人助理", "会话记忆蒸馏")
+        assert titles == list(wanted), "说明也搬到网页的设置面板里了（2026-12-22），这一页只剩跳转"
+        assert [row.objectName() for row in page.findChildren(SettingRow)] == [f"settingRow_{group}_moved" for group in (
+            "work_briefing", "slack_watch", "work_notes", "personal", "distill_personal", "distill_work")]
         automation = _section_titles(dialog.pages.widget(labels.index("自动化与联动")))
         assert not any(x in wanted for x in automation), "搬走之后旧页不该再有"
         assert dialog.select_page("简报与笔记") and dialog.sidebar.currentItem().text() == "简报与笔记"

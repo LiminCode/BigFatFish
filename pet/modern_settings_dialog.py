@@ -150,10 +150,7 @@ from . import settings_music
 from . import settings_pet_controls
 from . import settings_save
 from . import settings_config_backup
-from . import (
-    settings_help, settings_memory_distill, settings_personal, settings_slack_watch,
-    settings_vscode, settings_work_briefing, settings_work_notes,
-)
+from . import settings_help, settings_vscode
 from .i18n import t
 from .settings_dialogue_text import DIALOGUE_LABELS, DIALOGUE_PARAMS, dialogue_label, dialogue_param
 
@@ -1154,24 +1151,17 @@ class ModernSettingsDialog(QDialog):
         # 这里只剩一行跳转；保存时也不再碰那个键。
         notifications = page_content([(t("settings.notifications.section"), [moved_row(self, "notifications")])])
 
-        # 「简报与笔记」域（2026-10-24 用户要求放到第一层）：定时让 WSL 里的 Claude Code 替你读、写的东西
-        # ——工作简报 / Slack 关注 / 工作笔记 / 个人助理（各带「这个功能怎么运作」）。
-        briefing = page_content([])
-        briefing_layout = briefing.layout()
-        for index, widget in enumerate((
-            settings_help.help_section(briefing, "briefing_page_help", t("settings.dlg.briefing_page_help"),
-                                       t("settings.dlg.briefing_page_help_hint"), t("settings.dlg.briefing_page_help_body")),
-            SettingsSection(settings_work_briefing.section_title(), settings_work_briefing.work_briefing_rows(self), briefing),
-            settings_work_briefing.flow_section(self),
-            SettingsSection(t("settings.dlg.slack_watch"), settings_slack_watch.slack_watch_rows(self), briefing),
-            SettingsSection(settings_work_notes.section_title(), settings_work_notes.work_notes_rows(self), briefing),
-            settings_work_notes.flow_section(self),
-            SettingsSection(settings_personal.section_title(), settings_personal.personal_rows(self), briefing),
-            settings_personal.flow_section(self),
-            SettingsSection(settings_memory_distill.section_title(), settings_memory_distill.distill_rows(self), briefing),
-            settings_memory_distill.flow_section(self),
-        )):
-            briefing_layout.insertWidget(index, widget)
+        # 「简报与笔记」域（2026-10-24 用户要求放到第一层）：定时让 AI 替你读、替你记的功能。设置早就搬到配置全景了（ADR 0014），
+        # 每组的「这个功能怎么运作」2026-12-22 也跟着搬到那边的表单上，这里每组只剩一行跳过去的按钮。
+        briefing = page_content(
+            [
+                (t("briefing.settings.section"), [moved_row(self, "work_briefing")]),
+                (t("settings.dlg.slack_watch"), [moved_row(self, "slack_watch")]),
+                (t("notes.settings.section"), [moved_row(self, "work_notes")]),
+                (t("personal.settings.section"), [moved_row(self, "personal")]),
+                (t("distill.settings.section"), [moved_row(self, "distill_personal"), moved_row(self, "distill_work")]),
+            ]
+        )
 
         # 「语音」总域：鱼开口说话（TTS）类设置。两组都搬到配置全景了（声音 2026-12-19，语音报时 2026-12-20；
         # ADR 0014），这里每组只剩一行跳过去的按钮（朗读 2026-12-22 从声音那一组分出来）。行是这里现建的，不在 all_rows 里，也就不会掉进「待分类」。

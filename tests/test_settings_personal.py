@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """设置窗口里的「个人助理」一节：设置已经搬到配置全景（ADR 0014，路线图 M4），这里只剩一行说明、一个跳过去的按钮
-和折叠的「这个功能怎么运作」说明。
+（「这个功能怎么运作」2026-12-22 也搬到了网页的设置面板里）。
 
 和前面几组一样要守住「一项设置只有一个编辑入口」：设置窗口里没有这一组的控件，保存时也不碰 ``personal`` 这个键。
 """
@@ -74,17 +74,6 @@ def test_the_section_only_says_where_the_settings_went(tmp_path, monkeypatch):
         _close(dialog)
 
 
-def test_the_flow_still_lives_in_a_collapsed_section(tmp_path, monkeypatch):
-    _config, dialog = _dialog(tmp_path, monkeypatch)
-    try:
-        section = dialog.personal_flow_section
-        assert section.toggle is not None and not section.card.isVisibleTo(section), "默认收起"
-        assert "<b>" in dialog.personal_flow_label.text() and "只读" in dialog.personal_flow_label.text()
-        assert _page_of(dialog, "personal_flow") == "简报与笔记"
-    finally:
-        _close(dialog)
-
-
 def test_the_button_asks_the_fish_to_open_the_panorama_at_this_group(tmp_path, monkeypatch):
     config, dialog = _dialog(tmp_path, monkeypatch)
     try:
@@ -114,6 +103,5 @@ def test_the_section_speaks_english(tmp_path, monkeypatch):
     try:
         assert dialog.personal_open_panorama.text() == "Change them in Config panorama"
         assert "Personal assistant" in _row(dialog, "personal_moved").hint_label.text()
-        assert "How the personal assistant flows" in dialog.personal_flow_label.text()
     finally:
         _close(dialog)

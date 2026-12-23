@@ -65,7 +65,8 @@ def describe(group: st.Group, raw) -> dict:
     offered = {setting.id: _choices(setting, current[setting.id]) for setting in st.shown(group)}
     return {
         "group": group.id, "title": _text(group.title_key), "zone": group.zone, "available": available,
-        "unavailable": "" if available else _text(group.unavailable_text), "version": st.version(group, raw),
+        "unavailable": "" if available else _text(group.unavailable_text), "help": _text(group.help),
+        "version": st.version(group, raw),
         "settings": [{
             "id": setting.id, "control": setting.control, "title": _text(st.title_key(group, setting)),
             "hint": _text(st.hint_key(group, setting)), "value": current[setting.id], "default": default[setting.id],

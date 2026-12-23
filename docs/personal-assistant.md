@@ -17,7 +17,7 @@
 | `pet/capture_service.py` | `CaptureOrganizer`：记下后 / 启动后 / 每小时 / 「现在整理」，后台线程，结果排回界面线程 |
 | `pet/personal_briefing.py` | 提示词、`GuardedKnowledgeBase`（拒绝名单）/ `RecordingToolset`（记读过的文件）、`generate`、状态文件 `personal-briefing.json` |
 | `pet/personal_service.py` | `PersonalService`：每分钟 `check()`，线程里先 `pull` 再 `generate`；随手记落盘后后台推送（一把 git 锁） |
-| `pet/personal_ui.py` / `pet/settings_personal.py` | `PersonalController`（「查看」开浏览器里的简报页；岛状态、提醒、推送失败的气泡、`open_obsidian`）；设置节 |
+| `pet/personal_ui.py` | `PersonalController`（「查看」开浏览器里的简报页；岛状态、提醒、推送失败的气泡、`open_obsidian`） |
 | `pet/panorama/reports.py` | `personal_briefing` provider、`personal_details`（怎么连的、读了哪些文件、pull 结果）、`capture_composer` / `capture_status` / `add_capture`（页顶的随手记输入区）、`open_obsidian` 动作。见[配置全景](config-panorama.md)「报告页」 |
 | `pet/chat/connectors.py` | 这次对话挂不挂 GitHub MCP 服务器的唯一判断点：`mcp_servers_for` |
 | `pet/chat/knowledge_base.py` | `sync`（下载 zip → 原子替换）、`KnowledgeBase`（路径沙箱内的 list / read / search）、`KnowledgeToolset`、`toolset_for` |
@@ -59,7 +59,7 @@ sequenceDiagram
 - **谁在处理**：「AI 对话」里当前的 Anthropic 服务商（个人 key），经 `anthropic_provider.complete` 无头地一问一答 + 本地工具
   循环，不带任何连接器。当前服务商不是 Claude 通道、或克隆目录不存在，直接报错不生成。模型与思考强度可单独选，
   留空 = 跟「AI 对话」一致。
-- **设置在配置全景上改**：点「个人助理」磁贴的「设置」（开关、克隆目录、几点、模型、思考强度）。设置窗口那一节只剩跳转和流程说明。
+- **设置在配置全景上改**：点「个人助理」磁贴的「设置」（开关、克隆目录、几点、模型、思考强度）。流程说明也在那张表单上，设置窗口那一节只剩跳转。
   以前设置窗口在没有 Windows git 时会在开关旁提示「推不上去」，页面上没有这句；简报照常能用，推送失败会在推送那一步报。
 - **读的是本地 git 克隆，不是聊天用的那份副本**：生成前先在克隆里 `git pull`（失败不挡生成，原因记进 `pull_note`），所以
   不受下面「一天一同步」的延迟影响。

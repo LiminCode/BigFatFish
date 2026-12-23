@@ -15,6 +15,9 @@
    回答写在状态行上（played / missing / failed / 连不上），不改任何值、不锁表单。例外是 picked：动作带回一个值
    （「选图片…」弹的系统对话框里挑的），那就照常交出去存。文字按动作名取，没有就用试听的那几句。
 
+   一组可以带一段「这个功能怎么运作」（help）：默认收着，点了展开，存一项之后还开着。它是带排版的长文：
+   先整段转义，再只把 <b>、</b>、<br> 放回来。
+
    send(changes, base) 返回一个 Promise，结果是 {status, body}；连不上就 reject。页面上怎么发请求由调用方定。
    act(name, body) 同样（动作走 POST /api/actions/<name>）；不给 act 就不画动作按钮。
    所有来自服务的文字都转义后再进页面。 */
@@ -112,11 +115,15 @@ function rowHtml(r) {
     (error ? `<p class="ferr" role="alert">${esc(errorText(r, error))}</p>` : '') + '</div>';
 }
 
+const rich = text => esc(text).replace(/&lt;(\/?b|br)&gt;/g, '<$1>');
+const helpHtml = text => text ? `<button class="fadv fhow" data-help="" aria-expanded="${st.help}">${esc(S.form_help)}</button>` +
+  (st.help ? `<div class="fhelp">${rich(text)}</div>` : '') : '';
+
 function draw() {
   const primary = st.desc.settings.filter(r => r.disclosure !== 'advanced'), advanced = st.desc.settings.filter(r => r.disclosure === 'advanced');
   host.innerHTML = `<div class="sform" data-group="${esc(st.desc.group)}">` +
     `<p class="fstatus${st.tone ? ' ' + st.tone : ''}" role="status" aria-live="polite">${esc(st.status)}</p>` +
-    (st.desc.available ? '' : `<p class="funavail">${esc(st.desc.unavailable || S.form_unavailable)}</p>`) +
+    (st.desc.available ? '' : `<p class="funavail">${esc(st.desc.unavailable || S.form_unavailable)}</p>`) + helpHtml(st.desc.help) +
     primary.map(rowHtml).join('') +
     (advanced.length ? `<button class="fadv" data-advanced="" aria-expanded="${st.advanced}">${esc(S.form_advanced.replace('{n}', advanced.length))}</button>` +
       (st.advanced ? advanced.map(rowHtml).join('') : '') : '') + '</div>';
@@ -207,6 +214,7 @@ function runAct(r, name) {
 }
 
 host.addEventListener('click', ev => {
+  if (ev.target.closest('[data-help]')) { st.help = !st.help; return draw(); }
   if (ev.target.closest('[data-advanced]')) { st.advanced = !st.advanced; return draw(); }
   const go = ev.target.closest('[data-act]');
   if (go) { const r = row(go.dataset.act); if (r && !locked(r)) { const name = go.dataset.name || r.action; if (actionsOf(r).indexOf(name) >= 0) runAct(r, name); } return; }
@@ -223,7 +231,7 @@ host.addEventListener('click', ev => {
 }, on);
 
 return {
-  show(desc) { st = {desc: desc, drafts: {}, custom: {}, errors: {}, pending: {}, status: '', tone: '', busy: false, advanced: false}; draw(); },
+  show(desc) { st = {desc: desc, drafts: {}, custom: {}, errors: {}, pending: {}, status: '', tone: '', busy: false, advanced: false, help: false}; draw(); },
   state: () => ({version: st.desc.version, errors: Object.assign({}, st.errors), dirty: st.desc.settings.filter(dirty).map(r => r.id), busy: st.busy}),
 };
 }

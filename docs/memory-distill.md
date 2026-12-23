@@ -15,7 +15,7 @@
 | `pet/memory_distill_wsl_sink.py` | 公司侧落盘：经 `wsl.exe` 的 `read_text` / `write_text` / `remove`、`apply_proposal`（失败回滚条目库） |
 | `pet/memory_distill_service.py` | `MemoryDistillService(QObject)`：定时、后台线程、信号回 GUI、`review()`、两侧镜像推送 |
 | `pet/memory_distill_ui.py` | 流程页窗口与控制器（流程图、入口磁贴、提案页） |
-| `pet/settings_memory_distill.py` | 设置窗口「简报与笔记」里的一节：只剩两行「到配置全景里改」和流程说明（设置本身在 `settings_table` 的 `distill_personal` / `distill_work` 两组） |
+| `pet/settings_table.py`（`distill_personal` / `distill_work` 两组） | 设置和「这个功能怎么运作」都在配置全景的表单上；设置窗口「简报与笔记」只剩两行跳转 |
 
 ## 机制与不变量
 
