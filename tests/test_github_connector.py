@@ -334,59 +334,31 @@ def _page(tmp_path):
     return config, _AiSettingsPage(config)
 
 
-def test_settings_page_saves_the_switch_and_keeps_the_token_in_the_keyring(tmp_path, store):
+def test_settings_page_saves_the_switch_and_no_longer_edits_the_token(tmp_path, store):
+    """Token 2026-12-23 搬到配置全景（test_settings_vault_group.py）；这里只剩开关，存不存 Token 都随便开。"""
     from pet.config import Config
 
     config, page = _page(tmp_path)
     try:
         assert page.github_connector.isChecked() is False, "默认关闭"
+        assert not hasattr(page, "github_token")
         page.github_connector.setChecked(True)
-        page.github_token.setText("  ghp_from_ui ")
         page.save()
         config.save()
     finally:
         page.deleteLater()
-
-    assert store.shared[connectors.GITHUB_TOKEN_REF] == "ghp_from_ui"
-    assert "ghp_from_ui" not in config.path.read_text(encoding="utf-8")
-    reopened_config = Config(base=tmp_path)
-    assert reopened_config.chat_settings().github_connector is True
-    _config, reopened = _page(tmp_path)
-    try:
-        assert reopened.github_connector.isChecked() is True
-        assert reopened.github_token.text() == "", "已保存的 Token 不回显"
-        reopened.save()                  # 输入框留空 = 不修改
-    finally:
-        reopened.deleteLater()
-    assert store.shared[connectors.GITHUB_TOKEN_REF] == "ghp_from_ui"
+    assert Config(base=tmp_path).chat_settings().github_connector is True
+    assert connectors.GITHUB_TOKEN_REF not in store.shared
 
 
-def test_token_row_shows_even_with_the_connector_off(tmp_path, store):
+def test_the_switch_says_so_when_there_is_no_token_yet(tmp_path, store):
     from pet.settings_widgets import SettingRow
 
-    _config, page = _page(tmp_path)
-    try:
-        row = page.findChild(SettingRow, "settingRow_github_token")
-        assert page.github_connector.isChecked() is False
-        assert row.isHidden() is False, "同步知识库、推送随手记、配置备份也用它"
-    finally:
-        page.deleteLater()
-
-
-def test_switch_stays_off_when_the_token_cannot_be_stored(tmp_path, store, monkeypatch):
-    """钥匙串不可用时 Token 存不下来：与其留一个每次都报错的开关，不如不开。"""
-    from PySide6.QtWidgets import QMessageBox
-
-    warnings: list[str] = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, text, *a, **k: warnings.append(text))
-    store.writable = False
-    config, page = _page(tmp_path)
-    try:
-        page.github_connector.setChecked(True)
-        page.github_token.setText("ghp_from_ui")
-        page.save()
-    finally:
-        page.deleteLater()
-
-    assert config.chat_settings().github_connector is False
-    assert warnings and "Token" in warnings[0]
+    for token, said in (("", True), ("ghp_live", False)):
+        store.shared[connectors.GITHUB_TOKEN_REF] = token
+        _config, page = _page(tmp_path)
+        try:
+            hint = page.findChild(SettingRow, "settingRow_github_connector").hint_label.text()
+            assert ("还没有存 GitHub Token" in hint) is said
+        finally:
+            page.deleteLater()

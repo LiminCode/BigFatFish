@@ -424,7 +424,6 @@ def test_settings_page_has_one_switch_and_says_which_clone_it_reads(tmp_path, st
     try:
         assert page.knowledge_base.isChecked() is False
         assert _row(page, "knowledge_base_repo") is None and _row(page, "knowledge_base_sync") is None
-        assert not _row(page, "github_token").isHidden(), "同步和推送知识库也用这个 Token，连接器关着也要能填"
         page.knowledge_base.setChecked(True)
         page.save()
         config.save()

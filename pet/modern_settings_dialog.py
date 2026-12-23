@@ -1072,7 +1072,9 @@ class ModernSettingsDialog(QDialog):
                     (t("settings.ai.persona_section"), claim("system_prompt", "about_user")),
                     (t("settings.ai.persona_help"), claim("persona_help"), True),
                     (t("settings.dlg.system_notifications"), claim("system_notifications_enabled")),
-                    (t("settings.dlg.connectors"), claim("github_connector", "github_token")),
+                    # GitHub Token 和克隆目录 2026-12-23 搬到配置全景（设置表的 vault 组）；两个「聊天能不能查」的开关还在这里
+                    (t("settings.vault.section"), [moved_row(self, "vault")]),
+                    (t("settings.dlg.connectors"), claim("github_connector")),
                     (t("settings.dlg.knowledge_base"), claim_prefix("knowledge_base_")),
                     (
                         t("settings.dlg.generation_parameters_advanced"),

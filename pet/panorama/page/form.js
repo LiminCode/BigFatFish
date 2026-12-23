@@ -2,8 +2,8 @@
 
    页面里没有任何一项设置的名字：画什么、叫什么、能选什么都在描述里（pet/panorama/settings_api.describe），
    能不能存由服务说了算（pet/settings_table.check_changes）。这里只管三件事：
-   - 画八种控件：开关、下拉、可自填的下拉、数字、单行文本、长文本、一行一个的列表、记录表（records：几列文本，一行一条，
-     可加行 / 删行，整张表一个「保存」）；收在「高级」里的默认折起来；
+   - 画九种控件：开关、下拉、可自填的下拉、数字、单行文本、长文本、一行一个的列表、记录表（records：几列文本，一行一条，
+     可加行 / 删行，整张表一个「保存」）、密钥（secret：框永远是空的，旁边写「已保存 · 末 4 位」，填了新的点保存才替换）；收在「高级」里的默认折起来；
    - 什么时候交：开关、下拉、数字一动就交；文本和列表等用户点「保存」，没存的标出来，可以撤销；
    - 服务每一种回答的样子：存上了 / 值已经变了（换成现在的值）/ 哪几项不对 / 忙 / 用不了 / 连接断了。
    用户打到一半的文字，除非存上了，否则任何回答都不会把它冲掉。
@@ -27,7 +27,7 @@ export function settingsForm(host, S, send, on, act) {
 const CUSTOM = '__custom__';
 let st = null;
 const row = id => st.desc.settings.find(r => r.id === id);
-const textual = r => r.control === 'text' || r.control === 'long_text' || r.control === 'lines' || r.control === 'records';
+const textual = r => r.control === 'text' || r.control === 'long_text' || r.control === 'lines' || r.control === 'records' || r.control === 'secret';
 const listy = r => r.control === 'lines';
 const recordy = r => r.control === 'records';
 const hasBuiltin = r => r.builtin !== null && r.builtin !== undefined;
@@ -76,6 +76,9 @@ function errorText(r, code) {
 /* 选项上显示什么：服务给了文字就是「文字 · 值」（值是空串、或这一项声明了 plain 时只有文字），没给就是值本身 */
 const optionText = (r, c, i) => { const name = r.labels && r.labels[i]; return name ? (c === '' || r.plain ? name : `${name} · ${c}`) : c; };
 
+/* 存着的密钥长什么样页面不知道，只知道有没有、末 4 位（太短的连末位也没有） */
+const secretNote = k => !k.present ? S.form_secret_none : k.tail ? S.form_secret_saved.replace('{tail}', k.tail) : S.form_secret_saved_plain;
+
 function control(r) {
   const id = idOf(r), key = esc(r.id), off = locked(r) ? ' disabled' : '', value = shown(r);
   if (r.control === 'toggle') return `<input type="checkbox" role="switch" data-set="${key}"${value === true ? ' checked' : ''}${off} id="${id}">`;
@@ -96,6 +99,8 @@ function control(r) {
       `<td><button class="btn ghost-btn frec-del" data-del="${k}" data-i="${i}"${off} title="${esc(S.form_delete_row)}">×</button></td></tr>`).join('');
     return `<table class="frecords" id="${id}">${head}${body}</table><button class="btn ghost-btn" data-add="${k}"${off}>${esc(S.form_add_row)}</button>` + buttons(r);
   }
+  if (r.control === 'secret') return `<input type="password" data-draft="${key}" value="${esc(st.drafts[r.id] || '')}"${off} id="${id}" autocomplete="new-password" spellcheck="false" placeholder="${esc(S.form_secret_placeholder)}">` +
+    `<small class="fnote">${esc(secretNote(r.secret || {}))}</small>` + buttons(r);
   const text = r.id in st.drafts ? st.drafts[r.id] : listy(r) ? (r.value || []).join('\n') : (r.value === '' && hasBuiltin(r) ? r.builtin : r.value);
   if (r.control === 'text') return `<input type="text" data-draft="${key}" value="${esc(text)}"${off} id="${id}">` + buttons(r);
   return `<textarea data-draft="${key}"${off} id="${id}" rows="${hasBuiltin(r) ? 12 : listy(r) ? 3 : 4}" spellcheck="false">${esc(text)}</textarea>` + buttons(r);
@@ -148,6 +153,7 @@ function land(reply, ids) {
   else if (status === 422) { (body.errors || []).forEach(e => { st.errors[e.id] = e.code; }); say(S.form_invalid, 'bad'); }
   else if (status === 409 && body.error === 'unavailable') { st.desc.available = false; say(S.form_unavailable, 'bad'); }
   else if (status === 503) say(S.form_busy, 'warn');
+  else if (body.error === 'secret_store') say(S.form_secret_failed, 'bad');
   else say(S.form_failed, 'bad');
   draw();
 }
@@ -208,7 +214,7 @@ function runAct(r, name) {
   act(name, {group: st.desc.group, id: r.id, value: shown(r)}).then(reply => {
     const state = reply && reply.status === 200 && reply.body && reply.body.state ? reply.body.state : 'failed';
     if (state === 'picked') return commit({[r.id]: reply.body.value});
-    say(actWords(name, state) || actWords(name, 'failed'), state === 'played' || state === 'opened' ? 'ok' : state === 'cancelled' ? '' : 'bad');
+    say(actWords(name, state) || actWords(name, 'failed'), state === 'played' || state === 'opened' || state === 'works' ? 'ok' : state === 'cancelled' ? '' : 'bad');
     draw();
   }, () => { say(S.form_lost, 'bad'); draw(); });
 }

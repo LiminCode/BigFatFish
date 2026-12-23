@@ -3861,6 +3861,9 @@ class AppShell:
                              lambda: self.config, lambda work: self._panorama_service.on_gui(work), folder_picker.ask_file),
                          panorama_actions.OPEN_ISLAND_ICONS_ACTION: panorama_actions.open_island_icons(
                              lambda: self.config, folder_picker.open_folder),
+                         # GitHub 与知识库：Token 旁边的「检查」（联网，只回界面线程读目录）
+                         panorama_actions.CHECK_VAULT_ACTION: panorama_actions.check_vault(
+                             vault_repos["personal"], lambda work: self._panorama_service.on_gui(work)),
                          panorama_actions.CHECK_VOICE_ACTION: panorama_actions.check_voice(
                              lambda: tts_settings.normalize(self.config.get(tts_settings.CONFIG_KEY)),
                              lambda work: self._panorama_service.on_gui(work),

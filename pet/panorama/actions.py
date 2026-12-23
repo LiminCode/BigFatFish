@@ -19,7 +19,7 @@ import weakref
 from pathlib import Path
 from typing import Callable
 
-from .. import minimax_tts, personal_vault, tts_health, vault_sync
+from .. import github_check, minimax_tts, personal_vault, tts_health, vault_sync
 from ..i18n import t
 from .. import settings_table as st
 from ..click_sound import play_sound, resolve_builtin_sound
@@ -47,6 +47,8 @@ PREVIEW_CHIME_ACTION = "preview_chime"
 #: 灵动岛「图标」旁边的两个：弹系统对话框挑一张图、打开放副本的文件夹
 PICK_ISLAND_ICON_ACTION = "pick_island_icon"
 OPEN_ISLAND_ICONS_ACTION = "open_island_icons"
+#: GitHub Token 旁边的「检查」：克隆在不在、Token 认不认、让不让推
+CHECK_VAULT_ACTION = "check_vault"
 
 
 def _only_island_icon(body) -> dict:
@@ -153,6 +155,27 @@ def check_voice(settings: Callable[[], dict], on_gui: Callable[[Callable[[], obj
             except Exception:  # noqa: BLE001 - 重探没发起：页面留着旧图，下次打开会是新的
                 log.info("配置全景：检查语音来源之后没能重探本机一侧", exc_info=True)
             return {"state": "checked"}
+        finally:
+            running.release()
+
+    run.off_gui = True
+    return run
+
+
+def check_vault(repo_dir_of: Callable[[], str], on_gui: Callable[[Callable[[], object]], object], *,
+                check: Callable[[str, str], str] = github_check.check,
+                token: Callable[[], str] = personal_vault.github_token) -> Callable[[object], dict]:
+    """「检查」（GitHub 与知识库）：按**存着的**克隆目录和 Token 问一次 GitHub，回 ``github_check.STATES`` 里的一个，
+    或者 ``busy``（上一次还没回来）。要联网，所以不占界面线程，只回去读一下目录。页面打了一半、还没存的 Token 不参与。"""
+    running = threading.Lock()
+
+    def run(body) -> dict:
+        if not isinstance(body, dict) or (body.get("group"), body.get("id")) != ("vault", "token"):
+            raise ActionError(400, "bad_setting")
+        if not running.acquire(blocking=False):
+            return {"state": "busy"}
+        try:
+            return {"state": check(str(on_gui(repo_dir_of)), token())}
         finally:
             running.release()
 

@@ -50,13 +50,12 @@ class _AiSettingsPage(QWidget):
         # No-chat bundles exclude pet.chat and never construct this optional page.
         from .models import ProviderConfig, SecretStore
         from .anthropic_provider import test_connection
-        from .connectors import GITHUB_TOKEN_REF
+        from .connectors import stored_token
 
         self.config = config
         self._provider_config_type = ProviderConfig
         self._secret_store_type = SecretStore
         self._test_connection = test_connection
-        self._github_token_ref = GITHUB_TOKEN_REF
         self.settings = config.chat_settings()
         provider = self.settings.active_config
         self._test_thread = None
@@ -117,7 +116,6 @@ class _AiSettingsPage(QWidget):
         self.system_notify_check.setChecked(bool(config.get("system_notifications_enabled", True)))
         self.github_connector = ToggleSwitch()
         self.github_connector.setChecked(bool(self.settings.github_connector))
-        self.github_token = _line_edit(password=True)
         self.knowledge_base = ToggleSwitch()
         self.knowledge_base.setChecked(bool(self.settings.knowledge_base_enabled))
 
@@ -205,13 +203,8 @@ class _AiSettingsPage(QWidget):
         root.addWidget(SettingsSection(t("settings.ai.connectors"), [
             SettingRow(
                 "github_connector", t("settings.ai.github_read_only"),
-                t("settings.ai.lets_fish_look_up_your"),
+                t("settings.ai.lets_fish_look_up_your") + ("" if stored_token() else t("settings.ai.connector_no_token")),
                 self.github_connector,
-            ),
-            SettingRow(
-                "github_token", "GitHub Token",
-                t("settings.ai.personal_access_token_shared_by"),
-                self.github_token,
             ),
         ], self))
         vault_dir = personal_vault.normalize(config.get(personal_vault.CONFIG_KEY))["repo_dir"]
@@ -586,14 +579,7 @@ class _AiSettingsPage(QWidget):
         self._set_provider_hint(t("settings.ai.pick_model_service_edit_switch"))
         self.settings.default_system_prompt = self.prompt.toPlainText().strip()
         self.settings.about_user = self.about_user.toPlainText().strip()
-        github_enabled = self.github_connector.isChecked()
-        github_token = self.github_token.text().strip()
-        if github_token and not self._secret_store_type().set(self._github_token_ref, github_token):
-            # 与 API Key 不同，这里不留「仅本次运行」的内存兜底：开着却没有 Token 的连接器
-            # 什么都不会做，不如明说没存上。
-            github_enabled = False
-            QMessageBox.warning(self, t("settings.ai.secure_storage_unavailable"), t("settings.ai.system_secure_storage_can_t_2"))
-        self.settings.github_connector = github_enabled
+        self.settings.github_connector = self.github_connector.isChecked()
         self.settings.knowledge_base_enabled = self.knowledge_base.isChecked()
         if self._background_dirty:
             self.config.set("modern_chat_background", self._current_background_value())

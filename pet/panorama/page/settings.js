@@ -36,6 +36,7 @@ function open(group, title) {
     `<div class="sbody" id="settings-form"><p class="hint">${esc(S.viewer_loading)}</p></div></div>`;
   api('/api/settings/' + encodeURIComponent(group)).then(desc => { if (mine !== turn) return;
     form = settingsForm(part('settings-form'), S, sender(api, group), {}, actor(api));
+    if (desc.title) part('settings-title').textContent = desc.title;      /* 两块磁贴可以开同一组：写组名，不写点的是哪块 */
     form.show(desc);
   }).then(null, () => { if (mine === turn) part('settings-form').innerHTML = `<p class="hint">${esc(S.settings_failed)}</p>`; });
 }

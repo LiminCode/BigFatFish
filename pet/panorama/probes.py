@@ -254,7 +254,7 @@ def windows_side(cfg: dict, *, cfg_path: str | Path, secret_get: SecretGet, api_
         "taken_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "computer": os.environ.get("COMPUTERNAME", ""),
         "cfg_path": str(cfg_path), "cfg_mtime": cfg_mtime,
         "providers": providers(cfg, secret_get), "api_health": {"state": api_health[0], "detail": api_health[1]},
-        "github_token": secret_tail(secret_get("connector/github")),
+        "github_token": secret_tail(secret_get(personal_vault.GITHUB_TOKEN_REF)),
         "voice": {"key": secret_tail(secret_get(minimax_tts.SECRET_REF)), "health": tts_health.snapshot()},
         "chat": {"github_connector": bool(chat.get("github_connector")), "knowledge_base_enabled": bool(chat.get("knowledge_base_enabled"))},
         "config_backup": config_backup.normalize(cfg.get("config_backup")),
