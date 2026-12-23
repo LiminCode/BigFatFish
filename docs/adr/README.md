@@ -80,4 +80,5 @@ PR 满足下面**任意一条**才新增一份 ADR：
 | [0030](0030-drop-festival-reminders.md) | 节日提醒连代码一起删；放假日查询（峰谷计价用）单独留下 |
 | [0031](0031-one-chat-window-widescreen-only.md) | 聊天窗只留宽屏一种；背景固定铺满，去掉填充方式和裁切取景 |
 | [0032](0032-chat-reads-the-vault-clone.md) | 聊天直接读个人知识库的 git 克隆，不再另外下载 zip 副本；登录 / 密码类和 `4-Work/` 读不到 |
-| [0033](0033-secrets-go-in-through-the-page.md) | 密钥从配置全景的页面存进系统钥匙串，只进不出：页面只见末 4 位，审计只记「改过」 |
+| [0033](0033-the-board-replaces-the-islands-chat-list.md) | 灵动岛不再列对话，会话看板是唯一的列表；背后的那份记录留着，冻结鱼和消息跳转要用 |
+| [0034](0034-secrets-go-in-through-the-page.md) | 密钥从配置全景的页面存进系统钥匙串，只进不出：页面只见末 4 位，审计只记「改过」 |

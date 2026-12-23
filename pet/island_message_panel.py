@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """灵动岛卡片里的「消息记录」折叠框（纯界面；数据见 ``message_log``，接线见 AppShell）。
 
-大肥鱼头上冒过的通知气泡都在这里：每条一块卡片（Windows Phone 式平铺，和「最近的对话」同一套），
+大肥鱼头上冒过的通知气泡都在这里：每条一块卡片（Windows Phone 式平铺：方角、没有描边和阴影，靠底色深浅和 2px 的缝分层），
 一行三层：左边是来源图标——来自某个 Claude Code 会话的用那个会话从哪开的图标（VS Code / 终端 /
 WSL / Claude 桌面版，和会话小鱼的卡片一样），大肥鱼自己的消息（Slack 总结、提醒）画一条小鱼；
 右边第一行是对话标题 + 多久以前，下面两行是气泡正文（有副标题就接在后面），按宽度折好、折到第二行
@@ -13,29 +13,60 @@ WSL / Claude 桌面版，和会话小鱼的卡片一样），大肥鱼自己的�
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QFontMetrics
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics
 from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QMenu, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from .i18n import t
-from .island_history_panel import HOST_ICONS, _font, style_island_menu, tile_colors
 
 ROW_HEIGHT = 58          # 56 的卡片 + 2 的缝
 _ROW_GAP = 2
 MAX_VISIBLE_ROWS = 6
 _HEADER_HEIGHT = 28
 _ROW_PAD_X = 8
-_ICON_PX = 16          # 与「最近的对话」同尺寸：共用一份预热好的来源图标缓存（VS Code 那个首次解包 150 ms）
+_ICON_PX = 16
+_ICON_WARM_DELAY_MS = 2500
 _ICON_SLOT = 26
 _UNREAD_BAR_PX = 3
 _SCROLLBAR_PX = 6
 _TITLE_PX, _SMALL_PX = 12, 10
 _BODY_LINES = 2
 _STATUS_MS = 4000
+#: 从哪开的 → 图标名（``context_menus.icons``）
+HOST_ICONS = {"antigravity": "automation", "gemini": "sparkle", "vscode": "vscode", "desktop": "sparkle", "terminal": "terminal", "wsl": "ubuntu",
+              "script": "automation"}
 #: 大肥鱼自己的消息（不属于任何会话）用的图标（``context_menus.icons``）
 PET_ICON = "pet"
 _MENU_SESSION = (("open", "messages.menu.open"), None, ("dismiss", "messages.menu.dismiss"),
                  ("clear", "messages.menu.clear"))
 _MENU_PET = (("dismiss", "messages.menu.dismiss"), ("clear", "messages.menu.clear"))
+
+
+def _font(base: QFont, pixels: int, *, bold: bool = False) -> QFont:
+    font = QFont(base)
+    font.setPixelSize(pixels)
+    font.setBold(bold)
+    return font
+
+
+def style_island_menu(menu: QMenu, primary: str, appearance: dict | None = None) -> None:
+    """岛上弹出的菜单套肥鱼右键菜单那套 modern 样式：不透明底，岛是深底就深色、浅底就浅色。
+
+    不这么做的话菜单会继承卡片 ``background: transparent`` 的样式表——透明底白字浮在岛上
+    看不清（2026-10-20 用户截图）。``appearance`` 是右键菜单的外观设置（字号 / 密度 / 圆角），
+    明暗与透明度在这里定死。
+    """
+    from .context_menus.menu_styles.modern import apply_modern_menu_style
+
+    dark = QColor(primary).lightness() >= 128          # 浅字 = 深底的岛
+    apply_modern_menu_style(menu, {**(appearance or {}), "theme": "dark" if dark else "light",
+                                   "translucent": False})
+
+
+def tile_colors(primary: str) -> tuple[str, str]:
+    """(卡片底色, 悬停底色)：按主文字色的明暗判断岛是深底还是浅底。"""
+    if QColor(primary).lightness() >= 128:
+        return "rgba(255, 255, 255, 18)", "rgba(255, 255, 255, 34)"
+    return "rgba(0, 0, 0, 14)", "rgba(0, 0, 0, 26)"
 
 
 def body_lines(text: str, font, width: int, max_lines: int = _BODY_LINES) -> list[str]:
@@ -217,6 +248,16 @@ class MessagePanel(QWidget):
         self._status_timer.setInterval(_STATUS_MS)
         self._status_timer.timeout.connect(self._clear_status)
         self._restyle()
+        # 来源图标里 VS Code 那个第一次要外壳解包 150 ms：启动稳定后先取好，别卡第一次展开
+        QTimer.singleShot(_ICON_WARM_DELAY_MS, self._warm_icons)
+
+    def _warm_icons(self) -> None:
+        from .host_icons import warm
+
+        try:
+            warm(self, _ICON_PX)
+        except Exception:  # noqa: BLE001 - 预热失败没关系，用到时再取
+            pass
 
     # ---------------------------------------------------------------- 外观
     def set_look(self, *, primary: str, secondary: str, accent: str, width: int,

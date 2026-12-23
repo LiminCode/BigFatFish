@@ -186,6 +186,13 @@ def test_message_menu_uses_the_same_opaque_island_menu_style(panel):
     assert "background-color: #252525" in menu.styleSheet()
     menu.deleteLater()
 
+    panel.set_look(primary="#202124", secondary="#5f6368", accent="#1a73e8", width=308, menu_appearance={"ui_font_size": 15})
+    menu = panel.row_menu(100)                        # 深字 = 浅底的岛：浅色菜单，字号跟右键菜单
+    menu_block = menu.styleSheet().split("QMenu::item", 1)[0]
+    assert menu.property("modernDark") is False and "font-size: 15px" in menu.styleSheet()
+    assert "background-color: #ffffff" in menu_block and "rgba(" not in menu_block, "不透明底"
+    menu.deleteLater()
+
 
 # ---------------------------------------------------------------- AppShell 接线
 

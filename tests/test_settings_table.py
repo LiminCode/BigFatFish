@@ -376,7 +376,7 @@ def test_a_list_of_lines_is_its_own_control():
 _AGENT_LINK_GROUPS = {"link_win": ("claude", "antigravity", "gemini_app", "cursor", "opencode", "custom_agents"), "link_wsl": ("claude_wsl",),
                       "session_fish": ("session_pets", "session_pets_max", "session_fish_keep_days", "crown_models",
                                        "session_card_theme", "session_card_text_size"),
-                      "session_history": ("session_history", "session_history_rows", "session_history_days", "session_history_max"),
+                      "session_history": ("session_history", "session_history_days", "session_history_max"),
                       "link_sounds": ("sound_enabled", "sound_start_enabled", "sound_start_path", "sound_attention_enabled",
                                       "sound_attention_path", "sound_done_enabled", "sound_done_path", "sound_error_enabled",
                                       "sound_error_path", "sound_volume", "sound_cooldown_seconds",
@@ -436,9 +436,9 @@ def test_session_fish_declares_the_features_own_bounds_choices_and_labels():
     assert fish["session_card_text_size"].control == "choice" and fish["session_card_text_size"].choices == themes.TEXT_SIZES
     assert [key for key, _text in fish["session_card_text_size"].labels] == list(themes.TEXT_SIZES), "整数下拉也配文字"
     history = {s.id: s for s in st.group("session_history").settings}
-    assert history["session_history_rows"].bounds == (3, 20) and history["session_history_days"].bounds == (1, 30)
+    assert history["session_history_days"].bounds == (1, 30)
     assert history["session_history_max"].bounds == (1, 200)
-    assert all(history[k].unit for k in ("session_history_rows", "session_history_days", "session_history_max"))
+    assert all(history[k].unit for k in ("session_history_days", "session_history_max"))
 
 
 def test_agent_link_writes_go_through_the_config_cleaner_and_leave_the_other_groups_alone():

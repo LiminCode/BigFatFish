@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""「检查」：个人知识库的克隆和 GitHub Token 现在能不能用（配置全景「GitHub 与知识库」那一组的按钮，ADR 0033）。
+"""「检查」：个人知识库的克隆和 GitHub Token 现在能不能用（配置全景「GitHub 与知识库」那一组的按钮，ADR 0034）。
 
 只读：先看克隆在不在、它的 origin 是不是 GitHub 上的仓库，再拿 Token 问 GitHub 两次——
 

@@ -115,7 +115,7 @@ class PanoramaService(QObject):
         self._config = config
         self._health = health or (lambda: ("unknown", ""))
         self._secret_get = secret_get or _secret_get
-        self._secret_set = secret_set or _secret_set        # 页面上存密钥（只进不出，ADR 0033）
+        self._secret_set = secret_set or _secret_set        # 页面上存密钥（只进不出，ADR 0034）
         self._windows = windows or probes.windows_side
         self._wsl = wsl or probes.wsl_side
         self._write = write or (lambda facts, out_dir: render.write(sources.build(facts), out_dir))

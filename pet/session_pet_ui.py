@@ -1185,8 +1185,7 @@ class SessionPetActions(QObject):
     def _history_runner(self):
         if self._history_actions is None:
             from .session_history_service import SessionHistoryActions
-            clipboard = QApplication.clipboard()
-            self._history_actions = SessionHistoryActions(copy=clipboard.setText if clipboard is not None else None)
+            self._history_actions = SessionHistoryActions()
         return self._history_actions
 
     def open_folder(self, sprite) -> bool:

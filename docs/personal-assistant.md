@@ -189,7 +189,7 @@ sequenceDiagram
   （经第三方网关访问 Claude 时不挂，Token 不交给网关）、钥匙串里有 Token。否则返回空列表，请求与没有连接器时逐字段相同。
 - **只在两个交互式对话入口生效**（`chat/widgets.py`、`quick_chat.py`，发送前就地给 `ProviderConfig`
   填运行期字段）。Agent 联动这类后台请求不挂。
-- **Token 不落盘**：只在系统钥匙串（`connector/github`），在配置全景「GitHub 与知识库」那一组里存（[ADR 0033](adr/0033-secrets-go-in-through-the-page.md)）；`ProviderConfig.mcp_servers` / `client_tools` 是运行期字段，
+- **Token 不落盘**：只在系统钥匙串（`connector/github`），在配置全景「GitHub 与知识库」那一组里存（[ADR 0034](adr/0034-secrets-go-in-through-the-page.md)）；`ProviderConfig.mcp_servers` / `client_tools` 是运行期字段，
   `to_dict()` 里剔除。
 - **缓存断点为什么单独打在 toolset 上**：GitHub 默认只读工具集的定义约 1.23 万 token，每次采样都带。只开顶层的自动缓存时，
   两条不相关的消息之间不命中（实测 `cache_read=0`）——自动缓存只在整段前缀末尾写一条记录，而前缀里有系统提示和消息。在

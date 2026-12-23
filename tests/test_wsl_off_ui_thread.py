@@ -107,13 +107,11 @@ def _entry(agent="claude", **fields):
 
 
 def _actions(**over):
-    copied = []
     wiring = dict(
-        popen=lambda argv: True, open_vscode=lambda detail: True, open_path=lambda path: True, copy=copied.append,
+        popen=lambda argv: True, open_vscode=lambda detail: True, open_path=lambda path: True,
         which=lambda name: "C:\\wt.exe" if name == "wt" else None, wsl="C:\\wsl.exe",
         find_workspace=lambda *a, **k: {})
     acts = SessionHistoryActions(**{**wiring, **over})
-    acts.copied = copied
     return acts
 
 
@@ -164,9 +162,8 @@ def test_quick_actions_still_answer_at_once_even_while_a_slow_one_is_stuck():
     try:
         acts.run_later("folder", entry, lambda text: None)
         assert stuck.entered.wait(WIDE)
-        acts.run_later("copy_path", entry, said.append)       # 剪贴板只能在界面线程上碰
         acts.run_later("terminal", entry, said.append)
-        assert acts.copied == ["/home/u/work"] and len(said) == 2 and "复制" in said[0] and "终端" in said[1]
+        assert len(said) == 1 and "终端" in said[0]
     finally:
         stuck.release.set()
         assert stuck.left.wait(WIDE)
@@ -189,14 +186,14 @@ def test_a_workspace_found_on_the_way_is_noted_back_on_the_ui_thread():
     assert "api" in said[0]
 
 
-def test_the_island_and_the_frozen_fish_use_the_non_blocking_entry_points():
-    """界面上的三个调用点不许再直接调 ``run`` / ``activate``：那两个是会等的。"""
+def test_the_message_log_and_the_frozen_fish_use_the_non_blocking_entry_points():
+    """界面上的两个调用点不许再直接调 ``run`` / ``activate``：那两个是会等的。"""
     from pet import app as app_mod
     from pet import session_pet_ui
 
     shell = inspect.getsource(app_mod)
     assert "_history_actions().activate(" not in shell and "_history_actions().run(" not in shell
-    assert shell.count("_history_actions().activate_later(") == 2 and shell.count("_history_actions().run_later(") == 1
+    assert shell.count("_history_actions().activate_later(") == 1
     fish = inspect.getsource(session_pet_ui)
     assert "_history_runner().run(" not in fish and "_history_runner().run_later(" in fish
 

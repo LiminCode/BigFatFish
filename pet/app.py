@@ -1988,7 +1988,6 @@ class AppShell:
             sessions_changed = getattr(self._claude_session_registry(), "sessions_changed", None)
             if sessions_changed is not None:
                 sessions_changed.connect(self._on_claude_sessions_changed)
-            self._wire_session_history()
             self._wire_session_board()
             self._wire_waiting_callout()
             self._wire_antigravity()
@@ -2573,10 +2572,6 @@ class AppShell:
             # 卡片展开 → 按卡片内容来源刷新：Claude Code 会话汇总，或静默刷新余额
             # （不冒泡、不播动画，只更新岛卡片）
             self.island.card_expanded.connect(self._refresh_island_card)
-            # 卡片里的「最近的对话」：点一行 / 右键菜单 / 折叠
-            self.island.history_activated.connect(self._on_island_history_activated)
-            self.island.history_action.connect(self._on_island_history_action)
-            self.island.history_toggled.connect(self._on_island_history_toggled)
             # 胶囊最右边的「工作简报」按钮（有没有这个按钮由 _push_island_briefing_state 定）
             self.island.briefing_requested.connect(self._open_work_briefing_from_island)
             # 「个人助理」小人形（有没有由 _push_island_personal_state 定）
@@ -2585,6 +2580,9 @@ class AppShell:
             self.island.usage_dashboard_requested.connect(self._toggle_usage_dashboard)
             # 点连接图标：全部模型服务和各自的连接状态（弹在岛的上方）
             self.island.connections_requested.connect(self._toggle_connections_panel)
+            # 胶囊最右边的「会话看板」「配置全景」（有没有看板由 _push_island_page_buttons 定）
+            self.island.session_board_requested.connect(self._open_session_board_from_island)
+            self.island.panorama_requested.connect(self.open_config_panorama)
             # 「消息记录」铃铛与卡片里的消息框（有没有由 _push_island_messages 定：overlay 拓扑才有记录）
             self.island.messages_requested.connect(self._on_island_messages_opened)
             self.island.message_activated.connect(self._on_island_message_activated)
@@ -2626,6 +2624,7 @@ class AppShell:
         self._push_island_session_counts()
         self._push_island_briefing_state()
         self._push_island_personal_state()
+        self._push_island_page_buttons()
         self._sync_notification_center()
         self._push_island_messages()
         # 批5.2a：灵动岛按**聚合**可见态同步（任一窗可见 = 可见），替代只看主窗。
@@ -2939,10 +2938,6 @@ class AppShell:
         return "claude" if linked else "balance"
 
     def _refresh_island_card(self) -> None:
-        history = self._session_history()
-        if history is not None:
-            history.rescan()            # 肥鱼没开着时打开过的对话：展开卡片时补一遍（节流在服务里）
-            self._push_island_history()  # 「多久以前」随手刷新
         if self._island_card_source() == "claude":
             self._show_island_claude_sessions()
         else:
@@ -2961,7 +2956,6 @@ class AppShell:
 
     def _on_claude_sessions_changed(self) -> None:
         self._push_island_session_counts()
-        self._push_island_history()     # 哪些对话「进行中」跟着变
         if self._island_card_source() == "claude":
             self._show_island_claude_sessions()
 
@@ -2977,15 +2971,9 @@ class AppShell:
 
     # ------------------------------------------------------------ 最近的对话
     def _session_history(self):
-        """「最近的对话」服务（overlay 拓扑才有；旧 PetWindow 为 None）。"""
+        """「最近的对话」服务（overlay 拓扑才有；旧 PetWindow 为 None）。冻结的小鱼、消息记录的跳转、看板的工作区都查它；
+        岛上那张列表 2026-12-23 起没有了（会话看板替掉了它）。"""
         return getattr(getattr(self, "_overlay_shell", None), "session_history", None)
-
-    def _wire_session_history(self) -> None:
-        """记录有变化 → 岛上的列表跟着变（overlay 壳建好之后调一次）。"""
-        history = self._session_history()
-        if history is not None:
-            history.changed.connect(self._push_island_history)
-        self._push_island_history()
 
     # ------------------------------------------------------------ 会话看板（浏览器里的页，见 panorama/sessions.py）
     SESSION_BOARD_SETTLE_MS = 2000
@@ -3000,6 +2988,7 @@ class AppShell:
             from .panorama.sessions import REPORT, BoardEntry
 
             shell.session_board = BoardEntry(lambda: self._open_report(REPORT))
+            self._push_island_page_buttons()
             changed = getattr(self._claude_session_registry(), "sessions_changed", None)
             if changed is not None:
                 # 一次提问会连着来好几条更新：攒两秒重做一次
@@ -3010,6 +2999,19 @@ class AppShell:
                 changed.connect(lambda: timer.start())
         except Exception:  # noqa: BLE001
             logging.exception("会话看板：入口没接上")
+
+    def _push_island_page_buttons(self) -> None:
+        """灵动岛最右边两个开页图标：配置全景一直有；会话看板要壳上挂了入口才有（旧 PetWindow 没有）。"""
+        island = getattr(self, "island", None)
+        if island is None or not shiboken6.isValid(island):
+            return
+        board = getattr(getattr(self, "_overlay_shell", None), "session_board", None)
+        island.set_page_buttons(board=board is not None, panorama=True)
+
+    def _open_session_board_from_island(self) -> None:
+        board = getattr(getattr(self, "_overlay_shell", None), "session_board", None)
+        if board is not None:
+            board.open_window()
 
     def _session_board_decisions(self):
         """会话看板上的决定（完成 / 搁置 / 一句下一步；第一次要用时才建、读盘）。只在界面线程上碰。"""
@@ -3074,81 +3076,22 @@ class AppShell:
         if island is None or not shiboken6.isValid(island):
             return
         self._push_island_session_counts()
-        self._push_island_history()
         self._push_island_messages()
         if island.mode == "expanded":
             self._refresh_island_card()
-
-    def _push_island_history(self) -> None:
-        island = getattr(self, "island", None)
-        if island is None or not shiboken6.isValid(island):
-            return
-        history = self._session_history()
-        if history is None:
-            island.set_session_history([])
-            return
-        from .claude_session_history import ago_text
-
-        now, live = time.time(), self._live_session_keys()
-        island.set_session_history([
-            {"key": entry.key, "label": entry.label, "where": entry.where, "host": entry.host, "path": entry.cwd,
-             "ago": ago_text(now - entry.last_seen), "live": entry.key in live, "pinned": entry.pinned}
-            for entry in history.entries()], is_open=history.ui_open,
-            max_rows=(self.config.get("agent_link") or {}).get("session_history_rows", 10))
 
     def _history_actions(self):
         actions = getattr(self, "_session_history_actions", None)
         if actions is None:
             from .session_history_service import SessionHistoryActions
 
-            clipboard = QApplication.clipboard()
-            actions = SessionHistoryActions(copy=clipboard.setText if clipboard is not None else None)
+            actions = SessionHistoryActions()
             self._session_history_actions = actions
         return actions
 
-    def _island_history_entry(self, key):
+    def _history_entry(self, key):
         history = self._session_history()
         return history.find(key) if history is not None else None
-
-    def _say_island_history(self, message: str) -> None:
-        island = getattr(self, "island", None)
-        if message and island is not None and shiboken6.isValid(island):
-            island.show_history_status(message)
-
-    def _on_island_history_activated(self, key) -> None:
-        """点了一行：还开着的切到它的窗口；关掉的按来源恢复（终端 / VS Code）。"""
-        entry = self._island_history_entry(key)
-        if entry is None:
-            return
-        if entry.key in self._live_session_keys():
-            jumper = getattr(getattr(self, "_overlay_shell", None), "session_actions", None)
-            jumped = jumper is not None and bool(jumper.jump_key(entry.key))
-            self._say_island_history(t("history.status.jumping") if jumped else t("history.status.no_window"))
-            return
-        self._history_actions().activate_later(entry, self._say_island_history)   # 可能要碰 WSL 共享：不在界面线程上等
-
-    def _on_island_history_action(self, action: str, key) -> None:
-        history = self._session_history()
-        if history is None:
-            return
-        if action == "clear":
-            history.clear()
-            return
-        entry = history.find(key)
-        if entry is None:
-            return
-        if action == "remove":
-            history.remove(entry.key)
-            return
-        if action in ("pin", "unpin"):
-            history.set_pinned(entry.key, action == "pin")   # 列表自己的事：排序由数据层定，界面随 changed 刷新
-            return
-        self._history_actions().run_later(action, entry, self._say_island_history)
-
-    def _on_island_history_toggled(self, is_open: bool) -> None:
-        history = self._session_history()
-        if history is not None:
-            history.set_ui_open(is_open)
 
     def _live_usage_monitor(self):
         """今日用量的定时刷新；没建过或已随岛销毁返回 None。"""
@@ -3683,7 +3626,7 @@ class AppShell:
 
     def _message_session_info(self, key) -> tuple[str, str, str, str] | None:
         """(标题, 图标种类, 从哪开的, 目录)：先查「最近的对话」，再查在用的会话登记表；都不认识 → None。"""
-        entry = self._island_history_entry(key)
+        entry = self._history_entry(key)
         if entry is None:
             describe = getattr(self._claude_session_registry(), "describe", None)
             info = describe(key) if callable(describe) else None
@@ -3729,7 +3672,7 @@ class AppShell:
             jumped = jumper is not None and bool(jumper.jump_key(message.key))
             island.show_message_status(t("history.status.jumping") if jumped else t("history.status.no_window"))
             return
-        entry = self._island_history_entry(message.key)
+        entry = self._history_entry(message.key)
         if entry is None:
             island.show_message_status(t("messages.status.gone"))
             return

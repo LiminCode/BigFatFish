@@ -125,7 +125,7 @@ def test_rescan_brings_in_sessions_from_when_the_pet_was_not_running():
 def test_rescan_is_throttled_unless_forced():
     service = _service(local=[dict(_FOUND)])
     service.rescan()
-    assert service.rescan() is False, "卡片每次展开都会要一次：一分钟内不重复扫"
+    assert service.rescan() is False, "一分钟内不重复扫"
     assert service.scans["local"] == 1
     assert service.rescan(force=True) is True and service.scans["local"] == 2
     assert service.changes == [1], "扫到的没变化就不通知"
@@ -207,47 +207,11 @@ def test_changes_are_saved_after_a_short_delay_and_on_flush(tmp_path):
     assert len(again.entries()) == 2 and not service._save_timer.isActive()
 
 
-def test_remove_clear_and_panel_state_are_persisted(tmp_path):
-    service = _service(tmp_path)
-    service.on_session_update("claude", _update(cwd="C:\\a"))
-    service.on_session_update("claude", _update(SID_B, cwd="C:\\b"))
-    service.changes.clear()
-
-    assert service.remove(("claude", SID_A)) is True
-    assert [e.session_id for e in service.entries()] == [SID_B] and service.changes == [1]
-    service.set_ui_open(True)
-    service.flush()
-    again = SessionHistory(tmp_path / "history.json")
-    again.load()
-    assert again.ui_open is True and len(again.entries()) == 1
-
-    service.clear()
-    assert service.entries() == []
-
-
-def test_pinning_is_persisted_and_announced(tmp_path):
-    service = _service(tmp_path)
-    service.on_session_update("claude", _update(cwd="C:\\a"))
-    service.on_session_update("claude", _update(SID_B, cwd="C:\\b"))
-    service.changes.clear()
-
-    assert service.set_pinned(("claude", SID_A), True) is True
-    assert service.changes == [1] and service._save_timer.isActive()
-    assert [(e.session_id, e.pinned) for e in service.entries()] == [(SID_A, True), (SID_B, False)]
-    assert service.set_pinned(("claude", SID_A), True) is False and service.changes == [1]
-    assert service.set_pinned(("claude", "gone"), True) is False
-
-    service.flush()
-    again = SessionHistory(tmp_path / "history.json")
-    again.load()
-    assert [(e.session_id, e.pinned) for e in again.entries()] == [(SID_A, True), (SID_B, False)]
-
-
 # ---------------------------------------------------------------- 点一行
 
 @pytest.fixture
 def actions():
-    log = SimpleNamespace(popen=[], vscode=[], opened=[], copied=[])
+    log = SimpleNamespace(popen=[], vscode=[], opened=[])
 
     def popen(argv):
         log.popen.append(argv)
@@ -259,7 +223,7 @@ def actions():
 
     acts = SessionHistoryActions(
         popen=popen, open_vscode=open_vscode, open_path=lambda p: log.opened.append(p) or True,
-        copy=log.copied.append, which=lambda name: "C:\\wt.exe" if name == "wt" else None, wsl="C:\\wsl.exe")
+        which=lambda name: "C:\\wt.exe" if name == "wt" else None, wsl="C:\\wsl.exe")
     acts.log = log
     return acts
 
@@ -299,12 +263,9 @@ def test_failed_terminal_launch_is_reported(actions):
     assert "打不开" in actions.activate(_entry(cwd="C:\\work\\api", entrypoint="cli"))
 
 
-def test_folder_and_copy_actions(actions):
+def test_folder_and_forced_terminal_actions(actions):
     entry = _entry("claude_wsl", cwd="/home/limin/work", distro="Ubuntu")
     actions.run("folder", entry)
     assert actions.log.opened == ["\\\\wsl.localhost\\Ubuntu\\home\\limin\\work"]
-    actions.run("copy_path", entry)
-    actions.run("copy_resume", entry)
-    assert actions.log.copied == ["/home/limin/work", f"claude --resume {SID_A}"]
     assert actions.run("terminal", entry) and actions.log.popen, "来源是 VS Code 的也能强制在终端里恢复"
     assert actions.run("没这个动作", entry) == ""

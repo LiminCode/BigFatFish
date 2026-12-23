@@ -9,8 +9,11 @@
   起 wsl.exe 会把虚拟机拉起来），结果经信号排队回 GUI 线程并入；
 - 落盘：有变化后延时几秒写一次，退出时 ``flush``。
 
-``SessionHistoryActions`` 是「点一行做什么」：终端里开的回终端恢复，VS Code 里开的打开
-那个工作区；另有打开文件夹、复制路径 / 恢复命令。每个动作返回一句给用户看的话。
+记录没有自己的列表界面（灵动岛上那张 2026-12-23 起由会话看板替掉）：冻结的小鱼、消息记录的跳转、
+看板的工作区都查它。
+
+``SessionHistoryActions`` 是「回到这个对话」怎么做：终端里开的回终端恢复，VS Code 里开的打开
+那个工作区，打不开就打开文件夹。每个动作返回一句给用户看的话。
 """
 
 from __future__ import annotations
@@ -51,7 +54,7 @@ def _spawn_thread(target: Callable[[], None]) -> None:
 class SessionHistoryService(QObject):
     """最近开过的会话：记录、回填、落盘（见模块说明）。"""
 
-    changed = Signal()                  # 列表内容变了：界面刷新
+    changed = Signal()                  # 记录变了：小鱼的名册重新核对
     _scanned = Signal(object)           # worker 线程 → GUI 线程（跨线程自动排队）
     _workspace_found = Signal(object, object)   # (key, 工作区记录)：worker 线程 → GUI 线程
 
@@ -103,16 +106,12 @@ class SessionHistoryService(QObject):
             self._store.configure(*self._limits())
 
     def refresh(self) -> None:
-        """开关 / 上限变了：让界面重新取一次。"""
+        """开关 / 上限变了：让用它的地方重新取一次。"""
         self.changed.emit()
 
     @property
     def store(self) -> SessionHistory:
         return self._store
-
-    @property
-    def ui_open(self) -> bool:
-        return self._store.ui_open
 
     # ---------------------------------------------------------------- 读取
     def entries(self) -> list[HistoryEntry]:
@@ -228,29 +227,6 @@ class SessionHistoryService(QObject):
         if self._store.merge(found or []):
             self._touched()
 
-    # ---------------------------------------------------------------- 改动
-    def remove(self, key) -> bool:
-        if not self._store.remove(tuple(key)):
-            return False
-        self._touched()
-        return True
-
-    def clear(self) -> None:
-        if self._store.clear():
-            self._touched()
-
-    def set_pinned(self, key, pinned: bool) -> bool:
-        """置顶 / 取消置顶一行；有变化就刷新界面并安排落盘。"""
-        if not self._store.set_pinned(tuple(key), bool(pinned)):
-            return False
-        self._touched()
-        return True
-
-    def set_ui_open(self, is_open: bool) -> None:
-        if self._store.ui_open != bool(is_open):
-            self._store.ui_open = bool(is_open)
-            self._save_timer.start()
-
     def _touched(self) -> None:
         self._save_timer.start()
         self.changed.emit()
@@ -292,7 +268,7 @@ def _open_path(path: str) -> bool:
 
 
 class SessionHistoryActions:
-    """「最近的对话」里一行的动作。每个动作返回一句给用户看的话（空 = 没有可说的）。
+    """回到一个记下来的对话。每个动作返回一句给用户看的话（空 = 没有可说的）。
 
     ``run`` / ``activate`` 是会等的：``SLOW`` 里的动作要读 VS Code 的窗口记录、碰 WSL 共享，
     WSL 不回话时一次要等一两分钟。**界面线程上一律用 ``run_later`` / ``activate_later``**。
@@ -302,15 +278,13 @@ class SessionHistoryActions:
     SLOW = frozenset({"vscode", "folder", "client"})
 
     def __init__(self, *, popen: Callable = _popen, open_vscode: Callable = claude_session_jump.open_in_vscode,
-                 open_path: Callable = _open_path, copy: Callable[[str], None] | None = None,
-                 which: Callable = shutil.which, wsl: str | None = None,
+                 open_path: Callable = _open_path, which: Callable = shutil.which, wsl: str | None = None,
                  find_workspace: Callable = claude_session_jump.workspace_from_storage,
                  note_workspace: Callable | None = None) -> None:
         self._off_ui: OffUi | None = None
         self._popen = popen
         self._open_vscode = open_vscode
         self._open_path = open_path
-        self._copy = copy
         self._which = which
         self._wsl = wsl
         self._find_workspace = find_workspace
@@ -324,7 +298,7 @@ class SessionHistoryActions:
             extra={"workspace": dict(entry.workspace)} if entry.workspace else {})
 
     def activate(self, entry: HistoryEntry) -> str:
-        """点一行：VS Code 里开的打开那个工作区，其余在终端里恢复。"""
+        """默认动作：VS Code 里开的打开那个工作区，其余在终端里恢复。"""
         return self.run(history_mod.default_action(entry), entry)
 
     @staticmethod
@@ -343,7 +317,7 @@ class SessionHistoryActions:
     def run_later(self, action: str, entry: HistoryEntry, done: Callable[[str], None]) -> None:
         """界面线程上用这个：那句话经 ``done`` 给回来（也在界面线程上）。
 
-        快的动作（终端、复制——剪贴板只能在界面线程上碰）当场做完；``SLOW`` 里的放后台线程，一次只做一件，
+        快的动作（终端）当场做完；``SLOW`` 里的放后台线程，一次只做一件，
         上一件还没回来就当场说明，不排队。"""
         action = self._action_for(action, entry)
         if action not in self.SLOW:
@@ -402,17 +376,3 @@ class SessionHistoryActions:
     def _do_folder(self, entry: HistoryEntry) -> str:
         path = claude_session_jump.explorer_path(self._detail(entry))
         return "" if path and self._open_path(path) else t("history.result.no_folder")
-
-    def _do_copy_path(self, entry: HistoryEntry) -> str:
-        return self._copied(entry.cwd, t("history.result.copied_path"))
-
-    def _do_copy_resume(self, entry: HistoryEntry) -> str:
-        if not entry.resume_command:
-            return t("history.result.no_resume")
-        return self._copied(entry.resume_command, t("history.result.copied_resume"))
-
-    def _copied(self, text: str, said: str) -> str:
-        if self._copy is None or not text:
-            return ""
-        self._copy(text)
-        return said

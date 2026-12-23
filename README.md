@@ -52,7 +52,7 @@ The interface follows **Settings → General → Language** (中文 / English).
 | Be pulled back when one is waiting for you | [Getting you back](#getting-you-back) | Config panorama → Session sounds |
 | Clear out old conversations | [Session board](#session-board-every-conversation-on-one-page) | Right-click → Session board |
 | See and change everything AI-related on the machine | [Config panorama](#config-panorama-everything-ai-related-on-one-map) | Right-click → Config panorama |
-| See usage and recent conversations at the top of the screen | [Dynamic island](#dynamic-island) | Top of the screen |
+| See usage and the conversations that need you at the top of the screen, and open the session board | [Dynamic island](#dynamic-island) | Top of the screen |
 | Get Windows notifications you can click through | [Notifications](#notifications) | Settings → Notifications |
 | Catch up on work: tickets, PRs, Slack | [Work side](#work-side-briefing-slack-watch-notes) | Right-click → Daily Briefing / Slack Watch / Work notes |
 | Jot things down and remember them | [Personal side](#personal-side-briefing-quick-capture-review-memory) | Right-click → Personal Assistant |
@@ -157,18 +157,17 @@ when, how long it took and what it pushed, together with commits made by others.
 A capsule at the top of the screen. Click it to expand the card.
 
 - Session counts on the capsule ("1 working · 1 to answer · 1 waiting"), a green or red API connection icon,
-  and buttons for the work briefing, the personal assistant and the message log.
-- **The card** lists the conversations that need you, the **message log** (every notification bubble the fish has
-  shown; click a row to go back to that conversation) and your **recent conversations**. These remember where each
-  one was opened, because `claude --resume` only lists conversations from the current folder. Right-click to resume
-  in a terminal, open in VS Code, pin it, or copy the path.
+  and buttons for the work briefing, the personal assistant, the message log, the session board and the config
+  panorama.
+- **The card** lists the conversations that need you and the **message log** (every notification bubble the fish has
+  shown; click a row to go back to that conversation).
 - **Today's usage:** the token count of all Claude Code conversations today, read from local files, with the Windows
   account and the one inside WSL side by side. Click it for a **7-day dashboard**: tokens and messages sent per
   account, when you started and stopped working, and focus time.
 - Two looks: the original dark capsule, or Metro tiles.
 
 <p align="center">
-  <img src="docs/images/readme/island-en.png" alt="Dynamic island card with sessions, message log and recent conversations" width="49%">
+  <img src="docs/images/readme/island-en.png" alt="Dynamic island card with sessions and the message log" width="49%">
   <img src="docs/images/readme/dashboard-en.png" alt="7-day usage dashboard" width="44%">
 </p>
 

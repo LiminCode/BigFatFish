@@ -244,7 +244,7 @@ def demo_sessions(lang: str) -> list[dict]:
 
 
 def island_card(lang: str, out: Path) -> list[Path]:
-    """灵动岛（Metro 样式）展开后的卡片：会话汇总、最近的对话、消息记录。"""
+    """灵动岛（Metro 样式）展开后的卡片：会话汇总、消息记录。"""
     from pet import claude_hooks
     from pet.config import Config
     from pet.dynamic_island import DynamicIsland
@@ -266,15 +266,11 @@ def island_card(lang: str, out: Path) -> list[Path]:
     island.set_briefing_state("unread")
     island.set_personal_state("idle")
     island.set_message_count(2)
+    island.set_page_buttons(board=True, panorama=True)
     headline, detail = claude_hooks.summarize_sessions(sessions)
     island.set_balance_info(detail, headline)
     island.set_last_message(DEMO[lang]["last_message"])
     hosts = ("vscode", "terminal", "wsl", "desktop")
-    island.set_session_history([
-        {"key": ("claude", f"demo-{i}"), "label": DEMO[lang][f"s{i + 1}"], "where": "",
-         "host": hosts[i], "path": DEMO[lang]["paths"][i], "ago": DEMO[lang]["ago"][i],
-         "live": i < 3, "pinned": i == 0}
-        for i in range(4)], is_open=True, max_rows=10)
     island.set_messages([
         {"key": i + 1, "title": title, "text": text, "subtitle": "", "ago": ago, "unread": i == 0, "host": hosts[i],
          "where": "", "path": DEMO[lang]["paths"][i], "session": True, "kind": "session"}
@@ -445,7 +441,6 @@ DEMO = {
            "last_message": "Done — the settings page now saves without closing.",
            "paths": [r"C:\Users\me\Github\demo-app", r"C:\Users\me\Github\demo-api", "/home/me/workspace/docs",
                      r"C:\Users\me\Github\demo-app"],
-           "ago": ["now", "now", "12 min ago", "2 h ago"],
            "notices": [("Slack", "#release", "Amy", "Build 2.3.0 is green, ready to ship?", "2 min ago"),
                        ("Google Chrome", "mail.example.com", "", "Weekly report is due on Friday", "25 min ago")],
            "messages": [("Fix login white screen", "Needs your OK to run Bash", "2 min ago"),
@@ -462,7 +457,6 @@ DEMO = {
            "last_message": "改好了——设置页现在可以只保存不关窗。",
            "paths": [r"C:\Users\me\Github\demo-app", r"C:\Users\me\Github\demo-api", "/home/me/workspace/docs",
                      r"C:\Users\me\Github\demo-app"],
-           "ago": ["刚刚", "刚刚", "12 分钟前", "2 小时前"],
            "notices": [("Slack", "#发布", "Amy", "2.3.0 构建通过了，可以发吗？", "2 分钟前"),
                        ("Google Chrome", "mail.example.com", "", "周报周五前交", "25 分钟前")],
            "messages": [("修登录页白屏", "等你批准运行 Bash", "2 分钟前"), ("写发布说明", "做完了，等你回复", "25 分钟前")],

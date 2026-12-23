@@ -38,7 +38,7 @@
 - ``tidy``：功能的 ``normalize`` 会把这一项的写法理顺（应用名存成小写、去重）时，给出同一个理顺函数：写入校验拿理顺后的值去比，
   「Slack」存成「slack」就不算被改掉。只用在意思没变的改写上；
 - ``plain``：只给下拉用——选项上只写文字，不带值（灵动岛的图标：值是一长串路径）；
-- ``secret``：只给 ``secret`` 控件用，也必须给——值存在系统钥匙串的哪一条（ADR 0033）。密钥**只进不出**：它不进
+- ``secret``：只给 ``secret`` 控件用，也必须给——值存在系统钥匙串的哪一条（ADR 0034）。密钥**只进不出**：它不进
   ``values`` / ``defaults`` / ``version`` / ``check_changes``，也不要 ``normalize`` 给出它；描述里只有「有没有、末 4 位」，
   写入走 ``settings_api`` 里单独的一条路（校验见 ``check_secret``），审计只记「改过」；
 - ``outside``：这一项不存在这一组的键里（2026-12-22，岛上的名字 = 当前角色的显示名，在 ``character_aliases``）。
@@ -477,7 +477,7 @@ _AGENT_LINK_GROUPS = {
     "link_wsl": ("claude_wsl",),
     "session_fish": ("session_pets", "session_pets_max", "session_fish_keep_days", "crown_models", "session_card_theme",
                      "session_card_text_size"),
-    "session_history": ("session_history", "session_history_rows", "session_history_days", "session_history_max"),
+    "session_history": ("session_history", "session_history_days", "session_history_max"),
     "link_sounds": ("sound_enabled", "sound_start_enabled", "sound_start_path", "sound_attention_enabled", "sound_attention_path",
                     "sound_done_enabled", "sound_done_path", "sound_error_enabled", "sound_error_path", "sound_volume",
                     "sound_cooldown_seconds", "waiting_callout_enabled", "waiting_callout_seconds", "waiting_next_enabled"),
@@ -912,11 +912,9 @@ GROUPS: tuple[Group, ...] = (
         Setting("waiting_next_enabled", "toggle", text="settings.link_sounds.waiting_next_enabled",
                 hint="settings.link_sounds.waiting_next_enabled_hint"),
     ), "panorama.feature.link_sounds"),
-    # 灵动岛「最近的对话」：保留几天、最多几条这两项以前只能手改 config.json，这次一起露出来。
+    # 最近的对话：保留几天、最多几条这两项以前只能手改 config.json，这次一起露出来。
     _agent_link_group("session_history", "personal", (
         Setting("session_history", "toggle", text="menu.shared.remember_recent_chats", hint="settings.session_history.session_history_hint"),
-        Setting("session_history_rows", "number", bounds=(3, 20), unit="settings.unit.rows",
-                text="menu.shared.recent_chats_rows", hint="settings.session_history.session_history_rows_hint"),
         Setting("session_history_days", "number", bounds=(1, 30), unit="settings.unit.days",
                 text="settings.session_history.session_history_days"),
         Setting("session_history_max", "number", bounds=(1, 200), unit="settings.unit.items",

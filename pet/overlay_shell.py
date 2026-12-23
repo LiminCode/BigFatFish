@@ -3711,7 +3711,7 @@ class OverlayShell(QObject):
         """``agent_link`` 里会话小鱼 / 最近的对话那几项在别处改了（配置全景、设置进程）：和以前在菜单上改一样当场生效。
 
         上限和冻结保留天数是读时取值，这里只补菜单那条路顺手做的事：关掉开关 → 在场的会话小鱼离场；保留天数 → 核对一次名册；
-        桂冠 → 在场的小鱼换记号；「最近的对话」→ 岛上列表重取，保留天数 / 条数真变了才重扫一遍 transcript（扫一遍要读文件，不白跑）。"""
+        桂冠 → 在场的小鱼换记号；「最近的对话」→ 用它的地方重取，保留天数 / 条数真变了才重扫一遍 transcript（扫一遍要读文件，不白跑）。"""
         controller = getattr(self, "session_pets", None)
         if controller is not None:
             if not self._session_pets_enabled():

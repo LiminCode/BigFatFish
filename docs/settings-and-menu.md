@@ -151,7 +151,8 @@
 |---|---|
 | 右键 / 托盘的「DeepSeek 余额」「DeepSeek Harness」「打开网页版 DeepSeek」；设置页「余额与服务状态」一节、「点击显示余额」、「随肥鱼启动 dsh 服务 / 自启目标」；灵动岛「卡片内容」里的余额选项 | `pet/balance.py`、`pet/harness_launcher.py`、`AppShell._maybe_autostart_harness`（读 `harness_autostart`，默认关）、`click_show_balance` 的点击路径、`balance_*` / `harness_*` 配置键；`dynamic_island.card_source` 的 `balance` 值仍认，`auto` 在没开 Claude Code 联动时仍回落到余额卡片 |
 | 「Agent 联动」里的 DSH 开关 | `DshMonitor` 与 `agent_link.dsh`：已经开着的人监视器照跑，要关只能改配置文件；配置全景也有意不给开（`settings_table` 里是 `not_editable`：从页面打开只会起一个没有桥接插件的监视器）。彻底删 DSH 联动是另一件事 |
-| 「Agent 联动」里的会话小鱼 / 最近的对话选值子菜单（上限、保留天数、配色、字号、桂冠、行数；2026-11-19） | 在配置全景「会话小鱼」「最近的对话」两组里改；菜单只剩开关和「会话小鱼设置…」。`SpriteMenuFacade` 里对应的 `set_*` 方法一起删了，别处改了由 `OverlayShell._sync_session_settings` 生效 |
+| 「Agent 联动」里的会话小鱼 / 最近的对话选值子菜单（上限、保留天数、配色、字号、桂冠；2026-11-19） | 在配置全景「会话小鱼」「最近的对话」两组里改；菜单只剩开关和「会话小鱼设置…」。`SpriteMenuFacade` 里对应的 `set_*` 方法一起删了，别处改了由 `OverlayShell._sync_session_settings` 生效 |
+| 灵动岛卡片里的「最近的对话」列表和它的「显示行数」设置（2026-12-23，会话看板替掉） | 记录本身（`pet/claude_session_history.py`、`pet/session_history_service.py`）和「记录最近的对话」开关、保留天数、条数：冻结的小鱼、消息记录的跳转、看板的工作区都靠它。旧配置里的 `agent_link.session_history_rows` 读入即丢 |
 | 「音乐」子菜单、网易云 / QQ 音乐播放器（找程序的模块、启动扫盘、设置页三行、`music_player_paths`） | 歌词气泡与唱歌联动（读系统媒体会话）；`pet/music_lyric.py` 仍查 QQ 音乐 / lrclib / 网易云三个公开接口（那是查词来源，与播放器无关）；`shared.py` 里的 `add_music_pause / next / prev / quit / lyric_align` 已不在任何菜单里但没删 |
 | 「显示本轮消费」「检查更新」「夸克网盘下载」「鼠标穿透」菜单项，设置页左下角版本号 | `__version__` 还在；鼠标穿透的入口在设置页和托盘 |
 
@@ -234,7 +235,7 @@
   GitHub 与知识库 `vault`（2026-12-23，两处合成一组：克隆目录从个人助理那组挪来，GitHub Token 从设置窗口「AI 与对话 → 连接器」搬来）——
   和个人助理同一个 `personal` 键，各自在 `not_editable` 里写明另一半；它要排在个人助理后面（`group_for_config_key("personal")` 仍指那一组）。
   聊天能不能查知识库、能不能查 GitHub 的两个开关还在设置窗口。
-- **密钥（`secret` 控件，2026-12-23，[ADR 0033](adr/0033-secrets-go-in-through-the-page.md)）**：`Setting(id, "secret", secret="<钥匙串条目>")`。
+- **密钥（`secret` 控件，2026-12-23，[ADR 0034](adr/0034-secrets-go-in-through-the-page.md)）**：`Setting(id, "secret", secret="<钥匙串条目>")`。
   值在系统钥匙串，不在配置里，所以 `normalize` 不给出它，`values` / `defaults` / `version` / `check_changes` 里都没有它；页面拿到的只有
   `secret: {present, tail}`。校验是 `settings_table.check_secret`（去掉首尾空白之后只许看得见的 ASCII）。守卫：`tests/test_settings_vault_group.py`。
 - **磁贴上写的是探针读来的东西时（`Group(..., reprobe="win")`）**：改完一组设置默认只重画功能磁贴，不重新探测。这一组改的东西要靠探针才看得见

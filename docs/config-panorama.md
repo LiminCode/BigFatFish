@@ -388,7 +388,7 @@ sequenceDiagram
 - **审计**（`pet/settings_audit.py`）：每改一项记一行到数据目录的 `settings-audit.jsonl`——时间、组、项、旧值、新值、来源，
   最多 500 行。旧值新值记原文（提示词也记），单个值超过 8192 个字符截断。它只留在本机（存储表里是 `mixed` / `disposable`）。
   审计写不进去只进日志，不让已经存好的设置回滚。
-- **密钥走岔路**（`secret` 控件，[ADR 0033](adr/0033-secrets-go-in-through-the-page.md)）：守门、版本、可用照旧，之后不碰配置，
+- **密钥走岔路**（`secret` 控件，[ADR 0034](adr/0034-secrets-go-in-through-the-page.md)）：守门、版本、可用照旧，之后不碰配置，
   由 `PanoramaService` 的 `secret_set` 直接存进系统钥匙串；存不进回 500 `secret_store`，写法不对回 422（代码 `bad_secret`，不带提交的值）。
   一次请求只许改这一项，和别的一起交是 400。回答里只有 `secret: {present, tail}`；审计那一行是 `{group, setting, secret: "changed"}`，
   没有旧值新值；和存着的一样就什么都不做、不记。
@@ -448,13 +448,13 @@ sequenceDiagram
 2026-12-19 这一组改名「语音」，并入从设置窗口搬来的 Edge 音色 / 语速 / 音调 / 音量；来源下拉旁有「试听」（`preview_voice`）。图上个人云端单独一列（`sources.SPEECH_COLUMN`，种类 `speech`，中性灰：账单是个人的，但给所有 AI 用）里多了两块来源磁贴 `voice_minimax` / `voice_edge`（`sources.voice_services`）：颜色照实——试通过才绿，没试过是灰的，选了 MiniMax 却没有密钥或上一次没成是红的；密钥只显示末 4 位，详情里有「现在检查」。
 
 `agent_link` 前四组在设置窗口里本来就没有控件（提示音效那一组有，2026-11-21 搬的时候删了控件和保存代码），删的是**右键菜单里的选值子菜单**：
-开关留在菜单（通道、每个会话一只小鱼、记录最近的对话），上限 / 保留天数 / 配色 / 字号 / 桂冠 / 行数换成一条「会话小鱼设置…」
+开关留在菜单（通道、每个会话一只小鱼、记录最近的对话），上限 / 保留天数 / 配色 / 字号 / 桂冠换成一条「会话小鱼设置…」
 （工作简报 / Slack 关注的开关、间隔、「现在生成 / 现在检查」2026-11-21 起也不在菜单里了：页上有，菜单项只开页）
 （`SpriteMenuFacade.open_session_fish_settings` → `open_config_panorama(focus="session_fish")`，会话小鱼自己的菜单同一条）。
 页面改完的生效链：`_apply_external_config_change` → 各窗 `refresh_pet_settings` → `AgentLinkManager.apply_config` 启停监视器
 （**从不写 hooks**，ADR 0006；hooked 通道「在跑 → 停」时顺带卸掉肥鱼自己装的 hooks，和菜单关闭一样）；
 `OverlayShell.refresh_settings` → `_sync_session_settings`：关掉开关在场的会话小鱼离场、核对一次名册（保留天数）、换桂冠、
-岛上列表重取，「最近的对话」的保留天数 / 条数真变了才重扫一遍 transcript。
+「最近的对话」重取，它的保留天数 / 条数真变了才重扫一遍 transcript。
 
 ### 动作：待处理里的「修复」
 
