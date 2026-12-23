@@ -42,5 +42,6 @@ import {takeToken, makeApi, follow, banner} from './client.js';
     if (first && focus && view.openSettings) view.openSettings(focus);
   }
 
-  follow(api, '/api/graph', {show: show, trouble: banner(document.getElementById('lost'))});
+  follow(api, '/api/graph', {show: show, goto: function (group) { if (view.openSettings) view.openSettings(group); },
+    trouble: banner(document.getElementById('lost'))});
 })();

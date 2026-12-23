@@ -129,7 +129,8 @@ def _add_report_routes(router: Router, port, wait_seconds: float) -> None:
         name = request.params["name"]
         if not port.has_report(name):
             raise HttpError(404, "not_found")
-        shell = render.report_shell(port.report_page(name), icon=port.report_icon(name))
+        shell = render.report_shell(port.report_page(name), icon=port.report_icon(name),
+                                    title=port.report_title(name))
         return Response(200, shell.encode("utf-8"), "text/html; charset=utf-8")
 
     def data(request: Request) -> Response:

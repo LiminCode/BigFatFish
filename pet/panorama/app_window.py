@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """在独立的应用窗口里开一页：Chrome / Edge 的 ``--app=<网址>``——没有标签栏、地址栏、书签栏和扩展按钮，只剩标题栏。
 
-会话看板要长时间挂在屏幕一角当看板，用它开（provider 的 ``window = "app"``，见 ``service.open_report``）。
+肥鱼的页面都用它开（provider 的 ``window = "app"``，``render.own_window``）：一张页一扇窗，再点一次就把开着的那扇调到前面
+（``find_windows`` / ``focus_window``，见 ``service._open_window``）。浏览器的标签页做不到：没在前面的标签页从外面认不出来。
 先找 Chrome，再找 Edge（Windows 自带）；都没有、或起进程失败返回 False，调用方退回默认浏览器。
 
 网址带着令牌（``#`` 片段），会出现在浏览器进程的命令行里——和交给默认浏览器时一样（系统也是把网址当参数起浏览器）。
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 from typing import Callable
 
 log = logging.getLogger(__name__)
@@ -49,3 +51,19 @@ def open_app_window(url: str, *, spawn: Callable[[list[str]], object] | None = N
         return False
     log.info("应用窗口：用 %s 开 %s", os.path.basename(exe), url.split("#")[0])
     return True
+
+
+def find_windows(title: str) -> list[int]:
+    """标题正好是 ``title`` 的浏览器窗口，最上面的在前；不是 Windows 时没有。"""
+    if sys.platform != "win32":
+        return []
+    from .window_icon import find_windows as find
+
+    return find(title)
+
+
+def focus_window(hwnd: int) -> bool:
+    """把窗口调到前台，最小化的先还原。"""
+    from ..claude_session_jump import focus_window as focus
+
+    return focus(hwnd)

@@ -251,16 +251,24 @@
 模块 `reading.js` + `player.js`，动作 `POST /api/actions/reading {op: start | cancel}`；从「语音」里「朗读」那张卡片的「查看」进。
 「长文转语音」（`/report/reading_paste`，2026-12-22）用同一个外壳和脚本，provider 带 `paste=True`。机制见[长材料朗读](reading.md)。
 provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--app` 开成独立窗口（`app_window.py`），开不了退回默认浏览器；
-会话看板和工作简报这样标（2026-12-20 加了工作简报；个人简报、笔记页、复习页、朗读页照旧开标签页）。机制见[会话看板](session-board.md)。
+所有报告页都这样标（`render.own_window`；2026-12-23 起，之前只有会话看板和工作简报，其余开标签页）。机制见[会话看板](session-board.md)。
 
-**三扇应用窗口，各有自己的图标**（2026-12-20）：会话看板（青）、全景图自己那一页（蓝，三块连着线的磁贴）、工作简报（橙，一段标题加三行字）。
-图标是 `page/` 下写死颜色的 SVG（`sessions-icon.svg` / `panorama-icon.svg` / `briefing-icon.svg`，`render.ASSETS` 里登记、公开、不要令牌），
-任务栏上靠底色分开。
+**一张页一扇窗**（2026-12-23，`service._open_window`）：已经开着就把那扇调到前面、最小化的还原，没开着才新开。
+- **认窗靠标题**（`<页名> · 大肥鱼`，`window_icon.find_windows`，一次中位 0.33 ms），所以两张页不能重名（有测试守着），外壳一到标题就得是对的
+  （`render.report_shell(title=…)`：看板的数据要等几秒）。没在前面的浏览器标签页从外面认不出来，这是全部改成应用窗口的原因。
+- **调前面也要换上最新内容**：普通报告在 `open_report` 开头就重新发布；`off_gui` 的（看板、时间轴、朗读）在后台线程上重做一份（`_refresh_off_gui`）。
+- **带「翻到哪」的打开**（某一组设置、某一条笔记）：改不了开着的那扇窗的网址，跟着数据发 `page.goto = {id, to}`，`client.js` 的 `follow` 交给
+  `hooks.goto`。每个编号只翻一次；刚载入时带着的是以前那次的，只记下不翻（这次要翻到哪在网址里）。
+- **3 秒内连点算一次**（`OPENING_S`）：浏览器还在起，窗口还没出来。
+- **换过端口或令牌时**（`PanoramaServer.resumed` 为假）：之前就开着的窗里是旧地址，接不上了，不复用，另开一扇。
+
+**每张页一扇应用窗口，各有自己的图标**（2026-12-20，2026-12-23 补齐）：会话看板青、全景图蓝、工作简报橙、个人简报紫、工作笔记绿、Slack 关注品红、
+复习红、时间轴灰蓝、朗读（两张页共用）棕。图标是 `page/<名字>-icon.svg`，颜色写死，`render.ASSETS` 里登记、公开、不要令牌，任务栏上靠底色分开。
 - **全景图那一页不是报告**，没有 provider：`service._open_main` 把本机服务的网址交给 `--app`，开不了退回默认浏览器；离线快照是一个文件，
   只交给默认浏览器（快照里也没有图标那一行——`/panorama-icon.svg` 在文件那儿不存在）。图标照看者的键是 `MAIN_PAGE`（空串），
   按 `render.window_title()` 找窗，有页面挂在 `/api/graph` 上等更新就算有人看着；页面载入 / 刷新由路由的 `loaded` 回调报上来
   （不带编号要现成那份的那一下），和报告页的 `_page_loaded` 走同一条信号。
-- **报告外壳是几份报告共用的**（`report.html`：工作简报和个人简报），图标不能写死在文件里：`render.report_shell(page, icon=…)`
+- **报告外壳是几份报告共用的**（`report.html`：工作简报、个人简报、时间轴），图标不能写死在文件里：`render.report_shell(page, icon=…)`
   按 provider 的 `icon` 写进 `<head>`，只认 `ASSETS` 里登记的；外壳自己带了图标的（看板）不写第二遍。
 - **换图标、重建任务栏按钮、退出时还回去**都是看板那一套（`window_icon.py`），一扇窗一个照看者；一次查看实测中位 0.25～0.27 ms（542 个顶层窗口）。
 - **只换了 `open_page` 的调用方没有应用窗口**：`PanoramaService(open_page=…)` 不给 `open_app` 时，应用窗口那条路是关的（直接走 `open_page`）。

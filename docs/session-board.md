@@ -265,10 +265,10 @@ flowchart LR
 
 - **在独立的应用窗口里开**（2026-12-04）：provider 标了 `window = "app"`，`service.open_report` 交给 `pet/panorama/app_window.py`，
   用 Chrome（没有就 Edge）的 `--app=<网址>` 起——没有标签栏、地址栏、书签栏，只剩标题栏，好长时间挂在屏幕一角。
-  都没装、或起进程失败，退回默认浏览器的普通标签页。窗口的位置和大小 Chrome 自己按网址记（`Preferences` 的
+  都没装、或起进程失败，退回默认浏览器的普通标签页。已经开着时再点不会多开一扇，见[配置全景](config-panorama.md)「一张页一扇窗」。窗口的位置和大小 Chrome 自己按网址记（`Preferences` 的
   `app_window_placement`，键里没有端口），下次开在原处。带令牌的网址会出现在浏览器进程的命令行里，和交给默认浏览器时一样；不进日志。
 - 配置全景自己那一页和工作简报 2026-12-20 起也这样开、各有自己的图标，用的是这里的同一套；它们多出来的那点接线写在
-  [配置全景](config-panorama.md)「三扇应用窗口」。
+  [配置全景](config-panorama.md)「每张页一扇应用窗口」。
 - **任务栏图标**（2026-12-07）：`--app` 窗口拿页面的图标（favicon）当标题栏和任务栏图标，没有就是一个地球，认不出是哪扇窗。
   外壳里 `<link rel="icon">` 指向 `page/sessions-icon.svg`（`render.ASSETS` 里登记成 `image/svg+xml`，公开、不要令牌）：
   青色实色磁贴上三根高低不同的白柱，就是「分栏」。颜色写死在 SVG 里——任务栏里没有字色可继承。

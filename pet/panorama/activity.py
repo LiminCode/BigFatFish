@@ -337,5 +337,7 @@ def provider(journal, context: Callable[[], dict], on_gui: Callable[[Callable[[]
             "error": "", "action": None, "actions": [], "composer": None, "details": [], "settings_focus": "",
         }
 
+    from .render import own_window            # render → sources → 本模块：放在顶上是循环导入
+
     build.off_gui = True
-    return build
+    return own_window(build, "activity-icon.svg", lambda: t("activity.title"))
