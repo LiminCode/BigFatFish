@@ -4,9 +4,11 @@
 - **朗读页**（``/report/reading``，``provider``）：收件箱（每个文件多少字、大约多少钱、「朗读」）、朗读库（每个 mp3 多大、
   「播放」）、正在跑的任务（能取消）、占用（朗读库多大、朗读缓存多大和上限、超过提醒线的那句话）。页面上**没有删除**：
   朗读库是用户特意生成的，只告诉他占了多少、在哪，清理由他自己到文件夹里做。
-- **贴一段字**（页面最上面那一块）：贴进来的长文切段合成、接成一个 mp3，存到选的文件夹。动作里的 ``measure`` 数字数和段数、
+- **长文转语音**（``/report/reading_paste``，``provider(paste=True)``，2026-12-22 从朗读页分出来，外壳和脚本共用）：贴进来的长文切段合成、接成一个 mp3，存到选的文件夹。动作里的 ``measure`` 数字数和段数、
   ``browse`` 让肥鱼弹系统的选文件夹对话框（浏览器拿不到本机路径）、``start``（``source: paste``）开始、``open_folder`` 打开
   刚写出文件的那个文件夹（路径在服务手里，页面不送）。
+- **音色按次选**：上面两页各有一个音色下拉（默认「跟设置一样」），``start`` 带着 ``voice``，只管这一次请求；选过的记在
+  ``tts.inbox_voice`` / ``tts.paste_voice``。复习卡不选：它的缓存按音色存，换一次就要重新花一次钱。
 - **复习卡上的「朗读」**（``listen_card``，``reports.review_page`` 调）：这张卡能不能听、正在生成到第几段、上次为什么没成。
 - **动作** ``POST /api/actions/reading``（``action``）：``{op: start, source: review, path}`` / ``{op: start, source: inbox, id}`` /
   ``{op: cancel}``。估价超过 ``reading.CONFIRM_USD`` 而请求里没带 ``confirmed``，回 ``needs_confirm`` 和那句带数字的话——
@@ -24,14 +26,16 @@ import datetime as dt
 from pathlib import Path
 from typing import Callable
 
-from .. import minimax_tts, reading
+from .. import minimax_tts, reading, tts_settings
 from ..i18n import t
 from .actions import ActionError
 
 REPORT = "reading"                      # 朗读页的报告名（/report/reading）
+PASTE_REPORT = "reading_paste"          # 长文转语音那一页（/report/reading_paste）
 PAGE = "reading"                        # 外壳和界面文字用哪一套（render.PAGE_SHELLS）
 ACTION = "reading"                      # 页面上的动作名
-SETTINGS_GROUP = "tts"                  # 「设置」翻到配置全景的哪一组
+SETTINGS_GROUP = "reading"              # 「设置」翻到配置全景的哪一组：朗读页看目录和容量，贴字那一页看音色和模型
+PASTE_SETTINGS_GROUP = "tts"
 MB, GB = 1 << 20, 1 << 30
 WARN_UNIT = GB                          # 设置里的提醒线按 GB 写
 _MEASURE_MAX = 600                      # 「这个文件多少字」的缓存最多记这么多个
@@ -41,7 +45,7 @@ _PASTE_REFUSED = {"busy": "reading.paste.busy", "empty": "reading.error.empty", 
                   "missing": "reading.paste.missing"}
 #: 服务的错误码 → 给人看的那句话的键（``reading.error.<键>``）；不在这里的码说「错误码 N」
 _CODE_WORDS = {1008: "balance", 1004: "bad_key", 2049: "bad_key", reading.RATE_LIMIT_CODE: "rate_limit",
-               minimax_tts.NETWORK: "network"}
+               minimax_tts.NETWORK: "network", 20132: "bad_voice", 2054: "bad_voice", 2042: "bad_voice", 2043: "voice_model"}
 _STATE_WORDS = ("no_key", "no_drive", "missing", "too_large", "empty")
 
 
@@ -99,6 +103,7 @@ def action(service_of: Callable[[], object], *, choose_folder: Callable[[str], N
 
     - ``measure`` ``{text, model}``：回 ``stats`` 那一行字；``browse`` ``{folder}``：弹系统对话框，马上回 ``opened``
       （挑好了服务会发 ``changed``，页面自己换上）；``open_folder``：打开上次贴一段字写出文件的文件夹；
+    - ``start`` 都能带 ``voice``（MiniMax 的 voice_id，只管这一次；没给或空 = 设置里的），复习笔记不看它；
     - ``start`` ``{source: paste, text, model, folder, name}``：``ReadingService.start_text``，没开始时带 ``message``；
     - ``start``：``ReadingService.start_review`` / ``start_inbox`` 的回答（started / ready 带 ``audio`` / busy / missing /
       failed），``needs_confirm`` 时带 ``confirm``（那句带数字的话）；
@@ -143,7 +148,13 @@ def action(service_of: Callable[[], object], *, choose_folder: Callable[[str], N
         item = body.get("path") if source == "review" else body.get("id")
         if not isinstance(item, str) or not item:
             raise ActionError(400, "bad_item")
-        out = service.start_review(item, confirmed=confirmed) if source == "review" else service.start_inbox(item, confirmed=confirmed)
+        if source == "review":
+            out = service.start_review(item, confirmed=confirmed)
+        else:
+            voice = tts_settings.clean_voice_id(body.get("voice"))
+            out = service.start_inbox(item, voice=voice, confirmed=confirmed)
+            if out["state"] == "started":
+                service.remember(inbox_voice=voice)
         answer = {"op": op, "state": out["state"]}
         if out.get("audio"):
             answer["audio"] = out["audio"]
@@ -155,11 +166,12 @@ def action(service_of: Callable[[], object], *, choose_folder: Callable[[str], N
 
 def _start_paste(service, field: Callable[[str], str], confirmed: bool, now: Callable[[], dt.datetime]) -> dict:
     text, folder, model = field("text"), field("folder").strip(), field("model")
+    voice = tts_settings.clean_voice_id(field("voice"))
     out = service.start_text(text, model=model, folder=folder, name=field("name").strip() or default_name(text, now()),
-                             confirmed=confirmed)
+                             voice=voice, confirmed=confirmed)
     answer = {"op": "start", "state": out["state"]}
     if out["state"] == "started":
-        service.remember_paste(folder=folder, model=model if model in minimax_tts.MODELS else "")
+        service.remember(paste_dir=folder, paste_voice=voice, **({"paste_model": model} if model in minimax_tts.MODELS else {}))
     elif out["state"] == "needs_confirm":
         answer["confirm"] = t("reading.confirm.generic", cost=f"{out['usd']:.2f}")
     else:
@@ -184,13 +196,21 @@ def bill_text(last: dict) -> str:
     return t("reading.paste.bill.estimate", **words)
 
 
+def _voice_block(settings: dict, chosen: str) -> dict:
+    """页面上的「音色」下拉：第一个是「跟设置一样」（值是空串），然后内置的；上次手填的 voice_id 也列着。"""
+    listed = [*minimax_tts.VOICES, *([chosen] if chosen and chosen not in minimax_tts.VOICES else [])]
+    default = t("reading.voice.default", name=tts_settings.voice_name(settings["minimax_voice"]))
+    return {"label": t("reading.voice.label"), "custom": t("reading.voice.custom"), "hint": t("reading.voice.custom_hint"), "value": chosen,
+            "options": [{"value": "", "text": default}, *({"value": voice, "text": tts_settings.voice_name(voice)} for voice in listed)]}
+
+
 def _paste_block(settings: dict, root: Path, job: dict | None, last: dict | None, picked: int) -> dict:
-    """页面最上面「贴一段字」那一块：界面上的字、上次用的目录和模型、上一次贴的结果。"""
+    """贴字那一页的主体：界面上的字、上次用的目录和模型、上一次贴的结果。"""
     words = {key: t(f"reading.paste.{key}") for key in
-             ("title", "placeholder", "model", "folder", "browse", "name", "name_hint", "start", "open_folder")}
+             ("placeholder", "model", "folder", "browse", "name", "name_hint", "start", "open_folder")}
     block = {"words": words, "models": list(minimax_tts.MODELS), "model": settings["paste_model"] or settings["minimax_model"],
              "folder": settings["paste_dir"] or str(root), "picked": picked, "busy": job is not None,
-             "voice": t("reading.paste.voice", voice=settings["minimax_voice"]), "result": "", "bad": False, "can_open": False,
+             "voice": _voice_block(settings, settings["paste_voice"]), "result": "", "bad": False, "can_open": False,
              "bill": "", "progress": None}
     if job is not None and job["source"] == "paste":
         done, total = job["done"], job["total"]
@@ -211,8 +231,8 @@ def _paste_block(settings: dict, root: Path, job: dict | None, last: dict | None
 
 
 def provider(service_of: Callable[[], object], config, on_gui: Callable[[Callable[[], object]], object], *,
-             key: Callable[[], str] | None = None) -> Callable[[], dict]:
-    """朗读页的 provider。``service_of()`` 给 ``ReadingService``（没接上是 None）；``on_gui`` 把一件事送到界面线程上办。
+             key: Callable[[], str] | None = None, paste: bool = False) -> Callable[[], dict]:
+    """朗读页的 provider；``paste`` = 长文转语音那一页（同一份数据的样子，只有贴字那一块，不碰收件箱和朗读库）。``service_of()`` 给 ``ReadingService``（没接上是 None）；``on_gui`` 把一件事送到界面线程上办。
     ``key``：钥匙串里有没有 MiniMax 的密钥怎么看（默认 ``minimax_tts.api_key``，用的时候才取；只看有没有，值不进页面数据）。
 
     「这个文件多少字、大约多少钱」要把文件读一遍、去掉标记：按（名字, 大小, 修改时间）记着，文件没动就不重读——
@@ -243,8 +263,12 @@ def provider(service_of: Callable[[], object], config, on_gui: Callable[[Callabl
         from .reports import theme
 
         service = service_of()
-        data = {"id": REPORT, "page": PAGE, "title": t("reading.title"), "theme": "dark", "available": False,
-                "unavailable_text": t("reading.unavailable"), "settings_focus": SETTINGS_GROUP, "notices": [], "job": None,
+        titles = {REPORT: t("reading.title"), PASTE_REPORT: t("reading.paste.title")}
+        mine, other = (PASTE_REPORT, REPORT) if paste else (REPORT, PASTE_REPORT)
+        data = {"id": mine, "page": PAGE, "title": titles[mine], "other": {"report": other, "text": titles[other]}, "lists": not paste,
+                "paste": None, "voice": None, "theme": "dark", "available": False,
+                "unavailable_text": t("reading.unavailable"), "settings_focus": PASTE_SETTINGS_GROUP if paste else SETTINGS_GROUP,
+                "notices": [], "job": None,
                 "inbox": [], "inbox_empty": "", "library": [], "library_empty": "", "storage": {"library": "", "cache": "", "warn": ""}}
         if service is None:
             data["theme"] = on_gui(lambda: theme(config))
@@ -255,6 +279,11 @@ def provider(service_of: Callable[[], object], config, on_gui: Callable[[Callabl
         root, where = reading.locate(settings["reading_dir"])
         if not (key or minimax_tts.api_key)():
             data["notices"].append({"kind": "no_key", "text": t("reading.error.no_key")})
+        data["job"] = _job_line(job)
+        if paste:                       # 到此为止：标识表（adopt）是朗读页那一份的，这一页不清点就不许交回去
+            data["paste"] = _paste_block(settings, root, job, last, snap.get("picked", 0))
+            return data
+        data["voice"] = _voice_block(settings, settings["inbox_voice"])
         inbox_dir = root / reading.INBOX_DIR
         if where != "ok":
             data["notices"].append({"kind": where, "text": t(f"reading.notice.{where}", path=str(root), inbox=str(inbox_dir))})
@@ -277,8 +306,6 @@ def provider(service_of: Callable[[], object], config, on_gui: Callable[[Callabl
         on_gui(lambda: service.adopt(known_inbox, known_shelf))
         data["inbox_empty"] = t("reading.inbox.empty", inbox=str(inbox_dir)) if where == "ok" and not inbox else ""
         data["library_empty"] = t("reading.library.empty") if where == "ok" and not shelf else ""
-        data["job"] = _job_line(job)
-        data["paste"] = _paste_block(settings, root, job, last, snap.get("picked", 0))
         used = reading.usage(root) if where == "ok" else {"files": 0, "bytes": 0}
         cached = reading.usage(snap["cache_dir"])
         over = used["bytes"] > settings["reading_warn_gb"] * WARN_UNIT

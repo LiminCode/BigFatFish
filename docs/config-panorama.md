@@ -31,7 +31,7 @@
 | `pet/panorama/actions.py` | 页面动作的处理器：`repair_hooks`（装 hooks）、`generate_report`（报告页的「重新生成」） |
 | `pet/panorama/reports.py` | 报告页的数据：`work_briefing` / `personal_briefing(service_of, config)` 把各自服务的最近一份翻成页面要摆的字典；`split_sections`、`trace_sections` / `personal_details`、`generate_briefing`、`capture_composer` / `add_capture`（个人简报页顶部的随手记，可带图）、`organize_captures`（随手记磁贴的「现在整理」）、`open_obsidian` |
 | `pet/panorama/notes.py` | 笔记页的数据与动作：`work_notes(service_of, config)` / `slack_watch(notes_of, watch_of, config)` 把 `WorkNotesService`（和 Slack 关注的检查状态）翻成页面字典（provider 带 `page = "notes"`）；`note_action` 把页面的 `add / done / snooze / delete / resummarize / open_link / obsidian / folder / push` 分发到服务；`check_slack` 是 Slack 页「现在检查」的分发项 |
-| `pet/panorama/reading_page.py` | [长材料朗读](reading.md)在页面这一侧：朗读页的数据（`provider`，`off_gui`、`page = "reading"`）、复习卡上的「朗读」（`listen_card`）、动作 `reading`、取音频（`audio_reader`） |
+| `pet/panorama/reading_page.py` | [长材料朗读](reading.md)在页面这一侧：朗读页和长文转语音页的数据（`provider`，`off_gui`、`page = "reading"`）、复习卡上的「朗读」（`listen_card`）、动作 `reading`、取音频（`audio_reader`） |
 | `pet/panorama/markdown.py` | 简报那一小块 Markdown → HTML（零依赖，只认简报会写出来的子集；★ / bug 记号变成类名） |
 | `pet/panorama/settings_api.py` | 读、改一组设置的那段逻辑（`read` / `write`）：先重读、对版本、校验、落盘、记审计。不碰 Qt，拿活的 `Config` 干活 |
 | `pet/panorama/files.py` | 文件查看的那道门：`VIEWABLE` 名单、`Reader.listing` / `Reader.read`。**只用标准库、不碰 Qt** |
@@ -248,7 +248,8 @@
 会话看板（`/report/sessions`，2026-12-04）是第四种：provider 带 `page = "sessions"` 和 `off_gui`（要读对话记录、起 `wsl.exe`，和时间轴页一样
 不在界面线程上做），外壳 `sessions.html`、模块 `sessions.js`，动作 `POST /api/actions/session_board`。它不从全景图的磁贴进，从右键菜单进。
 朗读页（`/report/reading`，2026-12-13）是第五种：provider 带 `page = "reading"` 和 `off_gui`（要读收件箱里的文件、读钥匙串），外壳 `reading.html`、
-模块 `reading.js` + `player.js`，动作 `POST /api/actions/reading {op: start | cancel}`；从「语音」磁贴的「查看」进。机制见[长材料朗读](reading.md)。
+模块 `reading.js` + `player.js`，动作 `POST /api/actions/reading {op: start | cancel}`；从「语音」里「朗读」那张卡片的「查看」进。
+「长文转语音」（`/report/reading_paste`，2026-12-22）用同一个外壳和脚本，provider 带 `paste=True`。机制见[长材料朗读](reading.md)。
 provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--app` 开成独立窗口（`app_window.py`），开不了退回默认浏览器；
 会话看板和工作简报这样标（2026-12-20 加了工作简报；个人简报、笔记页、复习页、朗读页照旧开标签页）。机制见[会话看板](session-board.md)。
 
@@ -524,11 +525,13 @@ flowchart LR
 - **「大肥鱼设置」是一块会展开的磁贴**（2026-12-21）：只通到一组设置、图上没有线的那几块（语言窗口与系统、语音报时、会话提示音、
   会话小鱼、最近的对话）收在它里面，点一下在旁边弹出一块悬浮面板，子磁贴摆在里面；再点一次、点空白处、选别的磁贴或按 Esc 收起。
   面板盖在地图上面，**不占版面**：开合时别的磁贴、分区、线都不动。每次打开页面都是收着的。它自己的详情里也列着这几组，点了直接打开那一组的表单。
-  - 新搬来的设置组如果也是这一类，功能表那一行写 `in_folder=True` 就进去了；有连线的不许收（收着时线画不出来，
+  - 新搬来的设置组如果也是这一类，功能表那一行写 `inside="settings"` 就进去了；有连线的不许收（收着时线画不出来，
     `tests/test_panorama_folder.py` 守着）。图上的说法是两个字段：`folder` 和 `parent`，页面不认识具体是哪块。
   - `layout.js` 排版和走线只看没有 `parent` 的节点（`M.nodes`），最后才算面板的位置（`M.flies`：贴着那块磁贴右边，放不下换左边，
     上下不出地图）。面板和子磁贴一次画好、藏着，`interact.js` 按「选中的是谁」切 `open`，不重画——所以开没开不用另存：
     从别处找过去的（设置窗口的跳转、待处理、`select`）选中子磁贴就露出来，数据更新重画后照样恢复。搜索不弹面板，收着它的那一块会亮。
+- **「语音」也会展开**（2026-12-22）：里面是「长文转语音」和「朗读」（功能表里 `inside="tts"`），正面的「查看」各开各的页。
+  和「大肥鱼设置」不同，它自己有连线和状态：选中时照样追踪连着的来源，里面的卡片跟着亮。详情里点卡片的名字是跳到那张卡片，不是打开表单。
 - **哪块磁贴有「设置」按钮**：功能表（`features.py`）里那项功能的配置键，在设置表里登记了一组（`settings_table.group_for_config_key`），
   图上的节点就带 `settings: <组 id>`，页面据此出按钮；这块磁贴就不再写「去设置窗口哪一页」（`page`），测试守着两者不同时出现。
   离线快照里按钮是灰的，悬停说为什么。

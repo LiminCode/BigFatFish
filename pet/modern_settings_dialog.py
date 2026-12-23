@@ -1174,11 +1174,11 @@ class ModernSettingsDialog(QDialog):
             briefing_layout.insertWidget(index, widget)
 
         # 「语音」总域：鱼开口说话（TTS）类设置。两组都搬到配置全景了（声音 2026-12-19，语音报时 2026-12-20；
-        # ADR 0014），这里每组只剩一行跳过去的按钮。行是这里现建的，不在 all_rows 里，也就不会掉进「待分类」。
+        # ADR 0014），这里每组只剩一行跳过去的按钮（朗读 2026-12-22 从声音那一组分出来）。行是这里现建的，不在 all_rows 里，也就不会掉进「待分类」。
         # 音效类不属此域：点击音效在「互动 · 点击反馈」、碰撞音效在「肥鱼」碰撞组，Agent 提示音效的跳转行在 Agent 联动折叠框内。
         voice = page_content(
             [
-                (t("settings.tts.section"), [moved_row(self, "tts")]),
+                (t("settings.tts.section"), [moved_row(self, "tts"), moved_row(self, "reading")]),
                 (t("settings.dlg.spoken_time"), [moved_row(self, "voice_chime")]),
             ]
         )

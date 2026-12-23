@@ -90,7 +90,7 @@ def _action(service, **kwargs):
 
 
 def _page(service, config):
-    build = reading_page.provider(lambda: service, config, lambda work: work(), key=lambda: KEY)
+    build = reading_page.provider(lambda: service, config, lambda work: work(), key=lambda: KEY, paste=True)
     return build()["paste"]
 
 
@@ -125,6 +125,28 @@ def test_the_page_starts_a_paste_remembers_the_choice_and_says_where_it_saved(se
     assert (settings["paste_dir"], settings["paste_model"]) == (str(other), "speech-2.6-turbo")
     assert settings["minimax_model"] == "speech-2.8-turbo", "页面上选的模型不改肥鱼自己出声用的那个"
     assert (block["folder"], block["model"]) == (str(other), "speech-2.6-turbo")
+
+
+def test_a_paste_can_carry_its_own_voice_and_the_page_remembers_it(setup):
+    service, config, calls, out = setup
+    action = _action(service)
+    assert _page(service, config)["voice"]["value"] == ""
+    assert action(_paste(out, "你好。", voice="Chinese (Mandarin)_Radio_Host"))["state"] == "started"
+    assert _page(service, config)["voice"]["value"] == "Chinese (Mandarin)_Radio_Host"
+    assert action(_paste(out, "你好。", voice=""))["state"] == "started"
+    assert _page(service, config)["voice"]["value"] == "", "选回「跟设置一样」也要记住"
+    assert [call["voice_id"] for call in calls] == ["Chinese (Mandarin)_Radio_Host", "voice-a"]
+    assert ts.normalize(config.get(ts.CONFIG_KEY))["minimax_voice"] == "voice-a"
+
+
+def test_the_paste_page_never_forgets_what_the_reading_page_handed_out(setup, monkeypatch):
+    """两张页共用一个服务：贴字那张不清点收件箱，也不许把朗读页发出去的标识表冲掉。"""
+    service, config, _calls, out = setup
+    service.adopt({}, {"l-one": out / "one.mp3"})
+    monkeypatch.setattr(reading, "inbox_files", lambda *_a: (_ for _ in ()).throw(AssertionError("不该读收件箱")))
+    data = reading_page.provider(lambda: service, config, lambda work: work(), key=lambda: KEY, paste=True)()
+    assert data["title"] == "长文转语音" and data["lists"] is False and data["settings_focus"] == "tts"
+    assert service.audio_path("l-one") == out / "one.mp3"
 
 
 def test_a_paste_that_cannot_start_says_why_and_nothing_is_remembered(setup, tmp_path):

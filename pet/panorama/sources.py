@@ -22,7 +22,7 @@ from .model import KINDS, LINES, TIERS, ZONES, Graph
 from .probes import MIRROR_HOOKS
 
 FISH_NODE = "pet"
-FOLDER_NODE = "f_settings"             # 「大肥鱼设置」：点开才露出 ``Feature.in_folder`` 的那几块
+FOLDER_NODE = "f_settings"             # 「大肥鱼设置」：点开才露出 ``Feature.inside == "settings"`` 的那几块
 WSL_ENTRY = "cc_wsl"
 #: 一个克隆和远端核对过之后，「领先 / 落后几个提交」还能信多久。现在没有定时同步，只有手点的「现在核对」和各功能顺带的
 #: pull / push 会碰远端，所以给一天；定时同步上线后改成它周期的两倍。
@@ -416,16 +416,17 @@ def fish_features(g: Graph, f: dict) -> None:
            facts=[[L("fact.config_file"), f["cfg_path"]], [L("fact.modified"), f["cfg_mtime"]], [L("fact.keyring"), "big-fat-fish"]],
            source=_src(f["cfg_path"]))
     off = []
-    folded = [feature for feature in features.FEATURES if feature.in_folder]
-    for feature in [feature for feature in features.FEATURES if not feature.in_folder] + folded:
+    folded = [feature for feature in features.FEATURES if feature.inside == "settings"]
+    folders = {feature.inside for feature in features.FEATURES}
+    for feature in [feature for feature in features.FEATURES if feature.inside != "settings"] + folded:
         if folded and feature is folded[0]:         # 「大肥鱼设置」：排在这一列最后；子磁贴在悬浮面板里，按这里的先后排
             g.node(FOLDER_NODE, "win", 2, "config", L("folder.title"), L("folder.count", n=len(folded)), "ok", "row", folder=True,
                    group=FISH_NODE, facts=[[L("fact.note"), L("folder.note")]], source=_src(f["cfg_path"]))
         s = f["features"][feature.id]
         node_id = f"f_{feature.id}"
         when = s["when"] or (L("when.every", n=s["every_minutes"]) if s["every_minutes"] else "")
-        if s.get("tts"):                # 语音和联动排在一列，但它说的是实际在用哪个来源，不是「监视 + hooks」
-            sub = s["model"]
+        if s.get("sub"):                # 功能自己定的那一行：语音和它的两张卡片说实际用哪个模型，不是「监视 + hooks」
+            sub = s["sub"]
         elif feature.route == "link":
             on = "link.on" if feature.config_key.startswith("agent_link") else "switch.on"      # 不吃联动事件的（报时、桌面布局）只说开着
             sub = L(on) if s["enabled"] else L("state.off")
@@ -447,7 +448,8 @@ def fish_features(g: Graph, f: dict) -> None:
         view = ({"face": page_action(feature.report), "actions": [page_action(feature.report), *(dict(a) for a in feature.more)]}
                 if feature.report else {"actions": [dict(a) for a in feature.more]} if feature.more else {})
         g.node(node_id, "win", column, kind, L(f"feature.{feature.id}"), sub, "ok" if s["enabled"] else "off", "row",
-               icon=feature.icon, group=FISH_NODE, parent=FOLDER_NODE if feature.in_folder else "", facts=facts, source=_src(f["cfg_path"], feature.config_key),
+               icon=feature.icon, group=FISH_NODE, parent=f"f_{feature.inside}" if feature.inside else "", folder=feature.id in folders,
+               facts=facts, source=_src(f["cfg_path"], feature.config_key),
                page=L(f"page.{feature.page}") if feature.page else "",
                settings=feature.settings_group or settings_table.group_for_config_key(feature.config_key), **view)
         if not s["enabled"]:

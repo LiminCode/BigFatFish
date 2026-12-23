@@ -144,7 +144,7 @@ def test_settings_default_to_the_free_source_and_survive_garbage():
                                   "minimax_voice": "Chinese (Mandarin)_Warm_Bestie", "minimax_region": "global",
                                   "reading_dir": "D:\\Reading", "reading_cache_mb": 300, "reading_warn_gb": 5,
                                   "edge_voice": "zh-CN-XiaoxiaoNeural", "rate": 0, "pitch": 0, "volume": 80,
-                                  "paste_dir": "", "paste_model": ""}
+                                  "paste_dir": "", "paste_model": "", "paste_voice": "", "inbox_voice": ""}
     assert ts.normalize("junk") == ts.normalize(None)
     dirty = ts.normalize({"provider": "google", "minimax_model": "gpt", "minimax_voice": "  ", "minimax_region": 7})
     assert dirty == ts.normalize(None)
@@ -153,7 +153,7 @@ def test_settings_default_to_the_free_source_and_survive_garbage():
     assert kept == {"provider": "minimax", "minimax_model": "speech-2.8-hd", "minimax_voice": "my-cloned-voice",
                     "minimax_region": "china", "reading_dir": "D:\\Reading", "reading_cache_mb": 300,
                     "reading_warn_gb": 5, "edge_voice": "zh-CN-XiaoxiaoNeural", "rate": 0, "pitch": 0,
-                    "volume": 80, "paste_dir": "", "paste_model": ""}, "不认识的键（尤其是密钥）不留"
+                    "volume": 80, "paste_dir": "", "paste_model": "", "paste_voice": "", "inbox_voice": ""}, "不认识的键（尤其是密钥）不留"
 
 
 def test_the_reading_settings_are_clamped_and_never_touch_the_disk(monkeypatch):
@@ -198,15 +198,18 @@ def test_the_page_offers_the_source_as_a_dropdown():
     group = st.group("tts")
     assert group.config_key == "tts" and group.zone == "personal"
     by_id = {s.id: s for s in group.settings}
-    assert list(by_id) == ["provider", "edge_voice", "rate", "pitch", "volume", "minimax_voice", "minimax_model", "minimax_region",
-                           "reading_dir", "reading_cache_mb", "reading_warn_gb"]
+    assert list(by_id) == ["provider", "edge_voice", "rate", "pitch", "volume", "minimax_voice", "minimax_model", "minimax_region"]
+    listen = st.group("reading")                # 朗读那三项另成一组（「语音」里的「朗读」卡片），存的还是同一个键
+    assert listen.config_key == "tts" and st.group_for_config_key("tts") == "tts"
+    by_id.update({s.id: s for s in listen.settings})
+    assert [s.id for s in listen.settings] == ["reading_dir", "reading_cache_mb", "reading_warn_gb"]
     assert by_id["reading_dir"].control == "text"
     assert (by_id["reading_cache_mb"].control, by_id["reading_cache_mb"].bounds) == ("number", (50, 5000))
     assert (by_id["reading_warn_gb"].control, by_id["reading_warn_gb"].bounds) == ("number", (1, 500))
-    final, errors = st.check_changes(group, {}, {"reading_dir": "E:\\Listen", "reading_cache_mb": 500})
+    final, errors = st.check_changes(listen, {}, {"reading_dir": "E:\\Listen", "reading_cache_mb": 500})
     assert errors == [] and final["reading_dir"] == "E:\\Listen" and final["reading_cache_mb"] == 500
-    assert st.check_changes(group, {}, {"reading_cache_mb": 10})[1] == [{"id": "reading_cache_mb", "code": "out_of_range"}]
-    assert st.check_changes(group, {}, {"reading_dir": "   "})[1] == [{"id": "reading_dir", "code": "rejected"}], "清空会被退回默认，所以不收"
+    assert st.check_changes(listen, {}, {"reading_cache_mb": 10})[1] == [{"id": "reading_cache_mb", "code": "out_of_range"}]
+    assert st.check_changes(listen, {}, {"reading_dir": "   "})[1] == [{"id": "reading_dir", "code": "rejected"}], "清空会被退回默认，所以不收"
     assert by_id["provider"].control == "choice" and by_id["provider"].choices == ("edge", "minimax")
     assert dict(by_id["provider"].labels) == {"edge": "settings.tts.provider.edge", "minimax": "settings.tts.provider.minimax"}
     assert by_id["minimax_voice"].control == "choice_or_text" and "Chinese (Mandarin)_Warm_Bestie" in by_id["minimax_voice"].choices

@@ -190,7 +190,7 @@ def test_a_failed_save_puts_both_keys_back(tmp_path, monkeypatch):
 
 def test_the_tile_follows_the_switch():
     feature = next(f for f in features.FEATURES if f.id == "island")
-    assert feature.in_folder and feature.settings_group == "island" and not feature.writes
+    assert feature.inside == "settings" and feature.settings_group == "island" and not feature.writes
     assert feature.settings({})["enabled"] and not feature.settings({"dynamic_island": {"enabled": False}})["enabled"]
 
 

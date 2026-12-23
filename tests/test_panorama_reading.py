@@ -74,7 +74,7 @@ def test_the_page_lists_the_inbox_with_characters_and_cost_and_the_library_with_
     build = _page(service, config)
     assert build.off_gui is True and build.page == "reading", "要读文件、读钥匙串：不在界面线程上做"
     data = build()
-    assert data["available"] is True and data["title"] == "朗读" and data["settings_focus"] == "tts" and data["notices"] == []
+    assert data["available"] is True and data["title"] == "朗读" and data["settings_focus"] == "reading" and data["notices"] == []
     chapter, short = _row(data["inbox"], "第三章.md"), _row(data["inbox"], "short.txt")
     assert chapter["detail"] == "2,007 字 · 约 $0.24" and chapter["state"] == "idle"
     assert chapter["confirm"] == "念完「第三章.md」大约要 $0.24（2,007 字，MiniMax 按字符收费）。现在开始吗？", "超过两毛先问，数字给人看"
@@ -231,6 +231,37 @@ def test_the_action_starts_asks_first_when_expensive_and_cancels(setup):
     assert act({"op": "start", "source": "inbox", "id": "i-not-issued"}) == {"op": "start", "state": "missing"}
 
 
+def test_one_inbox_file_can_be_read_in_another_voice(tmp_path):
+    """收件箱上面选的音色只管这一次请求；记住它给下次用，肥鱼自己出声用的那个不变。"""
+    library = tmp_path / "Reading"
+    (library / "inbox").mkdir(parents=True)
+    config = Config(base=tmp_path / "cfg")
+    config.set(ts.CONFIG_KEY, {"reading_dir": str(library), "minimax_voice": "voice-a"})
+    voices = []
+    service = ReadingService(config, synth=lambda text, **kw: voices.append(kw["voice_id"]) or b"MP3", key=lambda: KEY, spawn=lambda job: job())
+    try:
+        (library / "inbox" / "a.txt").write_text("你好。", encoding="utf-8")
+        act, page = reading_page.action(lambda: service), _page(service, config)
+        data = page()
+        item = data["inbox"][0]["id"]
+        assert data["voice"]["value"] == "" and data["voice"]["options"][0] == {"value": "", "text": "跟设置一样（voice-a）"}
+        assert "暖心闺蜜（女，亲切清脆）" in [option["text"] for option in data["voice"]["options"]]
+        for extra in ({}, {"voice": "Chinese (Mandarin)_Gentleman"}, {"voice": "my-clone"}, {"voice": 7}):
+            assert act({"op": "start", "source": "inbox", "id": item, **extra})["state"] == "started"
+        assert voices == ["voice-a", "Chinese (Mandarin)_Gentleman", "my-clone", "voice-a"]
+        act({"op": "start", "source": "inbox", "id": item, "voice": " my-clone "})
+        again = page()["voice"]
+        assert voices[-1] == "my-clone" and again["value"] == "my-clone" and {"value": "my-clone", "text": "my-clone"} in again["options"]
+        assert ts.normalize(config.get(ts.CONFIG_KEY))["minimax_voice"] == "voice-a"
+    finally:
+        service.stop()
+
+
+@pytest.mark.parametrize("code, words", [(20132, "voice_id"), (2054, "voice_id"), (2042, "voice_id"), (2043, "模型")])
+def test_a_voice_minimax_refuses_is_named_as_such(code, words):
+    assert words in reading_page.failure_text("failed", code) and str(code) not in reading_page.failure_text("failed", code)
+
+
 @pytest.mark.parametrize("body, status, code", [
     (None, 400, "bad_op"), ({"op": "delete", "id": "x"}, 400, "bad_op"), ({"op": "start", "source": "web", "id": "x"}, 400, "bad_source"),
     ({"op": "start", "source": "inbox"}, 400, "bad_item"), ({"op": "start", "source": "inbox", "id": 7}, 400, "bad_item"),
@@ -372,11 +403,12 @@ def test_the_shell_and_assets_are_served_and_every_page_string_exists_in_both_la
             assert reading_page.failure_text(state, 0) != f"reading.error.{state}"
 
 
-def test_the_voice_tile_opens_the_reading_page_and_shows_its_runs():
+def test_the_voice_tile_shows_the_runs_and_its_cards_open_the_pages():
     from pet.panorama import features
 
-    tile = next(feature for feature in features.FEATURES if feature.id == "tts")
-    assert tile.report == "reading" and tile.jobs == ("reading",)
+    by_id = {feature.id: feature for feature in features.FEATURES}
+    assert by_id["tts"].jobs == ("reading",) and not by_id["tts"].report
+    assert (by_id["reading"].report, by_id["reading_paste"].report) == (reading_page.REPORT, reading_page.PASTE_REPORT)
 
 
 # ───────────────────────── 应用里的接线 ─────────────────────────
@@ -401,7 +433,7 @@ def test_the_app_wires_the_service_the_page_the_action_the_audio_route_and_the_j
         assert shell._reading is reading_service, "只接一次"
         panorama = shell._panorama()
         assert reading_page.ACTION in panorama.actions and panorama.has_report(reading_page.REPORT)
-        assert panorama.report_page(reading_page.REPORT) == "reading"
+        assert panorama.report_page(reading_page.REPORT) == panorama.report_page(reading_page.PASTE_REPORT) == "reading"
         with pytest.raises(actions.ActionError) as unknown:
             panorama.read_audio("l-not-issued")
         assert unknown.value.status == 404

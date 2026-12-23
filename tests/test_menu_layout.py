@@ -887,11 +887,11 @@ def test_voice_settings_moved_to_panorama_leave_one_jump_row_each(tmp_path, monk
         assert not hasattr(dialog, "voice_chime_page")
         sent = []
         monkeypatch.setattr(command, "write_command", lambda directory, name, **extra: sent.append((name, extra)) or True)
-        for group_id in ("tts", "voice_chime"):
+        for group_id in ("tts", "reading", "voice_chime"):
             row = dialog.findChild(SettingRow, f"settingRow_{group_id}_moved")
             assert row is not None and voice_page.isAncestorOf(row), group_id
             getattr(dialog, f"{group_id}_open_panorama").click()
-        assert sent == [(command.CMD_OPEN_PANORAMA, {"focus": group_id}) for group_id in ("tts", "voice_chime")]
+        assert sent == [(command.CMD_OPEN_PANORAMA, {"focus": group_id}) for group_id in ("tts", "reading", "voice_chime")]
 
         # 另一头（页面）刚把这一组改了：这扇窗保存时不许把它们写回自己打开时的旧值
         owned = list(settings_table.group("voice_chime").normalize({}))
@@ -1007,8 +1007,8 @@ def _section_title(section) -> str:
 
 
 def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
-    """「语音」域按 2026-09-17 定稿口径只收鱼开口说话（TTS）类设置：声音、语音报时两组——
-    2026-12-20 起两组都在配置全景上改，这里每组只剩一行跳转。
+    """「语音」域按 2026-09-17 定稿口径只收鱼开口说话（TTS）类设置：声音、朗读、语音报时三组——
+    2026-12-20 起都在配置全景上改，这里每组只剩一行跳转。
 
     音效类不属此域：点击音效回「互动 · 点击反馈」、碰撞音效回「肥鱼」碰撞组
     （见下面两个用例），Agent 提示音效仍留在 Agent 联动折叠框。
@@ -1028,12 +1028,12 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
         automation_page = dialog.pages.widget(labels.index("自动化与联动"))
 
         all_rows = dialog.findChildren(SettingRow)
-        moved = [r for r in all_rows if r.objectName() in ("settingRow_tts_moved", "settingRow_voice_chime_moved")]
-        assert len(moved) == 2
+        moved = [r for r in all_rows if r.objectName() in ("settingRow_tts_moved", "settingRow_reading_moved", "settingRow_voice_chime_moved")]
+        assert len(moved) == 3
         for item in moved:
             assert voice_page.isAncestorOf(item), f"{item.objectName()} 必须在「语音」域"
             assert not automation_page.isAncestorOf(item), f"{item.objectName()} 仍残留在「自动化与联动」域"
-        assert set(voice_page.findChildren(SettingRow)) == set(moved), "「语音」域里除了两行跳转没有别的行"
+        assert set(voice_page.findChildren(SettingRow)) == set(moved), "「语音」域里除了三行跳转没有别的行"
 
         section_titles = [
             label.text()

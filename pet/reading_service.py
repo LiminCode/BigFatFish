@@ -11,7 +11,7 @@
 - **贴一段字**（``start_text``，朗读页最上面那一块）：用户贴进来的一大段字，模型、保存目录、文件名在页面上选；同样从不覆盖。
   目录是用户在窗口里指的那个，不建目录。页面发不起这一种。
 
-**朗读总是用 MiniMax**（设置里的音色 / 模型 / 平台，码率 64 kbps），不管「用哪个服务合成语音」选的是谁——那个选择管的是
+**朗读总是用 MiniMax**（设置里的音色 / 模型 / 平台，码率 64 kbps；收件箱和贴字的每次请求可以另带一个音色），不管「用哪个服务合成语音」选的是谁——那个选择管的是
 肥鱼自己出声；长材料要的是稳定的音色和不限长度，免费的那个接口两样都不保证。没有密钥就是 ``no_key``，不退回别的服务。
 
 线程：``start_*`` / ``cancel`` / ``listen`` / ``adopt`` 都在界面线程上，只查表、看一眼缓存文件在不在、起线程；读钥匙串、读收件箱文件、
@@ -203,9 +203,10 @@ class ReadingService(QObject):
             return {"state": "needs_confirm", "usd": usd}
         return self._launch("review", note_path, name="", text=text, target=self._cached(key))
 
-    def start_inbox(self, file_id: str, *, confirmed: bool = False) -> dict:
+    def start_inbox(self, file_id: str, *, voice: str = "", confirmed: bool = False) -> dict:
         """念收件箱里的一个文件。``{state}``：started / busy / missing（标识不在最近一次清点里）/ needs_confirm / failed。
-        文件此刻还在不在、多大、目录在不在，到后台线程里才看（结果里的 no_drive / missing / too_large / empty）。"""
+        文件此刻还在不在、多大、目录在不在，到后台线程里才看（结果里的 no_drive / missing / too_large / empty）。
+        ``voice``：只管这一次的音色，空 = 设置里的。"""
         if self._job is not None:
             return {"state": "busy"}
         known = self._inbox.get(file_id) if isinstance(file_id, str) else None
@@ -213,12 +214,12 @@ class ReadingService(QObject):
             return {"state": "missing"}
         if known["usd"] > reading.CONFIRM_USD and not confirmed:
             return {"state": "needs_confirm", "usd": known["usd"]}
-        return self._launch("inbox", file_id, name=known["name"], text=None, target=None)
+        return self._launch("inbox", file_id, name=known["name"], text=None, target=None, voice=voice)
 
-    def start_text(self, text: str, *, model: str, folder: str, name: str, confirmed: bool = False) -> dict:
+    def start_text(self, text: str, *, model: str, folder: str, name: str, voice: str = "", confirmed: bool = False) -> dict:
         """（界面线程，朗读页贴的一段字）把一段贴进来的字念成 ``<folder>/<name>.mp3``，已经有同名的就加 `` (2)``。
         ``{state}``：started / busy / empty / no_drive / missing（目录不在，这里不建）/ needs_confirm（带 ``usd``）/ failed。
-        音色和平台用设置里的，模型用页面上选的（认不出的按设置里的）。"""
+        平台用设置里的；模型和音色用页面上选的（模型认不出、音色是空的按设置里的）。"""
         if self._job is not None:
             return {"state": "busy"}
         spoken = reading.speakable(str(text or ""))
@@ -233,25 +234,25 @@ class ReadingService(QObject):
         if usd > reading.CONFIRM_USD and not confirmed:
             return {"state": "needs_confirm", "usd": usd}
         target = root / f"{reading.safe_name(name)}{reading.AUDIO_SUFFIX}"
-        return self._launch("paste", "paste", name="", text=spoken, target=target, model=model)
+        return self._launch("paste", "paste", name="", text=spoken, target=target, model=model, voice=voice)
 
-    def remember_paste(self, *, folder: str = "", model: str = "") -> None:
-        """（界面线程）记下「贴一段字」这次用的目录和模型。写不进去只记日志：念书比记性重要。"""
+    def remember(self, **picked: str) -> None:
+        """（界面线程）记下页面上这次选的（``paste_dir`` / ``paste_model`` / ``paste_voice`` / ``inbox_voice``），没变就不写盘。
+        写不进去只记日志：念书比记性重要。"""
         try:
-            value = self.settings()
-            if folder:
-                value["paste_dir"] = folder
-            if model:
-                value["paste_model"] = model
-            self._config.set(tts_settings.CONFIG_KEY, tts_settings.normalize(value))
+            before = self.settings()
+            value = tts_settings.normalize({**before, **picked})
+            if value == before:
+                return
+            self._config.set(tts_settings.CONFIG_KEY, value)
             self._config.save()
         except Exception:  # noqa: BLE001
-            log.exception("长文转语音：记不下这次的目录和模型")
+            log.exception("朗读：记不下页面上这次选的")
 
     def folder_picked(self, folder: str) -> None:
         """（界面线程）系统的选文件夹对话框挑好了：记下，让朗读页换上。"""
         self.picked += 1
-        self.remember_paste(folder=folder)
+        self.remember(paste_dir=folder)
         self.changed.emit()
 
     def cancel(self) -> str:
@@ -271,11 +272,13 @@ class ReadingService(QObject):
 
     # ---------------------------------------------------------- 跑
     def _launch(self, source: str, key: str, *, name: str, text: str | None, target: Path | None,
-                model: str = "") -> dict:
+                model: str = "", voice: str = "") -> dict:
         self._generation += 1
         generation, settings, stop = self._generation, self.settings(), threading.Event()
         if model:
             settings = {**settings, "minimax_model": model}
+        if voice:
+            settings = {**settings, "minimax_voice": voice}
         self._stop, self._source = stop, source
         self._job = {"source": source, "key": key, "name": name, "done": 0, "total": 0, "stopping": False}
         if source == "paste":                           # 页面的进度条从第一段起就要知道一共几段

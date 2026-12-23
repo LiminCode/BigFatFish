@@ -50,12 +50,14 @@ h2{margin:30px 0 10px;font-size:13px;font-weight:600;letter-spacing:.06em;color:
 
 /* 贴一段字：一块磁贴，大输入框在上，选项一行一个 */
 .paste{display:flex;flex-direction:column;gap:10px;background:var(--m-tile);padding:14px 16px;box-shadow:var(--glass)}
-.paste textarea,.paste input{border:2px solid transparent;border-radius:0;background:var(--m-page);color:var(--m-text);font:inherit;font-size:14px;padding:8px 10px}
+.paste textarea,.paste input,.line select,.line.voice input{border:2px solid transparent;border-radius:0;background:var(--m-page);color:var(--m-text);font:inherit;font-size:14px;padding:8px 10px}
 .paste textarea{width:100%;min-height:180px;resize:vertical}
-.paste textarea:focus,.paste input:focus{outline:none;border-color:var(--m-accent)}
+.paste textarea:focus,.paste input:focus,.line select:focus,.line.voice input:focus{outline:none;border-color:var(--m-accent)}
 .line{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
 .line .label{flex:0 0 4.5em;color:var(--m-muted);font-size:13px}
 .line input{flex:1 1 260px;min-width:0}
+.line select{flex:0 1 320px;min-width:0}
+.line.voice{background:var(--m-tile);padding:8px 16px;margin-bottom:2px}
 .choices{display:flex;flex-wrap:wrap;gap:4px}
 .stats{margin:0;color:var(--m-muted);font-size:12.5px}
 .result{flex:1 1 240px;color:var(--m-muted);font-size:13px;overflow-wrap:anywhere}.result.bad{color:var(--bad)}
