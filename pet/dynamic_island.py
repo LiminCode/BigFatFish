@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget,
 )
 
-from . import catalog
+from . import catalog, island_glyphs
 from .i18n import t
 
 logger = logging.getLogger(__name__)
@@ -125,7 +125,7 @@ _BELL_ICON_W = 14
 _BELL_ICON_H = 15
 _BELL_UNREAD_COLOR = QColor("#e8a33b")
 # 打开浏览器页的两个按钮：会话看板、配置全景（见 set_page_buttons），排在最右边。（名字, 记号名, 悬停说明的 i18n 键），
-# 记号和叫法都与右键菜单里那两项相同
+# 叫法与右键菜单里那两项相同；记号名是没有图标字体时的退路（平时画的见 island_glyphs）
 _PAGE_ICON_PX = 16
 _PAGE_BUTTONS = (("board", "multi_select", "menu.action.session_board"),
                  ("panorama", "globe", "menu.registry.config_panorama"))
@@ -138,10 +138,10 @@ _METRO_PAD = 2           # 条的左右内边距
 # 磁贴倾斜：设置页大磁贴的 ±4° / 900px 视距放到 28px 的小块上不到 1px，看不出来；小块要更大的角度、更近的视点
 _METRO_TILT_DEG = (24.0, 34.0)       # 悬停, 按下（为 28px 方块调的；更大的磁贴按长边等比缩小，见 metro_tilt_params）
 _METRO_TILT_DISTANCE = 80.0
-#: 用量分账号时账号键 → 记号名（context_menus.icons 的手绘记号：Windows 四格窗 / Ubuntu 一环三点）
+#: 用量分账号时账号键 → 标志名（island_glyphs.ACCOUNT_MARKS：Windows 蓝色四格窗 / Ubuntu 橙色标志）
 _ACCOUNT_GLYPHS = {"windows": "windows", "wsl": "ubuntu"}
-_ACCOUNT_ICON_PX = 14
-_ACCOUNT_ICON_GAP = 3        # 记号与数字之间
+_ACCOUNT_ICON_PX = 16
+_ACCOUNT_ICON_GAP = 4        # 标志与数字之间
 _ACCOUNT_SEG_GAP = 10        # 两个账号之间
 _TOPMOST_WATCH_MS = 2000     # 置顶看门狗周期（与通知卡片同一口径）
 #: Metro 的玻璃阴影：条底下几层半透明黑（外扩 px, 下移 px, 不透明度），最远伸到窗口的内缩余量（6px）为止；
@@ -962,8 +962,16 @@ class DynamicIsland(QWidget):
                     for glyph, text in glyphs)
         return width + _ACCOUNT_SEG_GAP * (len(glyphs) - 1) + 16
 
-    def _glyph_pixmap(self, glyph: str, ink: QColor, size: int = _ACCOUNT_ICON_PX) -> QPixmap:
-        """手绘记号（账号、开页图标）的位图，按 (记号, 颜色, 尺寸, 缩放) 缓存（和磁贴文字同色）。"""
+    def _account_mark(self, name: str) -> QPixmap:
+        """账号标志（Windows / Ubuntu）的位图，自带颜色，按 (名字, 缩放) 缓存。"""
+        dpr = float(self.devicePixelRatioF() or 1.0)
+        key = ("account", name, dpr)
+        if key not in self._glyph_pixmaps:
+            self._glyph_pixmaps[key] = island_glyphs.ACCOUNT_MARKS[name](_ACCOUNT_ICON_PX, dpr)
+        return self._glyph_pixmaps[key]
+
+    def _glyph_pixmap(self, glyph: str, ink: QColor, size: int) -> QPixmap:
+        """手绘记号的位图（没有图标字体时开页图标用它），按 (记号, 颜色, 尺寸, 缩放) 缓存。"""
         from .context_menus.icons import vector_widget_icon
 
         dpr = float(self.devicePixelRatioF() or 1.0)
@@ -986,7 +994,9 @@ class DynamicIsland(QWidget):
             if index:
                 x += _ACCOUNT_SEG_GAP
             if glyph:
-                painter.drawPixmap(QPointF(x, cy - _ACCOUNT_ICON_PX / 2.0), self._glyph_pixmap(glyph, ink))
+                dpr = float(self.devicePixelRatioF() or 1.0)     # 对齐到设备像素，四格窗的边才利落
+                painter.drawPixmap(QPointF(round(x * dpr) / dpr, round((cy - _ACCOUNT_ICON_PX / 2.0) * dpr) / dpr),
+                                   self._account_mark(glyph))
                 x += _ACCOUNT_ICON_PX + _ACCOUNT_ICON_GAP
             width = fm.horizontalAdvance(text)
             painter.drawText(QRectF(x, rect.top(), width + 2, rect.height()),
@@ -1947,7 +1957,17 @@ class DynamicIsland(QWidget):
         """连接图标（停靠细条里是圆点）的颜色：只表达对话 API 的状态。"""
         return QColor(_API_STATUS_COLORS[self._api_state])
 
-    def _paint_link_icon(self, painter: QPainter, x: float, y: float) -> None:
+    def _paint_link_tile(self, painter: QPainter, cx: float, cy: float) -> None:
+        """Metro 的连接图标：白色链环画在状态色的磁贴上；断开时多一道斜杠，不靠颜色也分得清。"""
+        ink = QColor(255, 255, 255)
+        if not island_glyphs.paint_glyph(painter, "link", cx, cy, ink):
+            self._paint_link_icon(painter, cx - _LINK_ICON_W / 2.0, cy - _LINK_ICON_H / 2.0, ink)
+        elif self._api_state == "bad":
+            for color, width in ((QColor(island_glyphs.LINK_TILE_COLORS["bad"]), 4.4), (ink, 1.6)):
+                painter.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.drawLine(QPointF(cx + 5.5, cy - 7.5), QPointF(cx - 5.5, cy + 7.5))
+
+    def _paint_link_icon(self, painter: QPainter, x: float, y: float, ink: QColor | None = None) -> None:
         """「链接」图标：两个半环；连通时中间一横，断开时换成一道斜杠。
 
         形状也跟着状态变——红绿色弱的人不靠颜色也分得清。
@@ -1968,7 +1988,7 @@ class DynamicIsland(QWidget):
         elif self._api_state == "bad":
             path.moveTo(x + w * 0.62, y - 2)
             path.lineTo(x + w * 0.38, y + h + 2)
-        pen = QPen(self._status_color(), stroke)
+        pen = QPen(ink or self._status_color(), stroke)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
@@ -1978,7 +1998,7 @@ class DynamicIsland(QWidget):
     def _paint_briefing_icon(self, painter: QPainter, x: float, y: float, color: QColor, *, plain: bool = False) -> None:
         """「工作简报」图标：一页纸，上面三行字；有没看过的那份时右上角多一个圆点。"""
         w, h, stroke = float(_BRIEF_ICON_W), float(_BRIEF_ICON_H), 1.5
-        unread = self._briefing_state == "unread" and not plain   # plain：Metro 由整块磁贴的底色表达未读
+        unread = self._briefing_state == "unread" and not plain   # plain：Metro 由磁贴角上的点表达未读
         pen = QPen(_BRIEF_UNREAD_COLOR if unread else color, stroke)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -2258,8 +2278,25 @@ class DynamicIsland(QWidget):
         self._content_cache_key = key
         return pm
 
+    def _unread_color(self, key: str) -> QColor | None:
+        """这个按钮有没看过的东西时的颜色（非 Metro 样式用）；没有返回 None。"""
+        if key == "briefing" and self._briefing_state == "unread":
+            return _BRIEF_UNREAD_COLOR
+        if key == "personal" and self._personal_state == "unread":
+            return _PERSON_UNREAD_COLOR
+        return _BELL_UNREAD_COLOR if key == "bell" and self._message_count else None
+
     def _paint_toolbar_icon(self, painter: QPainter, key: str, cx: float, cy: float, ink: QColor, *, plain: bool = False) -> None:
-        """那排小按钮里的一个，以 (cx, cy) 为中心。``plain``：Metro 由整块磁贴的底色表达未读，图标本身不变色、不带圆点。"""
+        """那排小按钮里的一个，以 (cx, cy) 为中心。有图标字体就画那一套，没有退回下面手绘的。
+
+        ``plain``：Metro 由磁贴角上的点表达未读，图标本身不变色、不带圆点。"""
+        unread = None if plain else self._unread_color(key)
+        if island_glyphs.paint_glyph(painter, key, cx, cy, unread or ink):
+            if unread is not None:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(unread)
+                painter.drawEllipse(QPointF(cx + 6.5, cy - 6.5), 3.0, 3.0)
+            return
         if key == "briefing":
             self._paint_briefing_icon(painter, cx - _BRIEF_ICON_W / 2.0, cy - _BRIEF_ICON_H / 2.0, ink, plain=plain)
         elif key == "personal":
@@ -2271,18 +2308,16 @@ class DynamicIsland(QWidget):
                                self._glyph_pixmap(_PAGE_GLYPHS[key], ink, _PAGE_ICON_PX))
 
     def _paint_metro_block(self, painter: QPainter, key: str, rect: QRectF, tokens: dict) -> None:
-        """一块 Metro 磁贴：实色方块 + 居中的图标 / 文字。未读的磁贴整块换成那个状态的颜色、图标白色。"""
+        """一块 Metro 磁贴：实色方块 + 居中的图标 / 文字。按钮各有自己的底色、白色图标，悬停提亮；
+        有没看过的东西时右上角一个白点。连接磁贴的底色随体检结论走。"""
         hovered = key == self._metro_hover
         fill = QColor(tokens["tile_hover" if hovered else "tile"])
         ink = QColor(tokens["text"])
+        own = island_glyphs.LINK_TILE_COLORS[self._api_state] if key == "link" else island_glyphs.TILE_COLORS.get(key)
         if key == "icon":
             fill = self._accent_color()
-        elif key == "briefing" and self._briefing_state == "unread":
-            fill, ink = QColor(_BRIEF_UNREAD_COLOR), QColor(255, 255, 255)
-        elif key == "personal" and self._personal_state == "unread":
-            fill, ink = QColor(_PERSON_UNREAD_COLOR), QColor(255, 255, 255)
-        elif key == "bell" and self._message_count:
-            fill, ink = QColor(_BELL_UNREAD_COLOR), QColor(255, 255, 255)
+        elif own is not None:
+            fill, ink = QColor(own).lighter(112 if hovered else 100), QColor(255, 255, 255)
         painter.save()
         if hovered:
             painter.setTransform(self.metro_tilt(key), True)
@@ -2308,9 +2343,11 @@ class DynamicIsland(QWidget):
                 painter.setPen(ink)
                 painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._info_text())
         elif key == "link":
-            self._paint_link_icon(painter, cx - _LINK_ICON_W / 2.0, cy - _LINK_ICON_H / 2.0)
+            self._paint_link_tile(painter, cx, cy)
         else:
             self._paint_toolbar_icon(painter, key, cx, cy, ink, plain=True)
+            if self._unread_color(key) is not None:
+                island_glyphs.paint_unread_dot(painter, rect, fill)
         painter.restore()
 
     def _metro_content_cache(self) -> QPixmap:

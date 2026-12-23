@@ -11,6 +11,7 @@
 | `pet/platform_win.py`（「置顶看门狗」一节） | `occluder_above`（z 序里谁压着岛）、`topmost_hold_off`（真全屏 / 系统外壳在前台） |
 | `pet/island_message_panel.py` | 「消息记录」折叠框：行卡片、右键菜单、`style_island_menu`、行数预算 |
 | `pet/message_log.py` | 消息记录的数据与落盘（`message-log.json`）：去重、未读水位 |
+| `pet/island_glyphs.py` | 胶囊上的彩色图标：右边按钮的记号与磁贴底色、两个账号的标志 |
 | `pet/host_icons.py` | 来源图标：从本机程序取真图标，取不到退回手绘记号 |
 | `pet/claude_usage.py` / `pet/claude_week.py` | 今日 / 近 7 天用量统计（零 Qt）：多根、分账号、WSL 根的发现、文案拼装 |
 | `pet/claude_usage_monitor.py` | 后台线程里每分钟统计一次，发 `usage_changed(文案, 悬停说明, 分段)` |
@@ -89,7 +90,15 @@ Windows 又不通知「你被盖住了」，所以岛要自己重申。唯一入
 
 - 从左到右：简报、个人助理、铃铛、会话看板、配置全景。有哪些、各多宽只有 `_toolbar_buttons()` 一份，胶囊宽度、图标位置、
   可点区、Metro 磁贴都从它来；加一个按钮 = 在那里加一项、在 `_paint_toolbar_icon` 里画、两份内容缓存的键里带上它的状态。
-- 会话看板、配置全景（`_PAGE_BUTTONS`，2026-12-23）点一下打开浏览器里那张页，不展开卡片；记号和叫法与右键菜单里那两项
+- **彩色磁贴**（Metro，2026-12-23）：每个按钮一块自己的底色 + 白色记号，白天黑夜一样。底色与它打开的那张页面的任务栏图标
+  （`panorama/page/*-icon.svg`）相同，改一处要改两处（有用例核对）；连接磁贴的底色是体检结论（绿 / 红 / 灰），断开时
+  链环上多一道斜杠。底色不再表示未读，**未读 = 右上角一个白点**。别的样式没有磁贴：同一套记号用文字色画，未读仍是变色 + 圆点。
+- **记号的来路**：Windows 自带的图标字体 Segoe MDL2 Assets（`C:\Windows\Fonts\segmdl2.ttf`，Windows Phone 那一代的线条图标）。
+  用 `QRawFont` 直接读这个文件取轮廓，不按族名点字体、不把字体放进仓库；文件不在就退回原来手绘的那几个。换一个记号 = 改
+  `island_glyphs._GLYPHS` 里的字符。
+- **账号标志**：Windows 的四格窗是代码画的（按设备像素取整，不糊）；Ubuntu 的取自本机发行版自带的 `shortcut.ico`
+  （`host_icons.wsl_distribution_icon`，只读注册表找位置，不会拉起 WSL），没有就画一个橙底的。
+- 会话看板、配置全景（`_PAGE_BUTTONS`，2026-12-23）点一下打开浏览器里那张页，不展开卡片；叫法与右键菜单里那两项
   相同。全景一直有；看板要壳上挂了 `session_board` 才有（`AppShell._push_island_page_buttons`），旧 `PetWindow` 拓扑没有。
 - 岛上原来的「最近的对话」列表同一天去掉：会话看板列的是全部对话，也能打开、接着聊。**记录还在**
   （`claude-session-history.json`）——冻结的小鱼（[会话小鱼](session-fish.md)）、消息记录的跳转、看板的工作区都查它，
@@ -134,7 +143,7 @@ Windows 又不通知「你被盖住了」，所以岛要自己重申。唯一入
   现在 1.1 s。稳态每分钟约 1.3 s 的后台 I/O，全在 WSL 侧；没有 WSL 的机器约 2 ms。
 - **UI 线程不读文件**：统计在 `ClaudeUsageMonitor` / `UsageDashboard` 的 daemon 线程里，在途只有一次，换代作废。
 - **文案在纯模块里拼**（`headline` / `detail` / `headline_segments`）。岛不解析文案字符串：监视器另发一份
-  `[(账号键, 短名, 数字)]`，Metro 磁贴按账号键画记号（`_ACCOUNT_GLYPHS`：四格窗 / Ubuntu 一环三点），
+  `[(账号键, 短名, 数字)]`，Metro 磁贴按账号键画标志（`_ACCOUNT_GLYPHS`：Windows 蓝色四格窗 / Ubuntu 橙色标志），
   不认识的键画短名；非 Metro 样式照画整段文字。
 - 仪表盘分账号时每天并排几根柱（第一根实心、其余空心），读不到写 `--` 不写 0。
 
