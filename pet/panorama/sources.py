@@ -409,9 +409,12 @@ def voice_services(g: Graph, f: dict) -> None:
 
 
 def _chat_reach(uses: dict, f: dict) -> list:
-    """聊天能替用户查什么：``[(标题的键, 说明的键)]``。开着但用不了的说清楚缺什么（没有克隆、没存 Token）。"""
+    """聊天能替用户查什么：``[(标题的键, 说明的键)]``。开着但用不了的说清楚为什么
+    （没有克隆、没存 Token、上次聊天时 Token 被拒 / 连不上）。"""
     ready = {"vault": f["personal_vault"]["exists"], "github": f["github_token"]["present"]}
-    return [(f"fact.chat_{what}", f"fact.chat_{what}" + ("_off" if not uses[what] else "" if ready[what] else "_missing"))
+    trouble = {"vault": "", "github": f["github_token"].get("chat_problem") or ""}
+    return [(f"fact.chat_{what}", f"fact.chat_{what}" + ("_off" if not uses[what] else "_missing" if not ready[what] else
+                                                         f"_{trouble[what]}" if trouble[what] else ""))
             for what in ("vault", "github")]
 
 

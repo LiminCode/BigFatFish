@@ -12,12 +12,20 @@ from types import SimpleNamespace
 
 import pytest
 
+from pet import connector_health
 from pet.chat import anthropic_provider as ap
 from pet.chat import connectors
 from pet.chat.models import ChatSettings, ProviderConfig
 from pet.chat.providers import ProviderError
 
 GITHUB = {"type": "url", "url": connectors.GITHUB_MCP_URL, "name": "github", "authorization_token": "ghp_test"}
+
+
+@pytest.fixture(autouse=True)
+def _nothing_failed_before():
+    connector_health.reset()
+    yield
+    connector_health.reset()
 
 
 # ---------------------------------------------------------------- 替身
@@ -189,18 +197,127 @@ def test_a_turn_that_never_stops_pausing_is_cut_off(monkeypatch):
     assert len(client.calls) <= 6, "续跑必须有上限，不能把额度烧在一个停不下来的回合上"
 
 
-def test_a_rejected_token_points_at_the_connector_setting(monkeypatch):
-    """Token 失效时 API 报的是 400 + 一句英文；用户需要知道去哪儿改。"""
-    _use(monkeypatch, _Stream([], error=_ApiError(
-        "mcp_servers[0] 'github': Authentication error while communicating with MCP server. "
-        "Please check your authorization token.", 400)))
+REJECTED = ("mcp_servers[0] 'github': Authentication error while communicating with MCP server. "
+            "Please check your authorization token.")
+UNREACHABLE = "mcp_servers[0] 'github': Connection error while communicating with MCP server."
 
+
+def _fails(message=REJECTED, status=400, chunks=()):
+    return _Stream(chunks, error=_ApiError(message, status))
+
+
+class _DropsMidway(_Stream):
+    """先吐几个字，再报连接器出错。"""
+
+    def __enter__(self):
+        return self
+
+    @property
+    def text_stream(self):
+        yield from self._chunks
+        raise self._error
+
+
+def test_a_rejected_token_does_not_stop_the_answer(monkeypatch):
+    """Token 失效时 API 把整条请求打回 400。「今天星期几」和 GitHub 无关，不该跟着答不上来：去掉连接器重发一次。"""
+    client = _use(monkeypatch, _fails(), _Stream(["星期三。"]))
+
+    reply = "".join(_run(_claude(mcp_servers=[GITHUB])))
+
+    assert reply.startswith("星期三。") and len(client.calls) == 2
+    surface, again = client.calls[1]
+    assert surface == "messages" and not {"mcp_servers", "tools", "betas"} & set(again)
+    assert again["messages"] == client.calls[0][1]["messages"]
+    assert "GitHub" in again["system"] and "Token" in again["system"], "模型要知道这次查不了，免得假装查过"
+    assert "ghp_test" not in reply + again["system"]
+
+
+def test_the_reply_says_once_where_to_replace_the_token(monkeypatch):
+    client = _use(monkeypatch, _fails(), _Stream(["一。"]), _Stream(["二。"]))
+    config = _claude(mcp_servers=[GITHUB])
+
+    first, second = "".join(_run(config)), "".join(_run(config))
+
+    assert "GitHub" in first and "GitHub 与知识库" in first
+    assert second == "二。", "说过一次就够了，不能每条回答都带一句"
+    assert len(client.calls) == 3, "刚失败过的 Token 不再每条消息都先撞一次 400"
+    assert "mcp_servers" not in client.calls[2][1] and "GitHub" in client.calls[2][1]["system"]
+
+
+def test_a_new_token_is_tried_at_once_and_the_old_one_again_after_a_while(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(connector_health, "_clock", lambda: now[0])
+    client = _use(monkeypatch, _fails(), *(_Stream(["好"]) for _ in range(4)))
+    _run(_claude(mcp_servers=[GITHUB]))
+
+    _run(_claude(mcp_servers=[{**GITHUB, "authorization_token": "ghp_new"}]))
+    assert client.calls[-1][1]["mcp_servers"][0]["authorization_token"] == "ghp_new"
+    assert connector_health.problem("ghp_new") == "" and connector_health.problem("ghp_test") == "rejected"
+
+    now[0] += connector_health.RETRY_AFTER_S + 1
+    _run(_claude(mcp_servers=[GITHUB]))
+    assert "mcp_servers" in client.calls[-1][1]
+    assert connector_health.problem("ghp_test") == "", "这次通了，就不再算坏的"
+
+
+@pytest.mark.parametrize("message", [UNREACHABLE, "mcp_servers.0.authorization_token: Extra inputs are not permitted"])
+def test_an_unreachable_server_is_not_blamed_on_the_token(monkeypatch, message):
+    client = _use(monkeypatch, _fails(message), _Stream(["好。"]))
+    reply = "".join(_run(_claude(mcp_servers=[GITHUB])))
+    assert reply.startswith("好。") and "Token" not in reply and "Token" not in client.calls[1][1]["system"]
+    assert connector_health.problem("ghp_test") == "failed"
+
+
+def test_the_persona_and_the_local_tools_survive_the_retry(monkeypatch):
+    client = _use(monkeypatch, _fails(), _Stream(["好"]))
+    tools = SimpleNamespace(definitions=[{"name": "kb_search"}], system_note="知识库说明", run=lambda *_a: "")
+    list(ap.AnthropicProvider().stream([{"role": "system", "content": "你是鱼"}, {"role": "user", "content": "嗨"}],
+                                       _claude(mcp_servers=[GITHUB], client_tools=tools), threading.Event()))
+    again = client.calls[1][1]
+    assert again["tools"] == [{"name": "kb_search"}]
+    assert again["system"].startswith("你是鱼") and "知识库说明" in again["system"]
+
+
+@pytest.mark.parametrize("streams", [
+    pytest.param(lambda: [_DropsMidway(["我查"], error=_ApiError(REJECTED, 400))], id="already-speaking"),
+    pytest.param(lambda: [_Stream(["先查一下，"], stop_reason="pause_turn"), _fails()], id="resuming-a-paused-turn"),
+])
+def test_a_turn_already_under_way_is_not_started_over(monkeypatch, streams):
+    """话说到一半再重来，界面上会出现两份开头；续跑的那段里还带着连接器的工具记录，去掉连接器发不出去。照旧报错并说清去哪改。"""
+    made = streams()
+    client = _use(monkeypatch, *made, _Stream(["下一条"]))
     with pytest.raises(ProviderError) as info:
         _run(_claude(mcp_servers=[GITHUB]))
+    assert info.value.status == 400 and len(client.calls) == len(made)
+    assert "连接器" in str(info.value) and "Token" in str(info.value) and "ghp_test" not in str(info.value)
+    assert _run(_claude(mcp_servers=[GITHUB]))[0] == "下一条", "下一条消息就不再受影响"
 
-    assert info.value.status == 400
-    assert "连接器" in str(info.value) and "Token" in str(info.value)
-    assert "ghp_test" not in str(info.value)
+
+def test_other_errors_are_not_retried(monkeypatch):
+    client = _use(monkeypatch, _fails("max_tokens: too large"))
+    with pytest.raises(ProviderError, match="too large"):
+        _run(_claude(mcp_servers=[GITHUB]))
+    assert len(client.calls) == 1 and connector_health.problem("ghp_test") == ""
+
+
+def test_when_the_retry_fails_too_its_own_error_is_shown(monkeypatch):
+    client = _use(monkeypatch, _fails(), _fails("overloaded", 529))
+    with pytest.raises(ProviderError, match="overloaded"):
+        _run(_claude(mcp_servers=[GITHUB]))
+    assert len(client.calls) == 2
+
+
+def test_a_cancelled_message_is_not_sent_again(monkeypatch):
+    cancel = threading.Event()
+
+    class _CancelledWhileOpening(_Stream):
+        def __enter__(self):
+            cancel.set()
+            raise self._error
+
+    client = _use(monkeypatch, _CancelledWhileOpening([], error=_ApiError(REJECTED, 400)))
+    assert list(ap.AnthropicProvider().stream([{"role": "user", "content": "嗨"}], _claude(mcp_servers=[GITHUB]), cancel)) == []
+    assert len(client.calls) == 1
 
 
 # ---------------------------------------------------------------- 什么时候挂连接器
@@ -319,18 +436,3 @@ def test_quick_chat_sends_with_the_connector_attached(tmp_path, store):
         assert [s["name"] for s in bubble.service.sent[0][1].mcp_servers] == ["github"]
     finally:
         bubble.close()
-
-
-# ---------------------------------------------------------------- 设置页
-
-def _page(tmp_path):
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.ai_settings_page import _AiSettingsPage
-    from pet.config import Config
-
-    QApplication.instance() or QApplication([])
-    config = Config(base=tmp_path)
-    return config, _AiSettingsPage(config)
-
-

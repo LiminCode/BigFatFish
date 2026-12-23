@@ -21,6 +21,7 @@
 | `pet/personal_ui.py` | `PersonalController`（「查看」开浏览器里的简报页；岛状态、提醒、推送失败的气泡、`open_obsidian`） |
 | `pet/panorama/reports.py` | `personal_briefing` provider、`personal_details`（怎么连的、读了哪些文件、pull 结果）、`capture_composer` / `capture_status` / `add_capture`（页顶的随手记输入区）、`open_obsidian` 动作。见[配置全景](config-panorama.md)「报告页」 |
 | `pet/chat/connectors.py` | 这次对话挂不挂 GitHub MCP 服务器的唯一判断点：`mcp_servers_for` |
+| `pet/connector_health.py` | 连接器最近一次失败（内存里、按 Token 指纹）：要不要先不带它、说没说过、磁贴写什么 |
 | `pet/chat/knowledge_base.py` | `KnowledgeBase`（克隆目录上的只读 list / read / search，**拒绝名单在这里**）、`KnowledgeToolset`、`toolset_for`（聊天带不带工具） |
 | `pet/chat/anthropic_provider.py` | `_open_stream`（连接器 / 本地工具 / 缓存断点）、`AnthropicProvider.stream` 的工具循环、无头的 `complete()` |
 | `pet/chat/prompt.py` | `PromptBuilder.build_messages`：人设三选一 + 追加「关于我」 |
@@ -195,8 +196,13 @@ sequenceDiagram
   两条不相关的消息之间不命中（实测 `cache_read=0`）——自动缓存只在整段前缀末尾写一条记录，而前缀里有系统提示和消息。在
   `mcp_toolset` 上再打一个 `cache_control`，断点落在工具定义末尾，与系统提示、消息无关，**跨会话**命中（实测第二条
   `cache_read 11724`）。顶层那个留着，管同一会话的后续轮次和工具调用后的续写。
-- **Token 失效时整条请求 400**，不是「工具不可用」：开着连接器的对话一条都发不出去，直到修正 Token 或关掉开关。
-  `_translate_error` 靠错误消息里的 `mcp_servers` 字样认出来，把提示指向设置位置。
+- **连接器出错时 API 把整条请求打回 400**，不是「工具不可用」：和 GitHub 无关的话也答不上来。2026-12-23 起 `AnthropicProvider.stream`
+  认出它（错误消息里的 `mcp_servers` 字样）就去掉连接器重发一次，系统提示里加一句「这次查不了 GitHub，别假装查过」。
+  - 失败记在 `pet/connector_health.py`（只在内存里，按 Token 的指纹记）：`RETRY_AFTER_S`（10 分钟）内同一个 Token 直接不带，免得每条
+    都先撞一次 400（实测一次 1.9 s）；换了 Token 立刻重试；通了就忘掉。回答末尾那句给用户看的提示，坏着的这段时间里只说一次。
+  - 分两种：`rejected`（Token 被拒，要换）和 `failed`（连不上 / 接口变了，换 Token 没用），文案和「聊天」磁贴的「查 GitHub」那行都照着分。
+  - **已经开口、或续跑中（`pause_turn` / 工具循环）才出错的不重来**：重来会出现两份开头，前文里也留着连接器的工具记录。照旧报错
+    （`_translate_error` 指向设置位置），下一条消息就不带它了。
 - 地址固定 `https://api.githubcopilot.com/mcp/readonly`。`/readonly` 限制的是 MCP 服务器暴露的工具，不是 Token 本身；Token
   每次请求都经过 Anthropic，建议用只读的细粒度 Token。
 - `pause_turn` 续跑没有实机样本（真实请求都是一次 `end_turn`），只有替身测试覆盖。
@@ -269,8 +275,8 @@ sequenceDiagram
 ## 外部格式依赖
 
 - **Anthropic Messages API**：beta 头 `mcp-client-2025-11-20`（`_MCP_BETA`）、`mcp_servers` / `mcp_toolset` 的字段形状、
-  `stop_reason` 的 `pause_turn` / `tool_use` / `refusal`、连接器失败时错误消息里的 `mcp_servers` 字样（字符串匹配）。接口变更
-  时会直接 400，关掉开关即恢复普通对话。
+  `stop_reason` 的 `pause_turn` / `tool_use` / `refusal`、连接器失败时错误消息里的 `mcp_servers` 字样（字符串匹配）。连接器
+  那部分的接口变更时，消息里仍有这个字样就自动去掉它重发；认不出来才会 400，那时关掉开关即恢复普通对话。
 - **GitHub**：远程 MCP 地址 `api.githubcopilot.com/mcp/readonly`；`GET /user` 响应头 `X-OAuth-Scopes`。
 - **git**：`GIT_CONFIG_COUNT` 系列环境变量、`GIT_TERMINAL_PROMPT=0`；认证失败靠输出里的字样判断（`_AUTH_FAILED_MARKS`）。
 - **Obsidian**：`%APPDATA%\obsidian\obsidian.json` 的 `vaults.<id>.path`；`obsidian://open?path=`。
@@ -282,7 +288,8 @@ sequenceDiagram
 
 | 症状 | 原因 / 先查什么 |
 |---|---|
-| 开着连接器后**所有**对话都报 400「连接器出错」 | Token 失效 / 被撤销，或 beta 接口变了。先在配置全景「人设与我」关掉「聊天时可以查我的 GitHub」，确认普通对话恢复，再换 Token |
+| 回答末尾说「这次没能查 GitHub」 | Token 失效 / 被撤销（到「GitHub 与知识库」换），或连接器没连上（十分钟后自动再试）。看「聊天」磁贴的「查 GitHub」那行是哪一种 |
+| 开着连接器后**所有**对话都报 400 | 正常情况下会自动去掉连接器重发（2026-12-23 起）；还报，说明错误消息里没有 `mcp_servers` 字样，认不出来。先在配置全景「人设与我」关掉「聊天时可以查我的 GitHub」，确认普通对话恢复，再换 Token |
 | 问 GitHub 的事，回答「我连不上你的账号」 | 没挂上：开关关着、不是直连 `api.anthropic.com`（走了网关）、钥匙串里没有 Token，或问的入口不是三个交互式对话 |
 | 问个人的事，回答「能告诉我是哪个仓库吗」 | 知识库工具没带上：开关关、不是 Claude 通道、或「GitHub 与知识库」里的克隆目录不是 git 克隆（配置全景的「聊天」磁贴会写；那一组的「检查」也会说） |
 | 聊天说某个文件「不在可读范围内」 | 拒绝名单：登录 / 密码类路径、点开头的路径、`4-Work/`。名字碰巧带这些字的普通笔记也会挡，改个名就能读 |
