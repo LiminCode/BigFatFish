@@ -40,13 +40,6 @@ class _Bridge(QObject):
     done = Signal(str, bool, str)
 
 
-def _kb_repo(config) -> str:
-    try:
-        return str(config.chat_settings().knowledge_base_repo or "")
-    except Exception:  # noqa: BLE001 - 不带聊天的变体 / 聊天配置读坏了
-        return ""
-
-
 def _form_settings(dialog) -> dict:
     return cb.normalize({
         "auto": dialog.config_backup_auto.isChecked(),
@@ -69,7 +62,7 @@ def config_backup_section(dialog, parent=None) -> SettingsSection:
     dialog.config_backup_auto = ToggleSwitch(parent)
     dialog.config_backup_auto.setChecked(settings["auto"])
     dialog.config_backup_repo = _line_edit(settings["repo"], width=220)
-    dialog.config_backup_repo.setPlaceholderText(cb._parse_repo(_kb_repo(dialog.config)) or "owner/repo")
+    dialog.config_backup_repo.setPlaceholderText(cb.default_repo(dialog.config) or "owner/repo")
     dialog.config_backup_path = _line_edit("" if settings["path"] == cb.DEFAULT_PATH else settings["path"], width=220)
     dialog.config_backup_path.setPlaceholderText(cb.DEFAULT_PATH)
 
@@ -111,7 +104,7 @@ def save_config_backup(dialog) -> None:
 
 def _target(dialog) -> tuple[str, str]:
     settings = _form_settings(dialog)
-    return cb.target_repo(settings, _kb_repo(dialog.config)), settings["path"]
+    return cb.target_repo(settings, cb.default_repo(dialog.config)), settings["path"]
 
 
 def _busy(dialog, text: str) -> None:

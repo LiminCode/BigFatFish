@@ -186,7 +186,12 @@ def _distill_flag(key):
 
 def _chat_uses_github(cfg) -> bool:
     chat = _section(cfg, "chat")
-    return bool(chat.get("knowledge_base_enabled") or chat.get("github_connector"))
+    return bool(chat.get("github_connector"))
+
+
+def _chat_facts(cfg) -> list:
+    """详情里一行：聊天读不读个人知识库的克隆。"""
+    return [("fact.chat_vault" if _section(cfg, "chat").get("knowledge_base_enabled") else "fact.chat_vault_off", {})]
 
 
 @dataclass(frozen=True)
@@ -229,7 +234,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature("link_sounds", "link", "bell", "agent_link.sound_*", _link("sound_enabled", False), settings_group="link_sounds",
             note="link_sounds", inside="settings"),
     Feature("chat", "personal", "chat", "chat", _chat, page="ai_chat", follows_provider=True,
-            writes=(("gh_personal", "github", _chat_uses_github),)),
+            writes=(("gh_personal", "github", _chat_uses_github),), facts=_chat_facts),
     # 会话记忆蒸馏的设置也搬到了配置全景；一个配置键分两组，所以两块磁贴各自写明是哪一组
     Feature("distill_personal", "personal", "funnel", "memory_distill", _distill(md.SIDE_PERSONAL), settings_group="distill_personal",
             writes=(("md_win", "memory", _always), ("mem_win", "memory", _always),

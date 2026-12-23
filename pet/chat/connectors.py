@@ -25,6 +25,11 @@ GITHUB_SERVER_NAME = "github"
 GITHUB_TOKEN_REF = "connector/github"
 
 
+def stored_token() -> str:
+    """钥匙串里的 GitHub Token：连接器、知识库同步、随手记推送、配置备份共用这一个。"""
+    return _models.SecretStore().get(GITHUB_TOKEN_REF).strip()
+
+
 def _direct_to_anthropic(provider) -> bool:
     if not uses_anthropic(provider):
         return False
@@ -39,7 +44,7 @@ def mcp_servers_for(settings, provider) -> list[dict]:
     """这次对话该挂的 MCP 服务器；不满足条件时是空列表（请求与没有连接器时完全一样）。"""
     if not getattr(settings, "github_connector", False) or not _direct_to_anthropic(provider):
         return []
-    token = _models.SecretStore().get(GITHUB_TOKEN_REF).strip()
+    token = stored_token()
     if not token:
         return []
     return [{"type": "url", "url": GITHUB_MCP_URL, "name": GITHUB_SERVER_NAME, "authorization_token": token}]

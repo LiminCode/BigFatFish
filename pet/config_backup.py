@@ -18,7 +18,7 @@ PR #40 加了本机的 ``config.json.bak``；这里是机器外的一层：
 
 备份里没有密钥：``Config.save`` 写盘前就把 api_key 剥掉了（密钥在系统钥匙串）。但有
 本机路径、服务商地址这类个人信息，所以仓库必须是用户自己的私有仓库——默认跟知识库
-同一个（``chat.knowledge_base_repo``），设置里可以另填。
+同一个（本机克隆的 origin），设置里可以另填。
 
 状态写在配置目录的 ``config-backup-state.json``，不放进 config.json：config.json 坏掉
 的时候还得知道去哪儿拉备份。定时器在 ``config_backup_sync.py``（那里才有 Qt）。
@@ -44,7 +44,7 @@ from .i18n import t
 
 log = logging.getLogger(__name__)
 
-#: 默认存放路径。点开头：Obsidian 不显示，肥鱼自己的知识库同步也跳过它
+#: 默认存放路径。点开头：Obsidian 不显示，聊天读知识库时也跳过它
 DEFAULT_PATH = ".big-fat-fish/config.json"
 STATE_FILE = "config-backup-state.json"
 BACKUP_INTERVAL_S = 24 * 3600
@@ -79,13 +79,9 @@ _REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
 
 
 def _parse_repo(text) -> str:
-    """``owner/repo``、仓库网址、克隆地址 → ``owner/repo``；认不出返回空串。
-
-    与 ``chat.knowledge_base.parse_repo`` 同一套规则，抄一份是因为 ``Config`` 构造时就要
-    归一化这一节，而那个模块顶层会拉起聊天 / SDK 依赖，不该进启动路径。
-    """
+    """``owner/repo``、仓库网址、克隆地址 → ``owner/repo``；认不出返回空串。"""
     value = str(text or "").strip()
-    value = re.sub(r"^(https?://)?(www\.)?github\.com[/:]", "", value, flags=re.IGNORECASE)
+    value = re.sub(r"^(https?://)?([^/@]*@)?(www\.)?github\.com[/:]", "", value, flags=re.IGNORECASE)
     value = re.sub(r"^git@github\.com:", "", value, flags=re.IGNORECASE)
     value = "/".join(value.strip("/").split("/")[:2])
     if value.endswith(".git"):
@@ -106,10 +102,33 @@ def target_repo(settings: dict, kb_repo: str = "") -> str:
     return _parse_repo(settings.get("repo")) or _parse_repo(kb_repo)
 
 
+def clone_repo(repo_dir) -> str:
+    """本机这份 git 克隆的 origin 是哪个 GitHub 仓库（``owner/repo``）；不是克隆、不在 GitHub 上是空串。
+
+    直接读 ``.git/config``，不起 git 进程：设置窗口打开、定时检查都在界面线程上问它。"""
+    if not str(repo_dir or ""):
+        return ""
+    try:
+        text = (Path(repo_dir) / ".git" / "config").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    section = re.search(r'^\[remote "origin"\]([^\[]*)', text, re.MULTILINE)
+    url = re.search(r"^\s*url\s*=\s*(\S+)", section.group(1), re.MULTILINE) if section else None
+    return _parse_repo(url.group(1)) if url else ""
+
+
+def default_repo(config) -> str:
+    """没填备份仓库时用的那个：个人知识库克隆的 origin。"""
+    from .personal_vault import CONFIG_KEY as personal_key
+    from .personal_vault import normalize as normalize_personal
+
+    return clone_repo(normalize_personal(config.get(personal_key))["repo_dir"])
+
+
 def stored_token() -> str:
     """钥匙串里的 GitHub Token（与知识库同步 / 连接器共用）。"""
     try:
-        from .chat.knowledge_base import stored_token as _token
+        from .chat.connectors import stored_token as _token
     except Exception:  # noqa: BLE001 - 不带聊天的打包变体
         return ""
     try:

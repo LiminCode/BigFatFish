@@ -1,16 +1,14 @@
 # -*- coding: utf-8 -*-
-"""本地知识库：GitHub 仓库 → 本地副本 → 对话时用客户端工具读本地。
+"""知识库：对话时用客户端工具只读地读本机的 git 克隆（和个人简报、随手记同一个目录）。
 
-边界用替身：GitHub 的下载是一个返回 zip 字节的函数，Claude 客户端按脚本吐流，
+边界用替身：克隆是临时目录里的几个文件加一个手写的 ``.git``，Claude 客户端按脚本吐流，
 钥匙串是内存字典。真实链路见 PR 报告的实机记录。
 """
 
 from __future__ import annotations
 
-import io
+import os
 import threading
-import urllib.error
-import zipfile
 from types import SimpleNamespace
 
 import pytest
@@ -21,157 +19,46 @@ from pet.chat.models import ChatSettings, ProviderConfig
 from pet.chat.providers import ProviderError
 
 REPO = "acme/handbook"
-DAY = 24 * 3600
-
-
-def _zip(files: dict[str, str | bytes], top: str = "acme-handbook-110cb8a") -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w") as bundle:
-        for name, content in files.items():
-            data = content.encode("utf-8") if isinstance(content, str) else content
-            bundle.writestr(f"{top}/{name}", data)
-    return buffer.getvalue()
-
 
 VAULT = {
     "INDEX.md": "# Handbook\n地图：项目在 projects/。\n",
     "projects/garden/notes.md": "番茄用 K-12 营养土。\n每周浇两次水。\n",
     "profile/About me.md": "示例用户，喜欢种菜。\n",
     "profile/photo.png": b"\x89PNG....",
-    ".obsidian/workspace.json": "{}",
+    ".obsidian/workspace.json": '{"tip": "hunter2"}',
     ".gitignore": "*.tmp\n",
+    # 登录 / 密码类：不管在哪一层
+    "9-Assets/Passwords.md": "hunter2\n",
+    "projects/login/site.md": "hunter2\n",
+    "projects/router credentials.md": "hunter2\n",
+    "projects/路由器密码.md": "hunter2\n",
+    # 公司知识库的镜像
+    "4-Work/slack/standup.md": "hunter2 roadmap\n",
 }
+HIDDEN = ("9-Assets/Passwords.md", "projects/login/site.md", "projects/router credentials.md", "projects/路由器密码.md",
+          ".obsidian/workspace.json", ".git/config", ".gitignore")
 
 
-def _fetch(archive: bytes, calls: list | None = None):
-    def fetch(url, headers):
-        if calls is not None:
-            calls.append((url, dict(headers)))
-        return archive
-    return fetch
+def _clone(root, files=VAULT, origin=f"https://github.com/{REPO}.git"):
+    for name, content in {**files, ".git/config": f'[remote "origin"]\n\turl = {origin}\n\tx = hunter2\n'}.items():
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+    return root
 
 
 @pytest.fixture
-def synced(tmp_path):
-    kb.sync(tmp_path, REPO, fetch=_fetch(_zip(VAULT)), now=1_000_000.0)
-    return tmp_path
+def vault(tmp_path):
+    return _clone(tmp_path / "vault")
 
 
-# ---------------------------------------------------------------- 仓库名
+# ---------------------------------------------------------------- 读克隆
 
-@pytest.mark.parametrize("text, repo", [
-    ("acme/handbook", REPO),
-    ("  https://github.com/acme/handbook  ", REPO),
-    ("https://github.com/acme/handbook.git", REPO),
-    ("github.com/acme/handbook/tree/main/User", REPO),
-    ("git@github.com:acme/handbook.git", REPO),
-    ("handbook", ""),
-    ("https://gitlab.com/a/b", ""),
-    ("../../etc/passwd", ""),
-    ("", ""),
-])
-def test_repo_is_read_from_the_forms_people_actually_paste(text, repo):
-    assert kb.parse_repo(text) == repo
+def test_notes_can_be_listed_read_and_searched(vault):
+    base = kb.KnowledgeBase(vault)
 
-
-# ---------------------------------------------------------------- 同步
-
-def test_sync_keeps_text_files_only_and_records_the_state(tmp_path):
-    calls: list = []
-
-    state = kb.sync(tmp_path, f"https://github.com/{REPO}", "  ghp_secret ", fetch=_fetch(_zip(VAULT), calls),
-                    now=1_000_000.0)
-
-    root = kb.content_dir(tmp_path)
-    kept = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
-    assert kept == ["INDEX.md", "profile/About me.md", "projects/garden/notes.md"], \
-        "图片、点开头的目录和文件不进副本；GitHub 加的顶层目录要去掉"
-    assert (state.repo, state.files, state.synced_at, state.error) == (REPO, 3, 1_000_000.0, "")
-    assert kb.load_state(tmp_path) == state and kb.has_copy(tmp_path, REPO)
-    url, headers = calls[0]
-    assert url == "https://api.github.com/repos/acme/handbook/zipball"
-    assert headers["Authorization"] == "Bearer ghp_secret"
-    assert "ghp_secret" not in (kb.base_dir(tmp_path) / "state.json").read_text(encoding="utf-8")
-
-
-def test_public_repos_sync_without_a_token(tmp_path):
-    calls: list = []
-    kb.sync(tmp_path, REPO, fetch=_fetch(_zip(VAULT), calls))
-    assert "Authorization" not in calls[0][1]
-
-
-def test_archive_entries_cannot_escape_the_copy(tmp_path):
-    hostile = _zip({"ok.md": "fine", "../../evil.md": "x", "a/../../evil2.md": "x", "C:/evil3.md": "x"})
-
-    kb.sync(tmp_path, REPO, fetch=_fetch(hostile))
-
-    assert [p.name for p in tmp_path.rglob("*.md")] == ["ok.md"]
-    assert not list(tmp_path.parent.glob("evil*"))
-
-
-def test_a_new_sync_replaces_the_whole_copy(synced):
-    kb.sync(synced, REPO, fetch=_fetch(_zip({"INDEX.md": "新版地图", "new.md": "新增"})), now=1_000_500.0)
-
-    root = kb.content_dir(synced)
-    assert (root / "INDEX.md").read_text(encoding="utf-8") == "新版地图"
-    assert not (root / "profile").exists(), "仓库里删掉的文件，副本里也不该留着"
-    assert sorted(p.name for p in kb.base_dir(synced).iterdir()) == ["current", "state.json"], "不留临时目录"
-
-
-@pytest.mark.parametrize("failure, needle", [
-    (urllib.error.HTTPError("u", 404, "Not Found", None, None), "找不到仓库"),
-    (urllib.error.HTTPError("u", 401, "Unauthorized", None, None), "Token"),
-    (urllib.error.URLError("timed out"), "网络错误"),
-    (b"not a zip", "zip"),
-    (_zip({"logo.png": b"png"}), "没有可读的文本文件"),
-])
-def test_a_failed_sync_keeps_the_old_copy_and_says_why(synced, failure, needle):
-    def fetch(_url, _headers):
-        if isinstance(failure, Exception):
-            raise failure
-        return failure
-
-    with pytest.raises(kb.KnowledgeBaseError, match=needle):
-        kb.sync(synced, REPO, fetch=fetch, now=1_000_900.0)
-
-    state = kb.load_state(synced)
-    assert needle in state.error and state.attempted_at == 1_000_900.0
-    assert state.synced_at == 1_000_000.0 and kb.has_copy(synced, REPO)
-    assert (kb.content_dir(synced) / "INDEX.md").exists()
-    assert kb.describe(synced, REPO).startswith("同步失败")
-
-
-def test_private_repo_without_a_token_is_told_where_to_put_one(tmp_path):
-    def fetch(_url, _headers):
-        raise urllib.error.HTTPError("u", 404, "Not Found", None, None)
-
-    with pytest.raises(kb.KnowledgeBaseError, match="连接器.*Token"):
-        kb.sync(tmp_path, REPO, fetch=fetch)
-
-
-def test_sync_is_due_daily_on_repo_change_and_backs_off_after_a_failure(synced):
-    t0 = 1_000_000.0
-    assert kb.needs_sync(synced, REPO, now=t0 + 3600) is False
-    assert kb.needs_sync(synced, REPO, now=t0 + DAY) is True
-    assert kb.needs_sync(synced, "someone/else", now=t0 + 60) is True, "换了仓库：现有副本不算数"
-    assert kb.needs_sync(synced, "", now=t0 + 10 * DAY) is False
-
-    def fetch(_url, _headers):
-        raise urllib.error.URLError("offline")
-
-    with pytest.raises(kb.KnowledgeBaseError):
-        kb.sync(synced, REPO, fetch=fetch, now=t0 + DAY)
-    assert kb.needs_sync(synced, REPO, now=t0 + DAY + 600) is False, "刚失败过：不每个检查周期都打一次 GitHub"
-    assert kb.needs_sync(synced, REPO, now=t0 + DAY + kb.RETRY_AFTER_FAILURE_S) is True
-
-
-# ---------------------------------------------------------------- 读本地副本
-
-def test_notes_can_be_listed_read_and_searched(synced):
-    base = kb.KnowledgeBase(kb.content_dir(synced))
-
-    assert base.list("").splitlines()[:2] == ["profile/", "projects/"]
-    assert "INDEX.md" in base.list("")
+    assert base.list("").splitlines()[:3] == ["4-Work/", "profile/", "projects/"], "9-Assets 和点开头的目录不列出来"
+    assert "INDEX.md" in base.list("") and "photo.png" not in base.list("profile"), "只列读得了的文本文件"
     assert base.read("projects/garden/notes.md").startswith("番茄")
     assert base.read("profile\\About me.md").startswith("示例用户")
     assert base.search("k-12") == "projects/garden/notes.md:1: 番茄用 K-12 营养土。"
@@ -179,19 +66,58 @@ def test_notes_can_be_listed_read_and_searched(synced):
     assert base.search("不存在的词") == "没有找到「不存在的词」"
 
 
+@pytest.mark.parametrize("path", HIDDEN)
+def test_login_and_password_files_cannot_be_read_listed_or_searched(vault, path):
+    base = kb.KnowledgeBase(vault)
+    for spelling in (path, path.upper(), path.replace("/", "\\"), "projects/../" + path):
+        with pytest.raises(kb.KnowledgeBaseError):
+            base.read(spelling)
+    folder, _, name = path.rpartition("/")
+    try:
+        assert name not in base.list(folder)
+    except kb.KnowledgeBaseError:
+        pass
+    assert path not in base.search("hunter2") and name not in base.search(name[:5])
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows 会把目录名末尾的点和空格去掉")
+@pytest.mark.parametrize("path", ["projects/login./site.md", "projects/login /site.md", "9-Assets./Passwords.md",
+                                  "4-Work./slack/standup.md"])
+def test_windows_spellings_of_a_blocked_folder_do_not_get_around_the_block(vault, path):
+    with pytest.raises(kb.KnowledgeBaseError):
+        kb.KnowledgeBase(vault, skip=("4-Work",)).read(path)
+
+
+def test_skipped_folders_are_invisible_only_to_the_reader_that_skips_them(vault):
+    chat, briefing = kb.KnowledgeBase(vault, skip=("4-Work",)), kb.KnowledgeBase(vault)
+    assert "4-Work" not in chat.list("") and "standup" not in chat.search("roadmap")
+    for call in (lambda: chat.read("4-work/slack/standup.md"), lambda: chat.list("4-Work"), lambda: chat.list("4-Work/slack")):
+        with pytest.raises(kb.KnowledgeBaseError):
+            call()
+    assert "roadmap" in briefing.read("4-Work/slack/standup.md") and "standup" in briefing.search("roadmap")
+
+
 @pytest.mark.parametrize("path", ["../state.json", "..", "projects/../../state.json", "C:/Windows/win.ini"])
-def test_reads_stay_inside_the_copy(synced, path):
-    base = kb.KnowledgeBase(kb.content_dir(synced))
+def test_reads_stay_inside_the_clone(vault, path):
+    base = kb.KnowledgeBase(vault)
     with pytest.raises(kb.KnowledgeBaseError):
         base.read(path)
     with pytest.raises(kb.KnowledgeBaseError):
         base.list(path)
 
 
-def test_long_notes_are_cut_with_a_notice(tmp_path):
-    kb.sync(tmp_path, REPO, fetch=_fetch(_zip({"big.md": "长" * 50_000})))
-    text = kb.KnowledgeBase(kb.content_dir(tmp_path)).read("big.md")
+def test_long_notes_are_cut_and_huge_files_are_left_alone(tmp_path):
+    base = kb.KnowledgeBase(_clone(tmp_path, {"big.md": "长" * 50_000, "huge.json": "x" * (kb.MAX_FILE_BYTES + 1)}))
+    text = base.read("big.md")
     assert len(text) < 41_000 and "共 50000 字" in text
+    assert "没有找到" in base.search("xxxx")
+    with pytest.raises(kb.KnowledgeBaseError):
+        base.read("huge.json")
+
+
+def test_a_clone_inside_a_folder_named_like_a_secret_still_works(tmp_path):
+    base = kb.KnowledgeBase(_clone(tmp_path / "secret stuff" / "vault"))
+    assert base.read("INDEX.md").startswith("# Handbook"), "只看克隆里面的路径，克隆自己放在哪不算"
 
 
 # ---------------------------------------------------------------- 什么时候带工具
@@ -208,33 +134,42 @@ def _settings(**overrides) -> ChatSettings:
     settings = ChatSettings.defaults()
     settings.providers = {"claude": _claude()}
     settings.active_provider = "claude"
-    settings.knowledge_base_enabled, settings.knowledge_base_repo = True, REPO
+    settings.knowledge_base_enabled = True
     for key, value in overrides.items():
         setattr(settings, key, value)
     return settings
 
 
-def test_tools_are_offered_only_with_a_synced_copy_on_the_claude_channel(synced, tmp_path_factory):
-    tools = kb.toolset_for(_settings(), _claude(), synced)
+def test_tools_are_offered_only_with_a_clone_on_the_claude_channel(vault, tmp_path_factory):
+    tools = kb.toolset_for(_settings(), _claude(), vault)
     assert [d["name"] for d in tools.definitions] == ["kb_read", "kb_list", "kb_search"]
-    assert REPO in tools.system_note and "INDEX.md" in tools.system_note
+    assert "INDEX.md" in tools.system_note and "4-Work" in tools.system_note, "说清楚哪里读不到，模型才不会一直找"
     assert tools.run("kb_read", {"path": "INDEX.md"}).startswith("# Handbook")
+    with pytest.raises(kb.KnowledgeBaseError):
+        tools.run("kb_read", {"path": "4-Work/slack/standup.md"})
 
-    assert kb.toolset_for(_settings(knowledge_base_enabled=False), _claude(), synced) is None, "默认关"
-    assert kb.toolset_for(_settings(knowledge_base_repo="someone/else"), _claude(), synced) is None, "副本是别的仓库的"
-    assert kb.toolset_for(_settings(), ProviderConfig("ds"), synced) is None, "OpenAI 兼容通道暂不支持"
-    assert kb.toolset_for(_settings(), _claude(), tmp_path_factory.mktemp("empty")) is None, "还没同步过"
+    assert kb.toolset_for(_settings(knowledge_base_enabled=False), _claude(), vault) is None, "默认关"
+    assert kb.toolset_for(_settings(), ProviderConfig("ds"), vault) is None, "OpenAI 兼容通道暂不支持"
+    assert kb.toolset_for(_settings(), _claude(), tmp_path_factory.mktemp("empty")) is None, "那个目录不是 git 克隆"
     gateway = _claude(base_url="https://gateway.corp.example/claude", api_format="anthropic")
-    assert kb.toolset_for(_settings(), gateway, synced) is not None, "工具在本地执行，经网关访问 Claude 也能用"
+    assert kb.toolset_for(_settings(), gateway, vault) is not None, "工具在本地执行，经网关访问 Claude 也能用"
+
+
+def test_the_note_says_when_the_clone_last_met_github(vault):
+    assert "没有记录" in kb.toolset_for(_settings(), _claude(), vault).system_note
+    fetched = vault / ".git" / "FETCH_HEAD"
+    fetched.write_text("abc\n", encoding="utf-8")
+    os.utime(fetched, (1_760_000_000, 1_760_000_000))
+    assert "2025-10-" in kb.toolset_for(_settings(), _claude(), vault).system_note
 
 
 def test_settings_round_trip_and_default_off():
-    assert (ChatSettings.defaults().knowledge_base_enabled, ChatSettings.defaults().knowledge_base_repo) == (False, "")
+    assert ChatSettings.defaults().knowledge_base_enabled is False
     saved = _settings()
     saved.active_config.client_tools = object()
     data = saved.to_dict()
-    restored = ChatSettings.from_dict(data)
-    assert (restored.knowledge_base_enabled, restored.knowledge_base_repo) == (True, REPO)
+    assert ChatSettings.from_dict({**data, "knowledge_base_repo": REPO}).knowledge_base_enabled is True, "旧配置照读"
+    assert "knowledge_base_repo" not in data
     assert "client_tools" not in data["providers"]["claude"], "运行期挂上的工具不属于持久配置"
 
 
@@ -291,8 +226,8 @@ def _run(config, cancel=None) -> list[str]:
     return list(ap.AnthropicProvider().stream(messages, config, cancel or threading.Event()))
 
 
-def test_tool_calls_are_run_locally_and_fed_back_until_the_answer(monkeypatch, synced):
-    tools = kb.toolset_for(_settings(), _claude(), synced)
+def test_tool_calls_are_run_locally_and_fed_back_until_the_answer(monkeypatch, vault):
+    tools = kb.toolset_for(_settings(), _claude(), vault)
     asking = _Stream("我查一下。", [("tu_1", "kb_read", {"path": "INDEX.md"}),
                                     ("tu_2", "kb_search", {"query": "K-12"})])
     client = _use(monkeypatch, asking, _Stream("你在种番茄。"))
@@ -312,8 +247,8 @@ def test_tool_calls_are_run_locally_and_fed_back_until_the_answer(monkeypatch, s
     assert "K-12" in results["content"][1]["content"]
 
 
-def test_a_failing_tool_reports_the_error_to_the_model_instead_of_aborting(monkeypatch, synced):
-    tools = kb.toolset_for(_settings(), _claude(), synced)
+def test_a_failing_tool_reports_the_error_to_the_model_instead_of_aborting(monkeypatch, vault):
+    tools = kb.toolset_for(_settings(), _claude(), vault)
     client = _use(monkeypatch, _Stream("", [("tu_1", "kb_read", {"path": "../state.json"}),
                                             ("tu_2", "kb_delete", {})]), _Stream("读不到。"))
 
@@ -324,8 +259,8 @@ def test_a_failing_tool_reports_the_error_to_the_model_instead_of_aborting(monke
     assert second["is_error"] is True and "kb_delete" in second["content"]
 
 
-def test_a_turn_that_never_stops_calling_tools_is_cut_off(monkeypatch, synced):
-    tools = kb.toolset_for(_settings(), _claude(), synced)
+def test_a_turn_that_never_stops_calling_tools_is_cut_off(monkeypatch, vault):
+    tools = kb.toolset_for(_settings(), _claude(), vault)
     client = _use(monkeypatch, *(_Stream("", [(f"tu_{i}", "kb_list", {})]) for i in range(40)))
 
     with pytest.raises(ProviderError, match="没有说完"):
@@ -334,8 +269,8 @@ def test_a_turn_that_never_stops_calling_tools_is_cut_off(monkeypatch, synced):
     assert len(client.calls) <= 12
 
 
-def test_cancelling_during_a_tool_round_stops_before_the_next_request(monkeypatch, synced):
-    tools = kb.toolset_for(_settings(), _claude(), synced)
+def test_cancelling_during_a_tool_round_stops_before_the_next_request(monkeypatch, vault):
+    tools = kb.toolset_for(_settings(), _claude(), vault)
     cancel = threading.Event()
     real_run = tools.run
     tools.run = lambda name, args: (cancel.set(), real_run(name, args))[1]
@@ -345,8 +280,8 @@ def test_cancelling_during_a_tool_round_stops_before_the_next_request(monkeypatc
     assert len(client.calls) == 1
 
 
-def test_local_tools_and_the_github_connector_can_ride_together(monkeypatch, synced):
-    tools = kb.toolset_for(_settings(), _claude(), synced)
+def test_local_tools_and_the_github_connector_can_ride_together(monkeypatch, vault):
+    tools = kb.toolset_for(_settings(), _claude(), vault)
     github = {"type": "url", "url": "https://api.githubcopilot.com/mcp/readonly", "name": "github",
               "authorization_token": "ghp_x"}
     client = _use(monkeypatch, _Stream("好"))
@@ -389,27 +324,29 @@ def store(monkeypatch):
     return _MemoryStore
 
 
-def _kb_config(tmp_path, store, *, synced_copy=True):
+def _kb_config(tmp_path, store, *, cloned=True):
     from pet.config import Config
 
     config = Config(base=tmp_path)
     settings = config.chat_settings()
     settings.providers = {"claude": _claude(api_key="")}
     settings.active_provider = "claude"
-    settings.knowledge_base_enabled, settings.knowledge_base_repo = True, REPO
+    settings.knowledge_base_enabled = True
     config.set_chat_settings(settings)
     store.shared["provider/claude"] = "sk-ant-test"
-    if synced_copy:
-        kb.sync(config.dir, REPO, fetch=_fetch(_zip(VAULT)))
+    clone = tmp_path / "vault"
+    config.set("personal", {"repo_dir": str(_clone(clone) if cloned else clone)})
     return config
 
 
-def test_config_resolves_the_toolset_from_saved_settings_and_the_local_copy(tmp_path, store):
+def test_config_resolves_the_toolset_from_the_personal_clone(tmp_path, store):
     config = _kb_config(tmp_path, store)
     tools = config.resolve_client_tools(config.chat_settings().active_config)
     assert tools.run("kb_read", {"path": "profile/About me.md"}).startswith("示例用户")
+    (tmp_path / "vault" / "profile" / "About me.md").write_text("刚改过", encoding="utf-8")
+    assert tools.run("kb_read", {"path": "profile/About me.md"}) == "刚改过", "读的就是克隆本身，没有第二份"
 
-    empty = _kb_config(tmp_path / "other", store, synced_copy=False)
+    empty = _kb_config(tmp_path / "other", store, cloned=False)
     assert empty.resolve_client_tools(empty.chat_settings().active_config) is None
 
 
@@ -474,144 +411,62 @@ def _page(tmp_path):
     return config, _AiSettingsPage(config)
 
 
-def _pump(predicate, budget_s: float = 20.0) -> bool:
-    import time
-
-    from PySide6.QtWidgets import QApplication
-
-    deadline = time.monotonic() + budget_s
-    while time.monotonic() < deadline:
-        QApplication.instance().processEvents()
-        if predicate():
-            return True
-        time.sleep(0.005)
-    return False
-
-
-def test_settings_page_saves_the_switch_and_the_normalised_repo(tmp_path, store):
-    from pet.config import Config
+def _row(page, key):
     from pet.settings_widgets import SettingRow
+
+    return page.findChild(SettingRow, f"settingRow_{key}")
+
+
+def test_settings_page_has_one_switch_and_says_which_clone_it_reads(tmp_path, store):
+    from pet.config import Config
 
     config, page = _page(tmp_path)
     try:
-        repo_row = page.findChild(SettingRow, "settingRow_knowledge_base_repo")
-        sync_row = page.findChild(SettingRow, "settingRow_knowledge_base_sync")
-        token_row = page.findChild(SettingRow, "settingRow_github_token")
         assert page.knowledge_base.isChecked() is False
-        assert repo_row.isHidden() and sync_row.isHidden() and token_row.isHidden()
+        assert _row(page, "knowledge_base_repo") is None and _row(page, "knowledge_base_sync") is None
+        assert not _row(page, "github_token").isHidden(), "同步和推送知识库也用这个 Token，连接器关着也要能填"
         page.knowledge_base.setChecked(True)
-        assert not repo_row.isHidden() and not sync_row.isHidden()
-        assert not token_row.isHidden(), "私有仓库的 Token 与连接器共用同一行，连接器关着也要能填"
-        page.knowledge_base_repo.setText(f" https://github.com/{REPO}.git ")
         page.save()
         config.save()
     finally:
         page.deleteLater()
-
-    saved = Config(base=tmp_path).chat_settings()
-    assert (saved.knowledge_base_enabled, saved.knowledge_base_repo) == (True, REPO)
+    assert Config(base=tmp_path).chat_settings().knowledge_base_enabled is True
 
 
-def test_sync_now_uses_the_form_values_and_reports_the_outcome(tmp_path, store):
-    config, page = _page(tmp_path)
-    calls: list = []
-    try:
-        page.knowledge_base.setChecked(True)
-        page.knowledge_base_repo.setText(REPO)
-        page.github_token.setText("ghp_typed")
-
-        def fake_sync(config_dir, repo, token):
-            calls.append((config_dir, repo, token))
-            return kb.sync(config_dir, repo, token, fetch=_fetch(_zip(VAULT)))
-
-        page._kb_sync = fake_sync
-        page.knowledge_base_sync.click()
-        assert _pump(lambda: page.knowledge_base_sync.isEnabled() and bool(calls))
-        assert calls == [(config.dir, REPO, "ghp_typed")]
-        assert "3 个文件" in page.knowledge_base_status.text()
-
-        def failing_sync(_config_dir, _repo, _token):
-            raise kb.KnowledgeBaseError("找不到仓库")
-
-        page._kb_sync = failing_sync
-        page.knowledge_base_sync.click()
-        assert _pump(lambda: "找不到仓库" in page.knowledge_base_status.text())
-        assert page.knowledge_base_sync.isEnabled()
-
-        page.knowledge_base_repo.setText("不是仓库")
-        page.knowledge_base_sync.click()
-        assert "owner/repo" in page.knowledge_base_status.text()
-    finally:
-        page.deleteLater()
-
-
-# ---------------------------------------------------------------- 每日同步
-
-def _scheduler(config, sync_calls: list, *, now: float, outcome=None):
-    from pet.chat.knowledge_sync import KnowledgeBaseSync
-
-    def fake_sync(config_dir, repo, token):
-        sync_calls.append((repo, token))
-        if isinstance(outcome, Exception):
-            raise outcome
-        return kb.sync(config_dir, repo, token, fetch=_fetch(_zip(VAULT)), now=now)
-
-    return KnowledgeBaseSync(config, sync=fake_sync, spawn=lambda run: run(), clock=lambda: now)
-
-
-def test_daily_sync_runs_when_due_and_stays_quiet_otherwise(tmp_path, store):
+def test_settings_page_warns_when_there_is_no_clone(tmp_path, store):
     from PySide6.QtWidgets import QApplication
 
-    QApplication.instance() or QApplication([])
-    config = _kb_config(tmp_path, store, synced_copy=False)
-    store.shared["connector/github"] = "ghp_live"
-    calls: list = []
-
-    first = _scheduler(config, calls, now=2_000_000.0)
-    assert first.check() is True and calls == [(REPO, "ghp_live")], "还没有副本：立刻同步"
-    assert _pump(lambda: not first.busy)
-    assert kb.has_copy(config.dir, REPO)
-    assert first.check() is False and len(calls) == 1, "副本是新的：不重复下载"
-
-    next_day = _scheduler(config, calls, now=2_000_000.0 + DAY)
-    assert next_day.check() is True and len(calls) == 2
-    for scheduler in (first, next_day):
-        scheduler.stop()
-
-
-def test_daily_sync_does_nothing_when_the_feature_is_off(tmp_path, store):
-    from PySide6.QtWidgets import QApplication
+    from pet.chat.ai_settings_page import _AiSettingsPage
 
     QApplication.instance() or QApplication([])
-    config = _kb_config(tmp_path, store, synced_copy=False)
-    settings = config.chat_settings()
-    settings.knowledge_base_enabled = False
-    config.set_chat_settings(settings)
-    calls: list = []
+    for name, cloned, expected in (("a", True, "现在读的是"), ("b", False, "还没有克隆")):
+        config = _kb_config(tmp_path / name, store, cloned=cloned)
+        page = _AiSettingsPage(config)
+        try:
+            hint = _row(page, "knowledge_base_enabled").hint_label.text()
+            assert expected in hint and str(tmp_path / name / "vault") in hint
+        finally:
+            page.deleteLater()
 
-    scheduler = _scheduler(config, calls, now=2_000_000.0)
-    assert scheduler.check() is False and calls == []
-    scheduler.stop()
 
+# ---------------------------------------------------------------- 旧副本
 
-def test_a_failed_daily_sync_is_logged_and_retried_later_not_immediately(tmp_path, store):
-    from PySide6.QtWidgets import QApplication
+def test_the_downloaded_copy_from_before_is_removed_and_nothing_else(tmp_path):
+    from pet import personal_vault
 
-    QApplication.instance() or QApplication([])
-    config = _kb_config(tmp_path, store, synced_copy=False)
-    calls: list = []
+    old = tmp_path / "knowledge-base"
+    (old / "current" / "login").mkdir(parents=True)
+    (old / "current" / "login" / "site.md").write_text("hunter2", encoding="utf-8")
+    (old / "incoming-12").mkdir()
+    (old / "state.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    assert personal_vault.has_old_copy(tmp_path)
+    personal_vault.remove_old_copy(tmp_path)
+    assert not old.exists() and (tmp_path / "config.json").exists()
+    assert not personal_vault.has_old_copy(tmp_path)
+    personal_vault.remove_old_copy(tmp_path)       # 没有也不出错
 
-    def offline(_url, _headers):
-        raise urllib.error.URLError("offline")
-
-    from pet.chat.knowledge_sync import KnowledgeBaseSync
-
-    def failing(config_dir, repo, token):
-        calls.append(repo)
-        return kb.sync(config_dir, repo, token, fetch=offline, now=2_000_000.0)
-
-    scheduler = KnowledgeBaseSync(config, sync=failing, spawn=lambda run: run(), clock=lambda: 2_000_000.0)
-    assert scheduler.check() is True
-    assert _pump(lambda: not scheduler.busy)
-    assert scheduler.check() is False and calls == [REPO], "失败后在退避期内不重试"
-    scheduler.stop()
+    (old / "current").mkdir(parents=True)
+    (old / "mine.md").write_text("手放的", encoding="utf-8")
+    personal_vault.remove_old_copy(tmp_path)
+    assert [p.name for p in old.iterdir()] == ["mine.md"], "不是肥鱼写的不删"

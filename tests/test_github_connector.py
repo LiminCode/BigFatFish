@@ -361,15 +361,14 @@ def test_settings_page_saves_the_switch_and_keeps_the_token_in_the_keyring(tmp_p
     assert store.shared[connectors.GITHUB_TOKEN_REF] == "ghp_from_ui"
 
 
-def test_token_row_follows_the_switch(tmp_path, store):
+def test_token_row_shows_even_with_the_connector_off(tmp_path, store):
     from pet.settings_widgets import SettingRow
 
     _config, page = _page(tmp_path)
     try:
         row = page.findChild(SettingRow, "settingRow_github_token")
-        assert row.isHidden() is True
-        page.github_connector.setChecked(True)
-        assert row.isHidden() is False
+        assert page.github_connector.isChecked() is False
+        assert row.isHidden() is False, "同步知识库、推送随手记、配置备份也用它"
     finally:
         page.deleteLater()
 
