@@ -95,6 +95,52 @@ def _desktop_package_roots() -> list[str]:
     return [root for _name, root in sorted(roots, reverse=True)]
 
 
+_WSL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Lxss"
+
+
+def _wsl_distributions() -> list[dict[str, str]]:
+    """登记过的 WSL 发行版（只读注册表，不会把没在运行的发行版拉起来）：``id`` / ``name`` / ``base``，默认的那个在前。"""
+    try:
+        import winreg
+    except ImportError:
+        return []
+
+    def value(key, name: str) -> str:
+        try:
+            return str(winreg.QueryValueEx(key, name)[0])
+        except OSError:
+            return ""
+
+    found: list[dict[str, str]] = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _WSL_KEY) as root:
+            default = value(root, "DefaultDistribution")
+            for index in range(winreg.QueryInfoKey(root)[0]):
+                guid = winreg.EnumKey(root, index)
+                with winreg.OpenKey(root, guid) as key:
+                    found.append({"id": guid, "name": value(key, "DistributionName"), "base": value(key, "BasePath")})
+    except OSError:
+        return found
+    return sorted(found, key=lambda distro: distro["id"] != default)
+
+
+def wsl_distribution_icon(distributions: list[dict[str, str]] | None = None, *,
+                          exists: Callable[[str], bool] = os.path.isfile) -> str:
+    """Ubuntu 发行版自带的图标文件（WSL 安装时放的 ``shortcut.ico``）；没有返回空。
+
+    放在 ``%LOCALAPPDATA%\\wsl\\<编号>`` 下，发行版搬过家也还在那儿；有的版本放在发行版自己的目录里。"""
+    if sys.platform != "win32":
+        return ""
+    for distro in _wsl_distributions() if distributions is None else distributions:
+        if not distro["name"].lower().startswith("ubuntu"):
+            continue
+        for folder in (os.path.join(_env("LOCALAPPDATA"), "wsl", distro["id"]), distro["base"]):
+            path = os.path.join(folder, "shortcut.ico")
+            if folder and exists(path):
+                return path
+    return ""
+
+
 def host_executable(kind: str, *, exists: Callable[[str], bool] = os.path.isfile) -> str:
     """这一类来源对应的程序；找不到返回空。"""
     if sys.platform != "win32":
