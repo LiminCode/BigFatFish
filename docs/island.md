@@ -93,7 +93,7 @@ Windows 又不通知「你被盖住了」，所以岛要自己重申。唯一入
   相同。全景一直有；看板要壳上挂了 `session_board` 才有（`AppShell._push_island_page_buttons`），旧 `PetWindow` 拓扑没有。
 - 岛上原来的「最近的对话」列表同一天去掉：会话看板列的是全部对话，也能打开、接着聊。**记录还在**
   （`claude-session-history.json`）——冻结的小鱼（[会话小鱼](session-fish.md)）、消息记录的跳转、看板的工作区都查它，
-  别当成死数据删掉。以前置顶过的行照读照存（不过期），只是没有地方再改。
+  别当成死数据删掉。以前置顶过的行照读照存（不过期），只是没有地方再改。为什么这样分见 [ADR 0033](adr/0033-the-board-replaces-the-islands-chat-list.md)。
 - 胶囊上的会话计数（`set_session_counts`）见 [会话小鱼](session-fish.md)。
 
 ### 「消息记录」
