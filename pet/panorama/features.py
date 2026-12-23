@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .. import capture_organize as co
+from .. import chat_background
 from .. import chat_persona
 from .. import desktop_layout as dlay
 from .. import island_settings
@@ -53,6 +54,17 @@ def _chat(cfg):
     persona = chat_persona.normalize(chat)
     return {**_settings(chat.get("enabled", True) is not False, prompt_chars=_chars(persona, "default_system_prompt")),
             "uses": {"vault": persona["knowledge_base_enabled"], "github": persona["github_connector"]}}
+
+
+def _chat_look(_cfg):
+    """一直算开着：对话窗口总有个样子。系统通知开没开另写一行（``_chat_look_facts``），不能因为它关着就整张灰掉。"""
+    return _settings(True)
+
+
+def _chat_look_facts(cfg) -> list:
+    s = chat_background.normalize_settings(cfg)
+    return [("fact.chat_background_" + chat_background.kind(s[chat_background.BACKGROUND]), {}),
+            ("fact.chat_notify_" + ("on" if s[chat_background.NOTIFY] else "off"), {})]
 
 
 def _distill(side):
@@ -234,6 +246,9 @@ FEATURES: tuple[Feature, ...] = (
     # sources 写：开着但用不了（没有克隆、没存 Token）要看探针读来的事实
     Feature("chat", "personal", "chat", "chat", _chat, follows_provider=True, note="chat",
             writes=(("gh_personal", "github", _chat_uses_github),)),
+    # 交流方式（2026-12-23 从设置窗口搬来）：对话窗口长什么样、要不要弹系统通知。收在「聊天」里，自己没有线
+    Feature("chat_look", "link", "window", "modern_chat_* / system_notifications_enabled", _chat_look, settings_group="chat_look",
+            note="chat_look", facts=_chat_look_facts, inside="chat"),
     # 会话记忆蒸馏的设置也搬到了配置全景；一个配置键分两组，所以两块磁贴各自写明是哪一组
     Feature("distill_personal", "personal", "funnel", "memory_distill", _distill(md.SIDE_PERSONAL), settings_group="distill_personal",
             writes=(("md_win", "memory", _always), ("mem_win", "memory", _always),

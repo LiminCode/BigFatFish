@@ -26,7 +26,7 @@
 - ``choices``：下拉的可选值。``choice`` 只能选其中之一，``choice_or_text`` 还可以自己填；
 - ``commit``：什么时候算存上。不写就按控件定——开关和下拉一动就存（``immediate``），文本框和列表等用户点保存（``on_finish``）；
 - ``disclosure``：``primary`` 直接露出，``advanced`` 收在「高级」里；
-- ``depends_on``：同组的一个开关；它关着时这一项变灰；
+- ``depends_on``：同组的一个开关，它关着时这一项变灰；也可以是一个有空串选项的下拉，选着空串时变灰（对话背景选「纯色」）；
 - ``builtin``：只给长文本用——留空时功能实际用的那段内置文字（给页面当底稿显示，也是「恢复内置」的目标）。
   它是个函数，参数是这一组当前生效的值：内置提示词会随别的设置变（勾了哪些来源）；
 - ``bounds``：只给数字用——``(下限, 上限)``，抄功能自己 ``normalize`` 夹值用的那一对。页面拿它画输入框的范围，
@@ -48,7 +48,7 @@
   ``store`` 把它摘出来、改了才写，``normalize`` 照样要给出它；校验、版本、审计和别的项一样；
 - ``action``：这一项旁边放一个动作按钮（``ACTIONS`` 里的一个名字，页面 ``POST /api/actions/<名字>``，带上组、项和此刻的值）。
   ``preview_sound`` 试听一项音效设置选中的声音，``preview_voice`` 按存着的声音设置念一句，``preview_chime`` 现在报一次时，
-  ``pick_island_icon`` 弹系统对话框挑一张图（把值带回来，页面照常存）。还要别的按钮就写进 ``more_actions``。
+  ``pick_island_icon`` / ``pick_chat_background`` 弹系统对话框挑一张图（把值带回来，页面照常存）。还要别的按钮就写进 ``more_actions``。
   动作不是改设置，处理器在 ``pet/panorama/actions.py``；
 - ``available``：这一项在这台机器上有没有（2026-12-20，「常规」那一组：全屏时隐藏只有 Windows 有，Dock 图标只有 macOS 有，
   直播捕获兼容在单窗口渲染下没有消费者）。是个不带参数的函数；说没有的项页面上不画（``shown``），硬写报 ``unavailable``。
@@ -68,6 +68,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import capture_organize as co
+from . import chat_background
 from . import chat_persona
 from . import claude_hooks
 from . import desktop_layout as dlay
@@ -92,7 +93,8 @@ ZONES = ("personal", "work")                # 这一组设置管的是哪个账�
 CONTROLS = ("toggle", "choice", "choice_or_text", "number", "text", "long_text", "lines", "records", "secret")
 COMMITS = ("immediate", "on_finish", "confirm")
 DISCLOSURES = ("primary", "advanced")
-ACTIONS = ("preview_sound", "preview_voice", "preview_chime", "pick_island_icon", "open_island_icons", "check_vault")   # 一项设置旁边能放的动作按钮
+ACTIONS = ("preview_sound", "preview_voice", "preview_chime", "pick_island_icon", "open_island_icons", "check_vault",
+           "pick_chat_background")   # 一项设置旁边能放的动作按钮
 _TEXT_CONTROLS = ("text", "long_text")
 
 
@@ -450,8 +452,9 @@ def validate(groups: tuple[Group, ...] | None = None) -> None:
             if setting.bounds and (len(setting.bounds) != 2 or not setting.bounds[0] <= produced[setting.id] <= setting.bounds[1]):
                 raise bad(f"{setting.id}: bounds must be (low, high) around the default {produced[setting.id]!r}")
         for setting in item.settings:
-            if setting.depends_on and (setting.depends_on not in by_id or by_id[setting.depends_on].control != "toggle"):
-                raise bad(f"{setting.id}: depends_on must name a toggle in the same group")
+            above = by_id.get(setting.depends_on)
+            if setting.depends_on and (above is None or not (above.control == "toggle" or above.control == "choice" and "" in above.choices)):
+                raise bad(f"{setting.id}: depends_on must name a toggle, or a choice with an empty value, in the same group")
 
 
 # ───────────────────────── 表 ─────────────────────────
@@ -576,6 +579,11 @@ def _island_icons(current: Any) -> tuple:
     return island_icon.choices(current)
 
 
+def _chat_backgrounds(current: Any) -> tuple:
+    """对话背景此刻能选的（主题名单要 Qt，所以惰性）。"""
+    return chat_background.choices(current)
+
+
 def _stream_capture_usable() -> bool:
     """直播捕获兼容靠的是每宠独立窗口（PetWindow）的窗旗标：只有 Windows、只有 legacy 拓扑有人读这个键。
     单窗口渲染（overlay，默认）下它没有任何消费者，重启也不生效，所以那里不画这一项。"""
@@ -662,6 +670,20 @@ GROUPS: tuple[Group, ...] = (
         Setting("knowledge_base_enabled", "toggle"),
         Setting("github_connector", "toggle"),
     ), title_key="settings.chat_persona.section", help="settings.chat_persona.help", shared=True),
+    # 交流方式（2026-12-23 从设置窗口「AI 与对话」搬来）：在哪说、怎么提醒。平铺的四个顶层键。图片由旁边的「选图片…」给值，
+    # 页面只能选列出来的那几个（见 pet/image_shelf.py）；没装聊天模块时整组用不了。
+    Group("chat_look", "chat", "", "personal", chat_background.normalize_settings, (
+        Setting(chat_background.BACKGROUND, "choice", choices=("",), labels=(("", "settings.ai.solid_color"),),
+                live_choices=_chat_backgrounds, plain=True, action="pick_chat_background", text="settings.ai.chat_background",
+                hint="settings.chat_look.background_hint"),
+        Setting("modern_chat_background_opacity", "number", bounds=chat_background.OPACITY_RANGE, unit="settings.unit.percent",
+                depends_on=chat_background.BACKGROUND, text="settings.ai.image_opacity", hint="settings.chat_look.image_opacity_hint"),
+        Setting("modern_chat_card_opacity", "number", bounds=chat_background.OPACITY_RANGE, unit="settings.unit.percent",
+                depends_on=chat_background.BACKGROUND, text="settings.ai.message_card_opacity",
+                hint="settings.chat_look.card_opacity_hint"),
+        Setting(chat_background.NOTIFY, "toggle", text="settings.ai.system_notifications", hint="settings.chat_look.notify_hint"),
+    ), title_key="settings.chat_look.section", flat=True, available=lambda: isl.chat_available(),
+          unavailable_text="settings.chat_look.unavailable"),
     # 随手记的整理：个人 key 照知识库里那份规矩把 0-Inbox 整理成 9-Learning/Notes 下的笔记（ADR 0021）。生来就在页面上。
     # 开关只管自动的几种（记下后、启动后、每小时），「现在整理」不看它。仓库在哪见「GitHub 与知识库」那一组的克隆目录。
     Group("capture", "briefing", co.CONFIG_KEY, "personal", co.normalize, (

@@ -240,6 +240,7 @@ def test_topmost_watchdog_reasserts_only_when_something_covers_the_island(tmp_pa
     try:
         app.processEvents()               # showEvent 排的那次重申先走完
         island.reassert_topmost = lambda: calls.append("reassert") or True
+        island._shell_in_front = lambda: False     # 不看这台机器此刻真正的前台：锁屏时前台就是系统外壳
         island._occlusion_probe = lambda: (False, "")
         island._watch_topmost()
         assert calls == [], "没人盖着就不动 z 序"

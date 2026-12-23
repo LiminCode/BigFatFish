@@ -68,7 +68,7 @@ def test_the_list_holds_settings_and_written_content_but_never_logins_or_keys():
             assert not files.viewable(store.id), store.id
     # 这台机器上读得到的根里，设置和人 / AI 写的文字内容都能看；图片、音效这类不是文字的不在名单里
     local = [s for s in ds.STORES if s.root in files.ROOTS and s.kind in ("settings", "content")]
-    assert {s.id for s in local} - set(files.VIEWABLE) == {"island_icons", "user_assets"}
+    assert {s.id for s in local} - set(files.VIEWABLE) == {"island_icons", "chat_backgrounds", "user_assets"}
     assert files.viewable("claude_settings") and files.viewable("claude_json") and files.viewable("config")
     assert files.viewable("claude_md_wsl") and not files.viewable("claude_login_wsl") and not files.viewable("no-such-store")
     # 日志量大，一般不给看；运行记录是例外：一次运行一行元数据，瀑布流页做出来之前这是唯一能看它的地方

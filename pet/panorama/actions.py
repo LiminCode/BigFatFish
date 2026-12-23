@@ -19,7 +19,7 @@ import weakref
 from pathlib import Path
 from typing import Callable
 
-from .. import github_check, minimax_tts, personal_vault, tts_health, vault_sync
+from .. import chat_background, github_check, minimax_tts, personal_vault, tts_health, vault_sync
 from ..i18n import t
 from .. import settings_table as st
 from ..click_sound import play_sound, resolve_builtin_sound
@@ -47,35 +47,37 @@ PREVIEW_CHIME_ACTION = "preview_chime"
 #: 灵动岛「图标」旁边的两个：弹系统对话框挑一张图、打开放副本的文件夹
 PICK_ISLAND_ICON_ACTION = "pick_island_icon"
 OPEN_ISLAND_ICONS_ACTION = "open_island_icons"
+#: 「对话背景」旁边的：弹系统对话框挑一张图
+PICK_CHAT_BACKGROUND_ACTION = "pick_chat_background"
 #: GitHub Token 旁边的「检查」：克隆在不在、Token 认不认、让不让推
 CHECK_VAULT_ACTION = "check_vault"
 
 
-def _only_island_icon(body) -> dict:
-    if not isinstance(body, dict) or (body.get("group"), body.get("id")) != ("island", "icon"):
+def _only(body, group_id: str, setting_id: str) -> dict:
+    if not isinstance(body, dict) or (body.get("group"), body.get("id")) != (group_id, setting_id):
         raise ActionError(400, "bad_setting")
-    return {"group": "island", "id": "icon"}
+    return {"group": group_id, "id": setting_id}
 
 
-def pick_island_icon(config_of: Callable[[], object], on_gui: Callable[[Callable[[], object]], object], ask: Callable[..., bool], *,
-                     wait_s: float = 600.0) -> Callable[[object], dict]:
+def pick_image(group_id: str, setting_id: str, shelf_of: Callable[[], object], title_key: str, config_of: Callable[[], object],
+               on_gui: Callable[[Callable[[], object]], object], ask: Callable[..., bool], *, wait_s: float = 600.0) -> Callable[[object], dict]:
     """「选图片…」：请肥鱼弹系统的选文件对话框（浏览器给不出真实路径），等人挑完，把图缩小复制进配置目录。
-    ``ask(标题, 从哪打开, 过滤器, done)`` 是 ``folder_picker.ask_file``。
+    ``shelf_of()`` 是那一项的 ``image_shelf.ImageShelf``（惰性：它要 Qt）；``ask(标题, 从哪打开, 过滤器, done)`` 是 ``folder_picker.ask_file``。
 
-    **不存设置**：回 ``picked`` 和 ``value``（``img:<副本>``），页面拿着它照常走改设置那条路（版本、校验、审计都一样）。
+    **不存设置**：回 ``picked`` 和 ``value``（副本的配置值），页面拿着它照常走改设置那条路（版本、校验、审计都一样）。
     别的回答：``cancelled``（点了取消，或等了 ``wait_s`` 秒没人理）/ ``unusable``（不是读得了的图）/ ``busy``（对话框已经开着）。
 
     **不在界面线程上跑**：人挑图可能要几分钟，占住的只是这一条请求线程；缩图也在这条线程上做。只有弹框和读配置回界面线程。"""
     def run(body) -> dict:
-        from .. import island_icon              # 惰性：它要 QImage
-
-        out, answer = _only_island_icon(body), queue.Queue()
+        out, answer = _only(body, group_id, setting_id), queue.Queue()
 
         def start() -> tuple:
-            opened = ask(t("settings.island_icon.choose_title"), island_icon.start_dir(), t("settings.ui.filter_images"), answer.put)
-            return opened, config_of().dir
+            from ..image_shelf import start_dir
 
-        opened, data_dir = on_gui(start)
+            opened = ask(t(title_key), start_dir(), t("settings.ui.filter_images"), answer.put)
+            return opened, config_of().dir, shelf_of()
+
+        opened, data_dir, shelf = on_gui(start)
         if not opened:
             return {**out, "state": "busy"}
         try:
@@ -84,13 +86,13 @@ def pick_island_icon(config_of: Callable[[], object], on_gui: Callable[[Callable
             chosen = ""
         if not chosen:
             return {**out, "state": "cancelled"}
-        copy = island_icon.import_icon(chosen, data_dir)
+        copy = shelf.import_image(chosen, data_dir)
         if copy is None:
             return {**out, "state": "unusable"}
 
         def offer() -> str:
-            group = st.group("island")
-            return island_icon.offer(copy, data_dir, str(st.values(group, st.stored(group, config_of()))["icon"]))
+            group = st.group(group_id)
+            return shelf.offer(copy, data_dir, str(st.values(group, st.stored(group, config_of()))[setting_id]))
 
         return {**out, "state": "picked", "value": on_gui(offer)}
 
@@ -98,12 +100,27 @@ def pick_island_icon(config_of: Callable[[], object], on_gui: Callable[[Callable
     return run
 
 
+def pick_island_icon(config_of, on_gui, ask, **options) -> Callable[[object], dict]:
+    """灵动岛「图标」旁边的「选图片…」。"""
+    def shelf():
+        from .. import island_icon
+
+        return island_icon.SHELF
+    return pick_image("island", "icon", shelf, "settings.island_icon.choose_title", config_of, on_gui, ask, **options)
+
+
+def pick_chat_background(config_of, on_gui, ask, **options) -> Callable[[object], dict]:
+    """「对话背景」旁边的「选图片…」。"""
+    return pick_image("chat_look", chat_background.BACKGROUND, chat_background.shelf, "settings.chat_look.choose_title",
+                      config_of, on_gui, ask, **options)
+
+
 def open_island_icons(config_of: Callable[[], object], open_folder: Callable[[str], object]) -> Callable[[object], dict]:
     """「打开文件夹」：放图标副本的那个目录，还没选过图也先建好。"""
     def run(body) -> dict:
         from .. import island_icon
 
-        out, folder = _only_island_icon(body), Path(config_of().dir) / island_icon.ICON_DIR
+        out, folder = _only(body, "island", "icon"), Path(config_of().dir) / island_icon.ICON_DIR
         folder.mkdir(parents=True, exist_ok=True)
         open_folder(str(folder))
         return {**out, "state": "opened"}

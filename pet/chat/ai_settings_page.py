@@ -27,12 +27,9 @@ from ..settings_widgets import (
     BrowserSpinBox,
     BrowserDoubleSpinBox,
     ToggleSwitch,
-    ResourcePathPicker,
     SettingsSection,
     SettingRow,
-    SettingsCard,
 )
-from .themes import theme_names
 from .utils import _safe_emit
 from ..i18n import t
 
@@ -100,35 +97,6 @@ class _AiSettingsPage(QWidget):
                              (t("settings.ai.very_high"), "xhigh"), (t("settings.ai.max"), "max")):
             self.effort.addItem(label, value)
         self.effort.setCurrentData(provider.effort)
-        self.system_notify_check = ToggleSwitch()
-        # 系统通知键：构造期快照无条件回写会把打开期间外部（别的进程，
-        # 比如肥鱼主进程）对该键的改动静默回滚，所以只在用户实际拨动过
-        # （脏标记）时才写；toggled 连接晚于这里的 setChecked，构造期不会误标。
-        self._system_notify_dirty = False
-        self.system_notify_check.setChecked(bool(config.get("system_notifications_enabled", True)))
-        self._background_themes = list(theme_names())
-        self.background_select = ModernSelect(self, width=180)
-        self.background_picker = ResourcePathPicker(
-            "",
-            parent=self,
-        )
-        self.background_opacity = BrowserSpinBox(self)
-        self.background_opacity.setRange(10, 100)
-        self.background_opacity.setSuffix(" %")
-        self.background_opacity.setValue(int(config.get("modern_chat_background_opacity", 100) or 100))
-        self.message_card_opacity = BrowserSpinBox(self)
-        self.message_card_opacity.setRange(10, 100)
-        self.message_card_opacity.setSuffix(" %")
-        self.message_card_opacity.setValue(
-            int(config.get("modern_chat_card_opacity", 84) or 84)
-        )
-        # 背景（图片 + 不透明度）：构造期快照无条件回写会把打开期间别的进程的改动静默回滚，所以只在
-        # 用户实际动过时才写；两个键一起写。连接晚于这里的赋值，构造期不会误标。
-        self._background_dirty = False
-        self._fill_background_options(str(config.get("modern_chat_background", "") or ""))
-        self.background_select.currentIndexChanged.connect(self._on_background_edited)
-        self.background_picker.edit.textChanged.connect(self._on_background_edited)
-        self.background_opacity.valueChanged.connect(self._on_background_edited)
         self.test_button = QPushButton(t("settings.ai.test_connection"))
         self.test_button.clicked.connect(self._run_test)
         self.test_result = QLabel(t("settings.ai.check_current_provider_api_address"))
@@ -167,15 +135,6 @@ class _AiSettingsPage(QWidget):
             SettingRow("api_key", "API Key", t("settings.ai.credentials_are_stored_system_keychain"), key_field),
             SettingRow("connection_test", t("settings.ai.connection_test"), self.test_result.text(), self.test_button),
         ], self))
-        root.addWidget(SettingsSection(t("settings.ai.system_notifications"), [
-            SettingRow(
-                "system_notifications_enabled", t("settings.ai.system_notifications"),
-                t("settings.ai.when_reply_finishes_fails_needs"),
-                self.system_notify_check,
-            ),
-        ], self))
-        # 用户拨动系统通知开关才置脏；连接晚于构造期 setChecked，程序化赋值不置脏。
-        self.system_notify_check.toggled.connect(self._on_system_notify_edited)
         self._test_row = self.findChild(SettingRow, "settingRow_connection_test")
         if self._test_row is not None:
             self.test_result = self._test_row.hint_label
@@ -194,60 +153,6 @@ class _AiSettingsPage(QWidget):
         self.delete_provider_btn.clicked.connect(self._delete_provider)
         self._update_provider_buttons()
         root.addStretch(1)
-
-    def appearance_rows(self) -> list[SettingRow]:
-        """Controls visually owned by the Appearance page, persisted with AI settings.
-
-        行建在本页上（``parent=self``，上游 a8bc79e3）：下面那句 ``_update_background_visibility``
-        在返回之前就按当前背景值决定详情行显隐——无父控件的 ``setVisible(True)`` 会当场开出
-        一个顶层窗口（用户点设置时看到的无标题小窗），进卡片之前无人回收。
-        """
-        rows = [
-            SettingRow(
-                "chat_background", t("settings.ai.chat_background"),
-                t("settings.ai.background_choices"),
-                self.background_select, parent=self,
-            ),
-            SettingRow("chat_background_file", t("settings.ai.custom_background_image"), t("settings.ai.common_image_formats_use_absolute"), self.background_picker, parent=self),
-            SettingRow("chat_background_opacity", t("settings.ai.image_opacity"), t("settings.ai.how_strongly_background_image_shows"), self.background_opacity, parent=self),
-            SettingRow(
-                "modern_chat_card_opacity", t("settings.ai.message_card_opacity"),
-                t("settings.ai.how_much_fish_widescreen_message"),
-                self.message_card_opacity, parent=self,
-            ),
-        ]
-        self._background_file_row, self._background_opacity_row = rows[1], rows[2]
-        self.background_select.currentIndexChanged.connect(self._update_background_visibility)
-        self._update_background_visibility()
-        return rows
-
-    def _current_background_value(self) -> str:
-        value = self.background_select.currentData()
-        return self.background_picker.text() if value == "custom" else str(value or "")
-
-    def _fill_background_options(self, value: str) -> None:
-        self.background_select.addItem(t("settings.ai.solid_color"), "")
-        for key, label in self._background_themes:
-            self.background_select.addItem(label, f"builtin:{key}")
-        self.background_select.addItem(t("settings.ai.custom_image"), "custom")
-        if value and not (value.startswith("builtin:") and self.background_select.findData(value) >= 0):
-            self.background_picker.setText(value)
-            value = "custom"
-        self.background_select.setCurrentData(value)
-
-    def _on_background_edited(self, *_args) -> None:
-        self._background_dirty = True
-
-    def _on_system_notify_edited(self, _checked: bool = False) -> None:
-        """用户拨动系统通知开关 → 该键落盘脏标记（未拨动则保留外部即存值）。"""
-        self._system_notify_dirty = True
-
-    def _update_background_visibility(self, _index: int = -1) -> None:
-        self._background_file_row.setVisible(self.background_select.currentData() == "custom")
-        self._background_opacity_row.setVisible(bool(self.background_select.currentData()))
-        card = self._background_file_row.parentWidget()
-        if isinstance(card, SettingsCard):
-            card.refresh_separators()
 
     # ------------------------------------------------------------ API 列表管理
     @staticmethod
@@ -535,13 +440,5 @@ class _AiSettingsPage(QWidget):
         self._in_use_provider = self.settings.active_provider
         self._relabel_providers()
         self._set_provider_hint(t("settings.ai.pick_model_service_edit_switch"))
-        # 人设、关于我、两个「聊天能不能查」的开关在配置全景「人设与我」里改：上面重取的快照里是什么就存回什么
-        if self._background_dirty:
-            self.config.set("modern_chat_background", self._current_background_value())
-            self.config.set("modern_chat_background_opacity", self.background_opacity.value())
-        self.config.set("modern_chat_card_opacity", self.message_card_opacity.value())
-        # 系统通知按脏标记合并：未拨动开关保持磁盘最新值（宿主 save 前已 reload），
-        # 打开期间外部（别的进程）对该键的改动不被构造期快照回滚。
-        if self._system_notify_dirty:
-            self.config.set("system_notifications_enabled", self.system_notify_check.isChecked())
+        # 人设与我、交流方式在配置全景里改：上面重取的快照里是什么就存回什么
         self.config.set_chat_settings(self.settings)

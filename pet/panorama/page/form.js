@@ -43,7 +43,8 @@ const dirty = r => textual(r) && r.id in st.drafts && !same(stored(r, st.drafts[
 /* 正在交出去的那个值先显示出来（不然开关点了会先弹回去再跳过来） */
 const shown = r => st.busy && r.id in st.pending ? st.pending[r.id] : r.value;
 /* 它靠的那个开关开着，而且那个开关自己靠的也开着（岛关着时，「显示信息槽」下面的「信息槽内容」也得灰） */
-const reachable = r => { const up = r.depends_on && row(r.depends_on); return !up || (shown(up) === true && reachable(up)); };
+const switchedOn = up => up.control === 'toggle' ? shown(up) === true : shown(up) !== '';      /* 下拉：空串 = 没有 */
+const reachable = r => { const up = r.depends_on && row(r.depends_on); return !up || (switchedOn(up) && reachable(up)); };
 const locked = r => st.busy || !st.desc.available || !reachable(r);
 const idOf = r => `f-${st.desc.group}-${r.id}`.replace(/[^\w-]/g, '-');
 function say(text, tone) { st.status = text; st.tone = tone || ''; }
