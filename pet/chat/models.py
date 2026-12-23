@@ -62,7 +62,7 @@ class ChatSettings:
     # 「关于我」：用户写给肥鱼的说明（是谁、知识库在哪）。对话时追加在人设后面，
     # 不随人设来源变化。见 PromptBuilder.build_messages
     about_user: str=''
-    # 对话时读个人知识库的本机克隆（哪个目录是「个人助理」那组的 repo_dir）。见 pet/chat/knowledge_base.py
+    # 对话时读个人知识库的本机克隆（哪个目录是「GitHub 与知识库」那组的 repo_dir）。见 pet/chat/knowledge_base.py
     knowledge_base_enabled: bool=False
     @classmethod
     def defaults(cls):

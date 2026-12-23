@@ -64,7 +64,7 @@ def test_every_key_a_feature_reads_is_declared_or_explained():
     """功能加了一个设置项却没登记：页面上改不了它，而且没人知道。这条会点名。"""
     for group in st.GROUPS:
         produced = set(st.flatten(group.normalize({})))
-        declared = {setting.id for setting in group.settings}
+        declared = {setting.id for setting in group.settings if not setting.secret}       # 密钥在钥匙串里，不归 normalize 管
         assert declared <= produced, f"{group.id}: 表里声明了功能不认识的键 {sorted(declared - produced)}"
         missing = produced - declared - set(group.not_editable)
         assert not missing, (f"{group.id}: 这些键既没在 pet/settings_table.py 里声明，也没写进 not_editable 说明为什么不给改："
@@ -133,7 +133,7 @@ def test_a_long_text_knows_what_is_used_when_it_is_left_empty():
 def test_toggles_and_choices_commit_at_once_and_text_and_lists_wait_for_the_user():
     for group in st.GROUPS:
         for setting in group.settings:
-            expected = "on_finish" if setting.control in ("text", "long_text", "lines", "records") else "immediate"
+            expected = "on_finish" if setting.control in ("text", "long_text", "lines", "records", "secret") else "immediate"
             if not setting.commit:
                 assert setting.commit_policy == expected, f"{group.id}.{setting.id}"
 
@@ -234,7 +234,7 @@ def test_personal_is_declared_with_labelled_choices_for_following_chat():
     group = st.group("personal")
     assert group.config_key == pv.CONFIG_KEY and group.zone == "personal" and group.normalize is pv.normalize
     by_id = {s.id: s for s in group.settings}
-    assert list(by_id) == ["enabled", "repo_dir", "time", "model", "effort"]
+    assert list(by_id) == ["enabled", "time", "model", "effort"]
     assert by_id["time"].control == "choice_or_text" and by_id["time"].choices == pv.TIME_CHOICES
     assert by_id["model"].choices == ("", *pv.MODEL_CHOICES) and by_id["effort"].choices == ("", *pv.EFFORT_LEVELS)
     assert dict(by_id["model"].labels)[""] == "personal.settings.same_as_chat"
@@ -244,8 +244,8 @@ def test_personal_is_declared_with_labelled_choices_for_following_chat():
 
 def test_personal_writes_go_through_its_normalize():
     group = st.group("personal")
-    final, errors = st.check_changes(group, {}, {"time": "21:00", "model": "", "effort": "max", "repo_dir": " E:\\AI-Base "})
-    assert errors == [] and (final["time"], final["model"], final["effort"], final["repo_dir"]) == ("21:00", "", "max", "E:\\AI-Base")
+    final, errors = st.check_changes(group, {}, {"time": "21:00", "model": "", "effort": "max"})
+    assert errors == [] and (final["time"], final["model"], final["effort"]) == ("21:00", "", "max")
     assert st.check_changes(group, {}, {"time": "25:00"}) == (None, [{"id": "time", "code": "rejected"}])
     assert st.check_changes(group, {}, {"model": "bad model!"}) == (None, [{"id": "model", "code": "rejected"}])
     assert st.check_changes(group, {}, {"effort": "huge"}) == (None, [{"id": "effort", "code": "not_a_choice"}])
@@ -287,7 +287,7 @@ def test_validate_rejects_labels_that_cannot_work():
         with pytest.raises(ValueError):
             st.validate((st.Group(**{**{f: getattr(group, f) for f in group.__dataclass_fields__}, "settings": settings}),))
 
-    broken(st.Setting("repo_dir", "text", labels=(("", "personal.settings.same_as_chat"),)))       # 只有下拉有选项文字
+    broken(st.Setting("enabled", "toggle", labels=(("", "personal.settings.same_as_chat"),)))       # 只有下拉有选项文字
     broken(st.Setting("effort", "choice", choices=("", "low"), labels=(("max", "personal.settings.effort.max"),)))  # 不是可选值
 
 

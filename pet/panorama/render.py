@@ -17,6 +17,7 @@ import os
 import re
 from pathlib import Path
 
+from .. import github_check
 from ..i18n import current_language
 from ..theme_tokens import tokens_css
 from .sources import L
@@ -101,7 +102,9 @@ PAGE_KEYS = ("title", "search_placeholder", "motion_on", "motion_off", "motion_t
              *("form_" + key for key in (
                  "saving", "saved", "stale", "invalid", "busy", "unavailable", "failed", "lost", "save", "revert", "restore_builtin",
                  "using_builtin", "dirty", "custom", "custom_label", "help", "advanced", "err_unknown", "err_type", "err_not_a_choice",
-                 "err_rejected", "err_out_of_range", "add_row", "delete_row",
+                 "err_rejected", "err_out_of_range", "err_bad_secret", "add_row", "delete_row",
+                 "secret_saved", "secret_saved_plain", "secret_none", "secret_placeholder", "secret_failed",
+                 *(f"check_vault{suffix}" for suffix in ("", "_working", "_busy", "_failed", *(f"_{s}" for s in github_check.STATES))),
                  "preview", "preview_working", "preview_played", "preview_missing", "preview_failed",
                  *(f"pick_island_icon{suffix}" for suffix in ("", "_working", "_cancelled", "_unusable", "_busy", "_failed")),
                  *(f"open_island_icons{suffix}" for suffix in ("", "_working", "_opened", "_failed")))))

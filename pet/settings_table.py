@@ -38,6 +38,9 @@
 - ``tidy``：功能的 ``normalize`` 会把这一项的写法理顺（应用名存成小写、去重）时，给出同一个理顺函数：写入校验拿理顺后的值去比，
   「Slack」存成「slack」就不算被改掉。只用在意思没变的改写上；
 - ``plain``：只给下拉用——选项上只写文字，不带值（灵动岛的图标：值是一长串路径）；
+- ``secret``：只给 ``secret`` 控件用，也必须给——值存在系统钥匙串的哪一条（ADR 0033）。密钥**只进不出**：它不进
+  ``values`` / ``defaults`` / ``version`` / ``check_changes``，也不要 ``normalize`` 给出它；描述里只有「有没有、末 4 位」，
+  写入走 ``settings_api`` 里单独的一条路（校验见 ``check_secret``），审计只记「改过」；
 - ``outside``：这一项不存在这一组的键里（2026-12-22，岛上的名字 = 当前角色的显示名，在 ``character_aliases``）。
   是一对函数 ``(读, 写)``：``读(config) -> 值``、``写(config, 值)``（只 ``config.set``，不落盘）。``stored`` 把它凑进 ``raw``，
   ``store`` 把它摘出来、改了才写，``normalize`` 照样要给出它；校验、版本、审计和别的项一样；
@@ -83,10 +86,10 @@ from . import work_notes as wn
 from .voice_chime import VOICE_OPTIONS
 
 ZONES = ("personal", "work")                # 这一组设置管的是哪个账号那一侧的功能
-CONTROLS = ("toggle", "choice", "choice_or_text", "number", "text", "long_text", "lines", "records")
+CONTROLS = ("toggle", "choice", "choice_or_text", "number", "text", "long_text", "lines", "records", "secret")
 COMMITS = ("immediate", "on_finish", "confirm")
 DISCLOSURES = ("primary", "advanced")
-ACTIONS = ("preview_sound", "preview_voice", "preview_chime", "pick_island_icon", "open_island_icons")   # 一项设置旁边能放的动作按钮
+ACTIONS = ("preview_sound", "preview_voice", "preview_chime", "pick_island_icon", "open_island_icons", "check_vault")   # 一项设置旁边能放的动作按钮
 _TEXT_CONTROLS = ("text", "long_text")
 
 
@@ -111,11 +114,12 @@ class Setting:
     live_choices: Callable[[Any], tuple] | None = None      # 要现问这台机器的可选值：现在的值 → ((值, 显示文字), ...)
     tidy: Callable[[Any], Any] | None = None        # 功能存之前怎么理顺写法；None = 只去首尾空白
     plain: bool = False                     # 下拉选项上只写文字，不带值
+    secret: str = ""                        # 钥匙串里的条目名（secret 控件）；空 = 不是密钥
     outside: tuple | None = None            # 存在这一组的键以外：(读, 写)；None = 就在这一组里
 
     @property
     def commit_policy(self) -> str:
-        return self.commit or ("on_finish" if self.control in (*_TEXT_CONTROLS, "lines", "records") else "immediate")
+        return self.commit or ("on_finish" if self.control in (*_TEXT_CONTROLS, "lines", "records", "secret") else "immediate")
 
 
 @dataclass(frozen=True)
@@ -131,6 +135,7 @@ class Group:
     unavailable_text: str = ""              # 用不了时的说明（文案键）
     not_editable: dict = field(default_factory=dict)    # normalize 给出、但有意不放到页面上改的键 → 为什么
     help: str = ""                          # 「这个功能怎么运作」（文案键）：表单上默认收着的一段，只认 <b> 和 <br>
+    reprobe: str = ""                       # 改了之后重探图上哪一侧（win / wsl）：磁贴上写的是探针读来的东西时才要
     flat: bool = False                      # 平铺：每一项是 config.json 的一个顶层键（id = 键名），见模块说明
 
 
@@ -209,9 +214,9 @@ def store(group: Group, config, raw: dict, keys=None) -> None:
 # ───────────────────────── 读一组设置 ─────────────────────────
 
 def values(group: Group, raw: Any) -> dict:
-    """这一组每一项现在生效的值（按表里声明的顺序）。``raw`` 是配置里那个键下存着的东西，可以是任何样子。"""
+    """这一组每一项现在生效的值（按表里声明的顺序；密钥不在里面）。``raw`` 是配置里那个键下存着的东西，可以是任何样子。"""
     effective = group.normalize(raw)
-    return {setting.id: get_path(effective, setting.id) for setting in group.settings}
+    return {setting.id: get_path(effective, setting.id) for setting in group.settings if not setting.secret}
 
 
 def defaults(group: Group) -> dict:
@@ -271,6 +276,13 @@ def live_choices(setting: Setting, current: Any) -> tuple[tuple[str, str], ...]:
 
 # ───────────────────────── 校验一次改动 ─────────────────────────
 
+def check_secret(value: Any) -> str:
+    """页面交上来的密钥收不收；不收返回错误代码。它会拼进 HTTP 头，所以去掉首尾空白之后只认看得见的 ASCII 字符。"""
+    if not isinstance(value, str):
+        return "type"
+    return "" if re.fullmatch(r"[!-~]+", value.strip()) else "bad_secret"
+
+
 def _type_error(setting: Setting, value: Any, current: Any = None) -> str:
     """这个值装不装得进这种控件；装不进返回错误代码。``current`` 是现在存着的值（``live_choices`` 要它）。"""
     if setting.control == "toggle":
@@ -307,7 +319,7 @@ def check_changes(group: Group, raw: Any, changes: Any) -> tuple[dict | None, li
     """
     if not isinstance(changes, dict) or not changes:
         return None, [{"id": "", "code": "empty"}]
-    by_id = {setting.id: setting for setting in group.settings}
+    by_id = {setting.id: setting for setting in group.settings if not setting.secret}      # 密钥不走这条路
     errors: list[dict] = []
     before = group.normalize(raw)
     merged = before
@@ -404,6 +416,10 @@ def validate(groups: tuple[Group, ...] | None = None) -> None:
                 raise bad(f"{setting.id}: unknown action {(setting.action, *setting.more_actions)!r}")
             if setting.outside and (item.flat or len(setting.outside) != 2):
                 raise bad(f"{setting.id}: outside is (read, write) and only for groups stored under one key")
+            if (setting.control == "secret") != bool(setting.secret):
+                raise bad(f"{setting.id}: a secret control names its keyring entry, and only a secret control does")
+            if setting.secret:
+                continue                    # 不在配置里：下面几条都是拿 normalize 的结果来比的
             if setting.id not in produced:
                 raise bad(f"{setting.id}: the feature's normalize() does not produce this key")
             if not _fits(setting.control, produced[setting.id]):
@@ -606,16 +622,23 @@ GROUPS: tuple[Group, ...] = (
     # 模型和 effort 存空串 = 跟 AI 对话一致，下拉上用 labels 写出来。
     Group("personal", "briefing", pv.CONFIG_KEY, "personal", pv.normalize, (
         Setting("enabled", "toggle", text="personal.settings.enabled"),
-        Setting("repo_dir", "text", text="personal.settings.repo_dir"),
         Setting("time", "choice_or_text", choices=pv.TIME_CHOICES, text="personal.settings.time"),
         Setting("model", "choice_or_text", choices=("", *pv.MODEL_CHOICES), labels=(("", _FOLLOW_CHAT),),
                 text="personal.settings.model"),
         Setting("effort", "choice", choices=("", *pv.EFFORT_LEVELS),
                 labels=(("", _FOLLOW_CHAT), *((level, f"personal.settings.effort.{level}") for level in pv.EFFORT_LEVELS)),
                 text="personal.settings.effort"),
-    ), title_key="personal.settings.section", help="personal.settings.flow_tooltip"),
+    ), title_key="personal.settings.section", help="personal.settings.flow_tooltip",
+       not_editable={"repo_dir": "在「GitHub 与知识库」那一组改：聊天、随手记、同步、配置备份也用它"}),
+    # GitHub 与知识库（2026-12-23）：我的资料在哪、拿什么连 GitHub，喂给上面和下面好几个功能。克隆目录从个人助理那组挪来，
+    # 键没变；Token 在系统钥匙串里。要排在个人助理后面：按 personal 这个键找组，找到的得是那一组。
+    Group("vault", "briefing", pv.CONFIG_KEY, "personal", pv.normalize, (
+        Setting("repo_dir", "text", text="personal.settings.repo_dir"),
+        Setting("token", "secret", secret=pv.GITHUB_TOKEN_REF, action="check_vault"),
+    ), title_key="settings.vault.section", reprobe="win",
+       not_editable={key: "在「个人助理」那一组改" for key in ("enabled", "time", "model", "effort")}),
     # 随手记的整理：个人 key 照知识库里那份规矩把 0-Inbox 整理成 9-Learning/Notes 下的笔记（ADR 0021）。生来就在页面上。
-    # 开关只管自动的几种（记下后、启动后、每小时），「现在整理」不看它。仓库在哪是个人助理那一组的「仓库副本目录」。
+    # 开关只管自动的几种（记下后、启动后、每小时），「现在整理」不看它。仓库在哪见「GitHub 与知识库」那一组的克隆目录。
     Group("capture", "briefing", co.CONFIG_KEY, "personal", co.normalize, (
         Setting("enabled", "toggle"),
         Setting("delay_minutes", "number", bounds=co.DELAY_RANGE, unit="settings.unit.minutes", depends_on="enabled"),
@@ -631,7 +654,7 @@ GROUPS: tuple[Group, ...] = (
         Setting("review_random", "toggle"),
     ), title_key="settings.capture.section"),
     # 知识库定时同步：每隔一阵、停笔后，把个人知识库的克隆和远端对齐。不调模型、不靠 WSL。默认关：它会替用户提交和推送。
-    # 克隆在哪是个人助理那一组的「仓库副本目录」，这里不重复放。两个分钟数由 vault_sync.normalize 夹在范围里。
+    # 克隆在哪见「GitHub 与知识库」那一组，这里不重复放。两个分钟数由 vault_sync.normalize 夹在范围里。
     Group("vault_sync", "automation", vs.CONFIG_KEY, "personal", vs.normalize, (
         Setting("enabled", "toggle"),
         Setting("mode", "choice", choices=vs.MODES, depends_on="enabled",

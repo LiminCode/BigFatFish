@@ -48,14 +48,6 @@ def _form_settings(dialog) -> dict:
     })
 
 
-def _token(dialog) -> str:
-    """钥匙串里的 Token；AI 页上刚填、还没保存的也算（与知识库「立即同步」同口径）。"""
-    page = getattr(dialog, "ai_page", None)
-    typed = getattr(page, "github_token", None)
-    text = typed.text().strip() if typed is not None else ""
-    return text or cb.stored_token()
-
-
 def config_backup_section(dialog, parent=None) -> SettingsSection:
     """建出这一节（控件挂在 ``dialog.config_backup_*`` 上）。"""
     settings = cb.normalize(dialog.config.get("config_backup"))
@@ -137,7 +129,7 @@ def run_backup(dialog) -> bool:
         return False
     if not dialog._write_config():
         return False
-    token, config = _token(dialog), dialog.config
+    token, config = cb.stored_token(), dialog.config
     _busy(dialog, t("settings.config_backup.backing_up", repo=repo))
 
     def work() -> str:
@@ -162,7 +154,7 @@ def run_restore(dialog) -> bool:
     )
     if answer != QMessageBox.StandardButton.Yes:
         return False
-    token, config_path = _token(dialog), dialog.config.path
+    token, config_path = cb.stored_token(), dialog.config.path
     _busy(dialog, t("settings.config_backup.restoring", repo=repo))
 
     def work() -> str:

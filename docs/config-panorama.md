@@ -388,18 +388,24 @@ sequenceDiagram
 - **审计**（`pet/settings_audit.py`）：每改一项记一行到数据目录的 `settings-audit.jsonl`——时间、组、项、旧值、新值、来源，
   最多 500 行。旧值新值记原文（提示词也记），单个值超过 8192 个字符截断。它只留在本机（存储表里是 `mixed` / `disposable`）。
   审计写不进去只进日志，不让已经存好的设置回滚。
+- **密钥走岔路**（`secret` 控件，[ADR 0033](adr/0033-secrets-go-in-through-the-page.md)）：守门、版本、可用照旧，之后不碰配置，
+  由 `PanoramaService` 的 `secret_set` 直接存进系统钥匙串；存不进回 500 `secret_store`，写法不对回 422（代码 `bad_secret`，不带提交的值）。
+  一次请求只许改这一项，和别的一起交是 400。回答里只有 `secret: {present, tail}`；审计那一行是 `{group, setting, secret: "changed"}`，
+  没有旧值新值；和存着的一样就什么都不做、不记。
 - **改完之后**：调应用链（应用构造服务时传进来的 `_apply_external_config_change`，和设置进程存盘后主进程走的是同一条；
   它出错不影响已经存好的设置），再拿上一次发布用的事实把「功能」那一段按新配置重读、发布一次，开着的页面原地更新。
   有一轮采集正在路上时，它是拿旧设置开的头，回来时按新设置再盖一次。
+  声明了 `Group.reprobe` 的组（GitHub 与知识库）再重探那一侧：末 4 位、克隆在不在是探针读来的。
 - 日志里只记改了哪一组的哪几项，**不记值**。
 
 **页面这一侧的表单**是 `page/form.js` 的 `settingsForm(host, S, send, on)`：`show(描述)` 按 `GET /api/settings/<组>` 的回答画，
 页面里没有任何一项设置的名字。
 
-- 八种控件：开关（`role="switch"` 的复选框）、下拉、可自填的下拉（值不在可选值里就自动打开自填框）、数字、单行文本、长文本、
+- 九种控件：开关（`role="switch"` 的复选框）、下拉、可自填的下拉（值不在可选值里就自动打开自填框）、数字、单行文本、长文本、
   一行一个的列表（`lines`：值是字符串列表，框里一行一项；存的时候每行去掉首尾空白、空行不要，打回原样不算改过）、
   记录表（`records`：值是字典的列表，描述里的 `fields` 是列；一行一条，「加一行」「×」删行，整张表一个「保存」；草稿是一组对象，
-  第一次改时从当前值复制；存的时候每个字段去首尾空白、全空的行不要，和服务那边 `_as_stored` 一样，打回原样不算改过）。
+  第一次改时从当前值复制；存的时候每个字段去首尾空白、全空的行不要，和服务那边 `_as_stored` 一样，打回原样不算改过）、
+  密钥（`secret`：`type="password"`，框永远是空的，旁边写「已保存 · 末 4 位」；填了点「保存」才替换，存上就从页面上清掉）。
   下拉的可选值可以是整数（详情卡文字大小 85 / 100 / 115 / 130）：`<option>` 的值只能是字串，提交时按 `choices` 换回声明的那个值，
   服务那边按类型校验（字串 `"115"` 是 `not_a_choice`）。
   收在「高级」里的折起来，标出有几项。每个控件都有 `<label for>` 指着它；状态行是 `role="status"`。
@@ -512,6 +518,10 @@ sequenceDiagram
 `cancelled` / `unusable`（不是图）/ `busy`（对话框已经开着）。能收下什么由那一项的 `live_choices` 说了算——只有默认头像、在用的和刚挑的
 那一张，页面自己编一个路径交上来是 `not_a_choice`。一项要不止一个按钮时写进 `Setting.more_actions`（「打开文件夹」）；按钮和回答的文字
 按动作名取（`form_<动作名>`、`form_<动作名>_<回答>`），没有就用试听的那几句。守卫：`tests/test_island_icon_pick.py`。
+
+**检查 GitHub Token（2026-12-23，`check_vault`）**：Token 旁边的「检查」。处理器 `actions.check_vault` 标 `off_gui`，只回界面线程读一下克隆目录，
+再按**存着的** Token 跑 `pet/github_check.py`；页面打了一半、还没存的不参与，也不会随请求带过来。回 `works` / `read_only` / `rejected` /
+`hidden` / `no_token` / `no_clone` / `not_github` / `unreachable` / `busy`，各有一句话。结果不落盘，图上仍写着「平时不探测」。
 
 ```mermaid
 flowchart LR

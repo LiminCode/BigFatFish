@@ -89,7 +89,7 @@ flowchart TD
 
 配置键 `config_backup`：`auto`（默认 `False`）、`repo`（默认空 = 用个人知识库克隆的 origin，`config_backup.clone_repo` 直接读 `.git/config`）、
 `path`（默认 `.big-fat-fish/config.json`）。脏值归一化：字符串布尔、网址形式的仓库、带 `..` 的路径回默认。
-Token 与知识库同步 / GitHub 连接器共用（钥匙串 `connector/github`），设置页上刚填未保存的也算。
+Token 与知识库同步 / GitHub 连接器共用（钥匙串 `connector/github`），在配置全景「GitHub 与知识库」那一组里存，存上了才算数。
 
 - **立即备份**：先把表单保存到盘上，再上传盘上那份；远端内容逐字节相同就不提交。
 - **坏的本机文件绝不上传**：不是 JSON 对象就报错，远端不动。

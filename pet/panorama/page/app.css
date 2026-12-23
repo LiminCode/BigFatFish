@@ -207,7 +207,7 @@ aside>*{flex:none}
 .sform .flabel small{color:var(--m-muted);font-size:11.5px;line-height:1.45}
 .sform .fctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px;justify-content:flex-end}
 .sform .stacked .fctl{justify-content:stretch}
-.sform select,.sform input[type=text],.sform input[type=number],.sform textarea{background:var(--m-field);color:var(--m-text);
+.sform select,.sform input[type=text],.sform input[type=password],.sform input[type=number],.sform textarea{background:var(--m-field);color:var(--m-text);
   border:1px solid var(--m-field-border);font:inherit;font-size:12.5px;padding:5px 8px}
 .sform select{min-width:140px}.sform input[type=number]{width:90px}.sform input.fcustom{width:180px}
 .sform .funit{color:var(--m-muted);font-size:12px}
@@ -227,6 +227,9 @@ aside>*{flex:none}
 .sform input[type=checkbox][role=switch]:checked::after{transform:translateX(18px);background:#fff}
 .sform input[type=checkbox][role=switch]:focus-visible{outline:2px solid var(--m-accent);outline-offset:2px}
 .sform .fbtns{display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%}
+.sform .frow:not(.stacked) .fbtns{justify-content:flex-end}
+.sform .f-text input[type=text],.sform input[type=password]{width:260px;max-width:100%;box-sizing:border-box}
+.sform .f-secret .fctl{max-width:380px}.sform .f-secret .fbtns{width:auto}
 .sform .ghost-btn{background:transparent;border:1px solid var(--m-field-border);color:var(--m-text)}
 .sform .fnote,.sform .fdirty{font-size:11.5px;color:var(--m-muted)}.sform .fdirty{color:var(--warn)}
 .sform .ferr{grid-column:1/-1;margin:0;font-size:11.5px;color:var(--bad)}

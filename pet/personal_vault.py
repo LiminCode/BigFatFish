@@ -26,6 +26,8 @@ from . import work_briefing as wb
 from . import work_notes as wn
 
 CONFIG_KEY = "personal"
+#: 钥匙串里 GitHub Token 的条目名：同步、随手记推送、配置备份和聊天连接器共用这一个
+GITHUB_TOKEN_REF = "connector/github"
 #: 克隆里放公司知识库镜像的那个顶层目录（WSL 那边的 git 钩子单向写进来）
 WORK_MIRROR_DIR = "4-Work"
 OLD_COPY_DIR = "knowledge-base"

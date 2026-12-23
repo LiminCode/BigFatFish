@@ -17,12 +17,12 @@ from __future__ import annotations
 
 from urllib.parse import urlparse
 
+from ..personal_vault import GITHUB_TOKEN_REF
 from . import models as _models
 from .anthropic_provider import _ANTHROPIC_HOST, uses_anthropic
 
 GITHUB_MCP_URL = "https://api.githubcopilot.com/mcp/readonly"
 GITHUB_SERVER_NAME = "github"
-GITHUB_TOKEN_REF = "connector/github"
 
 
 def stored_token() -> str:

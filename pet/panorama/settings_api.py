@@ -13,13 +13,22 @@
 5. 每一项改动过设置表和功能自己的校验吗（``invalid`` / 422，指出是哪几项）——见 ``settings_table.check_changes``；
 6. ``set`` + ``save``；存不上就把内存里的值退回去（``save_failed`` / 500）；
 7. 记审计。
+
+**密钥走岔路**（``secret`` 控件，ADR 0033）：前四步一样，之后不碰配置，直接存进系统钥匙串，存不进回 ``secret_store`` / 500。
+它只进不出：描述里只有「有没有、末 4 位」，审计只记「改过」，错误里不带提交的值。一次请求只许改这一项
+（和别的一起交是 ``bad_request``）：钥匙串和配置文件是两处，存了一半说不清楚。
 """
 from __future__ import annotations
 
 import copy
+from typing import Callable
 
 from .. import settings_table as st
 from ..i18n import t
+from .probes import secret_tail
+
+SecretGet = Callable[[str], str]
+SecretSet = Callable[[str, str], bool]
 
 
 class Busy(Exception):
@@ -57,19 +66,21 @@ def _choices(setting: st.Setting, current) -> tuple[list, list[str]]:
     return choices, [*(_text(named.get(value, "")) for value in setting.choices), *(label for _value, label in live)]
 
 
-def describe(group: st.Group, raw) -> dict:
-    """页面画这一组表单要的全部东西：每一项用什么控件、叫什么、现在是什么值、默认是什么，外加这一组的版本。"""
+def describe(group: st.Group, raw, secret_get: SecretGet | None = None) -> dict:
+    """页面画这一组表单要的全部东西：每一项用什么控件、叫什么、现在是什么值、默认是什么，外加这一组的版本。
+    密钥只说有没有和末 4 位（``secret``），值永远是空串；没给 ``secret_get`` 就当没有。"""
     effective = group.normalize(raw)
     current, default = st.values(group, raw), st.defaults(group)
     available = st.is_available(group)
-    offered = {setting.id: _choices(setting, current[setting.id]) for setting in st.shown(group)}
+    offered = {setting.id: _choices(setting, current.get(setting.id)) for setting in st.shown(group)}
     return {
         "group": group.id, "title": _text(group.title_key), "zone": group.zone, "available": available,
         "unavailable": "" if available else _text(group.unavailable_text), "help": _text(group.help),
         "version": st.version(group, raw),
         "settings": [{
             "id": setting.id, "control": setting.control, "title": _text(st.title_key(group, setting)),
-            "hint": _text(st.hint_key(group, setting)), "value": current[setting.id], "default": default[setting.id],
+            "hint": _text(st.hint_key(group, setting)), "value": current.get(setting.id, ""), "default": default.get(setting.id, ""),
+            "secret": secret_tail(secret_get(setting.secret) if secret_get else "") if setting.secret else None,
             "choices": offered[setting.id][0], "commit": setting.commit_policy, "disclosure": setting.disclosure,
             "depends_on": setting.depends_on, "builtin": setting.builtin(effective) if setting.builtin else None,
             "min": setting.bounds[0] if setting.bounds else None, "max": setting.bounds[1] if setting.bounds else None,
@@ -81,12 +92,13 @@ def describe(group: st.Group, raw) -> dict:
     }
 
 
-def read(config, group_id: str) -> dict:
+def read(config, group_id: str, *, secret_get: SecretGet | None = None) -> dict:
     group = _group(group_id)
-    return describe(group, st.stored(group, config))
+    return describe(group, st.stored(group, config), secret_get)
 
 
-def write(config, group_id: str, body, *, audit, source: str = "page") -> dict:
+def write(config, group_id: str, body, *, audit, source: str = "page", secret_get: SecretGet | None = None,
+          secret_set: SecretSet | None = None) -> dict:
     """按页面提交的 ``{"base": 版本, "changes": {项: 值}}`` 改这一组。成功返回新的描述，外加 ``changed``（真的变了的那几项）。"""
     group = _group(group_id)
     if not isinstance(body, dict) or not isinstance(body.get("base"), str) or not isinstance(body.get("changes"), dict) \
@@ -95,9 +107,13 @@ def write(config, group_id: str, body, *, audit, source: str = "page") -> dict:
     config.reload()                                         # 先吸收盘上别的进程存下的改动
     raw = st.stored(group, config)
     if body["base"] != st.version(group, raw):
-        raise SettingsError(409, "stale", current=describe(group, raw))
+        raise SettingsError(409, "stale", current=describe(group, raw, secret_get))
     if not st.is_available(group):
         raise SettingsError(409, "unavailable")
+    secret = next((setting for setting in group.settings if setting.secret and setting.id in body["changes"]), None)
+    if secret is not None:
+        changed = _write_secret(group, secret, body["changes"], audit, source, secret_get, secret_set)
+        return {"changed": changed, **describe(group, raw, secret_get)}
     new_raw, errors = st.check_changes(group, raw, body["changes"])
     if errors:
         raise SettingsError(422, "invalid", errors=errors)
@@ -110,4 +126,20 @@ def write(config, group_id: str, body, *, audit, source: str = "page") -> dict:
             st.store(group, config, previous, changed)      # 没存上：内存里的值退回去，免得运行中的功能用上没落盘的设置
             raise SettingsError(500, "save_failed")
         audit.append([{"group": group.id, "setting": key, "old": before[key], "new": after[key], "source": source} for key in changed])
-    return {"changed": changed, **describe(group, st.stored(group, config))}
+    return {"changed": changed, **describe(group, st.stored(group, config), secret_get)}
+
+
+def _write_secret(group: st.Group, setting: st.Setting, changes: dict, audit, source: str, secret_get: SecretGet | None,
+                  secret_set: SecretSet | None) -> list[str]:
+    if len(changes) != 1:
+        raise SettingsError(400, "bad_request")
+    code = st.check_secret(changes[setting.id])
+    if code:
+        raise SettingsError(422, "invalid", errors=[{"id": setting.id, "code": code}])
+    value = changes[setting.id].strip()
+    if secret_get is not None and secret_get(setting.secret) == value:
+        return []
+    if secret_set is None or not secret_set(setting.secret, value):
+        raise SettingsError(500, "secret_store")
+    audit.append([{"group": group.id, "setting": setting.id, "secret": "changed", "source": source}])
+    return [setting.id]

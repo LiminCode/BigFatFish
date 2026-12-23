@@ -63,6 +63,12 @@ def _secret_get(ref: str) -> str:
     return SecretStore().get(ref)
 
 
+def _secret_set(ref: str, value: str) -> bool:
+    from ..chat.models import SecretStore
+
+    return bool(SecretStore().set(ref, value))
+
+
 def _known_group(group_id: str) -> bool:
     """这个组 id 在设置表里吗（网址里只放认识的组名）。"""
     from .. import settings_table
@@ -97,7 +103,8 @@ class PanoramaService(QObject):
     GUI_TIMEOUT = 10.0                       # 请求线程等界面线程办一件事，最多等这么久
 
     def __init__(self, config, *, health: Callable[[], tuple[str, str]] | None = None,
-                 secret_get: Callable[[str], str] | None = None, windows: Callable[..., dict] | None = None,
+                 secret_get: Callable[[str], str] | None = None, secret_set: Callable[[str, str], bool] | None = None,
+                 windows: Callable[..., dict] | None = None,
                  wsl: Callable[[], dict] | None = None, write: Callable[[dict, Path], Path] | None = None,
                  open_page: Callable[[str], object] | None = None, open_app: Callable[[str], bool] | None = None,
                  spawn: Callable | None = None,
@@ -108,6 +115,7 @@ class PanoramaService(QObject):
         self._config = config
         self._health = health or (lambda: ("unknown", ""))
         self._secret_get = secret_get or _secret_get
+        self._secret_set = secret_set or _secret_set        # 页面上存密钥（只进不出，ADR 0033）
         self._windows = windows or probes.windows_side
         self._wsl = wsl or probes.wsl_side
         self._write = write or (lambda facts, out_dir: render.write(sources.build(facts), out_dir))
@@ -335,7 +343,7 @@ class PanoramaService(QObject):
         return self._audit
 
     def read_settings(self, group_id: str) -> dict:
-        return self.on_gui(lambda: settings_api.read(self._config, group_id))
+        return self.on_gui(lambda: settings_api.read(self._config, group_id, secret_get=self._secret_get))
 
     def write_settings(self, group_id: str, body) -> dict:
         return self.on_gui(lambda: self._write_settings(group_id, body))
@@ -421,7 +429,8 @@ class PanoramaService(QObject):
 
     def _write_settings(self, group_id: str, body) -> dict:
         """（界面线程）改一组设置。真的改了东西之后：跑应用链，再把图上的功能磁贴换成新值发布出去。"""
-        out = settings_api.write(self._config, group_id, body, audit=self._audit_log())
+        out = settings_api.write(self._config, group_id, body, audit=self._audit_log(), secret_get=self._secret_get,
+                                 secret_set=self._secret_set)
         if out["changed"]:
             log.info("配置全景：改了设置 %s（%s）", group_id, "、".join(out["changed"]))      # 只记是哪几项，不记值
             if self._apply is not None:
@@ -431,6 +440,9 @@ class PanoramaService(QObject):
                     log.exception("配置全景：应用设置改动时出错")
             self._settings_dirty = self._busy       # 有一轮采集正在路上：它是拿旧设置开的头，回来时要再盖一次
             self._republish()
+            side = settings_api.st.group(group_id).reprobe
+            if side:                                # 磁贴上写的是探针读来的（末 4 位、克隆在不在）：只重画功能不会变
+                self.refresh(side)
         return out
 
     def _republish(self) -> None:

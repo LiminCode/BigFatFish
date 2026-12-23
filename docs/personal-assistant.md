@@ -8,6 +8,7 @@
 
 | 文件 | 职责 |
 |---|---|
+| `pet/github_check.py` | 零 Qt。「检查」：克隆在不在、存着的 Token 看不看得到这个仓库、让不让推（问推送协议的第一步，什么都不传） |
 | `pet/personal_vault.py` | 零 Qt、不导入 `pet.chat`。配置键 `personal`、Windows 的 git（`run_git` / `token_env` / `sync_path`）、`obsidian_vault_uri` |
 | `pet/capture_inbox.py` | 零 Qt、不调 AI、不碰 git。随手记写进收件箱：`write_capture`（一条一个文件 + 图片）、`decode_images`（页面发来的图）、`commit_message` |
 | `pet/capture_organize.py` | 零 Qt。随手记的整理：配置键 `capture`、`pending`、`build_request`、`shape`（收模型的输出）/ `apply`（落盘）、`run`（一次运行）、整理不了的记录 `capture-organize.json` |
@@ -58,7 +59,7 @@ sequenceDiagram
 - **谁在处理**：「AI 对话」里当前的 Anthropic 服务商（个人 key），经 `anthropic_provider.complete` 无头地一问一答 + 本地工具
   循环，不带任何连接器。当前服务商不是 Claude 通道、或克隆目录不存在，直接报错不生成。模型与思考强度可单独选，
   留空 = 跟「AI 对话」一致。
-- **设置在配置全景上改**：点「个人助理」磁贴的「设置」（开关、克隆目录、几点、模型、思考强度）。流程说明也在那张表单上，设置窗口那一节只剩跳转。
+- **设置在配置全景上改**：点「个人助理」磁贴的「设置」（开关、几点、模型、思考强度）。流程说明也在那张表单上，设置窗口那一节只剩跳转。
   以前设置窗口在没有 Windows git 时会在开关旁提示「推不上去」，页面上没有这句；简报照常能用，推送失败会在推送那一步报。
 - **生成前先拉取**：在克隆里 `git pull`（失败不挡生成，原因记进 `pull_note`）。聊天读的是同一个克隆，但聊天不拉取。
 - **只读 + 拒绝名单**：和聊天共用 `KnowledgeBase`，登录 / 密码类路径读不到也搜不到（见下面「知识库」）；`4-Work/` 个人简报读得到，
@@ -137,7 +138,7 @@ sequenceDiagram
   整理不了的）东西才跑，空的连运行记录都不写；配置全景随手记磁贴上的「现在整理」开关关着也跑。git 和随手记推送共用
   `PersonalService.git_lock`（改走同步器的那把锁是路线图另一项）。
 - **设置在配置全景上**（`capture` 组，生来就在页面上）：开关（默认开）、等几分钟、一次最多几条、模型 / 思考强度（空 = 跟 AI 对话）、
-  提示词模板（`{rules}` `{capture}` `{file}` `{now}`，留空用内置）。仓库在哪仍是个人助理那一组的「仓库副本目录」。
+  提示词模板（`{rules}` `{capture}` `{file}` `{now}`，留空用内置）。仓库在哪见「GitHub 与知识库」那一组的克隆目录。
 - **量级**（2026-11-25 实测，claude-opus-5-5 · medium）：一条带一张截图约 20 秒、3 轮工具、输入约 1.7 万 token、输出约 950。
   每小时兜底那一下只列目录（5 条时 0.17 毫秒），收件箱空或全是整理不了的就不调模型。
 - 日志和运行记录只记条数、用时、token、提交号；标题和正文只在提交说明和笔记里（都在私有库）。
@@ -188,7 +189,7 @@ sequenceDiagram
   （经第三方网关访问 Claude 时不挂，Token 不交给网关）、钥匙串里有 Token。否则返回空列表，请求与没有连接器时逐字段相同。
 - **只在两个交互式对话入口生效**（`chat/widgets.py`、`quick_chat.py`，发送前就地给 `ProviderConfig`
   填运行期字段）。Agent 联动这类后台请求不挂。
-- **Token 不落盘**：只在系统钥匙串（`connector/github`）；`ProviderConfig.mcp_servers` / `client_tools` 是运行期字段，
+- **Token 不落盘**：只在系统钥匙串（`connector/github`），在配置全景「GitHub 与知识库」那一组里存（[ADR 0033](adr/0033-secrets-go-in-through-the-page.md)）；`ProviderConfig.mcp_servers` / `client_tools` 是运行期字段，
   `to_dict()` 里剔除。
 - **缓存断点为什么单独打在 toolset 上**：GitHub 默认只读工具集的定义约 1.23 万 token，每次采样都带。只开顶层的自动缓存时，
   两条不相关的消息之间不命中（实测 `cache_read=0`）——自动缓存只在整段前缀末尾写一条记录，而前缀里有系统提示和消息。在
@@ -203,7 +204,7 @@ sequenceDiagram
 ### 知识库（聊天里查个人知识库）
 
 - **读的就是本机的 git 克隆**（2026-12-23，[ADR 0032](adr/0032-chat-reads-the-vault-clone.md)；之前是每天下载的一份 zip 副本）：目录是
-  「个人助理」那组的 `repo_dir`，和个人简报、随手记同一个。聊天不碰 git、不联网；克隆多新由[知识库同步](vault-sync.md)管，
+  「GitHub 与知识库」那组的 `repo_dir`，和个人简报、随手记同一个。聊天不碰 git、不联网；克隆多新由[知识库同步](vault-sync.md)管，
   用法说明里写着「最近一次和 GitHub 对过」的时间（`personal_vault.remote_contact`，只看文件时间）。
 - **拒绝名单在读取器里**（`KnowledgeBase.denied`），聊天、个人简报、随手记整理都绕不过：点开头的目录和文件；名叫 login、9-assets
   的目录；路径里带 pass / secret / token / credential / 密码 / 口令 / 密钥 / 凭据的。读不到、列不出、搜不着。
@@ -283,12 +284,12 @@ sequenceDiagram
 |---|---|
 | 开着连接器后**所有**对话都报 400「连接器出错」 | Token 失效 / 被撤销，或 beta 接口变了。先关掉连接器开关确认普通对话恢复，再换 Token |
 | 问 GitHub 的事，回答「我连不上你的账号」 | 没挂上：开关关着、不是直连 `api.anthropic.com`（走了网关）、钥匙串里没有 Token，或问的入口不是三个交互式对话 |
-| 问个人的事，回答「能告诉我是哪个仓库吗」 | 知识库工具没带上：开关关、不是 Claude 通道、或「个人助理」里的仓库副本目录不是 git 克隆（设置页的开关说明会写） |
+| 问个人的事，回答「能告诉我是哪个仓库吗」 | 知识库工具没带上：开关关、不是 Claude 通道、或「GitHub 与知识库」里的克隆目录不是 git 克隆（设置页的开关说明会写；那一组的「检查」也会说） |
 | 聊天说某个文件「不在可读范围内」 | 拒绝名单：登录 / 密码类路径、点开头的路径、`4-Work/`。名字碰巧带这些字的普通笔记也会挡，改个名就能读 |
 | 回答里引用的事情是过时的 | 克隆没跟上：看配置全景个人知识库磁贴的「落后」和核对时间，点「现在同步」，或打开「知识库定时同步」 |
 | 同步 / 推送突然变慢或超时 | 下载走系统代理，先怀疑代理 / VPN |
 | 个人简报报「不是 Claude 通道」 | 「AI 对话」当前服务商不是 Anthropic；个人简报只走 Claude |
-| 随手记「没推上去」，原因末尾有 `[token scopes: …]` | 钥匙串里的 Token 对这个仓库没有推送权限；换 Token，或在 Git Credential Manager 弹出的窗口里登录一次 |
+| 随手记「没推上去」，原因末尾有 `[token scopes: …]` | 钥匙串里的 Token 对这个仓库没有推送权限（配置全景「GitHub 与知识库 → 检查」会说「能读不能写」）；换 Token，或在 Git Credential Manager 弹出的窗口里登录一次 |
 | 「在 Obsidian 打开」只开了文件夹 | 克隆目录没登记成库 |
 | 贴图后状态行说「图片读不出来」 | 不是 PNG / JPEG / WebP / GIF（例如 HEIC、SVG），或文件头和类型对不上；转成 PNG / JPEG 再贴 |
 | 换了角色后肥鱼不认识我了 | 个人信息写在设置页 System Prompt 里，被角色包自带的人设整段顶替；挪到「关于我」 |

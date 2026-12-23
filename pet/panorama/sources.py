@@ -724,7 +724,7 @@ def repositories(g: Graph, f: dict) -> None:
     personal, work = f["personal_vault"], f["work_vault"]
     g.node("gh_personal", "cloud_personal", 3, "repo", L("node.github", owner=_owner(personal["remote"]) or L("zone.personal")),
            L("key.token_tail", tail=token["tail"]) if token["present"] else L("key.no_token"), "ok" if token["present"] else "warn", "big",
-           icon="github", lines=[L("github.personal_uses")],
+           icon="github", lines=[L("github.personal_uses")], settings="vault",
            facts=[[L("fact.fish_token"), L("key.token_where") if token["present"] else L("none")],
                   [L("fact.github_connector"), L("switch.on") if chat["github_connector"] else L("switch.off")],
                   [L("fact.config_backup"), L("backup.value", repo=backup.get("repo") or L("backup.same_repo"), path=backup.get("path", ""),
@@ -734,7 +734,7 @@ def repositories(g: Graph, f: dict) -> None:
 
     def vault(node_id: str, column_: int, title: str, info: dict, push: str, check: dict | None = None,
               sync: dict | None = None, last: dict | None = None, more: list | None = None, region: str = "win",
-              src: dict | None = None, extra: list | None = None, heading: str = "") -> str:
+              src: dict | None = None, extra: list | None = None, heading: str = "", settings: str = "") -> str:
         """一个克隆的磁贴；返回它到 GitHub 那条线该是什么状态（``""`` = 没有特别要说的，按调用方的默认）。
 
         领先 / 落后是按上一次碰到远端时的样子算的，所以**没核对过、核对得太久、或最近一次没连上，就不许显示绿色**：
@@ -743,10 +743,10 @@ def repositories(g: Graph, f: dict) -> None:
         已经知道有差距（领先或落后）时照旧是「要处理」——知道的坏消息比不知道更该先看见。
 
         正面的 ``face`` 是「时间轴」：每个克隆的提交都在那一页上。``region`` / ``src``：WSL 里的克隆落在 WSL 那一格，
-        指向 WSL 里的路径；``extra`` 是再补的几行事实。"""
+        指向 WSL 里的路径；``extra`` 是再补的几行事实；``settings``：详情里「设置」按钮开哪一组。"""
         source_ = src or _src(info["path"])
         if not info["exists"]:
-            g.node(node_id, region, column_, "repo", title, L("missing_dir"), "bad", anchor="bottom", heading=heading,
+            g.node(node_id, region, column_, "repo", title, L("missing_dir"), "bad", anchor="bottom", heading=heading, settings=settings,
                    facts=[[L("fact.push_via"), push]], source=source_)
             return ""
         unpushed, behind, dirty = info.get("unpushed"), info.get("behind"), info.get("dirty")
@@ -758,7 +758,7 @@ def repositories(g: Graph, f: dict) -> None:
         g.node(node_id, region, column_, "repo", title,
                " · ".join(part for part in (L("vault.sub", ahead=short(unpushed), behind=short(behind)),
                                             L("vault.sub_dirty") if dirty else "") if part),
-               "warn" if gap else "unknown" if stale else "ok", anchor="bottom", heading=heading,
+               "warn" if gap else "unknown" if stale else "ok", anchor="bottom", heading=heading, settings=settings,
                lines=[L("vault.check_failed") if failed else L("vault.checked", when=checked[5:]) if checked else L("vault.never_checked")],
                actions=[action for action in (check, sync, *(more or [])) if action],   # more：详情里再多放的动作（「时间轴」）
                face=TIMELINE_ACTION,
@@ -792,7 +792,7 @@ def repositories(g: Graph, f: dict) -> None:
         return "warn" if gap else "unknown" if stale else ""
 
     personal_line = vault("vault_personal", CLONES_COLUMN_WIN, L("node.vault", name=_folder(personal["path"])), personal, L("vault.push_windows"),
-                          heading=L("heading.clones"),
+                          heading=L("heading.clones"), settings="vault",
                           check={"name": "check_remote", "words": "check", "ask": False, "body": {"repo": "personal"}},
                           sync={"name": "sync_vault", "words": "sync", "body": {"repo": "personal"}},
                           more=[TIMELINE_ACTION], last=(f.get("vault_sync") or {}).get("personal"))

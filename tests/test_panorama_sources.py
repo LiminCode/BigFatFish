@@ -73,10 +73,9 @@ def test_a_feature_whose_settings_moved_to_the_page_opens_them_there_instead_of_
     from pet import settings_table
 
     graph = sources.build(samples.facts())
-    moved = {group.config_key: group.id for group in settings_table.GROUPS}
     for feature in features.FEATURES:
         node = _node(graph, f"f_{feature.id}")
-        group_id = feature.settings_group or moved.get(feature.config_key)
+        group_id = feature.settings_group or settings_table.group_for_config_key(feature.config_key)
         if group_id:
             assert node.get("settings") == group_id and "page" not in node, feature.id
             assert not feature.page, f"{feature.id}: 设置已经搬到页面上，别再指向设置窗口"
