@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """设置窗口里的「工作笔记」一节：设置已经搬到配置全景（ADR 0014，路线图 M4），这里只剩一行说明、一个跳过去的按钮
-和折叠的「这个功能怎么运作」说明（用户 2026-10-15：进设置页要带解释，免得日久忘了细节）。
+（「这个功能怎么运作」2026-12-22 也搬到了网页的设置面板里）。
 
 和工作简报、Slack 关注一样要守住「一项设置只有一个编辑入口」：设置窗口里没有这一组的控件，保存时也不碰 ``work_notes`` 这个键。
 """
@@ -75,25 +75,6 @@ def test_the_section_only_says_where_the_settings_went(tmp_path, monkeypatch):
         _close(dialog)
 
 
-def test_the_flow_still_lives_in_a_collapsed_section_with_formatted_text(tmp_path, monkeypatch):
-    from PySide6.QtCore import Qt
-
-    _config, dialog = _dialog(tmp_path, monkeypatch)
-    try:
-        section = dialog.work_notes_flow_section
-        assert section.toggle is not None and section.toggle.text() == "这个功能怎么运作"
-        assert not section.card.isVisibleTo(section), "默认收起"
-        section.toggle.setChecked(True)
-        assert section.card.isVisibleTo(section), "点一下展开"
-        label = dialog.work_notes_flow_label
-        assert label.textFormat() == Qt.TextFormat.RichText and label.wordWrap()
-        for step in ("<b>", "1.", "2.", "3.", "4.", "5.", "只读", "Obsidian", "AI-Base-Memory", "token"):
-            assert step in label.text(), step
-        assert _page_of(dialog, "work_notes_flow") == "简报与笔记"
-    finally:
-        _close(dialog)
-
-
 def test_the_button_asks_the_fish_to_open_the_panorama_at_this_group(tmp_path, monkeypatch):
     config, dialog = _dialog(tmp_path, monkeypatch)
     try:
@@ -123,8 +104,5 @@ def test_the_section_speaks_english(tmp_path, monkeypatch):
     try:
         assert dialog.work_notes_open_panorama.text() == "Change them in Config panorama"
         assert "Work notes" in _row(dialog, "work_notes_moved").hint_label.text()
-        assert _row(dialog, "work_notes_flow").label.text().startswith("Expand to see")
-        assert "read-only" in dialog.work_notes_flow_label.text()
-        assert dialog.work_notes_flow_section.toggle.text() == "How it works"
     finally:
         _close(dialog)

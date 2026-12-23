@@ -18,7 +18,7 @@
 | `pet/work_notes.py` | 零 Qt。`Note`、Markdown 往返 `render` / `parse`、`summarize` / `apply_summary`、提醒、经 WSL 的 git（`sync_command`）、Obsidian 地址 |
 | `pet/work_notes_service.py` | `WorkNotesService(folder=, label=, pull_on_start=)`：落盘、后台总结、进程级 git 锁、每分钟 `check_reminders` |
 | `pet/work_notes_ui.py` / `pet/note_meta_bar.py` | `WorkNotesController`（提醒气泡；`open_report` 开浏览器里的笔记页；`slack=True` 是 Slack 存档那一份）；用量数字的缩写与悬停提示（`usage_values`，报告页 / 笔记页用） |
-| `pet/settings_work_briefing.py` / `settings_slack_watch.py` / `settings_work_notes.py` | 设置页「简报与笔记」里的三节，各带默认收起的「这个功能怎么运作」（`settings_help.help_section`）。**三节的设置都已经搬到[配置全景](config-panorama.md)**（声明在 `pet/settings_table.py`），设置窗口里只剩跳转那一行和流程说明 |
+| `pet/settings_table.py`（`work_briefing` / `slack_watch` / `work_notes` 三组） | 三个功能的设置，在[配置全景](config-panorama.md)上改；「这个功能怎么运作」也在那张表单上（`Group.help`，2026-12-22 从设置窗口搬来）。设置窗口「简报与笔记」每组只剩一行跳转 |
 | `pet/claude_hooks.py` | `run_wsl` / `wsl_exe`；`HEADLESS_ENV` 与 hook 脚本里认它的那一行 |
 
 ## 机制与不变量
@@ -230,8 +230,7 @@ flowchart LR
 - **Slack 关注不并进通知弹窗**：弹窗的来源是 Windows 通知中心，这里是模型判断，语义不同（见[通知](notifications.md)）。
 - **Slack 存档不自动让 Claude 再读一遍**：条目本身就是它的一句话总结，每条再总结都是一次真实调用；要的话手动「重新总结」。
 - **不绕过、不代答公司的 git 钩子**：它是公司账号上的合规检查，肥鱼只负责把原因说清、把路指明。
-- **流程说明用设置页的折叠节，不用悬停提示**：Qt 的 tooltip 不按富文本排版。折叠节里的说明标签必须保持
-  `objectName=settingHint`，改名后样式表颜色规则不命中，会变成白字白底。
+- **流程说明在设置表单上，默认收着**：是一段带排版的长文，悬停提示放不下。功能的流程变了，要一起改 `*.flow_tooltip` / `slack.notes.flow` 这几段文字。
 - 简报不做成表格（窗口窄时标题列被挤成一字一行）；岛的展开卡片里不放简报全文。
 
 ## 外部格式依赖

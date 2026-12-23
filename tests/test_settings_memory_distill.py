@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """设置窗口里的「会话记忆蒸馏」一节：设置已经搬到配置全景（ADR 0014，路线图 M4），分成「抽取与个人侧」「公司侧」两组，
-这里只剩两行说明、两个跳过去的按钮和折叠的「这个功能怎么运作」说明。
+这里只剩两行说明、两个跳过去的按钮（流程说明 2026-12-22 也搬到了网页）。
 
 和前面几组一样要守住「一项设置只有一个编辑入口」：设置窗口里没有这两组的控件，保存时也不碰 ``memory_distill`` 这个键。
 """
@@ -73,17 +73,6 @@ def test_the_section_only_says_where_the_settings_went(tmp_path, monkeypatch):
             hint = _row(dialog, f"{group_id}_moved").hint_label.text()
             assert "会话记忆蒸馏" in hint and words in hint and "配置全景" in hint
             assert getattr(dialog, f"{group_id}_open_panorama").text() == "到配置全景里改"
-    finally:
-        _close(dialog)
-
-
-def test_the_flow_still_lives_in_a_collapsed_section(tmp_path, monkeypatch):
-    _config, dialog = _dialog(tmp_path, monkeypatch)
-    try:
-        section = dialog.distill_flow_section
-        assert section.toggle is not None and not section.card.isVisibleTo(section), "默认收起"
-        assert "<b>" in dialog.distill_flow_label.text() and "抽取" in dialog.distill_flow_label.text()
-        assert _page_of(dialog, "distill_flow") == "简报与笔记"
     finally:
         _close(dialog)
 

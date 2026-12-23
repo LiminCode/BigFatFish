@@ -233,6 +233,8 @@ aside>*{flex:none}
 .sform .frow.bad select,.sform .frow.bad input,.sform .frow.bad textarea{border-color:var(--bad)}
 .sform .fadv{align-self:flex-start;margin-top:10px;background:none;border:0;padding:4px 0;color:var(--m-accent);font:inherit;font-size:12.5px;cursor:pointer}
 .sform .fadv:focus-visible{outline:2px solid var(--m-accent)}
+.sform .fhow{margin:0 0 6px}
+.sform .fhelp{margin:0 0 10px;padding:10px 14px;background:var(--m-field);color:var(--m-text);font-size:12.5px;line-height:1.7;overflow-wrap:anywhere}
 @media (prefers-reduced-motion: reduce){.sform input[type=checkbox][role=switch],.sform input[type=checkbox][role=switch]::after{transition:none}}
 /* 记忆一览：和文件查看面板同一张纸的样子，压在它下面一层（从这里点「查看」时文件面板盖在上面） */
 .memory{z-index:39}

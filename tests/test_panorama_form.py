@@ -538,3 +538,32 @@ def test_a_switch_that_is_off_greys_everything_behind_it_not_just_the_next_one(e
     rows["count"]["depends_on"] = "inner"
     html = _run(engine, desc, [], "")["html"]
     assert 'data-set="count" value="3" disabled' in html
+
+
+# ───────────────────────── 这个功能怎么运作 ─────────────────────────
+
+def test_a_group_can_carry_an_explanation_that_stays_folded_until_asked(engine):
+    """说明默认收着，点一下展开；存一项（整张重画）之后还开着。只认 <b> 和 <br>，别的照样转义。"""
+    help_text = "<b>流程</b><br>1. 读 & 写 <img src=x onerror=1>"
+    desc = {**_desc(), "help": help_text}
+    folded = _run(engine, desc, [], "")["html"]
+    assert "这个功能怎么运作" in folded and 'data-help="" aria-expanded="false"' in folded and "流程" not in folded.replace("流程图", "")
+    opened = _run(engine, desc, [], "fire('click', {help: ''});")["html"]
+    assert 'aria-expanded="true"' in opened
+    assert "<b>流程</b><br>1. 读 &amp; 写 &lt;img src=x onerror=1&gt;" in opened
+    saved = _run(engine, desc, [{"status": 200, "body": {**desc, "version": "v2"}}], "fire('click', {help: ''}); fire('change', {set: 'on'}, '', true);")["html"]
+    assert "<b>流程</b>" in saved and "已保存" in saved
+    assert "data-help" not in _run(engine, _desc(), [], "")["html"], "没有说明的组不出这一行"
+
+
+@pytest.mark.parametrize("language, words", [("zh", ("只读", "Claude")), ("en", ("read-only", "Claude"))])
+def test_the_briefing_groups_explain_how_they_work(language, words):
+    """这几段原来只在 Qt 设置窗口里；窗口那边删了，网页上就必须有。"""
+    i18n.set_language(language)
+    for group_id in ("work_briefing", "slack_watch", "work_notes", "personal"):
+        text = api.describe(st.group(group_id), None)["help"]
+        assert all(word in text for word in words), group_id
+        assert "简报窗口" not in text and "briefing window" not in text, "Qt 的简报窗口 2026-11-21 就删了"
+    for group_id in ("distill_personal", "distill_work"):
+        assert "<b>" in api.describe(st.group(group_id), None)["help"]
+    assert api.describe(st.group("general"), None)["help"] == ""

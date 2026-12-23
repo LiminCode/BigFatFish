@@ -85,11 +85,11 @@ def _split(markup: str, folder: str = FOLDER) -> tuple[dict, dict, dict]:
 
 # ───────────────────────── 图 ─────────────────────────
 
-def test_the_fishs_own_settings_live_in_one_folder_at_the_end_of_its_column():
+def test_the_fishs_own_settings_live_in_one_folder_right_below_its_tile():
     graph = _graph()
     column = [n["id"] for n in graph["nodes"] if (n["region"], n["col"]) == ("win", 2)]
     assert {"f_general", "f_voice_chime", "f_link_sounds", "f_session_fish", "f_session_history", "f_notifications", "f_island"} == set(_kids(graph))
-    assert column[column.index(FOLDER) + 1:] == _kids(graph), "它排在这一列最后，子磁贴按功能表的先后"
+    assert column[column.index(sources.FISH_NODE):][:9] == [sources.FISH_NODE, FOLDER, *_kids(graph)], "紧挨着「大肥鱼」那一条，子磁贴按功能表的先后"
     folder = next(n for n in graph["nodes"] if n["id"] == FOLDER)
     assert folder["folder"] is True and folder["title"] == "大肥鱼设置" and "7" in folder["sub"]
 
@@ -123,6 +123,13 @@ def test_long_text_and_reading_are_cards_inside_the_voice_tile():
 
 
 # ───────────────────────── 悬浮面板 ─────────────────────────
+
+def test_the_settings_folder_is_drawn_directly_below_the_fish(engine):
+    tiles = _split(_page(engine, "")["map"])[0]
+    fish, folder = tiles[sources.FISH_NODE], tiles[FOLDER]
+    between = [node for node, (x, y, *_rest) in tiles.items() if x == fish[0] and fish[1] < y < folder[1]]
+    assert folder[0] == fish[0] and folder[1] > fish[1] and between == []
+
 
 def test_the_tiles_inside_take_no_room_on_the_map(engine):
     """有没有子磁贴，整张图（大小、每块磁贴、每条线）都一样。"""

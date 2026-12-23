@@ -130,6 +130,7 @@ class Group:
     available: Callable[[], bool] | None = None     # 这台机器上用不用得了；None = 总能用
     unavailable_text: str = ""              # 用不了时的说明（文案键）
     not_editable: dict = field(default_factory=dict)    # normalize 给出、但有意不放到页面上改的键 → 为什么
+    help: str = ""                          # 「这个功能怎么运作」（文案键）：表单上默认收着的一段，只认 <b> 和 <br>
     flat: bool = False                      # 平铺：每一项是 config.json 的一个顶层键（id = 键名），见模块说明
 
 
@@ -574,7 +575,7 @@ GROUPS: tuple[Group, ...] = (
         # 额外放行的工具：连接器换名 / 多一条时用户自己补一行；写入过 normalize_tools（只认 mcp__ 开头的名字或 * 结尾的前缀）
         Setting("extra_allowed_tools", "lines", disclosure="advanced", text="briefing.settings.extra_tools",
                 hint="briefing.settings.extra_tools_hint"),
-    ), title_key="briefing.settings.section", available=lambda: bool(claude_hooks.wsl_exe()),
+    ), title_key="briefing.settings.section", help="briefing.settings.flow_tooltip", available=lambda: bool(claude_hooks.wsl_exe()),
         unavailable_text="briefing.settings.no_wsl"),
     # Slack 关注：电脑在用时每隔一阵让 WSL 里公司账号的 Claude Code 经 Slack 连接器只读地看一眼。模型名、effort 同样拼进
     # shell 命令，过 slack_watch.normalize（它借用工作简报的白名单）。两个分钟数由它夹在范围里，范围照抄在这里给页面看。
@@ -588,7 +589,7 @@ GROUPS: tuple[Group, ...] = (
         Setting("effort", "choice", choices=wb.EFFORT_CHOICES, text="settings.slack.effort"),
         Setting("prompt", "long_text", disclosure="advanced", builtin=lambda _effective: sw.default_prompt_template(),
                 text="settings.slack.prompt"),
-    ), title_key="settings.dlg.slack_watch", available=lambda: bool(claude_hooks.wsl_exe()),
+    ), title_key="settings.dlg.slack_watch", help="slack.notes.flow", available=lambda: bool(claude_hooks.wsl_exe()),
         unavailable_text="settings.slack.no_wsl_hint"),
     # 工作笔记：每记一条，让 WSL 里公司账号的 Claude Code 只读地读链接、写摘要；笔记存进仓库副本目录。模型名、effort
     # 拼进 shell 命令，过 work_notes.normalize（同样借工作简报的白名单）。目录清空会被它退回默认目录，所以清空算 rejected。
@@ -599,7 +600,7 @@ GROUPS: tuple[Group, ...] = (
         Setting("effort", "choice", choices=wb.EFFORT_CHOICES, text="notes.settings.effort"),
         _notes_prompt("zh"),
         _notes_prompt("en"),
-    ), title_key="notes.settings.section", available=lambda: bool(claude_hooks.wsl_exe()),
+    ), title_key="notes.settings.section", help="notes.settings.flow_tooltip", available=lambda: bool(claude_hooks.wsl_exe()),
         unavailable_text="notes.settings.no_wsl"),
     # 个人助理：肥鱼自己的 Claude（个人 key）读 AI-Base 克隆写简报。不靠 WSL；没有 Windows 的 git 时简报照样能用，所以总是可用。
     # 模型和 effort 存空串 = 跟 AI 对话一致，下拉上用 labels 写出来。
@@ -612,7 +613,7 @@ GROUPS: tuple[Group, ...] = (
         Setting("effort", "choice", choices=("", *pv.EFFORT_LEVELS),
                 labels=(("", _FOLLOW_CHAT), *((level, f"personal.settings.effort.{level}") for level in pv.EFFORT_LEVELS)),
                 text="personal.settings.effort"),
-    ), title_key="personal.settings.section"),
+    ), title_key="personal.settings.section", help="personal.settings.flow_tooltip"),
     # 随手记的整理：个人 key 照知识库里那份规矩把 0-Inbox 整理成 9-Learning/Notes 下的笔记（ADR 0021）。生来就在页面上。
     # 开关只管自动的几种（记下后、启动后、每小时），「现在整理」不看它。仓库在哪是个人助理那一组的「仓库副本目录」。
     Group("capture", "briefing", co.CONFIG_KEY, "personal", co.normalize, (
@@ -813,7 +814,7 @@ GROUPS: tuple[Group, ...] = (
         Setting("mirror_to_vault", "toggle", text="distill.settings.mirror_label", hint="distill.settings.mirror_hint"),
         _distill_prompt("", "zh"),
         _distill_prompt("", "en"),
-    ), title_key="distill.settings.section_personal",
+    ), title_key="distill.settings.section_personal", help="distill.settings.flow_tooltip",
         not_editable={key: "公司侧那一组（distill_work）里改" for key in _DISTILL_WORK}),
     Group("distill_work", "briefing", md.CONFIG_KEY, "work", md.normalize, (
         Setting("work_distill", "toggle", text="distill.settings.work_distill_label", hint="distill.settings.work_distill_hint"),
@@ -827,7 +828,7 @@ GROUPS: tuple[Group, ...] = (
                 hint="distill.settings.work_mirror_hint"),
         _distill_prompt("work_", "zh"),
         _distill_prompt("work_", "en"),
-    ), title_key="distill.settings.section_work", available=lambda: bool(claude_hooks.wsl_exe()),
+    ), title_key="distill.settings.section_work", help="distill.settings.flow_tooltip", available=lambda: bool(claude_hooks.wsl_exe()),
         unavailable_text="distill.settings.work_no_wsl",
         not_editable={key: "个人侧那一组（distill_personal）里改；总开关也在那里，它同时管抽取" for key in _DISTILL_PERSONAL}),
     # Claude Code 联动：开关只是启停监视器，写 ~/.claude/settings.json 的 hooks 另要用户同意（ADR 0006），所以这里没有「装 hooks」

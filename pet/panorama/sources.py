@@ -418,10 +418,10 @@ def fish_features(g: Graph, f: dict) -> None:
     off = []
     folded = [feature for feature in features.FEATURES if feature.inside == "settings"]
     folders = {feature.inside for feature in features.FEATURES}
-    for feature in [feature for feature in features.FEATURES if feature.inside != "settings"] + folded:
-        if folded and feature is folded[0]:         # 「大肥鱼设置」：排在这一列最后；子磁贴在悬浮面板里，按这里的先后排
-            g.node(FOLDER_NODE, "win", 2, "config", L("folder.title"), L("folder.count", n=len(folded)), "ok", "row", folder=True,
-                   group=FISH_NODE, facts=[[L("fact.note"), L("folder.note")]], source=_src(f["cfg_path"]))
+    # 「大肥鱼设置」：紧挨在「大肥鱼」那一条下面；子磁贴在悬浮面板里，按这里的先后排
+    g.node(FOLDER_NODE, "win", 2, "config", L("folder.title"), L("folder.count", n=len(folded)), "ok", "row", folder=True,
+           group=FISH_NODE, facts=[[L("fact.note"), L("folder.note")]], source=_src(f["cfg_path"]))
+    for feature in folded + [feature for feature in features.FEATURES if feature.inside != "settings"]:
         s = f["features"][feature.id]
         node_id = f"f_{feature.id}"
         when = s["when"] or (L("when.every", n=s["every_minutes"]) if s["every_minutes"] else "")

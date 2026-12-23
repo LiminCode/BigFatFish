@@ -100,7 +100,7 @@ PAGE_KEYS = ("title", "search_placeholder", "motion_on", "motion_off", "motion_t
              "list_count", "list_filter", "expand_all", "collapse_all", "ago_now", "ago_minutes", "ago_hours", "ago_days", "gutter_tip",
              *("form_" + key for key in (
                  "saving", "saved", "stale", "invalid", "busy", "unavailable", "failed", "lost", "save", "revert", "restore_builtin",
-                 "using_builtin", "dirty", "custom", "custom_label", "advanced", "err_unknown", "err_type", "err_not_a_choice",
+                 "using_builtin", "dirty", "custom", "custom_label", "help", "advanced", "err_unknown", "err_type", "err_not_a_choice",
                  "err_rejected", "err_out_of_range", "add_row", "delete_row",
                  "preview", "preview_working", "preview_played", "preview_missing", "preview_failed",
                  *(f"pick_island_icon{suffix}" for suffix in ("", "_working", "_cancelled", "_unusable", "_busy", "_failed")),

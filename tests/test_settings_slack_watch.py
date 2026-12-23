@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""设置窗口里的「Slack 关注」一节：设置已经搬到配置全景（ADR 0014，路线图 M4），这里只剩一行说明、一个跳过去的按钮
-和折叠的「存档与 Slack 关注页」说明。
+"""设置窗口里的「Slack 关注」一节：设置已经搬到配置全景（ADR 0014，路线图 M4），这里只剩一行说明和一个跳过去的按钮。
 
 和工作简报那一组一样要守住「一项设置只有一个编辑入口」：设置窗口里没有这一组的控件，保存时也不碰 ``slack_watch`` 这个键。
 """
@@ -62,7 +61,7 @@ def _close(dialog):
     app.processEvents()
 
 
-def test_the_section_only_says_where_the_settings_went_and_keeps_the_archive_help(tmp_path, monkeypatch):
+def test_the_section_only_says_where_the_settings_went(tmp_path, monkeypatch):
     _config, dialog = _dialog(tmp_path, monkeypatch, enabled=True, interval_minutes=30)
     try:
         assert all(_row(dialog, row_id) is None for row_id in OLD_ROWS), "控件留在这里就是两个编辑入口"
@@ -71,7 +70,6 @@ def test_the_section_only_says_where_the_settings_went_and_keeps_the_archive_hel
         moved = _row(dialog, "slack_watch_moved")
         assert "Slack 关注" in moved.hint_label.text() and "配置全景" in moved.hint_label.text()
         assert dialog.slack_watch_open_panorama.text() == "到配置全景里改"
-        assert _page_of(dialog, "slack_watch_archive") == "简报与笔记"
     finally:
         _close(dialog)
 
