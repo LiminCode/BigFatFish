@@ -496,8 +496,6 @@ class ModernSettingsDialog(QDialog):
                 appearance_content,
             )
         )
-        if self.ai_page is not None:
-            appearance_layout.addWidget(SettingsSection(t("settings.dlg.ai_chat_appearance"), self.ai_page.appearance_rows(), appearance_content))
         appearance_layout.addWidget(
             SettingsSection(
                 t("settings.dlg.light_theme"),
@@ -1051,9 +1049,6 @@ class ModernSettingsDialog(QDialog):
 
         ai_sections = None
         if self.ai_page is not None:
-            appearance_rows = claim(
-                "chat_background", "chat_background_file", "chat_background_opacity", "modern_chat_card_opacity"
-            )
             ai_sections = page_content(
                 [
                     (t("settings.dlg.api_list"), claim("provider_list")),
@@ -1069,7 +1064,8 @@ class ModernSettingsDialog(QDialog):
                     ),
                     # 人设、关于我、两个「聊天能不能查」的开关 2026-12-23 搬到配置全景（设置表的 chat_persona 组）
                     (t("settings.chat_persona.section"), [moved_row(self, "chat_persona")]),
-                    (t("settings.dlg.system_notifications"), claim("system_notifications_enabled")),
+                    # 对话窗口的背景和不透明度、系统通知 2026-12-23 搬到配置全景（设置表的 chat_look 组）
+                    (t("settings.chat_look.section"), [moved_row(self, "chat_look")]),
                     # GitHub Token 和克隆目录 2026-12-23 搬到配置全景（设置表的 vault 组）
                     (t("settings.vault.section"), [moved_row(self, "vault")]),
                     (
@@ -1083,7 +1079,6 @@ class ModernSettingsDialog(QDialog):
                         ),
                         True,
                     ),
-                    (t("settings.dlg.chat_window"), appearance_rows),
                 ]
             )
             ai_sections.setObjectName("settingsDomain_ai")

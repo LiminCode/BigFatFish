@@ -105,6 +105,7 @@ flowchart LR
 - [x] Claude Code 联动与 hooks 修复动作
 - [x] GitHub 与知识库：克隆目录、GitHub Token（第一次在页面上存密钥，[ADR 0034](adr/0034-secrets-go-in-through-the-page.md)）、「检查」
 - [x] 人设与我：人设（清空 = 内置）、关于我、聊天时能不能查知识库 / GitHub（和模型服务同在 `chat` 键下，只动自己那几项）
+- [x] 交流方式：对话窗口的背景和两个不透明度、系统通知（收在「聊天」磁贴里的一张卡片）
 - [ ] 模型服务列表与密钥、连接测试
 
 ### M4b 内容页搬到浏览器（[ADR 0018](adr/0018-content-pages-move-to-the-browser.md)）

@@ -5,32 +5,10 @@ import pytest
 from datetime import datetime, timezone
 
 
-def test_modern_message_card_opacity_is_configurable_and_persisted(tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
+def test_the_message_card_opacity_reaches_the_stylesheet():
     from pet.chat.themes import build_modern_custom_overlay_qss
-    from pet.config import Config
 
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    config = Config(tmp_path)
-    assert config.get("modern_chat_card_opacity") == 84
-
-    dialog = settings_mod.ModernSettingsDialog(config, include_ai=True)
-    row = dialog.findChild(
-        settings_mod.SettingRow, "settingRow_modern_chat_card_opacity"
-    )
-    assert row is not None and not row.isHidden()
-    dialog.ai_page.message_card_opacity.setValue(65)
-    dialog._save()
-
-    assert config.get("modern_chat_card_opacity") == 65
-    assert "rgba(255, 255, 255, 166)" in build_modern_custom_overlay_qss(
-        "#3994ff", 65
-    )
-    dialog.close()
-    app.processEvents()
+    assert "rgba(255, 255, 255, 166)" in build_modern_custom_overlay_qss("#3994ff", 65)
 
 
 def test_modern_chat_header_uses_current_pet_image(tmp_path):

@@ -438,7 +438,7 @@ sequenceDiagram
 - 服务的每一种回答：200 换成新值、说「已保存」；409 `stale` 换成回答里带的现在的值；422 在那几项下面标红，值回到存着的；
   503、409 `unavailable`、500、连不上各一句话。**没存上的文字任何时候都不丢**，只有存上了才清掉。
 - 交出去之后、回答到之前，所有控件变灰，再点也不会发第二次；点下去的那个值先显示着（开关不会先弹回去）。
-- 依赖开关（`depends_on`）关着时，那一项变灰。这一组在这台机器上用不了（`available` 是假）时，整张表单变灰，顶上说为什么。
+- 依赖开关（`depends_on`）关着时，那一项变灰；依赖的是一个有空串选项的下拉时，选着空串就变灰。这一组在这台机器上用不了（`available` 是假）时，整张表单变灰，顶上说为什么。
 - 样式在 `app.css` 的 `.sform`，控件颜色一律用 `--m-*` 令牌；尊重系统的「减少动效」。
 
 ### 改设置：页面上的入口
@@ -520,12 +520,14 @@ sequenceDiagram
 存着的 `sound_volume`；在界面线程上 `play_sound`（QtMultimedia 的对象只能在那条线程上建）。它和联动真正的播放点只共用 `play_sound`
 这一个出口，不动联动的冷却。
 
-**带回一个值的动作（2026-12-22，`pick_island_icon`）**：浏览器给不出本机文件的真实路径，所以由肥鱼弹系统的选文件对话框
+**带回一个值的动作（2026-12-22 `pick_island_icon`，2026-12-23 `pick_chat_background`；两个都是 `actions.pick_image`）**：浏览器给不出本机文件的真实路径，所以由肥鱼弹系统的选文件对话框
 （`folder_picker.ask_file`，置顶，不然躲在浏览器后面）。处理器标 `off_gui`，在请求线程上等人挑完（最多 10 分钟），界面线程只管弹框
 和读配置。它**不存设置**：回 `picked` 和 `value`，`form.js` 拿着这个值照常 `PATCH`，版本、校验、审计都走同一条路。别的回答写在状态行上：
-`cancelled` / `unusable`（不是图）/ `busy`（对话框已经开着）。能收下什么由那一项的 `live_choices` 说了算——只有默认头像、在用的和刚挑的
+`cancelled` / `unusable`（不是图）/ `busy`（对话框已经开着）。能收下什么由那一项的 `live_choices` 说了算——只有固定的那几个、在用的和刚挑的
 那一张，页面自己编一个路径交上来是 `not_a_choice`。一项要不止一个按钮时写进 `Setting.more_actions`（「打开文件夹」）；按钮和回答的文字
-按动作名取（`form_<动作名>`、`form_<动作名>_<回答>`），没有就用试听的那几句。守卫：`tests/test_island_icon_pick.py`。
+按动作名取（`form_<动作名>`、`form_<动作名>_<回答>`），没有就用试听的那几句。收图、清旧副本、记住刚挑的那一张在
+`pet/image_shelf.py`，每一项一个 `ImageShelf`（放哪个子目录、最长边多少）；清的只是自己起的名字，用户自己的文件不碰。
+守卫：`tests/test_island_icon_pick.py`、`tests/test_settings_chat_look_group.py`。
 
 **检查 GitHub Token（2026-12-23，`check_vault`）**：Token 旁边的「检查」。处理器 `actions.check_vault` 标 `off_gui`，只回界面线程读一下克隆目录，
 再按**存着的** Token 跑 `pet/github_check.py`；页面打了一半、还没存的不参与，也不会随请求带过来。回 `works` / `read_only` / `rejected` /

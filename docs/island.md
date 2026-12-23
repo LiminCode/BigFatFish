@@ -17,7 +17,7 @@
 | `pet/usage_dashboard.py` / `pet/usage_dashboard_ui.py` | 近 7 天仪表盘：磁贴数据与窗口（透明底、阴影、光晕文字） |
 | `pet/api_key_monitor.py` | 体检聊天**在用**的那个模型服务，结论给连接图标 |
 | `pet/island_connections.py` / `pet/island_connections_ui.py` | 「模型连接」面板：全部服务的状态、按需体检与缓存 |
-| `pet/island_settings.py` / `pet/island_icon.py` | 设置（配置全景的 `island` 组）：可选值与名字的读写 / 把挑的图收成副本、此刻能选哪几个图标 |
+| `pet/island_settings.py` / `pet/island_icon.py`（收图的公共部分在 `pet/image_shelf.py`） | 设置（配置全景的 `island` 组）：可选值与名字的读写 / 把挑的图收成副本、此刻能选哪几个图标 |
 | `pet/app.py`（`AppShell`） | 接线：把历史 / 消息 / 用量 / 体检结论推给岛，处理岛发回的点击与菜单动作 |
 
 ## 机制与不变量

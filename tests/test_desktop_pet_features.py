@@ -1419,7 +1419,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     section_titles = [label.text() for label in dialog.findChildren(settings_mod.QLabel, "sectionTitle")]
     assert {
         "应用启动", "语言、窗口与系统", "动画与移动", "点击反馈", "自言自语",
-        "显示", "菜单外观", "对话窗口", "内容与布局",
+        "显示", "菜单外观", "交流方式", "内容与布局",
         "模型与连接",
         # 「语音」总域只收 TTS 类设置（2026-09-17 定稿口径）
         "语音报时",
@@ -1479,7 +1479,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_self_talk_texts")) == 2
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_scale")) == 1
     ai_page = [name for name, _icon in settings_mod.SETTINGS_DOMAIN_NAV].index("AI 与对话")
-    assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_chat_background")) == ai_page
+    assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_chat_look_moved")) == ai_page
     assert page_index(dialog.findChild(settings_mod.SettingRow, "settingRow_api_url")) == ai_page
     assert "台词风格" not in [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
     expression_row = dialog.findChild(settings_mod.SettingRow, "settingRow_dialogue_mode")
@@ -1538,7 +1538,6 @@ def test_modern_settings_progressively_reveals_dependent_controls(tmp_path, monk
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
 
-    custom_background = dialog.findChild(settings_mod.SettingRow, "settingRow_chat_background_file")
     self_talk_rows = [
         dialog.findChild(settings_mod.SettingRow, f"settingRow_{key}")
         for key in (
@@ -1549,9 +1548,6 @@ def test_modern_settings_progressively_reveals_dependent_controls(tmp_path, monk
     ]
     opacity = dialog.findChild(settings_mod.SettingRow, "settingRow_menu_opacity")
 
-    assert custom_background.isHidden()
-    dialog.ai_page.background_select.setCurrentData("custom")
-    assert not custom_background.isHidden()
     dialog.self_talk_check.setChecked(False)
     assert all(row is not None and row.isHidden() for row in self_talk_rows)
     dialog.self_talk_check.setChecked(True)
@@ -1649,44 +1645,6 @@ def test_modern_settings_toggle_dependencies_hide_complete_setting_groups(tmp_pa
     assert not collision_advanced_section.isHidden()
 
     dialog.close()
-    app.processEvents()
-
-
-def test_chat_background_options_show_what_they_need_and_persist(tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    config = Config(tmp_path)
-    dialog = settings_mod.ModernSettingsDialog(config, include_ai=True)
-    page = dialog.ai_page
-    options = [page.background_select.itemText(index) for index in range(page.background_select.count())]
-    assert options[0] == "纯色背景" and options[-1] == "自定义图片" and len(options) > 2
-    rows = {name: dialog.findChild(settings_mod.SettingRow, f"settingRow_{name}")
-            for name in ("chat_background_file", "chat_background_opacity", "modern_chat_card_opacity")}
-    hidden = lambda: {name for name, row in rows.items() if row.isHidden()}  # noqa: E731
-    assert hidden() == {"chat_background_file", "chat_background_opacity"}
-    page.background_select.setCurrentData("builtin:whale")
-    assert hidden() == {"chat_background_file"}
-    page.background_select.setCurrentData("custom")
-    assert hidden() == set()
-
-    picture = str((tmp_path / "modern.png").resolve())
-    page.background_picker.setText(picture)
-    page.background_opacity.setValue(92)
-    dialog._save()
-    assert config.get("modern_chat_background") == picture
-    assert config.get("modern_chat_background_opacity") == 92
-    dialog.close()
-    app.processEvents()
-
-    again = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=True)
-    assert again.ai_page.background_select.currentData() == "custom"
-    assert again.ai_page.background_picker.text() == picture and again.ai_page.background_opacity.value() == 92
-    again.close()
     app.processEvents()
 
 

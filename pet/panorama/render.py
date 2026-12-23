@@ -107,7 +107,8 @@ PAGE_KEYS = ("title", "search_placeholder", "motion_on", "motion_off", "motion_t
                  "secret_saved", "secret_saved_plain", "secret_none", "secret_placeholder", "secret_failed",
                  *(f"check_vault{suffix}" for suffix in ("", "_working", "_busy", "_failed", *(f"_{s}" for s in github_check.STATES))),
                  "preview", "preview_working", "preview_played", "preview_missing", "preview_failed",
-                 *(f"pick_island_icon{suffix}" for suffix in ("", "_working", "_cancelled", "_unusable", "_busy", "_failed")),
+                 *(f"{pick}{suffix}" for pick in ("pick_island_icon", "pick_chat_background")
+                   for suffix in ("", "_working", "_cancelled", "_unusable", "_busy", "_failed")),
                  *(f"open_island_icons{suffix}" for suffix in ("", "_working", "_opened", "_failed")))))
 #: 报告页自己的几句界面文字（随数据一起给：外壳是公开的静态文件，只带标题和「连接断了」）
 REPORT_KEYS = ("report_lost", "report_unavailable", "report_action_started", "report_action_busy", "report_action_failed",
