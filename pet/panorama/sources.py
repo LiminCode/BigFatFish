@@ -722,13 +722,11 @@ def _gemini_app(g: Graph, gemini: dict) -> None:
 def repositories(g: Graph, f: dict) -> None:
     token, chat, backup = f["github_token"], f["chat"], f["config_backup"]
     personal, work = f["personal_vault"], f["work_vault"]
-    kb = chat["knowledge_base_repo"] or (L("kb.no_repo") if chat["knowledge_base_enabled"] else L("state.off"))
     g.node("gh_personal", "cloud_personal", 3, "repo", L("node.github", owner=_owner(personal["remote"]) or L("zone.personal")),
            L("key.token_tail", tail=token["tail"]) if token["present"] else L("key.no_token"), "ok" if token["present"] else "warn", "big",
            icon="github", lines=[L("github.personal_uses")],
            facts=[[L("fact.fish_token"), L("key.token_where") if token["present"] else L("none")],
                   [L("fact.github_connector"), L("switch.on") if chat["github_connector"] else L("switch.off")],
-                  [L("fact.knowledge_base"), kb],
                   [L("fact.config_backup"), L("backup.value", repo=backup.get("repo") or L("backup.same_repo"), path=backup.get("path", ""),
                                                mode=L("backup.auto") if backup.get("auto") else L("backup.manual"))],
                   [L("fact.note"), L("github.no_probe")]])

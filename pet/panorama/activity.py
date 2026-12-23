@@ -327,7 +327,7 @@ def provider(journal, context: Callable[[], dict], on_gui: Callable[[Callable[[]
         checked = ""
         if commits:
             code, branch = run(repo_dir, ["rev-parse", "--abbrev-ref", "HEAD"], timeout=GIT_TIMEOUT_S)
-            stamp, _failed = probes.remote_contact(Path(repo_dir), branch.strip() if code == 0 else "")
+            stamp, _failed = pv.remote_contact(Path(repo_dir), branch.strip() if code == 0 else "")
             checked = dt.datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M") if stamp else ""
         return {
             "id": REPORT, "title": t("activity.title"), "theme": ctx.get("theme") or "dark", "available": True,

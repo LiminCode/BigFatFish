@@ -30,13 +30,6 @@ def _spawn_thread(target: Callable[[], None]) -> None:
     threading.Thread(target=target, daemon=True, name="pet-config-backup").start()
 
 
-def _kb_repo(config) -> str:
-    try:
-        return str(config.chat_settings().knowledge_base_repo or "")
-    except Exception:  # noqa: BLE001 - 不带聊天的变体 / 聊天配置读坏了
-        return ""
-
-
 class ConfigBackupSync(QObject):
     """``finished(成功?, 说明)``：一次自动备份结束。"""
 
@@ -83,7 +76,7 @@ class ConfigBackupSync(QObject):
             if config.instance_id:
                 return False               # 只备份主配置
             settings = cb.normalize(config.get("config_backup"))
-            repo = cb.target_repo(settings, _kb_repo(config)) if settings["auto"] else ""
+            repo = cb.target_repo(settings, cb.default_repo(config)) if settings["auto"] else ""
             if not repo or not cb.needs_backup(config.dir, config.path, self._clock()):
                 return False
             token = self._token()

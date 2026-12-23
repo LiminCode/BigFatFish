@@ -230,8 +230,6 @@ STORES: tuple[Store, ...] = (
     Store("work_state", "work", "data", ("work-briefing.json", "slack-watch.json", "work-notes.json"), "state",
           ("work_briefing", "slack_watch", "work_notes"), _DISPOSABLE),
     # ── 缓存 ──
-    Store("knowledge_base_copy", "personal", "data", ("knowledge-base/state.json", "knowledge-base/*"), "cache",
-          ("chat.knowledge_base",), _REBUILD),
     Store("voice_cache", "personal", "data", ("voice_chime_cache/*", "self_talk_voice/*", "sounds_cache/*"), "cache",
           ("voice_chime_service", "self_talk_voice", "click_sound"), _REBUILD),
     # 长材料朗读（ADR 0025）的两处音频，一样都能从原文重新合成（要再花一次钱），容量规矩却相反：

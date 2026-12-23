@@ -3,7 +3,7 @@
 
 和工作简报的差别：不经 WSL、不经公司账号、没有任何连接器；模型只拿到三个本地只读工具
 （``kb_read`` / ``kb_list`` / ``kb_search``，见 ``pet/chat/knowledge_base.py``），而且走的是一层
-**带拒绝名单、会记账**的包装：凭据类路径一律不给读，读过哪些文件记下来给窗口看——用户要知道
+**会记账**的包装：读过哪些文件记下来给窗口看（登录 / 密码类路径本来就读不到）——用户要知道
 「是哪个 AI 在处理、怎么处理」：模型、思考强度、token、轮数、读过的文件都进 ``PersonalBriefing``。
 
 日志只记成败 / 用时 / token，不记简报正文。
@@ -13,7 +13,6 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
-import re
 import time
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -27,9 +26,12 @@ STATE_FILE = "personal-briefing.json"
 MAX_TOOL_ROUNDS = 12
 TIMEOUT_S = 300.0
 FALLBACK_SUMMARY = "今天的个人简报好了。"
-#: 不给模型读的路径：凭据 / 登录 / 密钥类，以及库的配置与 git 目录
-DENY_PATH_RE = re.compile(r"(^|/)(login|9-assets|\.obsidian|\.git|\.claude|\.remember)(/|$)|pass|secret|token|credential|\.env",
-                          re.IGNORECASE)
+_SYSTEM_NOTE = (
+    "## 个人知识库\n"
+    "用户的个人知识库 AI-Base 的本地克隆就在这三个工具后面（刚拉取过，是最新的）。"
+    "它是只读的：你只能读，不能写、不能改。先 kb_read 根目录的 INDEX.md，它是地图；"
+    "然后按地图读具体笔记，找不到再 kb_search。登录信息、密码、密钥类的文件读不到，也不要去猜或复述。"
+)
 
 _PROMPT = """你是我的个人助理。现在是 {now}（本地时间，{weekday}）。我的个人知识库 AI-Base 在本地有一份刚拉取过的克隆，你有三个只读工具：kb_read（读文件）、kb_list（列目录）、kb_search（搜词）。请读它并写出今天的个人简报（用{language}写）。
 
@@ -99,76 +101,28 @@ def is_due(settings: dict, state: dict, now: dt.datetime) -> bool:
     return wb.is_due({**settings, "weekdays_only": False}, state, now)
 
 
-# ---------------------------------------------------------------- 只读工具（带拒绝名单、记账）
+# ---------------------------------------------------------------- 只读工具（记账）
 
-class GuardedKnowledgeBase:
-    """``KnowledgeBase`` 的只读包装：跳过点目录（克隆里有 .git），凭据类路径不给读也不给搜。"""
+def RecordingToolset(root):  # noqa: N802 - 用起来就是一个类；写成函数是为了不在导入时拉起 pet.chat
+    """交给 ``anthropic_provider.complete`` 的客户端工具：同聊天那一套，另外记下读过的文件（``files_read``）和次数。"""
+    from .chat.knowledge_base import KnowledgeToolset
 
-    def __init__(self, root) -> None:
-        from .chat.knowledge_base import KnowledgeBase, KnowledgeBaseError
+    class Recording(KnowledgeToolset):
+        def __init__(self) -> None:
+            super().__init__(root, _SYSTEM_NOTE)
+            self.files_read: list[str] = []
+            self.calls = 0
 
-        self._error = KnowledgeBaseError
-        self._kb = KnowledgeBase(root)
-        self._kb._files = self._files   # type: ignore[method-assign]
-
-    @staticmethod
-    def denied(relative: str) -> bool:
-        return bool(DENY_PATH_RE.search(str(relative).replace("\\", "/")))
-
-    def _files(self):
-        root = self._kb.root.resolve()
-        for directory, dirs, names in os.walk(root):
-            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and not self.denied(d + "/"))
-            for name in sorted(names):
-                path = Path(directory) / name
-                if not self.denied(path.relative_to(root).as_posix()):
-                    yield path
-
-    def read(self, path: str) -> str:
-        if self.denied(path):
-            raise self._error("这个文件不在个人简报的阅读范围内")
-        return self._kb.read(path)
-
-    def list(self, path: str = "") -> str:
-        if self.denied(path.rstrip("/") + "/" if path else ""):
-            raise self._error("这个目录不在个人简报的阅读范围内")
-        return self._kb.list(path)
-
-    def search(self, query: str) -> str:
-        return self._kb.search(query)
-
-
-class RecordingToolset:
-    """交给 ``anthropic_provider.complete`` 的客户端工具：定义、用法说明、执行入口；记下读过的文件。"""
-
-    def __init__(self, root) -> None:
-        from .chat.knowledge_base import TOOL_DEFINITIONS
-
-        self.definitions = TOOL_DEFINITIONS
-        self._kb = GuardedKnowledgeBase(root)
-        self.files_read: list[str] = []
-        self.calls = 0
-        self.system_note = (
-            "## 个人知识库\n"
-            "用户的个人知识库 AI-Base 的本地克隆就在这三个工具后面（刚拉取过，是最新的）。"
-            "它是只读的：你只能读，不能写、不能改。先 kb_read 根目录的 INDEX.md，它是地图；"
-            "然后按地图读具体笔记，找不到再 kb_search。登录信息、密码、密钥类的文件读不到，也不要去猜或复述。"
-        )
-
-    def run(self, name: str, tool_input) -> str:
-        args = tool_input if isinstance(tool_input, dict) else {}
-        self.calls += 1
-        if name == "kb_read":
-            path = str(args.get("path") or "").replace("\\", "/").strip().strip("/")
-            text = self._kb.read(path)
-            if path not in self.files_read:
-                self.files_read.append(path)
+        def run(self, name: str, tool_input) -> str:
+            self.calls += 1
+            text = super().run(name, tool_input)
+            if name == "kb_read":
+                path = str(tool_input.get("path") or "").replace("\\", "/").strip().strip("/")
+                if path not in self.files_read:
+                    self.files_read.append(path)
             return text
-        if name == "kb_list":
-            return self._kb.list(str(args.get("path") or ""))
-        if name == "kb_search":
-            return self._kb.search(str(args.get("query") or ""))
-        raise self._kb._error(f"没有这个工具：{name}")
+
+    return Recording()
 
 
 # ---------------------------------------------------------------- 生成

@@ -26,6 +26,9 @@ from . import work_briefing as wb
 from . import work_notes as wn
 
 CONFIG_KEY = "personal"
+#: 克隆里放公司知识库镜像的那个顶层目录（WSL 那边的 git 钩子单向写进来）
+WORK_MIRROR_DIR = "4-Work"
+OLD_COPY_DIR = "knowledge-base"
 DEFAULT_TIME = "08:30"
 #: 没在 PATH 里时的 Git for Windows 默认位置
 GIT_FALLBACK = r"C:\Program Files\Git\cmd\git.exe"
@@ -86,7 +89,65 @@ def normalize(value) -> dict:
 
 
 def repo_ready(repo_dir: str | Path) -> bool:
-    return (Path(repo_dir) / ".git").exists()
+    return bool(str(repo_dir or "")) and (Path(repo_dir) / ".git").exists()
+
+
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def remote_contact(folder: Path, branch: str) -> tuple[float | None, bool]:
+    """这个克隆上一次真的碰到远端是什么时候（时间戳，不知道是 ``None``），以及最近一次 fetch 是不是没连上。只看文件，不起进程。
+
+    - ``.git/FETCH_HEAD``：每次 fetch / pull 都重写。**fetch 失败时 git 把它清空、修改时间照样更新**（本机 git 2.55 实测，
+      本地路径和 https 都一样），所以只有非空的才算数；空的 = 最近一次没连上。
+    - ``.git/logs/refs/remotes/origin/<分支>``：远端分支在本地的记录每动一次追加一行——push 成功也会动它，而 push 不写
+      FETCH_HEAD。旁边的 ``origin/HEAD`` 是 clone 时写的：刚克隆下来、还没 fetch 过的，就按克隆那一刻算。
+      几个里取最晚的。
+
+    ``.git`` 不是目录（工作树、子模块）时两个都找不到，如实答不知道。
+    """
+    git_dir = folder / ".git"
+    fetch_head = git_dir / "FETCH_HEAD"
+    try:
+        stat = fetch_head.stat()
+        fetched, failed = (stat.st_mtime, False) if stat.st_size else (None, True)
+    except OSError:
+        fetched, failed = None, False
+    remote_logs = git_dir / "logs" / "refs" / "remotes" / "origin"
+    moved = _mtime(remote_logs / branch) if branch else None
+    times = [stamp for stamp in (fetched, moved, _mtime(remote_logs / "HEAD")) if stamp is not None]
+    return (max(times) if times else None), failed
+
+
+# ---------------------------------------------------------------- 以前给聊天下载的那份副本（ADR 0032）
+
+def _old_copy(config_dir: str | Path) -> list[Path]:
+    root = Path(config_dir) / OLD_COPY_DIR
+    try:
+        return [p for p in root.iterdir() if p.name in ("current", "state.json") or p.name.startswith(("incoming-", "retired-", "state."))]
+    except OSError:
+        return []
+
+
+def has_old_copy(config_dir: str | Path) -> bool:
+    return bool(_old_copy(config_dir))
+
+
+def remove_old_copy(config_dir: str | Path) -> None:
+    """删掉肥鱼以前下载的 zip 副本（不会再更新，也没有必要在磁盘上多留一份）。只删它自己写的那几样，别的留着。"""
+    for path in _old_copy(config_dir):
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
+    try:
+        (Path(config_dir) / OLD_COPY_DIR).rmdir()       # 只有空了才删得掉
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------- Windows git
@@ -131,7 +192,7 @@ def token_env(token: str) -> dict:
 def github_token() -> str:
     """钥匙串里的 GitHub Token（与知识库同步 / 连接器共用）；没装 ``pet.chat`` 或没存过就是空。"""
     try:
-        from .chat.knowledge_base import stored_token
+        from .chat.connectors import stored_token
     except Exception:  # noqa: BLE001 - 不带聊天的打包变体
         return ""
     try:

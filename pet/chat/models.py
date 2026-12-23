@@ -62,8 +62,8 @@ class ChatSettings:
     # 「关于我」：用户写给肥鱼的说明（是谁、知识库在哪）。对话时追加在人设后面，
     # 不随人设来源变化。见 PromptBuilder.build_messages
     about_user: str=''
-    # 本地知识库：把这个 GitHub 仓库（owner/repo）每天同步到本地，对话时只读本地副本。
-    knowledge_base_enabled: bool=False; knowledge_base_repo: str=''
+    # 对话时读个人知识库的本机克隆（哪个目录是「个人助理」那组的 repo_dir）。见 pet/chat/knowledge_base.py
+    knowledge_base_enabled: bool=False
     @classmethod
     def defaults(cls):
         p=ProviderConfig('openai-main'); return cls(providers={p.provider_id:p})
@@ -72,9 +72,9 @@ class ChatSettings:
         raw=raw if isinstance(raw,dict) else {}; d=cls.defaults(); pr=raw.get('providers') if isinstance(raw.get('providers'),dict) else {}
         providers={str(k):ProviderConfig.from_dict(k,v) for k,v in pr.items() if isinstance(v,dict)} or d.providers
         active=str(raw.get('active_provider',next(iter(providers)))); active=active if active in providers else next(iter(providers))
-        return cls(bool(raw.get('enabled',True)),active,str(raw.get('default_system_prompt',d.default_system_prompt)),_safe_int(raw.get('history_message_limit',40),40,lo=1),_safe_int(raw.get('history_char_limit',24000),24000,lo=100),providers,bool(raw.get('github_connector',False)),str(raw.get('about_user','') or '').strip(),bool(raw.get('knowledge_base_enabled',False)),str(raw.get('knowledge_base_repo','') or '').strip())
+        return cls(bool(raw.get('enabled',True)),active,str(raw.get('default_system_prompt',d.default_system_prompt)),_safe_int(raw.get('history_message_limit',40),40,lo=1),_safe_int(raw.get('history_char_limit',24000),24000,lo=100),providers,bool(raw.get('github_connector',False)),str(raw.get('about_user','') or '').strip(),bool(raw.get('knowledge_base_enabled',False)))
     def to_dict(self,include_secrets=True):
-        return {'enabled':self.enabled,'github_connector':self.github_connector,'about_user':self.about_user,'knowledge_base_enabled':self.knowledge_base_enabled,'knowledge_base_repo':self.knowledge_base_repo,'active_provider':self.active_provider,'default_system_prompt':self.default_system_prompt,'history_message_limit':self.history_message_limit,'history_char_limit':self.history_char_limit,'providers':{k:v.to_dict(include_secrets) for k,v in self.providers.items()}}
+        return {'enabled':self.enabled,'github_connector':self.github_connector,'about_user':self.about_user,'knowledge_base_enabled':self.knowledge_base_enabled,'active_provider':self.active_provider,'default_system_prompt':self.default_system_prompt,'history_message_limit':self.history_message_limit,'history_char_limit':self.history_char_limit,'providers':{k:v.to_dict(include_secrets) for k,v in self.providers.items()}}
     @property
     def active_config(self): return self.providers[self.active_provider]
 

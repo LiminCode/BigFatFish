@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import personal_vault
 from ..settings_widgets import (
     ModernSelect,
     ProviderList,
@@ -41,7 +42,6 @@ from ..i18n import t
 
 class _AiSettingsPage(QWidget):
     test_done = Signal(bool, str)
-    kb_sync_done = Signal(bool, str)
 
     def __init__(self, config, parent=None):
         super().__init__(parent)
@@ -51,16 +51,12 @@ class _AiSettingsPage(QWidget):
         from .models import ProviderConfig, SecretStore
         from .anthropic_provider import test_connection
         from .connectors import GITHUB_TOKEN_REF
-        from . import knowledge_base
 
         self.config = config
         self._provider_config_type = ProviderConfig
         self._secret_store_type = SecretStore
         self._test_connection = test_connection
         self._github_token_ref = GITHUB_TOKEN_REF
-        self._kb = knowledge_base
-        self._kb_sync = knowledge_base.sync
-        self._kb_sync_thread = None
         self.settings = config.chat_settings()
         provider = self.settings.active_config
         self._test_thread = None
@@ -69,7 +65,6 @@ class _AiSettingsPage(QWidget):
         self._deleted_provider_ids: set[str] = set()
         self._loading_provider = False
         self.test_done.connect(self._on_test_done)
-        self.kb_sync_done.connect(self._on_kb_sync_done)
 
         # 模型服务一行一个（2026-11-14：「每添加一个模型 API，都放在一个列表中」）
         self.provider_combo = ProviderList(self, width=300)
@@ -125,9 +120,6 @@ class _AiSettingsPage(QWidget):
         self.github_token = _line_edit(password=True)
         self.knowledge_base = ToggleSwitch()
         self.knowledge_base.setChecked(bool(self.settings.knowledge_base_enabled))
-        self.knowledge_base_repo = _line_edit(self.settings.knowledge_base_repo)
-        self.knowledge_base_sync = QPushButton(t("settings.ai.sync_now"), self)
-        self.knowledge_base_sync.clicked.connect(self._run_kb_sync)
 
         self._background_themes = list(theme_names())
         self.background_select = ModernSelect(self, width=180)
@@ -210,43 +202,27 @@ class _AiSettingsPage(QWidget):
                 self.system_notify_check,
             ),
         ], self))
-        self._github_token_row = SettingRow(
-            "github_token", "GitHub Token",
-            t("settings.ai.personal_access_token_shared_by"),
-            self.github_token,
-        )
         root.addWidget(SettingsSection(t("settings.ai.connectors"), [
             SettingRow(
                 "github_connector", t("settings.ai.github_read_only"),
                 t("settings.ai.lets_fish_look_up_your"),
                 self.github_connector,
             ),
-            self._github_token_row,
+            SettingRow(
+                "github_token", "GitHub Token",
+                t("settings.ai.personal_access_token_shared_by"),
+                self.github_token,
+            ),
         ], self))
-        self._kb_rows = [
-            SettingRow(
-                "knowledge_base_repo", t("settings.ai.github_repo"),
-                t("settings.ai.owner_repo_repo_url_only"),
-                self.knowledge_base_repo,
-            ),
-            SettingRow(
-                "knowledge_base_sync", t("settings.ai.sync"),
-                self._kb.describe(config.dir, self._kb.parse_repo(self.settings.knowledge_base_repo)),
-                self.knowledge_base_sync,
-            ),
-        ]
-        self.knowledge_base_status = self._kb_rows[1].hint_label
+        vault_dir = personal_vault.normalize(config.get(personal_vault.CONFIG_KEY))["repo_dir"]
+        kb_state = "settings.ai.kb_reads" if personal_vault.repo_ready(vault_dir) else "settings.ai.kb_no_clone"
         root.addWidget(SettingsSection(t("settings.ai.knowledge_base"), [
             SettingRow(
-                "knowledge_base_enabled", t("settings.ai.local_knowledge_base"),
-                t("settings.ai.use_github_repo_as_your"),
+                "knowledge_base_enabled", t("settings.ai.read_knowledge_base"),
+                t("settings.ai.read_knowledge_base_hint") + t(kb_state, path=vault_dir),
                 self.knowledge_base,
             ),
-            *self._kb_rows,
         ], self))
-        self.github_connector.toggled.connect(self._update_github_visibility)
-        self.knowledge_base.toggled.connect(self._update_github_visibility)
-        self._update_github_visibility()
         # 用户拨动系统通知开关才置脏；连接晚于构造期 setChecked，程序化赋值不置脏。
         self.system_notify_check.toggled.connect(self._on_system_notify_edited)
         self._test_row = self.findChild(SettingRow, "settingRow_connection_test")
@@ -314,49 +290,6 @@ class _AiSettingsPage(QWidget):
     def _on_system_notify_edited(self, _checked: bool = False) -> None:
         """用户拨动系统通知开关 → 该键落盘脏标记（未拨动则保留外部即存值）。"""
         self._system_notify_dirty = True
-
-    def _update_github_visibility(self, _checked: bool = False) -> None:
-        kb_on = self.knowledge_base.isChecked()
-        # Token 行两处共用：连接器要它，知识库同步私有仓库也要它
-        self._github_token_row.setVisible(self.github_connector.isChecked() or kb_on)
-        for row in self._kb_rows:
-            row.setVisible(kb_on)
-        for row in (self._github_token_row, self._kb_rows[0]):
-            card = row.parentWidget()
-            if isinstance(card, SettingsCard):
-                card.refresh_separators()
-
-    def _run_kb_sync(self) -> None:
-        if self._kb_sync_thread is not None and self._kb_sync_thread.is_alive():
-            return
-        repo = self._kb.parse_repo(self.knowledge_base_repo.text())
-        if not repo:
-            self.knowledge_base_status.setText(t("settings.ai.write_repo_as_owner_repo"))
-            return
-        # 用表单里的值：刚填的仓库和 Token 不必先保存就能试
-        token = self.github_token.text().strip() or self._secret_store_type().get(self._github_token_ref)
-        self.knowledge_base_sync.setEnabled(False)
-        self.knowledge_base_sync.setText(t("settings.ai.syncing"))
-        self.knowledge_base_status.setText(t("settings.ai.downloading_repo_from_github", repo=repo))
-        self._kb_sync_thread = threading.Thread(
-            target=self._run_kb_sync_worker, args=(self.config.dir, repo, token),
-            daemon=True, name="pet-settings-knowledge-sync",
-        )
-        self._kb_sync_thread.start()
-
-    def _run_kb_sync_worker(self, config_dir, repo: str, token: str) -> None:
-        try:
-            self._kb_sync(config_dir, repo, token)
-            result = (True, self._kb.describe(config_dir, repo))
-        except Exception as exc:  # noqa: BLE001 - 无论抛什么都要把按钮恢复回来
-            result = (False, t("settings.ai.sync_failed_exc", exc=exc))
-        _safe_emit(self, "kb_sync_done", *result)   # 窗口可能已在同步途中关闭销毁
-
-    def _on_kb_sync_done(self, _ok: bool, message: str) -> None:
-        self.knowledge_base_sync.setEnabled(True)
-        self.knowledge_base_sync.setText(t("settings.ai.sync_now"))
-        self.knowledge_base_status.setText(message)
-        self._kb_sync_thread = None
 
     def _update_background_visibility(self, _index: int = -1) -> None:
         self._background_file_row.setVisible(self.background_select.currentData() == "custom")
@@ -661,9 +594,7 @@ class _AiSettingsPage(QWidget):
             github_enabled = False
             QMessageBox.warning(self, t("settings.ai.secure_storage_unavailable"), t("settings.ai.system_secure_storage_can_t_2"))
         self.settings.github_connector = github_enabled
-        repo_text = self.knowledge_base_repo.text().strip()
         self.settings.knowledge_base_enabled = self.knowledge_base.isChecked()
-        self.settings.knowledge_base_repo = self._kb.parse_repo(repo_text) or repo_text
         if self._background_dirty:
             self.config.set("modern_chat_background", self._current_background_value())
             self.config.set("modern_chat_background_opacity", self.background_opacity.value())

@@ -31,7 +31,7 @@ WORK_CLONE = "~/Github/AI-Base-Memory"
 #: 那个克隆的 git 钩子跑镜像脚本，每次一行写在这里（AI-Base-Memory 的 ``Workstation/mirror-to-personal.sh``）
 MIRROR_LOG = "~/.cache/ai-base-mirror.log"
 #: 镜像落在个人克隆里的哪个文件夹，和它的说明文件（镜像脚本每次重写，记着源提交）
-MIRROR_DIR, MIRROR_NOTE = "4-Work", "MIRROR.md"
+MIRROR_DIR, MIRROR_NOTE = personal_vault.WORK_MIRROR_DIR, "MIRROR.md"
 #: 那个克隆的 ``core.hooksPath`` 得是它：仓库自带的钩子放在这里，没设就不会镜像（新机器上重建时要手动设一次）
 MIRROR_HOOKS = ".githooks"
 _MIRROR_SOURCE_RE = re.compile(r"`([0-9a-f]{4,40})`\s*\(([^)]*)\)")
@@ -58,37 +58,6 @@ def providers(cfg: dict, secret_get: SecretGet) -> list[dict]:
             "key_ref": ref, "key": secret_tail(secret_get(ref) or str(raw.get("api_key") or "")),
         })
     return rows
-
-
-def _mtime(path: Path) -> float | None:
-    try:
-        return path.stat().st_mtime
-    except OSError:
-        return None
-
-
-def remote_contact(folder: Path, branch: str) -> tuple[float | None, bool]:
-    """这个克隆上一次真的碰到远端是什么时候（时间戳，不知道是 ``None``），以及最近一次 fetch 是不是没连上。只看文件，不起进程。
-
-    - ``.git/FETCH_HEAD``：每次 fetch / pull 都重写。**fetch 失败时 git 把它清空、修改时间照样更新**（本机 git 2.55 实测，
-      本地路径和 https 都一样），所以只有非空的才算数；空的 = 最近一次没连上。
-    - ``.git/logs/refs/remotes/origin/<分支>``：远端分支在本地的记录每动一次追加一行——push 成功也会动它，而 push 不写
-      FETCH_HEAD。旁边的 ``origin/HEAD`` 是 clone 时写的：刚克隆下来、还没 fetch 过的，就按克隆那一刻算。
-      几个里取最晚的。
-
-    ``.git`` 不是目录（工作树、子模块）时两个都找不到，如实答不知道。
-    """
-    git_dir = folder / ".git"
-    fetch_head = git_dir / "FETCH_HEAD"
-    try:
-        stat = fetch_head.stat()
-        fetched, failed = (stat.st_mtime, False) if stat.st_size else (None, True)
-    except OSError:
-        fetched, failed = None, False
-    remote_logs = git_dir / "logs" / "refs" / "remotes" / "origin"
-    moved = _mtime(remote_logs / branch) if branch else None
-    times = [stamp for stamp in (fetched, moved, _mtime(remote_logs / "HEAD")) if stamp is not None]
-    return (max(times) if times else None), failed
 
 
 def repo_info(path: str | Path, run_git: GitRunner = personal_vault.run_git, *, now: float | None = None) -> dict:
@@ -120,7 +89,7 @@ def repo_info(path: str | Path, run_git: GitRunner = personal_vault.run_git, *, 
     if code == 0:                                       # 和同步器用同一个读法：它要提交的就是这里数出来的这些
         changes = vault_sync.read_status(out)
         info["dirty"], info["changes"], info["deletions"] = changes.files > 0, changes.files, changes.deletions
-    checked, info["check_failed"] = remote_contact(folder, info["branch"])
+    checked, info["check_failed"] = personal_vault.remote_contact(folder, info["branch"])
     if checked is not None:
         info["checked_at"] = dt.datetime.fromtimestamp(checked).strftime("%Y-%m-%d %H:%M")
         info["checked_age_s"] = max(0, int((time.time() if now is None else now) - checked))
@@ -287,8 +256,7 @@ def windows_side(cfg: dict, *, cfg_path: str | Path, secret_get: SecretGet, api_
         "providers": providers(cfg, secret_get), "api_health": {"state": api_health[0], "detail": api_health[1]},
         "github_token": secret_tail(secret_get("connector/github")),
         "voice": {"key": secret_tail(secret_get(minimax_tts.SECRET_REF)), "health": tts_health.snapshot()},
-        "chat": {"github_connector": bool(chat.get("github_connector")), "knowledge_base_enabled": bool(chat.get("knowledge_base_enabled")),
-                 "knowledge_base_repo": str(chat.get("knowledge_base_repo") or "")},
+        "chat": {"github_connector": bool(chat.get("github_connector")), "knowledge_base_enabled": bool(chat.get("knowledge_base_enabled"))},
         "config_backup": config_backup.normalize(cfg.get("config_backup")),
         "features": features.read_all(cfg),
         "personal_vault": repo_info(personal_vault.normalize(cfg.get(personal_vault.CONFIG_KEY))["repo_dir"], run_git),
@@ -303,7 +271,7 @@ def windows_side(cfg: dict, *, cfg_path: str | Path, secret_get: SecretGet, api_
     }
     storage_started = time.perf_counter()
     facts["storage"] = storage_probe.collect(cfg, config_dir=cfg_path.parent, home=home or Path.home(),
-                                             kb_repo=facts["chat"]["knowledge_base_repo"])
+                                             kb_repo=facts["personal_vault"]["remote"])
     facts["timing"] = {"windows_s": round(time.perf_counter() - started, 2),
                        "storage_s": round(time.perf_counter() - storage_started, 2)}
     return facts

@@ -11,6 +11,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from pet import config_backup as cb
@@ -21,6 +22,12 @@ from pet.config_backup_sync import ConfigBackupSync
 from tests.test_config_backup import REPO, FakeGitHub
 
 app = QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def _no_real_clone(tmp_path, monkeypatch):
+    """The default backup repo is read from the personal vault clone; never look at this machine's real one."""
+    monkeypatch.setattr("pet.personal_vault.default_repo_dir", lambda: str(tmp_path / "no-clone-here"))
 
 
 def _dialog(config: Config, monkeypatch):
@@ -69,9 +76,11 @@ def test_general_page_has_the_backup_rows_with_defaults(tmp_path, monkeypatch):
 
 def test_repo_placeholder_is_the_knowledge_base_repo(tmp_path, monkeypatch):
     config = Config(base=tmp_path)
-    chat = dict(config.get("chat"))
-    chat["knowledge_base_repo"] = "acme/notes"
-    config.set("chat", chat)
+    clone = tmp_path / "vault"
+    (clone / ".git").mkdir(parents=True)
+    (clone / ".git" / "config").write_text('[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/acme/notes.git\n',
+                                           encoding="utf-8")
+    config.set("personal", {"repo_dir": str(clone)})
     dialog = _dialog(config, monkeypatch)
     try:
         assert dialog.config_backup_repo.placeholderText() == "acme/notes"
@@ -202,9 +211,11 @@ def test_timer_does_nothing_while_auto_is_off(tmp_path):
 
 def test_timer_falls_back_to_the_knowledge_base_repo(tmp_path):
     config = Config(base=tmp_path)
-    chat = dict(config.get("chat"))
-    chat["knowledge_base_repo"] = "acme/notes"
-    config.set("chat", chat)
+    clone = tmp_path / "vault"
+    (clone / ".git").mkdir(parents=True)
+    (clone / ".git" / "config").write_text('[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/acme/notes.git\n',
+                                           encoding="utf-8")
+    config.set("personal", {"repo_dir": str(clone)})
     config.set("config_backup", {"auto": True})
     config.save()
     calls = []

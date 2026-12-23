@@ -2019,7 +2019,7 @@ class AppShell:
         self._sync_dynamic_island()
         self.instance._apply_spawn_offset()
         self._apply_balance_timer()
-        self._start_knowledge_sync()
+        self._drop_old_knowledge_copy()
         self._start_config_backup()
         self._resume_panorama_later()
         self._sync_todo_service()
@@ -3756,17 +3756,17 @@ class AppShell:
             log.mark_all_seen()
         log.save()
 
-    def _start_knowledge_sync(self) -> None:
-        """本地知识库的每日同步（可选服务：无聊天打包变体没有 pet.chat，跳过）。"""
-        if not bool(getattr(self, "enable_chat", True)) or getattr(self, "_knowledge_sync", None) is not None:
-            return
-        try:
-            from .chat.knowledge_sync import KnowledgeBaseSync
+    def _drop_old_knowledge_copy(self) -> None:
+        """聊天以前读的是下载来的知识库副本，现在直接读克隆（ADR 0032）：旧副本还在就在后台删掉。"""
+        from . import personal_vault
 
-            self._knowledge_sync = KnowledgeBaseSync(self.config, parent=self.app)
-            self._knowledge_sync.start()
-        except Exception:  # noqa: BLE001 - 可选服务，缺失不阻断启动
-            logging.exception("知识库同步接线失败")
+        try:
+            config_dir = self.config.dir
+            if personal_vault.has_old_copy(config_dir):
+                threading.Thread(target=personal_vault.remove_old_copy, args=(config_dir,), daemon=True,
+                                 name="pet-old-knowledge-copy").start()
+        except Exception:  # noqa: BLE001 - 收尾清理，失败不阻断启动
+            logging.exception("删除旧的知识库副本失败")
 
     def _start_config_backup(self) -> None:
         """配置的每日自动备份到 GitHub（开关在设置 → 常规 → 配置备份；默认关时只是空转检查）。"""

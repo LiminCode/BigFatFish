@@ -94,6 +94,23 @@ def test_repo_falls_back_to_the_knowledge_base_repo():
     assert cb.target_repo(cb.normalize(None), "") == ""
 
 
+@pytest.mark.parametrize("url, repo", [
+    ("https://github.com/acme/notes.git", "acme/notes"), ("git@github.com:acme/notes.git", "acme/notes"),
+    ("https://user:ghp_x@github.com/acme/notes", "acme/notes"), ("https://gitlab.com/acme/notes.git", ""),
+])
+def test_the_clone_says_which_repo_it_came_from(tmp_path, url, repo):
+    git = tmp_path / ".git"
+    git.mkdir()
+    (git / "config").write_text(f'[remote "backup"]\n\turl = https://github.com/other/one.git\n[remote "origin"]\n'
+                                f'\turl = {url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n',
+                                encoding="utf-8")
+    assert cb.clone_repo(tmp_path) == repo
+
+
+def test_no_clone_means_no_default_repo(tmp_path):
+    assert cb.clone_repo(tmp_path) == "" and cb.clone_repo("") == ""
+
+
 def test_config_round_trips_the_backup_settings(tmp_path):
     cfg = _saved(tmp_path, config_backup={"auto": True, "repo": REPO, "path": "x/config.json"})
     assert Config(base=tmp_path).get("config_backup") == {"auto": True, "repo": REPO, "path": "x/config.json"}
