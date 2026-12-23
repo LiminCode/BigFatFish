@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from .. import capture_organize as co
+from .. import chat_persona
 from .. import desktop_layout as dlay
 from .. import island_settings
 from .. import memory_distill as md
@@ -49,7 +50,9 @@ def _section(cfg: dict, key: str) -> dict:
 
 def _chat(cfg):
     chat = _section(cfg, "chat")
-    return _settings(chat.get("enabled", True) is not False, prompt_chars=_chars(chat, "default_system_prompt", "about_user"))
+    persona = chat_persona.normalize(chat)
+    return {**_settings(chat.get("enabled", True) is not False, prompt_chars=_chars(persona, "default_system_prompt")),
+            "uses": {"vault": persona["knowledge_base_enabled"], "github": persona["github_connector"]}}
 
 
 def _distill(side):
@@ -189,11 +192,6 @@ def _chat_uses_github(cfg) -> bool:
     return bool(chat.get("github_connector"))
 
 
-def _chat_facts(cfg) -> list:
-    """详情里一行：聊天读不读个人知识库的克隆。"""
-    return [("fact.chat_vault" if _section(cfg, "chat").get("knowledge_base_enabled") else "fact.chat_vault_off", {})]
-
-
 @dataclass(frozen=True)
 class Feature:
     id: str
@@ -201,7 +199,6 @@ class Feature:
     icon: str
     config_key: str                       # 详情里显示的「config.json → 这个键」
     settings: Callable[[dict], dict]
-    page: str = ""                        # 在哪改：``panorama.page.<page>``
     writes: tuple = ()                    # (目标节点 id, 连线种类, 生效条件 cfg→bool)
     note: str = ""                        # 额外一行说明：``panorama.note.<note>``
     follows_provider: bool = False        # 没有自己的模型，跟随使用中的模型服务
@@ -233,8 +230,10 @@ FEATURES: tuple[Feature, ...] = (
     # 会话提示音：开始干活 / 等批准 / 停下来 / 出错各一声。不调模型，吃的是联动事件，所以和会话小鱼一样走 link 这条路
     Feature("link_sounds", "link", "bell", "agent_link.sound_*", _link("sound_enabled", False), settings_group="link_sounds",
             note="link_sounds", inside="settings"),
-    Feature("chat", "personal", "chat", "chat", _chat, page="ai_chat", follows_provider=True,
-            writes=(("gh_personal", "github", _chat_uses_github),), facts=_chat_facts),
+    # 人设与我搬到了配置全景（2026-12-23）；模型服务和对话窗口的外观还在设置窗口，说明里写着。能不能查知识库 / GitHub 那两行由
+    # sources 写：开着但用不了（没有克隆、没存 Token）要看探针读来的事实
+    Feature("chat", "personal", "chat", "chat", _chat, follows_provider=True, note="chat",
+            writes=(("gh_personal", "github", _chat_uses_github),)),
     # 会话记忆蒸馏的设置也搬到了配置全景；一个配置键分两组，所以两块磁贴各自写明是哪一组
     Feature("distill_personal", "personal", "funnel", "memory_distill", _distill(md.SIDE_PERSONAL), settings_group="distill_personal",
             writes=(("md_win", "memory", _always), ("mem_win", "memory", _always),

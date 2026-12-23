@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """「人设」与「文案风格与模板」两处设置要说清：设定在哪里、怎么起作用、影响什么功能（用户 2026-10-18）。
 
-- AI 与对话：人设 + 关于我从「模型与连接」挪到自己的一节「人设与回复」，后面跟一节默认收起的说明；
-  提示里写明影响 / 不影响哪些功能，并指向台词模板所在的页。
+- 配置全景「人设与我」（2026-12-23 从设置窗口搬去）：提示里写明影响 / 不影响哪些功能，「怎么运作」指向台词模板所在的页。
 - 自动化与联动：「表达风格」的提示不再说它管自言自语和主动气泡（它不管），只管 Agent 联动气泡与余额结果，
   并指向对话人设所在的页；留空的回退说法改成真实的（内置兜底文案）；加一节「这些台词怎么起作用」。
 中英文都有。纯界面：不碰真实数据目录。
@@ -16,8 +15,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from pet import i18n
+from pet import i18n, settings_table
 from pet.config import Config
+from pet.panorama import settings_api
 from pet.settings_widgets import SettingRow, SettingsSection
 
 app = QApplication.instance() or QApplication([])
@@ -62,28 +62,14 @@ def _page_of(dialog, row_id: str) -> str:
     return ""
 
 
-def test_the_persona_lives_in_its_own_section_and_says_what_it_affects(tmp_path, monkeypatch):
-    dialog = _dialog(tmp_path, monkeypatch)
-    try:
-        persona = _section_of(dialog, "system_prompt")
-        assert persona is _section_of(dialog, "about_user") and persona is not _section_of(dialog, "api_key"), \
-            "人设是全局的，不该夹在服务商的连接参数里"
-        assert [row.objectName() for row in persona.rows] == ["settingRow_system_prompt", "settingRow_about_user"]
-        assert _page_of(dialog, "system_prompt") == "AI 与对话"
-        prompt_row = dialog.findChild(SettingRow, "settingRow_system_prompt")
-        assert prompt_row.label.text() == "人设（System Prompt）"
-        hint = prompt_row.hint_label.text()
-        assert "不随上面的服务商切换" in hint and "对话窗" in hint and "灵动岛对话" in hint
-        assert "不影响" in hint and "文案风格与模板" in hint and "候选内容" in hint
-        about = dialog.findChild(SettingRow, "settingRow_about_user").hint_label.text()
-        assert "带上它的" in about and "不带的" in about and "简报" in about
-        help_section = _section_of(dialog, "persona_help")
-        assert help_section.advanced, "说明默认收起"
-        body = dialog.findChild(SettingRow, "settingRow_persona_help").hint_label.text()
-        assert "<b>" in body and "chat.default_system_prompt" in body and "persona_presets" not in body
-        assert "两套" in body and "文案风格与模板" in body and "不经过模型" in body
-    finally:
-        _close(dialog)
+def test_the_persona_says_what_it_affects_and_that_the_bubbles_are_another_system():
+    persona = settings_api.describe(settings_table.group("chat_persona"), {})
+    hint, about = persona["settings"][0]["hint"], persona["settings"][1]["hint"]
+    assert "不随模型服务切换" in hint and "清空就用内置" in hint and "对话窗" in hint and "灵动岛对话" in hint and "不影响" in hint
+    assert "带上它的" in about and "不带的" in about and "简报" in about
+    body = persona["help"]
+    assert "<b>" in body and "chat.default_system_prompt" in body and "persona_presets" not in body
+    assert "两套" in body and "文案风格与模板" in body and "不经过模型" in body
 
 
 def test_the_bubble_style_hint_tells_the_truth_and_has_its_own_explanation(tmp_path, monkeypatch):
@@ -116,9 +102,9 @@ def test_the_bubble_style_hint_tells_the_truth_and_has_its_own_explanation(tmp_p
 def test_both_explanations_speak_english(tmp_path, monkeypatch):
     dialog = _dialog(tmp_path, monkeypatch, "en")
     try:
-        assert dialog.findChild(SettingRow, "settingRow_system_prompt").label.text() == "Persona (system prompt)"
-        assert "Does not affect" in dialog.findChild(SettingRow, "settingRow_system_prompt").hint_label.text()
-        assert "two separate systems" in dialog.findChild(SettingRow, "settingRow_persona_help").hint_label.text()
+        persona = settings_api.describe(settings_table.group("chat_persona"), {})
+        assert persona["title"] == "Persona and me" and "Does not affect" in persona["settings"][0]["hint"]
+        assert "two separate systems" in persona["help"]
         assert "never sent to a model" in dialog.findChild(SettingRow, "settingRow_dialogue_mode").hint_label.text()
         assert "no model is involved" in dialog.findChild(SettingRow, "settingRow_bubble_style_help").hint_label.text()
     finally:

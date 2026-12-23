@@ -4,6 +4,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from ..chat_persona import BUILTIN_PERSONA
+
 def utc_now(): return datetime.now(timezone.utc).isoformat()
 
 def _safe_float(v, default, lo=None, hi=None):
@@ -56,7 +58,8 @@ class ProviderConfig:
 
 @dataclass
 class ChatSettings:
-    enabled: bool=True; active_provider: str='openai-main'; default_system_prompt: str='你是一只可爱的桌面宠物，请用自然、友善的中文和用户交流。'; history_message_limit: int=40; history_char_limit: int=24000; providers: dict[str,ProviderConfig]=field(default_factory=dict)
+    enabled: bool=True; active_provider: str='openai-main'; default_system_prompt: str=BUILTIN_PERSONA; history_message_limit: int=40; history_char_limit: int=24000; providers: dict[str,ProviderConfig]=field(default_factory=dict)
+    # 人设清空 = 用内置的那一段（from_dict）；这几项在配置全景「人设与我」里改，见 pet/chat_persona.py
     # GitHub 连接器开关（默认关）；Token 在系统钥匙串里。见 pet/chat/connectors.py
     github_connector: bool=False
     # 「关于我」：用户写给肥鱼的说明（是谁、知识库在哪）。对话时追加在人设后面，
@@ -72,7 +75,7 @@ class ChatSettings:
         raw=raw if isinstance(raw,dict) else {}; d=cls.defaults(); pr=raw.get('providers') if isinstance(raw.get('providers'),dict) else {}
         providers={str(k):ProviderConfig.from_dict(k,v) for k,v in pr.items() if isinstance(v,dict)} or d.providers
         active=str(raw.get('active_provider',next(iter(providers)))); active=active if active in providers else next(iter(providers))
-        return cls(bool(raw.get('enabled',True)),active,str(raw.get('default_system_prompt',d.default_system_prompt)),_safe_int(raw.get('history_message_limit',40),40,lo=1),_safe_int(raw.get('history_char_limit',24000),24000,lo=100),providers,bool(raw.get('github_connector',False)),str(raw.get('about_user','') or '').strip(),bool(raw.get('knowledge_base_enabled',False)))
+        return cls(bool(raw.get('enabled',True)),active,str(raw.get('default_system_prompt') or '').strip() or d.default_system_prompt,_safe_int(raw.get('history_message_limit',40),40,lo=1),_safe_int(raw.get('history_char_limit',24000),24000,lo=100),providers,bool(raw.get('github_connector',False)),str(raw.get('about_user','') or '').strip(),bool(raw.get('knowledge_base_enabled',False)))
     def to_dict(self,include_secrets=True):
         return {'enabled':self.enabled,'github_connector':self.github_connector,'about_user':self.about_user,'knowledge_base_enabled':self.knowledge_base_enabled,'active_provider':self.active_provider,'default_system_prompt':self.default_system_prompt,'history_message_limit':self.history_message_limit,'history_char_limit':self.history_char_limit,'providers':{k:v.to_dict(include_secrets) for k,v in self.providers.items()}}
     @property

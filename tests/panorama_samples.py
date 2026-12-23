@@ -150,7 +150,6 @@ def facts(*, cfg=None, health="ok", wsl="ready", win=None, providers=None, backu
         "providers": [provider(), provider("api-2", active=False)] if providers is None else providers,
         "api_health": {"state": health, "detail": "连接成功" if health == "ok" else "401"},
         "github_token": {"present": True, "tail": "t0k3"},
-        "chat": {"github_connector": True, "knowledge_base_enabled": True},
         "config_backup": {"auto": False, "repo": "", "path": ".big-fat-fish/config.json"},
         "features": features.read_all(cfg if cfg is not None else all_on_config()),
         "personal_vault": repo("handbook", "acme-home"), "work_vault": repo("field-notes", "acme-work"), "work_mirror": mirror(),

@@ -78,7 +78,6 @@ def test_a_feature_whose_settings_moved_to_the_page_opens_them_there_instead_of_
         group_id = feature.settings_group or settings_table.group_for_config_key(feature.config_key)
         if group_id:
             assert node.get("settings") == group_id and "page" not in node, feature.id
-            assert not feature.page, f"{feature.id}: 设置已经搬到页面上，别再指向设置窗口"
         else:
             assert "settings" not in node, feature.id
     assert _node(graph, "f_briefing")["settings"] == "work_briefing"
@@ -87,7 +86,7 @@ def test_a_feature_whose_settings_moved_to_the_page_opens_them_there_instead_of_
     assert _node(graph, "f_assistant")["settings"] == "personal"
     assert _node(graph, "f_distill_personal")["settings"] == "distill_personal"
     assert _node(graph, "f_distill_work")["settings"] == "distill_work"           # 同一个配置键下的另一组
-    assert _node(graph, "f_chat")["page"]                                      # 还没搬的照旧
+    assert _node(graph, "prov_api-1")["page"]                                  # 还没搬的照旧
     assert all(settings_table.group(f.settings_group) for f in features.FEATURES if f.settings_group)
 
 

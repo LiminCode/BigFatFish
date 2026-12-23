@@ -13,6 +13,8 @@
 一组设置在配置里有两种存法（``stored`` / ``store`` 替调用方分开处理，别处不用知道是哪一种）：
 
 - **一个顶层键下的字典**（``config_key``）：``work_briefing``、``agent_link``、``tts`` 这些。项的 ``id`` 是字典里的位置；
+  这个键下还有不归这一组管的东西时（聊天的人设和模型服务都在 ``chat`` 下，后者还带着 Key）标 ``shared``：``normalize`` 只给出
+  自己那几项，写的时候只换改了的那几个键，邻居原样留着；
 - **平铺**（``flat=True``，2026-12-20）：每一项就是 config.json 的一个顶层键，``id`` 就是键名（``voice_chime_enabled``）。
   设置窗口里余下的域几乎都是这种。读的时候把这一组的键凑成一个字典交给 ``normalize``；写的时候只动改了的那几个键，
   别的顶层键、同组里没改的键一个字不碰。它的 ``normalize`` 收、给的都是「顶层键 → 值」。
@@ -66,6 +68,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import capture_organize as co
+from . import chat_persona
 from . import claude_hooks
 from . import desktop_layout as dlay
 from . import general_settings as gs
@@ -136,6 +139,7 @@ class Group:
     not_editable: dict = field(default_factory=dict)    # normalize 给出、但有意不放到页面上改的键 → 为什么
     help: str = ""                          # 「这个功能怎么运作」（文案键）：表单上默认收着的一段，只认 <b> 和 <br>
     reprobe: str = ""                       # 改了之后重探图上哪一侧（win / wsl）：磁贴上写的是探针读来的东西时才要
+    shared: bool = False                    # config_key 下还有不归这一组管的键：只动自己改了的那几个，见模块说明
     flat: bool = False                      # 平铺：每一项是 config.json 的一个顶层键（id = 键名），见模块说明
 
 
@@ -199,6 +203,16 @@ def stored(group: Group, config) -> Any:
 def store(group: Group, config, raw: dict, keys=None) -> None:
     """把 ``check_changes`` 给出的整组新值放进配置（``config.set``，不落盘）。``keys`` 是这次真的变了的项。
     字典存法的组整块换掉那一个键（``outside`` 的项摘出来，改了的才各自去写）；平铺的组只动 ``keys`` 里的顶层键（不给 = 这一组全部），没改的原样留着。"""
+    if group.shared:
+        current = config.get(group.config_key)
+        kept = dict(current) if isinstance(current, dict) else {}
+        for key in (group.normalize({}) if keys is None else keys):
+            if key in raw:
+                kept[key] = raw[key]
+            else:                           # 退回去时：改之前就没有这个键
+                kept.pop(key, None)
+        config.set(group.config_key, kept)
+        return
     if not group.flat:
         outside = [s for s in group.settings if s.outside]
         config.set(group.config_key, {k: v for k, v in raw.items() if k not in {s.id for s in outside}} if outside else raw)
@@ -400,6 +414,8 @@ def validate(groups: tuple[Group, ...] | None = None) -> None:
             raise bad("a group is stored either under one config_key or flat (top-level keys, no config_key), not both or neither")
         if item.flat and any("." in setting.id for setting in item.settings):
             raise bad("a flat group's setting ids are top-level config keys and cannot contain a dot")
+        if item.shared and (item.flat or any("." in setting.id or setting.outside for setting in item.settings)):
+            raise bad("a shared group replaces whole keys under its config_key: no dots, no outside settings, not flat")
         produced = flatten(item.normalize({}))
         by_id: dict[str, Setting] = {}
         for setting in item.settings:
@@ -637,6 +653,15 @@ GROUPS: tuple[Group, ...] = (
         Setting("token", "secret", secret=pv.GITHUB_TOKEN_REF, action="check_vault"),
     ), title_key="settings.vault.section", reprobe="win",
        not_editable={key: "在「个人助理」那一组改" for key in ("enabled", "time", "model", "effort")}),
+    # 人设与我（2026-12-23 从设置窗口「AI 与对话」搬来）：它是谁、它知道我什么、聊天时能替我查什么。和模型服务同在 ``chat`` 键下，
+    # 所以是 shared。人设清空 = 用内置的那一段。两个开关只管「能不能查」，克隆在哪、Token 是什么在「GitHub 与知识库」那一组。
+    Group("chat_persona", "chat", chat_persona.CONFIG_KEY, "personal", chat_persona.normalize, (
+        Setting("default_system_prompt", "long_text", builtin=lambda _effective: chat_persona.BUILTIN_PERSONA,
+                tidy=chat_persona.clean_persona),
+        Setting("about_user", "long_text"),
+        Setting("knowledge_base_enabled", "toggle"),
+        Setting("github_connector", "toggle"),
+    ), title_key="settings.chat_persona.section", help="settings.chat_persona.help", shared=True),
     # 随手记的整理：个人 key 照知识库里那份规矩把 0-Inbox 整理成 9-Learning/Notes 下的笔记（ADR 0021）。生来就在页面上。
     # 开关只管自动的几种（记下后、启动后、每小时），「现在整理」不看它。仓库在哪见「GitHub 与知识库」那一组的克隆目录。
     Group("capture", "briefing", co.CONFIG_KEY, "personal", co.normalize, (

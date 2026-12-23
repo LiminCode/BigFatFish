@@ -245,7 +245,6 @@ def windows_side(cfg: dict, *, cfg_path: str | Path, secret_get: SecretGet, api_
     """这台 Windows 上能读到的全部事实（不含 WSL）。``api_health`` 是岛上那个体检器的最近结论。"""
     started = time.perf_counter()
     cfg_path = Path(cfg_path)
-    chat = cfg.get("chat") if isinstance(cfg.get("chat"), dict) else {}
     try:
         cfg_mtime = dt.datetime.fromtimestamp(cfg_path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
     except OSError:
@@ -256,7 +255,6 @@ def windows_side(cfg: dict, *, cfg_path: str | Path, secret_get: SecretGet, api_
         "providers": providers(cfg, secret_get), "api_health": {"state": api_health[0], "detail": api_health[1]},
         "github_token": secret_tail(secret_get(personal_vault.GITHUB_TOKEN_REF)),
         "voice": {"key": secret_tail(secret_get(minimax_tts.SECRET_REF)), "health": tts_health.snapshot()},
-        "chat": {"github_connector": bool(chat.get("github_connector")), "knowledge_base_enabled": bool(chat.get("knowledge_base_enabled"))},
         "config_backup": config_backup.normalize(cfg.get("config_backup")),
         "features": features.read_all(cfg),
         "personal_vault": repo_info(personal_vault.normalize(cfg.get(personal_vault.CONFIG_KEY))["repo_dir"], run_git),

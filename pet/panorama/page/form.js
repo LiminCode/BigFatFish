@@ -79,6 +79,9 @@ const optionText = (r, c, i) => { const name = r.labels && r.labels[i]; return n
 /* 存着的密钥长什么样页面不知道，只知道有没有、末 4 位（太短的连末位也没有） */
 const secretNote = k => !k.present ? S.form_secret_none : k.tail ? S.form_secret_saved.replace('{tail}', k.tail) : S.form_secret_saved_plain;
 
+/* 带内置文字的长文本框几行高：内容有几行就几行（60 个字算一行），4 到 12 之间——内置人设只有一句，内置提示词有几十行 */
+const tall = text => Math.min(12, Math.max(4, String(text).split('\n').reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 60)), 0)));
+
 function control(r) {
   const id = idOf(r), key = esc(r.id), off = locked(r) ? ' disabled' : '', value = shown(r);
   if (r.control === 'toggle') return `<input type="checkbox" role="switch" data-set="${key}"${value === true ? ' checked' : ''}${off} id="${id}">`;
@@ -103,7 +106,7 @@ function control(r) {
     `<small class="fnote">${esc(secretNote(r.secret || {}))}</small>` + buttons(r);
   const text = r.id in st.drafts ? st.drafts[r.id] : listy(r) ? (r.value || []).join('\n') : (r.value === '' && hasBuiltin(r) ? r.builtin : r.value);
   if (r.control === 'text') return `<input type="text" data-draft="${key}" value="${esc(text)}"${off} id="${id}">` + buttons(r);
-  return `<textarea data-draft="${key}"${off} id="${id}" rows="${hasBuiltin(r) ? 12 : listy(r) ? 3 : 4}" spellcheck="false">${esc(text)}</textarea>` + buttons(r);
+  return `<textarea data-draft="${key}"${off} id="${id}" rows="${hasBuiltin(r) ? tall(text) : listy(r) ? 3 : 4}" spellcheck="false">${esc(text)}</textarea>` + buttons(r);
 }
 
 /* 一项旁边的动作按钮（试听）：文字按动作名取（form_<动作名>），锁着的项它也灰 */

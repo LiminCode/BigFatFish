@@ -334,31 +334,3 @@ def _page(tmp_path):
     return config, _AiSettingsPage(config)
 
 
-def test_settings_page_saves_the_switch_and_no_longer_edits_the_token(tmp_path, store):
-    """Token 2026-12-23 搬到配置全景（test_settings_vault_group.py）；这里只剩开关，存不存 Token 都随便开。"""
-    from pet.config import Config
-
-    config, page = _page(tmp_path)
-    try:
-        assert page.github_connector.isChecked() is False, "默认关闭"
-        assert not hasattr(page, "github_token")
-        page.github_connector.setChecked(True)
-        page.save()
-        config.save()
-    finally:
-        page.deleteLater()
-    assert Config(base=tmp_path).chat_settings().github_connector is True
-    assert connectors.GITHUB_TOKEN_REF not in store.shared
-
-
-def test_the_switch_says_so_when_there_is_no_token_yet(tmp_path, store):
-    from pet.settings_widgets import SettingRow
-
-    for token, said in (("", True), ("ghp_live", False)):
-        store.shared[connectors.GITHUB_TOKEN_REF] = token
-        _config, page = _page(tmp_path)
-        try:
-            hint = page.findChild(SettingRow, "settingRow_github_connector").hint_label.text()
-            assert ("还没有存 GitHub Token" in hint) is said
-        finally:
-            page.deleteLater()
