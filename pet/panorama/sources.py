@@ -206,26 +206,31 @@ def _workspace_tile(g: Graph, node_id: str, region: str, owner_node: str, zone: 
         g.quest("info", L("quest.ws_empty", side=L(f"zone.{zone}"), n=empty), node_id)
 
 
+CONN_NAMES_MAX = 11             # tall 磁贴（82 px）一行能摆 11 个色块：色块只有一行时正面还能再放一行名字
+
+
 def _connector_tiles(g: Graph, prefix: str, region: str, col: int, items: list[dict], owner: str, how: str,
                      probed: str = "", good_state: str = "live") -> list[str]:
     """一组 connector 拆成最多两块：通的一块、其余一块——这样连线才能一条流动、一条断开 / 待处理。
 
     ``owner`` 是哪个 AI 的：同一个账号带里不止一个 AI 有 connector，标题只写是谁的（磁贴上标题只有 140 px，再长就被截掉），
-    状态在副标题、颜色和图标上。``good_state``：通的那一块是这次亲自连过（``live``），还是只在磁盘上看到登录着（``ok``）。"""
+    状态在副标题、颜色和图标上；色块只有一行时正面再写一行名字（超长省略）。``good_state``：通的那一块是这次亲自连过（``live``），
+    还是只在磁盘或钥匙串里看到登录着（``ok``）。"""
     good = [i for i in items if i["state"] == "ok"]
     rest = [i for i in items if i["state"] != "ok"]
     known = [[L("fact.how_known"), how], *_pairs([L("conn.probed"), probed])]
     made, title = [], L("conn.title", owner=owner)
+    names = lambda group: [_join(i["name"] for i in group)] if 0 < len(group) <= CONN_NAMES_MAX else []  # noqa: E731
     if good or not items:
         made.append(g.node(f"{prefix}_ok", region, col, "connector", title,
                            L("conn.ok_sub", n=len(good)) if items else L("conn.none"), good_state if good else "unknown", "tall",
-                           items=good, facts=known))
+                           lines=names(good), items=good, facts=known))
     if rest:
         counts = [(sum(i["state"] == state for i in rest), state) for state in ("bad", "auth", "unknown")]
         state = "bad" if counts[0][0] else "warn" if counts[1][0] else "unknown"
         made.append(g.node(f"{prefix}_rest", region, col, "connector", title,
                            " · ".join(L(f"conn.count_{name}", n=n) for n, name in counts if n), state, "tall",
-                           icon="plugoff", items=rest, facts=known))
+                           icon="plugoff", lines=names(rest), items=rest, facts=known))
     return made
 
 
@@ -676,11 +681,13 @@ def _antigravity_plugins(g: Graph, side: str, cfg: dict, owner: str, src) -> Non
                              [L("agy.version"), plugin.get("version", "")])}
              for plugin in needing]
     cloud = "cloud_work" if side == "wsl" else "cloud_personal"
+    where = t("stores.root.keyring") if logins.get("store") == "keyring" else ""
     for tile in _connector_tiles(g, f"conn_agy_{side}", cloud, col, items, "Antigravity", L("agy_conn.how"), good_state="ok"):
         g.add_fact(tile, L("agy_conn.accounts"), _join(logins.get("identities") or []))
         g.add_fact(tile, L("agy_conn.records"), L("agy_conn.records_value", n=records) if readable else "")
+        g.add_fact(tile, L("fact.location"), where)
         g.add_fact(tile, L("fact.modified"), logins.get("mtime", ""))
-        g.mark(tile, source=src(logins.get("path", "")) if readable else src(folder, folder=True))
+        g.mark(tile, source=src(logins["path"]) if logins.get("path") and readable else src(folder, folder=True))
         g.edge(owner, tile, "connector", _EDGE_FOR_NODE.get(g.state_of(tile), "unknown"))
     if state == "auth":
         g.quest("warn", L("quest.agy_plugins_auth", side=L(f"side.{side}"), need=len(needing), have=records), f"conn_agy_{side}_rest")

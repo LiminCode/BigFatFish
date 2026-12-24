@@ -118,15 +118,17 @@
   设置（权限预设、自动执行、工作区外的文件、终端沙箱、插件）→ `GEMINI.md` → 项目与会话 → MCP → 插件。设置那一块一直有，别的有东西才画。
   只带出枚举值和数量：主机名、信任的工作区路径、MCP 的命令和环境变量、项目文件的内容都不带，登录文件不碰。
   权限那几个键没改过时不在文件里，照实写「权限没改过」，不当成「关」。Windows 上桌面版和 CLI 共用 `~/.gemini`，配置挂在桌面版下面。
-- **Antigravity 的 connector 是它的插件**（`sources._antigravity_plugins`，2026-12-20）。Antigravity 连外部服务不靠 MCP（`mcp_config.json`
-  实测是空的），靠插件：每个插件一个目录，带 `auth.json` 的要登录外部服务（Gmail、Drive 这类，各带一个本地命令行），不带的只有技能。
+- **Antigravity 的 connector 是它的插件**（`sources._antigravity_plugins`，2026-12-20，2026-12-24 补 Windows 钥匙串）。Antigravity 连外部服务不靠 MCP（`mcp_config.json`
+  实测是空的），靠插件：每个插件一个目录，带 `auth.json` 的要登录外部服务（GitHub、Gmail、Drive 这类，各带一个本地命令行），不带的只有技能。
   图上分两处：**本机**它那一列最后一块「插件」（`agy_plug_<侧>`，装了的全在里面：要登录 / 只有技能 / 已停用，和 Claude 的「插件」对应）；
-  **云端**它的账号下面是 connector 磁贴（`conn_agy_<侧>_ok` / `_rest`，和 Claude 的同一个 `_connector_tiles`），只收启用着、要登录的那几个，
+  **云端**它的账号下面是 connector 磁贴（`conn_agy_<侧>_ok` / `_rest`，和 Claude 的同一个 `_connector_tiles`；色块不超过一行即 ≤ 11 个时磁贴正面还多写一行名字），只收启用着、要登录的那几个，
   每条下面是连到哪些域名、要了哪些权限（权限地址的最后一段）。
-  **登录状态只有磁盘上的记录可看**（`claude_home_probe.antigravity_plugin_logins`）：登录记录文件里只数条目名、只取旁边写着账号的那一项，
-  装令牌的字典不碰。记录的编号对不上是哪个插件的（试过插件名、客户端 ID、权限的各种拼法和常见摘要，都不是），所以整组一个说法：
-  记录够数 = 都「有登录记录」，磁贴和线是 `ok`（通，但没有亲自连一次，所以不是 Claude 那边的 `live`）；不够 = 都进「待处理」并出一条待处理，
-  写明几个要登录、存着几份；那份文件不在 = 登录存在别处（系统钥匙串）或从没登录，画成「探测不到」，不猜。
+  **登录状态看磁盘记录或系统钥匙串**（`claude_home_probe.antigravity_plugin_logins`）：Linux / WSL 看 `~/.config/antigravity/plugin-secrets.json`
+  （Windows 无钥匙串回退看 `AppData/Roaming/Antigravity/plugin-secrets.json`）；Windows 桌面版按 `AppData/Roaming/Antigravity/credential-user-scope`
+  里的用户作用域去枚举 Windows 凭据管理器（`antigravity.plugins:<作用域>/*`）。两处都只数条目名、只取旁边写着账号的那一项（`_IDENTITY`），
+  装令牌的字典或二进制块不碰。记录的编号对不上是哪个插件的（试过插件名、客户端 ID、权限的各种拼法和常见摘要，都不是），所以整组一个说法：
+  记录够数 = 都「有登录记录」，磁贴和线是 `ok`（通，但没有亲自连一次，所以不是 Claude 那边的 `live`）；不够（含 Windows 钥匙串里 0 条）= 都进「待处理」并出一条待处理，
+  写明几个要登录、存着几份；两处都读不到（如 macOS / Linux 桌面钥匙串）= 画成「探测不到」，不猜。
   已知的不准：卸掉的插件留下的旧记录会被算进去。插件自带的 MCP 服务器（`agy` 的更新说明里提到会以 `<插件>_<服务器>` 的名字挂上）
   这台机器上没有一个实例，格式没见过，所以没读。
 - **一列里换了主人要起个小标题**（节点的 `heading`）：肥鱼那一列放满了功能，它的落盘数据借 Google 列的下半段，上方写「肥鱼的数据」
