@@ -37,6 +37,10 @@ _AGY_LOGIN_RE = re.compile(r"applyAuthResult: email=([^,\s]+), authMethod=([^,\s
 _AGY_LOG_NAME_RE = re.compile(r"cli-(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)\d\d\.log$")
 AGY_PLUGIN_LIMIT = 60           # Antigravity 的插件最多列这么多个
 _AGY_PLUGIN_LOGIN_RE = re.compile(r"/oauth2:[0-9a-f]+@\d+$")   # 插件登录记录的条目名：<用户>/oauth2:<编号>@<第几个账号>
+_AGY_SCOPE_RE = re.compile(r"^u[0-9a-f]{4,64}$")               # Windows 凭据管理器里 Antigravity 的用户作用域标识
+_AGY_FILETIME_EPOCH = 116444736000000000                       # 1601-01-01 → 1970-01-01（100ns 单位）
+_AGY_ERROR_NOT_FOUND = 1168                                    # Win32 ERROR_NOT_FOUND：钥匙串可读，只是还没有登录条目
+_AGY_WIN_CRED_CACHE = []                                       # 懒建一次 (ctypes, WinDLL("advapi32") 或 None, POINTER(POINTER(_CredentialW)))
 
 
 def _load(path):
@@ -498,21 +502,127 @@ def antigravity_plugins(root, configured):
     return found
 
 
-def antigravity_plugin_logins(home):
-    """插件登录外部服务之后留下的记录（Linux 上是 ``~/.config/antigravity/plugin-secrets.json``）：有几份、登录的是哪些账号。
-
-    这是凭据文件：只数条目名（``…/oauth2:<编号>@<n>``）、只取旁边写着账号的那一项（``…_IDENTITY``），装着令牌的那几个
-    字典不碰。条目的编号和插件对不上（不是插件名，也不是客户端 ID 的常见摘要），所以只有总数。
-    文件不在 = 登录存在别处（系统钥匙串）或者从没登录过：分不出来，照实说没看到。"""
-    path = os.path.join(str(home), ".config", "antigravity", "plugin-secrets.json")
-    exists = os.path.isfile(path)
-    data = _load(path) if exists else {}
-    return {"path": path, "exists": exists, "mtime": _mtime(path) if exists else "",
-            "records": sum(1 for key, value in data.items() if _AGY_PLUGIN_LOGIN_RE.search(key) and isinstance(value, dict)),
-            "identities": sorted({value for key, value in data.items() if key.endswith("_IDENTITY") and isinstance(value, str) and value})}
+def _agy_filetime(low, high):
+    ticks = ((int(high) << 32) | int(low)) - _AGY_FILETIME_EPOCH
+    if ticks <= 0:
+        return ""
+    try:
+        return _dt.datetime.fromtimestamp(ticks / 10_000_000).strftime("%Y-%m-%d %H:%M")
+    except (OSError, OverflowError, ValueError):
+        return ""
 
 
-def antigravity_config(home):
+def _agy_win_cred_types():
+    """``ctypes`` 的结构体和 ``WinDLL("advapi32")`` 只建一次：每次调用都新建 Structure 子类会把指针类型永远留在
+    ``ctypes._pointer_type_cache`` 里。不在模块顶层 import ``ctypes``，免得精简 Linux 环境缺 ``libffi`` 时报错。"""
+    if _AGY_WIN_CRED_CACHE:
+        return _AGY_WIN_CRED_CACHE[0]
+    try:
+        import ctypes
+    except ImportError:
+        _AGY_WIN_CRED_CACHE.append(None)
+        return None
+
+    class _FileTime(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", ctypes.c_uint32), ("dwHighDateTime", ctypes.c_uint32)]
+
+    class _CredentialW(ctypes.Structure):
+        _fields_ = [
+            ("Flags", ctypes.c_uint32), ("Type", ctypes.c_uint32), ("TargetName", ctypes.c_wchar_p),
+            ("Comment", ctypes.c_wchar_p), ("LastWritten", _FileTime), ("CredentialBlobSize", ctypes.c_uint32),
+            ("CredentialBlob", ctypes.POINTER(ctypes.c_ubyte)), ("Persist", ctypes.c_uint32),
+            ("AttributeCount", ctypes.c_uint32), ("Attributes", ctypes.c_void_p),
+            ("TargetAlias", ctypes.c_wchar_p), ("UserName", ctypes.c_wchar_p),
+        ]
+
+    dll = None
+    if os.name == "nt":
+        try:
+            dll = ctypes.WinDLL("advapi32", use_last_error=True)
+            dll.CredEnumerateW.argtypes = [
+                ctypes.c_wchar_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_void_p),
+            ]
+            dll.CredEnumerateW.restype = ctypes.c_int
+            dll.CredFree.argtypes = [ctypes.c_void_p]
+            dll.CredFree.restype = None
+        except OSError:
+            dll = None
+    pair = (ctypes, dll, ctypes.POINTER(ctypes.POINTER(_CredentialW)))
+    _AGY_WIN_CRED_CACHE.append(pair)
+    return pair
+
+
+def _agy_win_plugin_credentials(scope, advapi=None):
+    """Windows 凭据管理器里这个 ``scope`` 名下的插件登录条目 → ``[(条目名, 修改时间, 账号名或空串)]``。
+
+    只在 ``_IDENTITY`` 条目上读 ``CredentialBlob``（明文用户名 / 邮箱），装着令牌的 ``@<n>`` 条目绝不碰内容。
+    返回 ``[]`` 表示钥匙串可读、只是还没有登录过任何插件；返回 ``None`` 表示不是 Windows 或读不了钥匙串。"""
+    if advapi is None and os.name != "nt":
+        return None
+    loaded = _agy_win_cred_types()
+    if loaded is None:
+        return None
+    ctypes, default_dll, table_type = loaded
+    dll = advapi or default_dll
+    if dll is None:
+        return None
+    count = ctypes.c_uint32(0)
+    pcreds = ctypes.c_void_p(0)
+    try:
+        ok = dll.CredEnumerateW(f"antigravity.plugins:{scope}/*", 0, ctypes.byref(count), ctypes.byref(pcreds))
+    except OSError:
+        return None
+    if not ok:
+        return [] if advapi is None and ctypes.get_last_error() == _AGY_ERROR_NOT_FOUND else None
+    try:
+        table = ctypes.cast(pcreds, table_type)
+        rows = []
+        for index in range(count.value):
+            cred = table[index].contents
+            target = str(cred.TargetName or "")
+            when = _agy_filetime(cred.LastWritten.dwLowDateTime, cred.LastWritten.dwHighDateTime)
+            who = ""
+            if target.endswith("_IDENTITY") and 0 < cred.CredentialBlobSize <= 512 and bool(cred.CredentialBlob):
+                who = bytes(cred.CredentialBlob[:cred.CredentialBlobSize]).decode("utf-8", "replace").strip()
+            rows.append((target, when, who))
+        return rows
+    finally:
+        dll.CredFree(pcreds)
+
+
+def antigravity_plugin_logins(home, credentials=None):
+    """插件登录外部服务之后留下的记录：有几份、登录的是哪些账号。
+
+    两处地方按顺序看：先看磁盘上的 ``plugin-secrets.json``（Linux / WSL 在 ``~/.config/antigravity/``，Windows 无钥匙串回退在
+    ``AppData/Roaming/Antigravity/``）；没有的话，按 ``AppData/Roaming/Antigravity/credential-user-scope`` 里记的用户作用域去查
+    Windows 凭据管理器（``antigravity.plugins:<作用域>/*``）。
+    这是凭据：只数条目名（``…/oauth2:<编号>@<n>``）、只取旁边写着账号的那一项（``…_IDENTITY``），装着令牌的字典或二进制块不碰。
+    条目的编号和插件对不上，所以只有总数。两处都没有 = 登录存在别处（系统钥匙串）或者从没初始化，照实说没看到。"""
+    home = str(home)
+    default_path = os.path.join(home, ".config", "antigravity", "plugin-secrets.json")
+    roaming = os.path.join(home, "AppData", "Roaming", "Antigravity")
+    path = next((p for p in (default_path, os.path.join(roaming, "plugin-secrets.json")) if os.path.isfile(p)), "")
+    if path:
+        data = _load(path)
+        return {"path": path, "store": "file", "exists": True, "mtime": _mtime(path),
+                "records": sum(1 for key, value in data.items() if _AGY_PLUGIN_LOGIN_RE.search(key) and isinstance(value, dict)),
+                "identities": sorted({value for key, value in data.items() if key.endswith("_IDENTITY") and isinstance(value, str) and value})}
+    try:
+        with open(os.path.join(roaming, "credential-user-scope"), encoding="utf-8", errors="replace") as fh:
+            scope = fh.read(128).strip()
+    except OSError:
+        scope = ""
+    if _AGY_SCOPE_RE.match(scope):
+        rows = (credentials or _agy_win_plugin_credentials)(scope)
+        if rows is not None:
+            mtimes = [when for target, when, _who in rows if when and (_AGY_PLUGIN_LOGIN_RE.search(target) or target.endswith("_IDENTITY"))]
+            return {"path": "", "store": "keyring", "exists": True, "mtime": max(mtimes) if mtimes else "",
+                    "records": sum(1 for target, _when, _who in rows if _AGY_PLUGIN_LOGIN_RE.search(target)),
+                    "identities": sorted({who for target, _when, who in rows if target.endswith("_IDENTITY") and who})}
+    return {"path": default_path, "exists": False, "mtime": "", "records": 0, "identities": []}
+
+
+def antigravity_config(home, credentials=None):
     """Antigravity（桌面版和 CLI 共用 ``~/.gemini``）自己的配置：权限设置、插件和它们的登录记录、MCP 服务器的名字、规矩文件
     （``GEMINI.md``）、项目和对话各有多少。没有 ``config/config.json`` 是 ``{}``。
 
@@ -544,7 +654,7 @@ def antigravity_config(home):
         "plugins": sorted(({str(name) for name, options in plugins.items() if not isinstance(options, dict) or options.get("enabled", True)}
                            | {plugin["name"] for plugin in detail}) - switched_off),
         "plugin_detail": detail, "plugins_path": os.path.join(root, "config", "plugins"),
-        "plugin_logins": antigravity_plugin_logins(home),
+        "plugin_logins": antigravity_plugin_logins(home, credentials=credentials),
         "cli_settings_path": cli_path if os.path.isfile(cli_path) else "",
         "trusted_workspaces": (len(trusted) if isinstance(trusted, list) else 0) if os.path.isfile(cli_path) else None,
         "mcp_path": mcp_path, "mcp_servers": sorted(str(name) for name in servers) if isinstance(servers, dict) else [],
