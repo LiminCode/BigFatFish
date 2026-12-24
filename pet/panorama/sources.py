@@ -313,6 +313,14 @@ def claude_code_windows(g: Graph, f: dict) -> None:
     g.quest("info", L("quest.memory_coverage", n=c["memory_count"], total=c["projects"]), "mem_win")
 
 
+def _service_actions(gid: str, name: str, in_use: bool) -> list[dict]:
+    """模型服务磁贴详情里的两个：照它加一个新的、删掉它（问过才删；使用中的灰着，说明为什么）。"""
+    delete = {"name": "delete_service", "words": "service_delete", "body": {"group": gid}, "subject": name, "last": True}
+    if in_use:
+        delete["why"] = L("service.in_use_stays")
+    return [{"name": "add_service", "words": "service_add", "ask": False, "body": {"group": gid}, "last": True}, delete]
+
+
 @source
 def model_services(g: Graph, f: dict) -> None:
     health = f["api_health"]
@@ -331,7 +339,8 @@ def model_services(g: Graph, f: dict) -> None:
                       [L("fact.effort"), p["effort"]], [L("fact.protocol"), p["api_format"]],
                       [L("fact.key"), L("key.where", ref=p["key_ref"], tail=key["tail"]) if key["present"] else L("key.missing")],
                       [L("fact.health"), (health["detail"] or L("health.none")) if p["active"] else L("health.only_active")]],
-               source=_src(f["cfg_path"], f"chat.providers.{p['id']}"), settings=service_settings(p["id"]))
+               source=_src(f["cfg_path"], f"chat.providers.{p['id']}"), settings=service_settings(p["id"]),
+               actions=_service_actions(service_settings(p["id"]), p["name"], bool(p["active"])))
         if not key["present"]:
             g.quest("bad", L("quest.no_key", name=p["name"]), f"prov_{p['id']}")
         elif p["active"] and health["state"] == "bad":

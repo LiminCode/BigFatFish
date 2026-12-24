@@ -98,6 +98,8 @@ PAGE_KEYS = ("title", "search_placeholder", "motion_on", "motion_off", "motion_t
              "voice_check_busy", *(f"{words}{suffix}" for words in ("layout_save", "layout_add", "layout_restore")
                for suffix in ("", "_working", "_started", "_busy", "_failed", "_lost")),
              "layout_save_confirm_win", "layout_restore_empty",
+             *(f"service_add{suffix}" for suffix in ("", "_working", "_added", "_missing", "_failed", "_lost")),
+             *(f"service_delete{suffix}" for suffix in ("", "_confirm_win", "_working", "_deleted", "_in_use", "_missing", "_failed", "_lost")),
              "review_open", "review_open_working", "review_open_opened", "review_open_failed",
              "list_count", "list_filter", "expand_all", "collapse_all", "ago_now", "ago_minutes", "ago_hours", "ago_days", "gutter_tip",
              *("form_" + key for key in (

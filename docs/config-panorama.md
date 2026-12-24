@@ -490,7 +490,7 @@ sequenceDiagram
 - **登记**：`actions.py` 里一个处理器 `handler(body) -> dict`，应用构造 `PanoramaService` 时传 `actions={"repair_hooks": ...}`；
   路由 `POST /api/actions/<名字>` 把它转到界面线程。处理器自己校验参数（只认两条 hooked 通道，400 `bad_agent`；没有管理器 503
   `no_manager`），不认识的名字 404，处理器出错 500 `action_failed`。
-- **装完重探**：`_republish` 只重读功能、不重探，而 hooks 在不在是探针读文件得来的。`PanoramaService.refresh(side)` 只重探一侧
+- **装完重探**（同一侧连着重探两次时，只有后起的那次能发布，先起的晚回来也不会把旧样子盖回去）：`_republish` 只重读功能、不重探，而 hooks 在不在是探针读文件得来的。`PanoramaService.refresh(side)` 只重探一侧
   （`win` 重跑 Windows 探针、接上上一次的 WSL 结果；`wsl` 只换那一半），在后台线程里，不开浏览器；一轮完整采集正在路上就不另起。
   WSL 那条装完由 `install_finished` 信号触发重探（处理器对同一个管理器只接一次）。
 - **页面**：`repair.js` 的 `actionButton` / `runAction`；结果写在按钮上（`installed` / `pending` / `failed` 可再点 / 连不上可再点）。
@@ -537,6 +537,11 @@ sequenceDiagram
 回 `works` / `refused` / `busy`，带一句 `message`（对方怎么说的）；文案里写了 `{message}` 的状态才会显示它，页面照样转义。
 对方把 Key 抄在报错里的，在统一入口 `anthropic_provider.test_connection` 就抹成「…」——岛上的体检走的也是它，那句话会写到图上和离线快照里。
 测的是使用中的那个而且通了，就告诉体检器（`note_success`），岛上的连接图标不用等下一次体检。
+
+**添加 / 删除模型服务（2026-12-23，`add_service` / `delete_service`）**：磁贴详情里的两个，`{group}`，在界面线程上跑（只碰配置和钥匙串，不联网）。
+回 `added`（带 `open`：新的那一组）/ `deleted` / `in_use` / `missing` / `failed`。按钮为它们多认了三样，写在 `action` 里：
+`subject`（确认那句话里 `{name}` 的位置写谁）、`why`（现在不能做的原因：按钮灰着、悬停说明）、`last`（排在那排按钮的最后）。回答里带 `open` 的，
+页面马上打开那组设置，它的磁贴要等重探完才画出来，画出来的那一次就选中它。规矩见[设置与菜单](settings-and-menu.md)「模型服务列表与 API Key」。
 
 ```mermaid
 flowchart LR

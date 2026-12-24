@@ -404,7 +404,7 @@ def test_modern_settings_dialog_py_line_budget():
 
 def test_modern_settings_dialog_no_top_level_chat_import():
     """no-chat 打包变体 excludes=['pet.chat']：modern_settings_dialog 顶层若直接
-    import pet.chat.*（如 ai_settings_page），产物运行时点「肥鱼设置」会在模块
+    import pet.chat.*，产物运行时点「肥鱼设置」会在模块
     导入期抛 ModuleNotFoundError，导致设置界面整体打不开（测试环境因 pet.chat
     齐全而全绿，属打包专属回归）。chat 依赖必须延迟到 include_ai 分支内的
     函数级 import，no-chat 时 include_ai=False 不触发。"""

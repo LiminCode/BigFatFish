@@ -133,3 +133,11 @@ class SecretStore:
         if not self._keyring or not ref: return False
         try: self._keyring.set_password(self.service_name,ref,value); return True
         except Exception: return False
+    def delete(self,ref):
+        """删掉这一条；本来就没有也算办成。改名前的那一条一起删，不然下次 get 又会把它抄回来。"""
+        if not self._keyring or not ref: return False
+        try:
+            for name in {self.service_name, self.LEGACY_SERVICE_NAME if self.service_name==self.SERVICE_NAME else self.service_name}:
+                if self._keyring.get_password(name,ref) is not None: self._keyring.delete_password(name,ref)
+            return True
+        except Exception: return False

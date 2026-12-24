@@ -7,7 +7,8 @@
 - 改一个服务，``chat`` 里别的东西（别的服务、人设、这个版本不认识的键）一个字不变，也不从接口漏出去；
 - Key 只进不出（ADR 0034），「测试连接」的回答里也不许带出它；
 - 「使用中」只能打开，不能关：总得有一个在用；
-- 设置窗口不再有这些控件，它保存时不会把页面刚改的值盖回去。
+
+添加、删除和设置窗口那边见 ``tests/test_model_service_add_delete.py``。
 """
 from __future__ import annotations
 
@@ -391,80 +392,6 @@ def test_each_service_tile_opens_its_own_settings():
     nodes = {node["id"]: node for node in sources.build(samples.facts())["nodes"]}
     for pid in ("api-1", "api-2"):
         assert nodes[f"prov_{pid}"]["settings"] == f"model_service.{pid}" and not nodes[f"prov_{pid}"].get("page")
-
-
-# ───────────────────────── 设置窗口 ─────────────────────────
-
-@pytest.fixture
-def dialog(config, monkeypatch):
-    import pet.modern_settings_dialog as settings_mod
-
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(settings_mod.autostart_mod, "set_enabled", lambda _on: None)
-    made = settings_mod.ModernSettingsDialog(config, include_ai=True)
-    yield made
-    made.close()
-
-
-def _sent(dialog):
-    from pet import overlay_settings_command as command
-
-    dialog.model_service_open_panorama.click()
-    return command.consume_command(dialog.config.dir)["focus"]
-
-
-def test_the_settings_window_keeps_the_list_and_points_to_the_page(dialog):
-    from pet.settings_widgets import SettingRow
-
-    assert dialog.findChild(SettingRow, "settingRow_provider_list") is not None
-    for gone in ("provider_name", "api_url", "model", "api_key", "connection_test", "timeout", "temperature", "max_tokens", "effort", "skip_ssl"):
-        assert dialog.findChild(SettingRow, f"settingRow_{gone}") is None, gone
-    aliases = dialog.findChild(SettingRow, "settingRow_model_service_moved").property("searchAliases")
-    assert all(word in aliases for word in ("模型", "API 地址", "Key", "超时", "Temperature")), aliases
-
-
-def test_the_button_opens_the_selected_service(dialog):
-    assert _sent(dialog) == OTHER
-    dialog.ai_page.provider_combo.setCurrentData("api-2")
-    assert _sent(dialog) == CLAUDE
-    dialog.ai_page._add_provider()
-    assert _sent(dialog) == OTHER, "新加的还没存进配置，页面上没有它：先开使用中的那个"
-
-
-def test_saving_the_window_keeps_what_the_page_changed(dialog, config):
-    other = Config(config.dir.parent)
-    dialog.ai_page.provider_combo.setCurrentData("api-2")
-    _write(other, {"model": "claude-sonnet-5-6", "in_use": True, "timeout": 33})
-    dialog._save_only()
-    saved = Config(config.dir.parent).chat_settings()
-    assert (saved.providers["api-2"].model, saved.providers["api-2"].timeout, saved.active_provider) == ("claude-sonnet-5-6", 33, "api-2")
-
-
-def test_adding_and_deleting_still_work_there_and_do_not_switch_the_service_in_use(dialog, config):
-    page = dialog.ai_page
-    page.provider_combo.setCurrentData("api-2")
-    page._add_provider()
-    new = page.provider_combo.currentData()
-    dialog._save_only()
-    saved = Config(config.dir.parent).chat_settings()
-    copied = saved.providers[new]
-    assert saved.active_provider == "openai-main" and copied.base_url == "https://api.anthropic.com" and copied.api_key_ref == f"provider/{new}"
-    page.provider_combo.setCurrentData("api-2")
-    page._delete_provider()
-    dialog._save_only()
-    assert set(Config(config.dir.parent).chat_settings().providers) == {"openai-main", new}
-
-
-def test_the_service_in_use_cannot_be_deleted_not_even_when_the_page_just_switched_to_it(dialog, config):
-    page = dialog.ai_page
-    assert not page.delete_provider_btn.isEnabled(), "选着的是使用中的那个"
-    page.provider_combo.setCurrentData("api-2")
-    assert page.delete_provider_btn.isEnabled()
-    page._delete_provider()
-    _write(Config(config.dir.parent), {"in_use": True})
-    dialog._save_only()
-    saved = Config(config.dir.parent).chat_settings()
-    assert saved.active_provider == "api-2" and "api-2" in saved.providers
 
 
 # ───────────────────────── 入口和体检 ─────────────────────────
