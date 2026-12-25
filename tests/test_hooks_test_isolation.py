@@ -9,6 +9,7 @@ from pathlib import Path
 
 from pet.agent_link import AgentLinkManager, ClaudeCodeMonitor
 from pet.config import Config
+from tests.link_host import LinkHost
 
 
 def test_the_settings_path_points_into_the_temp_dir_under_pytest(tmp_path):
@@ -24,12 +25,9 @@ def test_turning_the_claude_link_off_writes_only_the_temp_settings_file(tmp_path
     real = Path.home() / ".claude" / "settings.json"
     before = real.stat().st_mtime_ns if real.is_file() else None
 
-    class Win:
+    class Win(LinkHost):
         def isVisible(self):
             return True
-
-        def mark_activity(self):
-            pass
 
         def show_bubble(self, *_a, **_k):
             pass

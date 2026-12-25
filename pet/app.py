@@ -1611,13 +1611,6 @@ class AppShell:
         if callable(sync):
             sync(session_id, focus=focus)
 
-    def _island_feedback_available(self) -> bool:
-        """肥鱼隐藏期间灵动岛反馈面是否可用（window 的联动暂停决策探针）。
-
-        可用时隐藏不暂停联动监视器：联动事件继续驱动岛反馈气泡；
-        不可用（无聊天模块 / 岛未启用 / hidden_chat 关）时照旧暂停省电。"""
-        return self._island_chat_available()
-
     def _island_feedback_bubble(self, text: str, subtitle: str = "",
                                 duration_ms: int = 3200, origin: dict | None = None) -> bool:
         """肥鱼隐藏时的反馈气泡改道面（window_alerts.redirect_hidden_bubble 注入调用）。

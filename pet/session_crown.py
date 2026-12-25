@@ -3,7 +3,7 @@
 
 配置 ``agent_link.crown_models`` 是一串小写的匹配片段：模型 id（``claude-fable-5-1``）里
 含有任一片段就戴。片段可以是家族名（``fable``：这个家族的全部版本）或更具体的
-（``opus-5-5``）。以后有更强的模型出现，在菜单里勾上它即可。
+（``opus-5-5``）。以后有更强的模型出现，在配置全景「会话小鱼」里加一行即可。
 """
 
 from __future__ import annotations

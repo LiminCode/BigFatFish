@@ -42,12 +42,7 @@
   "approval.generic": [
     "Master~ {name} in session {sessionName} has an action waiting for your approval.",
     "Hmph, {name} in session {sessionName} is waiting for your decision; it's about {label}.",
-    "{name} in session {sessionName} is waiting for confirmation about the tool {toolName}; you decide, Master~"
-  ],
-  "approval.tool": [
-    "Master~ {name} in session {sessionName} is asking to use the tool {toolName}; nothing has run yet.",
-    "Hmph, {name} in session {sessionName} wants to do {label}; no using {toolName} without Master's approval.",
-    "{name} in session {sessionName} is waiting for tool approval; you decide, Master~"
+    "{name} in session {sessionName} is waiting for your confirmation; you decide, Master~"
   ],
   "bridge.uninstall.failed": [
     "The bridge for {name} wasn't fully removed; please check, Master.",
@@ -63,36 +58,6 @@
     "Master~ {name} finished this round; go see what it made.",
     "Hmph, finally done without a hitch; {name} was almost reliable this time.",
     "{name} is done~ go inspect it, Master; I'm off for some rice and a nap."
-  ],
-  "failure.generic": [
-    "Master~ this round of {name} in session {sessionName} failed; the failure type is {failureType}.",
-    "Hmph, {name} in session {sessionName} hit error {errorCode}: {errorMessage}",
-    "{name} in session {sessionName} already retried {retries} times, retries exhausted: {retryExhausted}; you decide what's next, Master~"
-  ],
-  "failure.retry": [
-    "Master~ {name} in session {sessionName} retried {retries} times and still didn't make it.",
-    "Hmph, {name} in session {sessionName} keeps failing after retries with {errorCode}: {errorMessage}",
-    "{name} in session {sessionName} failed with type {failureType}, retries exhausted: {retryExhausted}; let's try another way, Master~"
-  ],
-  "failure.tool": [
-    "Uu~ the tool run by {name} in session {sessionName} failed in the end; the failure type is {failureType}.",
-    "Hmph, {name} in session {sessionName} hit error {errorCode}: {errorMessage}",
-    "{name} in session {sessionName} already retried {retries} times, retries exhausted: {retryExhausted}; come take a look, Master~"
-  ],
-  "question.empty": [
-    "Master~ {name} in session {sessionName} is waiting for you to pick from the options.",
-    "Hmph, {name} in session {sessionName} is stuck at {label}; pick one, Master.",
-    "{name} is waiting for your choice in session {sessionName}; it can only continue once you've picked~"
-  ],
-  "question.many": [
-    "Master~ {name} in session {sessionName} has {count} questions waiting for your answers.",
-    "Ah~ session {sessionName} has {count} questions; that looks like a lot even to me.",
-    "{name} in session {sessionName} is waiting for these {count} answers; take your time, Master~"
-  ],
-  "question.one": [
-    "Master~ {name} in session {sessionName} is asking you: {body}",
-    "{name} in session {sessionName} has a question for you to decide: {body}",
-    "{name} in session {sessionName} is waiting for the answer to this: {body}"
   ],
   "start": [
     "Master~ {name} has started working; I'll keep an eye on it for you~",

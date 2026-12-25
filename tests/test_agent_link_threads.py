@@ -16,8 +16,9 @@ import pytest
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QApplication
 
-from pet.agent_link import AgentEvent, AgentLinkManager, BaseAgentMonitor
+from pet.agent_link import AgentEvent, AgentLinkManager, BaseAgentMonitor, ClaudeCodeMonitor
 from pet.config import Config
+from tests.link_host import LinkHost
 
 
 @pytest.fixture()
@@ -51,63 +52,17 @@ def _make_monitor(tmp_path, key="opencode"):
 
 
 class TestWorkerLifecycle:
-    def test_pause_does_not_lose_events(self, tmp_path, app):
-        """pause 期间不推进 offset：暂停时写入的事件在 resume 后完整送达。"""
-        mon = _make_monitor(tmp_path)
-        # 先建空事件文件：tailer 的 backfill 防护只在文件存在时完成；
-        # 文件后建的话，首轮真实读取会把「启动到首轮之间写入的内容」当历史跳过
-        mon.events_dir.mkdir(parents=True, exist_ok=True)
-        mon.events_file.touch()
-        received = []
-        mon.state_event.connect(lambda ev: received.append(ev.state))
-        polls = []
-        waits = []
-        first_poll_done = threading.Event()
-        orig_poll = mon._poll
-        def tracked_poll(gen=None):
-            polls.append(1)
-            try:
-                return orig_poll(gen=gen)
-            finally:
-                first_poll_done.set()
-        mon._poll = tracked_poll
-        assert mon.start() is True
-        try:
-            # 先等 worker 完成首轮轮询（tailer backfill 跳到文件末尾），
-            # 否则写入的事件会被 backfill 防护当成历史跳过
-            assert wait_until(first_poll_done.is_set)
-            # 轮询周期计数：worker 每轮循环都经 _worker_stop.wait 醒一次并重查
-            # _paused。固定 sleep 赌「worker 已空转过一轮 pause」在慢 CI 上会
-            # 平凡变绿（worker 尚未轮询时 received==[] 恒真，pause 回归被放过）。
-            orig_wait = mon._worker_stop.wait
-            mon._worker_stop.wait = lambda timeout: (waits.append(1), orig_wait(timeout))[1]
-            mon.pause()
-            # 等 worker 在 pause 状态下至少完成两个完整轮询周期（每周期都会
-            # 重查 _paused）——此后「不读取」的断言才有判别力。
-            paused_at = len(waits)
-            assert wait_until(lambda: len(waits) >= paused_at + 2)
-            with open(mon.events_file, "a", encoding="utf-8") as f:
-                f.write(json.dumps({"state": "working"}) + "\n")
-            # 再给一个 pause 周期：worker 若没真 pause，这一轮就会把事件读走
-            assert wait_until(lambda: len(waits) >= paused_at + 3)
-            assert received == []  # pause 期间不得读取/发射
-            mon.resume()
-            assert wait_until(lambda: received == ["working"])
-        finally:
-            mon.stop()
-
     def test_restart_drops_stale_generation_signals(self, tmp_path, app):
         """重启后旧代次的迟到信号被接收端丢弃，新代次正常接收（真实信号路径）。"""
         cfg = Config(base=tmp_path)
 
-        class DummyWin:
+        class DummyWin(LinkHost):
             idles = ["待机"]
             cats = {"acts": ["写代码"]}
             def __init__(self): self.switched = []
             def isVisible(self): return True
             def request_link_anim(self, name): self.switched.append(name)
             def request_link_idle(self): pass
-            def _pick(self, lst): return lst[0]
             def show_bubble(self, *a, **k): pass
 
         win = DummyWin()
@@ -149,14 +104,13 @@ class TestWorkerLifecycle:
         """stop 后（未重启）当前代次的在途信号也被接收端拒收。"""
         cfg = Config(base=tmp_path)
 
-        class DummyWin:
+        class DummyWin(LinkHost):
             idles = ["待机"]
             cats = {"acts": ["写代码"]}
             def __init__(self): self.switched = []
             def isVisible(self): return True
             def request_link_anim(self, name): self.switched.append(name)
             def request_link_idle(self): pass
-            def _pick(self, lst): return lst[0]
             def show_bubble(self, *a, **k): pass
 
         win = DummyWin()
@@ -195,9 +149,9 @@ class TestWorkerLifecycle:
     def test_shutdown_stops_all_monitors(self, tmp_path):
         """manager.shutdown：广播停止 + 共享截止，全部 monitor 停掉。"""
         cfg = Config(base=tmp_path)
-        mgr = AgentLinkManager(None, cfg)
+        mgr = AgentLinkManager(LinkHost(), cfg)
         oc = mgr.monitors["opencode"]
-        op = mgr.monitors["opencode"]
+        op = mgr.monitors["cursor"]
         oc._POLL_INTERVAL_S = 0.05
         op._POLL_INTERVAL_S = 0.05
         oc.start()
@@ -208,6 +162,92 @@ class TestWorkerLifecycle:
         assert time.monotonic() - t0 < 3.0  # 共享截止，不是每个串行 2s
         assert not oc._running and not op._running
         assert not oc._worker.is_alive() and not op._worker.is_alive()
+
+    @pytest.fixture()
+    def slow_list(self, tmp_path, monkeypatch, app):
+        """本机 Claude Code 通道开着，它的线程正卡在读运行清单（WSL 上一次能卡几十秒）。"""
+        from pet import claude_session_info
+
+        entered, release = threading.Event(), threading.Event()
+
+        def read():
+            entered.set()
+            assert release.wait(20.0), "测试释放信号未到达"
+            session = {"phase": "working", "title": "", "project": "p", "cwd": "", "transcript": "",
+                       "entrypoint": "cli", "host_session": ""}
+            return claude_session_info.RunList({"s1": True}, {"s1": session})
+
+        monkeypatch.setattr(claude_session_info, "local_run_list", read)
+        monkeypatch.setattr(ClaudeCodeMonitor, "_POLL_INTERVAL_S", 0.02)
+        monkeypatch.setattr(ClaudeCodeMonitor, "ADOPT_FROM_REGISTRY", True)
+        monkeypatch.setattr(AgentLinkManager, "_RESTART_RETRY_MS", 20)
+        cfg = Config(base=tmp_path)
+        cfg.set("agent_link", {"claude": True, "claude_wsl": False})
+        mgr = AgentLinkManager(LinkHost(), cfg)
+        mgr.told = []
+        mgr.monitors["claude"].session_update.connect(lambda _key, update: mgr.told.append(update["phase"]))
+        assert entered.wait(20.0)
+        try:
+            yield mgr, entered, release
+        finally:
+            release.set()
+            mgr.shutdown()
+
+    @staticmethod
+    def _switch(mgr, on: bool) -> None:
+        mgr.cfg.set("agent_link", {"claude": on, "claude_wsl": False})
+        mgr.apply_config()
+
+    def test_a_reader_that_returns_after_the_stop_delivers_nothing(self, slow_list, app):
+        mgr, _entered, release = slow_list
+        monitor = mgr.monitors["claude"]
+        t0 = time.monotonic()
+        self._switch(mgr, False)
+        assert time.monotonic() - t0 < 1.0, "关一个开关不等它的线程退出：那会卡住界面"
+        release.set()
+        assert wait_until(lambda: not monitor._worker.is_alive(), timeout=20.0)
+        app.processEvents()
+        assert mgr.told == [], "通道已经关了：不许再冒出一条鱼"
+
+    def test_off_and_on_while_the_old_worker_is_stuck_ends_up_running(self, slow_list):
+        mgr, entered, release = slow_list
+        monitor = mgr.monitors["claude"]
+        self._switch(mgr, False)
+        entered.clear()
+        self._switch(mgr, True)
+        assert not monitor.is_running(), "旧线程还没退：这会儿起不来"
+        release.set()
+        assert wait_until(monitor.is_running, timeout=20.0), "旧线程一退就自己起来"
+        assert wait_until(lambda: mgr.told == ["working"], timeout=20.0), "重新起来的马上认领，不等下一分钟"
+
+    def test_switching_a_busy_channel_off_forgets_what_it_was_doing(self, tmp_path):
+        """关掉在忙的通道：主肥鱼回待机、不再接着放干活的动作，挂着的「等你批准」收掉。"""
+        class Win(LinkHost):
+            def __init__(self):
+                self.resolved, self.idle = [], 0
+
+            def resolve_alert(self, alert_id):
+                self.resolved.append(alert_id)
+
+            def request_link_idle(self):
+                self.idle += 1
+
+        cfg = Config(base=tmp_path)
+        cfg.set("agent_link", {"claude": True, "claude_wsl": False, "opencode": True})
+        mgr = AgentLinkManager(Win(), cfg)
+        mgr._on_agent_state("claude", "working", mgr.monitors["claude"]._emit_gen)
+        mgr._on_agent_state("opencode", "working", mgr.monitors["opencode"]._emit_gen)
+        mgr._on_approval_request("claude", {"approvalId": "A"})
+        cfg.set("agent_link", {"claude": False, "claude_wsl": False, "opencode": True})
+        mgr.apply_config()
+        assert len(mgr.win.resolved) == 1 and mgr.pending_interactions_for("claude") == {}
+        assert mgr.win.idle == 0 and mgr.any_busy(), "还有别的在忙"
+        mgr._on_approval_request("claude", {"approvalId": "late"})
+        assert mgr.pending_interactions_for("claude") == {}, "停掉之后才送到的请求不挂：没人会来关它"
+        cfg.set("agent_link", {"claude": False, "claude_wsl": False, "opencode": False})
+        mgr.apply_config()
+        assert mgr.win.idle == 1 and not mgr.any_busy() and mgr._last_raw == {}
+        mgr.shutdown()
 
     def test_worker_does_not_poll_immediately_on_start(self, tmp_path):
         """worker 首轮先等一个周期：启动瞬间不抢读（直调 _poll 的测试 seam）。"""
@@ -237,7 +277,7 @@ class TestDestroyedFallback:
         """用完即弃场景：AgentLinkManager 未 shutdown 直接丢弃（测试建窗
         不 close / 管理器被 GC）→ monitor C++ 随父链删除 → worker 必须退出。"""
         cfg = Config(base=tmp_path)
-        mgr = AgentLinkManager(None, cfg)
+        mgr = AgentLinkManager(LinkHost(), cfg)
         mon = mgr.monitors["opencode"]
         mon._POLL_INTERVAL_S = 0.05
         mon.start()
@@ -384,45 +424,6 @@ def _make_opencode_db(path, rows):
     db.close()
 
 
-class TestOutboxPolicy:
-    def test_outbox_never_drops_state_events(self, tmp_path):
-        """pause 期间 outbox 满：丢最旧的 activity；状态事件绝不丢
-        （无 activity 可丢时允许超容量——已去重，现实增长有界）。"""
-        mon = _make_monitor(tmp_path)
-        mon._running = True
-        mon._paused = True  # 白盒模拟 pause 中（不真起线程）
-        for i in range(600):
-            mon._emit_tool(f"tool{i}", 1)
-        for s in ["working", "thinking", "attention"]:
-            mon._emit_state(s, 1)
-        states = [a[0] for sig, a in mon._outbox if sig is mon.state_event]
-        assert [e.state for e in states] == ["working", "thinking", "attention"]  # 尾部全保留
-        assert len(mon._outbox) <= mon._OUTBOX_CAP  # 容量有界
-
-    def test_outbox_dedupes_consecutive_states(self, tmp_path):
-        """连续重复状态在 outbox 里去重（状态流大量是同态重复）。"""
-        mon = _make_monitor(tmp_path)
-        mon._running = True
-        mon._paused = True
-        for _ in range(100):
-            mon._emit_state("working", 1)
-        states = [a[0] for sig, a in mon._outbox if sig is mon.state_event]
-        assert len(states) == 1
-
-    def test_resume_flushes_outbox(self, tmp_path, app):
-        """resume 把 pause 期间暂存的发射补发出去。"""
-        mon = _make_monitor(tmp_path)
-        received = []
-        mon.state_event.connect(lambda ev: received.append(ev.state))
-        mon._running = True
-        mon._paused = True
-        mon._emit_state("working", 1)
-        assert received == []
-        mon.resume()
-        app.processEvents()
-        assert received == ["working"]
-
-
 class TestOpenCodeDbRotation:
     def test_db_replacement_rebackfills(self, tmp_path):
         """OpenCode 库被替换/重建：身份变化自动重新 backfill，不回放旧库事件、不漏新库事件。"""
@@ -471,7 +472,7 @@ class TestManagerDeterministicTeardown:
     def test_shutdown_reparents_python_owned_manager_to_app(self, tmp_path, app):
         """parent=None 的 manager：shutdown 后过继给 QApplication，C++ 不再随
         wrapper 的 GC 被回收（何时何地回收都只是空壳析构）。"""
-        mgr = AgentLinkManager(None, Config(base=tmp_path))
+        mgr = AgentLinkManager(LinkHost(), Config(base=tmp_path))
         assert mgr.parent() is None  # Python 持有所有权
         mgr.shutdown()
         assert mgr.parent() is QApplication.instance(), "shutdown 后应过继给 QApplication"
@@ -482,7 +483,7 @@ class TestManagerDeterministicTeardown:
     def test_shutdown_stops_manager_timers(self, tmp_path, app):
         """过继后 manager 存活到进程退出：自带单发定时器必须全部停掉，
         否则滞留定时器会在后续无关时刻触发槽函数。"""
-        mgr = AgentLinkManager(None, Config(base=tmp_path))
+        mgr = AgentLinkManager(LinkHost(), Config(base=tmp_path))
         mgr._schedule_done_check("opencode")
         timer = mgr._done_pending.get("opencode")
         assert timer is not None and timer.isActive()
@@ -492,7 +493,7 @@ class TestManagerDeterministicTeardown:
 
     def test_shutdown_is_idempotent_after_reparent(self, tmp_path, app):
         """重复 shutdown（conftest 收口会再次调用）：幂等，不报错。"""
-        mgr = AgentLinkManager(None, Config(base=tmp_path))
+        mgr = AgentLinkManager(LinkHost(), Config(base=tmp_path))
         mgr.shutdown()
         mgr.shutdown()
         assert mgr.parent() is QApplication.instance()

@@ -10,7 +10,7 @@
 - ``SessionHistory``：一个会话一行（同一个会话再打开 = 就地更新），按最后活动时间
   留最近 N 天、最多 M 条；落盘到肥鱼配置目录的一个 JSON 文件。**只存路径、标题、
   入口这类信息，不存对话内容。** 置顶（2026-10-20）的行排在最前、不过期、不被条数上限挤掉；
-  置顶的入口随岛上那张列表一起没有了（2026-12-23），以前标过的照读照存。
+  置顶的入口随岛上那张列表一起没有了（2026-12-23），以前标过的照读照存（ADR 0033）。
 - 回填（``scan_local`` / ``scan_wsl``）：肥鱼没开着时打开过的对话，从 Claude Code 自己
   的 transcript 里补出来。那是它的**内部格式**（字段随版本变），所以读不到就跳过，
   绝不因此出错。目录取会话**开头**那一条的 ``cwd``——那才是这份记录归属的目录
@@ -174,10 +174,6 @@ class HistoryEntry:
         """在 Antigravity / Gemini 客户端里：打开它是去客户端点开，不是在终端里恢复。"""
         return self.agent in CLIENT_AGENTS
 
-    @property
-    def resume_command(self) -> str:
-        return "" if self.in_client else f"claude --resume {self.session_id}"
-
 
 def _clamp(value, default: int, low: int, high: int) -> int:
     try:
@@ -194,6 +190,7 @@ class SessionHistory:
         self._path = Path(path) if path else None
         self._clock = clock
         self._entries: dict[tuple[str, str], HistoryEntry] = {}
+        self._noted_seen: dict[tuple[str, str], float] = {}      # 上一次说「值得落盘」时的最后活动时间
         self.max_age_days = DEFAULT_MAX_AGE_DAYS
         self.max_entries = DEFAULT_MAX_ENTRIES
         self.configure(max_age_days, max_entries)
@@ -222,6 +219,7 @@ class SessionHistory:
         if entry is None:
             self._entries[(agent, session_id)] = HistoryEntry(
                 agent=agent, session_id=session_id, last_seen=seen, workspace=workspace, **values)
+            self._noted_seen[(agent, session_id)] = seen
             return True
         changed = False
         for name, value in values.items():
@@ -231,10 +229,11 @@ class SessionHistory:
         if workspace and entry.workspace != workspace:
             entry.workspace = workspace
             changed = True
-        if seen > entry.last_seen:
-            changed = changed or seen - entry.last_seen >= SAVE_GRANULARITY_S
-            entry.last_seen = seen
-        return changed
+        entry.last_seen = max(entry.last_seen, seen)
+        if changed or entry.last_seen - self._noted_seen[entry.key] >= SAVE_GRANULARITY_S:
+            self._noted_seen[entry.key] = entry.last_seen
+            return True
+        return False
 
     def note_workspace(self, key: tuple[str, str], workspace) -> bool:
         """给已有的一行记上（或更新）它的 VS Code 工作区；不动最后活动时间。返回有没有变化。"""

@@ -193,7 +193,7 @@ def test_every_client_can_be_opened_and_never_offers_a_claude_command(monkeypatc
     assert set(client_chats.CLIENTS) == set(claude_session_info.CLIENT_AGENTS)
     detail = claude_session_info.SessionDetail(agent="gemini", session_id=A, entrypoint="gemini")
     entry = claude_session_history.HistoryEntry(agent="gemini", session_id=A, entrypoint="gemini")
-    assert detail.resume_command == entry.resume_command == "" and detail.host == entry.host == "gemini"
+    assert detail.resume_command == "" and detail.host == entry.host == "gemini"
     assert claude_session_history.default_action(entry) == "client"
     monkeypatch.setitem(client_chats.CLIENTS, "gemini", client_chats.Client("Gemini", lambda sid: JumpResult(True, sid), None))
     opened = []

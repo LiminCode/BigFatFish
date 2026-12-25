@@ -67,6 +67,15 @@ def test_transcript_tail_survives_a_cut_first_line_and_unknown_formats():
     assert si.parse_transcript_tail("") == {}
 
 
+def test_an_api_error_record_is_not_the_model_in_use():
+    """接口出错时 Claude Code 自己补一条回答，模型写成 ``<synthetic>``：在用的还是上一轮的。"""
+    def turn(model, tokens):
+        return json.dumps({"type": "assistant", "message": {"model": model, "usage": {"input_tokens": tokens}}})
+
+    parsed = si.parse_transcript_tail(turn("claude-fable-5-1", 1200) + "\n" + turn("<synthetic>", 0) + "\n")
+    assert parsed["model"] == "claude-fable-5-1" and parsed["context_tokens"] == 1200
+
+
 def test_long_prompts_are_cut_for_display():
     parsed = si.parse_transcript_tail(_transcript_text("长" * 2000))
     assert len(parsed["last_prompt"]) == si.PROMPT_MAX and parsed["last_prompt"].endswith("…")
@@ -101,7 +110,6 @@ def test_load_local_merges_registry_and_transcript(tmp_path):
     assert (detail.pid, detail.entrypoint, detail.name) == (100, "claude-vscode", "proj-53")
     assert detail.last_prompt == "怎么修这个 bug" and detail.git_branch == "fix/login"
     assert detail.alive is True and detail.cwd == "C:\\proj"
-    assert detail.started_at == pytest.approx(1791671005.108)
     assert detail.entry_text == "VS Code 插件"
     assert detail.resume_command == f"claude --resume {SID}"
 
@@ -111,15 +119,6 @@ def test_missing_files_leave_the_detail_usable(tmp_path):
                                         "transcript": str(tmp_path / "nope.jsonl")})
     si.load_local(detail, home=tmp_path)
     assert detail.title == "T" and detail.last_prompt == "" and detail.alive is None
-    assert si.local_liveness([SID], home=tmp_path) == {SID: None}, "清单里没有 ≠ 会话没了"
-
-
-def test_liveness_reports_dead_only_for_sessions_the_registry_knows(tmp_path):
-    sessions = tmp_path / ".claude" / "sessions"
-    sessions.mkdir(parents=True)
-    (sessions / "100.json").write_text(json.dumps(_registry_entry()), encoding="utf-8")
-    verdicts = si.local_liveness([SID, "other"], home=tmp_path, alive=lambda entry: False)
-    assert verdicts == {SID: False, "other": None}
 
 
 def test_process_alive_rejects_a_reused_pid(monkeypatch):
@@ -179,7 +178,7 @@ def test_load_wsl_uses_one_call_and_never_injects_a_strange_session_id():
 def test_wsl_failure_is_not_a_verdict():
     """wsl.exe 起不来不是「清单里没有」：核对要整轮作废（抛出去，调用方跳过这一轮），不能当成会话没了。"""
     with pytest.raises(RuntimeError):
-        si.wsl_liveness(["a"], runner=lambda args: (1, ""))
+        si.wsl_run_list(runner=lambda args: (1, ""))
     detail = si.from_session("claude_wsl", {"sessionId": "a", "title": "T"})
     assert si.load_wsl(detail, runner=lambda args: (127, "")).title == "T"
 
@@ -195,8 +194,8 @@ def test_wsl_script_marks_the_pets_own_headless_runs_and_they_are_not_adopted():
     parsed = si.parse_wsl_output(out)
     assert parsed["headless"] == {"live"}
     assert parsed["alive"]["live"] is True, "只是标出来，活没活另算"
-    assert si.wsl_registry_sessions(runner=lambda *a, **k: (0, out)) == {}, "活着但是肥鱼自己的：不认领"
-    assert list(si.wsl_registry_sessions(runner=lambda *a, **k: (0, _wsl_output()))) == ["live"]
+    assert si.wsl_run_list(runner=lambda *a, **k: (0, out)).sessions == {}, "活着但是肥鱼自己的：不认领"
+    assert list(si.wsl_run_list(runner=lambda *a, **k: (0, _wsl_output())).sessions) == ["live"]
 
 
 # ================================================================ 数据通路
@@ -247,22 +246,17 @@ def test_monitor_retires_sessions_whose_process_is_gone(tmp_path, monkeypatch):
     from pet.agent_link import ClaudeCodeMonitor
     from tests.test_claude_link import _append, _monitor
 
-    monkeypatch.setattr(ClaudeCodeMonitor, "_LIVENESS_PERIOD_S", 0.0)
-    asked = []
-
-    def liveness(ids):
-        asked.append(sorted(ids))
-        return {"dead": False, "alive": True, "unknown": None}
-
-    monkeypatch.setattr(si, "local_liveness", liveness)
+    monkeypatch.setattr(ClaudeCodeMonitor, "_RUN_LIST_PERIOD_S", 0.0)
+    reads = []
+    monkeypatch.setattr(si, "local_run_list", lambda: reads.append(1) or si.RunList({"dead": False, "alive": True}, {}))
     mon, got = _monitor(tmp_path)
+    mon.adopt_from_registry = True
     try:
         _append(mon, *(json.dumps({"ts": 1, "agent": "claude", "event": "UserPromptSubmit",
                                    "sessionId": sid}) + "\n" for sid in ("dead", "alive", "unknown")))
-        mon._poll()
-        assert asked and asked[-1] == ["alive", "dead", "unknown"]
+        assert reads == [1], "核对和认领用同一次读取：WSL 上每读一次要起一个 wsl.exe"
         gone = [s[1] for s in got.sessions if s[2] == "gone"]
-        assert gone == ["dead"], "清单里没有记录（None）的会话不动"
+        assert gone == ["dead"], "清单里没有记录的会话不动"
         assert mon._sessions.session_ids() == ["alive", "unknown"]
     finally:
         mon.stop()
@@ -642,7 +636,10 @@ def test_registry_sessions_turn_live_entries_into_adoptable_sessions(tmp_path):
     }
     for name, row in rows.items():
         (reg / name).write_text(json.dumps(row), encoding="utf-8")
-    found = si.local_registry_sessions(home=tmp_path, alive=lambda entry: entry["pid"] != 4)
+    read = si.local_run_list(home=tmp_path, alive=lambda entry: entry["pid"] != 4)
+    assert read.alive["s-dead"] is False and read.alive["s-busy"] is True and "nobody" not in read.alive
+    found = read.sessions
+    assert found == si.local_registry_sessions(home=tmp_path, alive=lambda entry: entry["pid"] != 4)
     assert set(found) == {"11111111-aaaa-bbbb-cccc-000000000001", "s-busy", "s-wait"}
     first = found["11111111-aaaa-bbbb-cccc-000000000001"]
     assert first["phase"] == "resting" and first["title"] == "" and first["project"] == "Pet"
@@ -675,14 +672,20 @@ def test_registry_names_count_unless_claude_code_derived_them_from_the_folder(tm
         "derived": "", "looks-derived": ""}
 
 
-def test_wsl_registry_sessions_come_from_the_same_script(monkeypatch):
+def test_wsl_liveness_and_adoptable_sessions_come_from_one_run():
     out = ("@@distro Ubuntu\n"
            '@@reg 100 {"pid": 7, "sessionId": "w1", "cwd": "/home/me/corp", "status": "idle", "procStart": "100", "entrypoint": "cli", "updatedAt": 1}\n'
            '@@reg 999 {"pid": 8, "sessionId": "w2", "cwd": "/home/me/dead", "status": "idle", "procStart": "100", "entrypoint": "cli", "updatedAt": 1}\n'
            "@@tail\n")
-    found = si.wsl_registry_sessions(runner=lambda *a, **k: (0, out))
+    read = si.wsl_run_list(runner=lambda *a, **k: (0, out))
+    found = read.sessions
     assert list(found) == ["w1"] and found["w1"]["project"] == "corp" and found["w1"]["phase"] == "resting"
-    assert si.wsl_registry_sessions(runner=lambda *a, **k: (1, "")) == {}
+    assert read.alive == {"w1": True, "w2": False}
+
+
+def _run_list(sessions: dict) -> si.RunList:
+    """一次清单读取的替身：列出来的都活着。"""
+    return si.RunList(dict.fromkeys(sessions, True), dict(sessions))
 
 
 def test_monitor_adopts_live_registry_sessions_on_its_first_poll(tmp_path, monkeypatch):
@@ -690,14 +693,13 @@ def test_monitor_adopts_live_registry_sessions_on_its_first_poll(tmp_path, monke
     from pet.agent_link import ClaudeCodeMonitor
     from tests.test_claude_link import _append, _monitor
 
-    monkeypatch.setattr(ClaudeCodeMonitor, "_LIVENESS_PERIOD_S", 0.0)
-    monkeypatch.setattr(si, "local_liveness", lambda ids: {sid: True for sid in ids})
-    monkeypatch.setattr(si, "local_registry_sessions", lambda: {
+    monkeypatch.setattr(ClaudeCodeMonitor, "_RUN_LIST_PERIOD_S", 0.0)
+    monkeypatch.setattr(si, "local_run_list", lambda: _run_list({
         "idle1": {"phase": "resting", "title": "", "project": "Pet", "cwd": r"C:\Users\me\Pet", "transcript": "",
                   "entrypoint": "claude-desktop", "host_session": "local_abc123def456"},
         "busy1": {"phase": "working", "title": "", "project": "Work", "cwd": r"C:\Users\me\Work", "transcript": "",
                   "entrypoint": "cli", "host_session": ""},
-    })
+    }))
     mon, got = _monitor(tmp_path)
     mon.adopt_from_registry = True                 # 测试辅助默认关着（别读真机的清单）
     raw: list = []
@@ -723,14 +725,12 @@ def test_monitor_asks_the_record_once_when_it_adopts_a_resting_session(tmp_path,
     from pet.agent_link import ClaudeCodeMonitor
     from tests.test_claude_link import _monitor
 
-    monkeypatch.setattr(ClaudeCodeMonitor, "_LIVENESS_PERIOD_S", 0.0)
-    monkeypatch.setattr(ClaudeCodeMonitor, "_ADOPT_PERIOD_S", 0.0)
-    monkeypatch.setattr(si, "local_liveness", lambda ids: {sid: True for sid in ids})
+    monkeypatch.setattr(ClaudeCodeMonitor, "_RUN_LIST_PERIOD_S", 0.0)
     item = lambda phase, path: {"phase": phase, "title": "", "project": "Pet", "cwd": r"C:\w\Pet", "transcript": path,  # noqa: E731
                                 "entrypoint": "cli", "host_session": ""}
-    monkeypatch.setattr(si, "local_registry_sessions", lambda: {
+    monkeypatch.setattr(si, "local_run_list", lambda: _run_list({
         "answered": item("resting", "T:/answered.jsonl"), "chatting": item("resting", "T:/chatting.jsonl"),
-        "busy": item("working", "T:/busy.jsonl")})
+        "busy": item("working", "T:/busy.jsonl")}))
     asked = []
     monkeypatch.setattr(session_board, "awaiting_since_local", lambda path: asked.append(path) or (4321.0 if "answered" in path else 0.0))
     mon, _got = _monitor(tmp_path)
@@ -754,12 +754,10 @@ def test_monitor_retires_an_adopted_session_once_the_registry_stops_listing_it(t
     from pet.agent_link import ClaudeCodeMonitor
     from tests.test_claude_link import _append, _monitor
 
-    monkeypatch.setattr(ClaudeCodeMonitor, "_LIVENESS_PERIOD_S", 0.0)
-    monkeypatch.setattr(ClaudeCodeMonitor, "_ADOPT_PERIOD_S", 0.0)
+    monkeypatch.setattr(ClaudeCodeMonitor, "_RUN_LIST_PERIOD_S", 0.0)
     registry = {"sdk1": {"phase": "working", "title": "", "project": "home", "cwd": "/home/me", "transcript": "",
                          "entrypoint": "sdk-cli", "host_session": ""}}
-    monkeypatch.setattr(si, "local_registry_sessions", lambda: dict(registry))
-    monkeypatch.setattr(si, "local_liveness", lambda ids: {sid: (True if sid in registry else None) for sid in ids})
+    monkeypatch.setattr(si, "local_run_list", lambda: _run_list(registry))
     mon, got = _monitor(tmp_path)
     mon.adopt_from_registry = True
     try:

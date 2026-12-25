@@ -8,8 +8,8 @@
 - **D6 无锁 slot 分配器**：进程内扫 ``config-slot-N.json`` + 活跃身份分配
   最小空闲 N，替代 ``spawn_in_process_window`` 的文件锁分配。由 D4 进程门保证单实例，不再需要 slot 锁做跨进程互斥。
 - **每身份几何持久化**：每只子肥鱼按各自 slot 身份把 rx/ry/facing/scale 合并
-  写回 ``config-slot-N.json``（命名冻结：``agent_link.other_instances_use_agent``
-  依赖 ``config-*.json`` glob，T5）。
+  写回 ``config-slot-N.json``（文件名不能改：``agent_link.other_instances_use_agent`` 按
+  ``config-slot-`` 前缀认出它不是另一份肥鱼）。
 
 纯逻辑零 Qt（便于单测）：磁盘访问只走 Path + json，写盘原子（tmp + replace，
 对齐 Config.save / slot_manager 既有惯例）。

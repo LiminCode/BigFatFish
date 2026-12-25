@@ -313,7 +313,6 @@ class EffectsMixin:
 
     def request_link_anim(self, name: str) -> None:
         """Agent 联动动作请求：一次性动作播放中不打断，存为待播（最新覆盖旧的）。"""
-        self.mark_activity()
         name = str(name or "")
         if not name:
             return
@@ -349,6 +348,3 @@ class EffectsMixin:
     def set_link_next_provider(self, provider) -> None:
         """注入联动动作链「下一个动作」提供者（``_LinkAnimChain`` 消费）。"""
         self._link_next_provider = provider
-
-    def clear_pending_link_anim(self) -> None:
-        self._pending_link_anim = None

@@ -537,47 +537,6 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
             if self._show_click_self_talk(click_name, target):
                 self._schedule_self_talk_for(target, after_display=True)
 
-    def mark_activity(self) -> None:
-        """用户/联动活跃锚点。
-
-        overlay 路径尚无闲置降帧门（D9 未落地项），本方法保留调用面以承接
-        agent_link 的事件语义，等降帧刀落地后在此接真。
-        """
-
-    # ---- 显隐：共享子系统 pause/resume ----
-    def _pause_shared_subsystems(self) -> None:
-        """隐藏 → agent_link.pause（岛反馈面可用时不停联动）。"""
-        manager = getattr(self, "agent_link_manager", None)
-        if manager is None:
-            return
-        if self._island_feedback_available():
-            return  # 隐藏期间岛是交互面，联动事件仍需驱动岛反馈气泡
-        try:
-            manager.pause()
-        except Exception:
-            logging.debug("overlay: 暂停联动监视器失败", exc_info=True)
-
-    def _resume_shared_subsystems(self) -> None:
-        """恢复显示 → agent_link.resume（按最新配置重评估）。"""
-        manager = getattr(self, "agent_link_manager", None)
-        if manager is not None:
-            try:
-                manager.resume()
-            except Exception:
-                logging.debug("overlay: 恢复联动监视器失败", exc_info=True)
-
-    def _island_feedback_available(self) -> bool:
-        """岛反馈面是否可用（隐藏期气泡改道 + 联动是否暂停的判定探针）。"""
-        shell = getattr(self._instance, "shell", None)
-        probe = getattr(shell, "_island_feedback_available", None)
-        if not callable(probe):
-            return False
-        try:
-            return bool(probe())
-        except Exception:
-            logging.debug("overlay: 岛反馈面探测失败", exc_info=True)
-            return False
-
     # ---------------------------------------------------------------- 灵动岛碰撞桥
     def attach_island(self, island) -> None:
         """岛创建/重建/启停后接线（AppShell._sync_dynamic_island 调用）。
@@ -1100,14 +1059,13 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
     def _apply_visibility(self, visible: bool) -> None:
         """整窗显隐要一起动的东西；手动隐藏和全屏自动隐藏共用。
 
-        看不见的时候：气泡收起、自言自语和听歌检测停表、动画不解码、不预热、联动监视暂停；
+        看不见的时候：气泡收起、自言自语和听歌检测停表、动画不解码、不预热。联动照常跑，气泡改道灵动岛；
         看得见时逐样恢复，一直挂着的提醒重新挂上。
         """
         if visible:
             self.overlay.show()
             self._probe.resume()
             self._restore_sticky_bubble()
-            self._resume_shared_subsystems()
             self._schedule_self_talk()
             self._resume_all_self_talk_hosts()
             self.sync_music_sing()
@@ -1118,7 +1076,6 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
             self._hide_all_bubbles()
             self.overlay.hide()
             self._probe.pause()
-            self._pause_shared_subsystems()
         self._set_all_clips_paused(not visible)
         self._sync_warm()
         self._note_sprite_visibility_changed()

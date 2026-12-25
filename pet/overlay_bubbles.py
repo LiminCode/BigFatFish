@@ -360,7 +360,7 @@ class BubbleMixin:
                    alert_id: str = "", priority: int = 3,
                    alert_type: str = "watchdog",
                    origin: dict | None = None) -> None:
-        """提醒入队（审批/问题/硬失败/卡住提醒；一次只展示一个）。``origin`` 见 ``show_bubble``。"""
+        """提醒入队（等批准这类；一次只展示一个）。``origin`` 见 ``show_bubble``。"""
         self._note_message(text, subtitle, "alert", origin)
         if self._speech_bubble is None:
             return

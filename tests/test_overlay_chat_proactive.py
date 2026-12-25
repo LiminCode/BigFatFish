@@ -1,18 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Phase 4.3 后半 offscreen 单测：共享子系统接入 sprite 世界 + 自说自话 + 快速对话。
+"""壳上的气泡、提醒、全屏自动隐藏和快速对话（offscreen）。
 
-覆盖：
-1. （扇出目标见 test_agent_link_shared.py）；
-2. 注入接线：AppShell.start() 把 ``shared.agent_link``
-   注入壳（见 test_overlay_shell.py 的拓扑分支用例）；
-3. （主动识屏的触发链用例随看屏幕一起删掉，ADR 0016）；
-4. 气泡面：``show_bubble`` / ``show_alert`` 复用 window_alerts 的队列语义；
-5. 显隐 pause/resume：``set_pet_visible`` 调监视器 pause/resume，且
-   ``isVisible()`` 反映 overlay 可见性；
-6. 快速对话：气泡可点 → ``open_quick_chat`` 锚定被点 sprite，回车走既有
-   ChatService 链路；
-7. 无聊天变体降级：``pet.quick_chat`` 导入失败 / ``enable_chat=False`` →
-   静默 False、气泡保持全穿透；
+- 气泡面：``show_bubble`` / ``show_alert`` 复用 window_alerts 的队列语义；
+- 快速对话：气泡可点 → ``open_quick_chat`` 锚定被点 sprite，回车走既有 ChatService 链路；
+- 没有聊天模块时（``pet.quick_chat`` 导入失败 / ``enable_chat=False``）静默降级，气泡保持全穿透。
 
 纪律：同步直调（不 sleep 赌时序）、假屏假 sprite 复用既有测试件
 （tests/test_overlay_window_capabilities.py）；真实 Qt 事件循环由 QApplication
@@ -39,28 +30,13 @@ app = QApplication.instance() or QApplication([])
 
 
 # ---------------------------------------------------------------- 替身
-class StubMonitor:
-    """agent_link 监视器替身：只记 pause/resume。"""
-
-    def __init__(self) -> None:
-        self.paused = 0
-        self.resumed = 0
-
-    def pause(self) -> None:
-        self.paused += 1
-
-    def resume(self) -> None:
-        self.resumed += 1
-
-
 class _NoChatInstance(cap.CapInstance):
     """无聊天打包变体（pet.chat 被 excludes 排除）的实例面。"""
 
     enable_chat = False
 
 
-def _make_shell(tmp_path, values=None, *, real_config=False,
-                manager=None, instance=None):
+def _make_shell(tmp_path, values=None, *, real_config=False, instance=None):
     config = Config(base=tmp_path) if real_config else cap.CapConfig(tmp_path, values)
     if instance is None:
         instance = cap.CapInstance(config)
@@ -69,8 +45,7 @@ def _make_shell(tmp_path, values=None, *, real_config=False,
     screen = cap.FakeScreen((0, 0, 1920, 1080), (0, 0, 1920, 1040))
     shell = OverlayShell(
         app, instance, screen=screen,
-        sprite_factory=lambda lib, pos, scale: cap.CapSprite(lib, pos, scale),
-        agent_link_manager=manager)
+        sprite_factory=lambda lib, pos, scale: cap.CapSprite(lib, pos, scale))
     return shell, config
 
 
@@ -142,40 +117,16 @@ def test_show_bubble_skipped_while_hidden_or_suppressed(tmp_path):
         shell._delete_runtime_marker()
 
 
-# ---------------------------------------------------------------- 5. 显隐 pause/resume
-def test_set_pet_visible_pauses_and_resumes_subsystems(tmp_path):
-    manager = StubMonitor()
-    shell, _ = _make_shell(tmp_path, manager=manager)
-    try:
-        # 注入接线：构造参数落到壳属性（AppShell.start() 传的就是共享实例）
-        assert shell.agent_link_manager is manager
-
-        shell.set_pet_visible(True)
-        assert shell.isVisible() is True
-        assert manager.resumed == 1
-
-        shell.set_pet_visible(False)
-        assert shell.isVisible() is False
-        assert manager.paused == 1
-
-        shell.set_pet_visible(True)
-        assert manager.resumed == 2
-    finally:
-        shell._delete_runtime_marker()
-
-
-def test_fullscreen_autohide_pauses_subsystems(tmp_path):
-    """全屏自动隐藏与手动隐藏同语义。"""
-    manager = StubMonitor()
-    shell, _ = _make_shell(tmp_path, manager=manager)
+# ---------------------------------------------------------------- 5. 全屏自动隐藏
+def test_fullscreen_autohide_and_back(tmp_path):
+    """有全屏程序时藏起来，退出全屏就回来。"""
+    shell, _ = _make_shell(tmp_path)
     try:
         shell.overlay.show()
         shell._on_fullscreen_changed(True)
         assert shell.isVisible() is False
-        assert manager.paused == 1
         shell._on_fullscreen_changed(False)
         assert shell.isVisible() is True
-        assert manager.resumed == 1
     finally:
         shell._delete_runtime_marker()
 
@@ -299,8 +250,7 @@ def test_link_anim_requests_reach_behavior_controller(tmp_path):
         assert shell.sprite._clip_name == "act1"
         assert shell.behavior.state_of(shell.sprite) == STATE_ACTS
 
-        shell.clear_pending_link_anim()
-        assert shell._pending_link_anim is None
+        shell._pending_link_anim = None
 
         # 一次性动作播放中：联动请求存为待播，不打断
         shell.request_link_anim("act1")

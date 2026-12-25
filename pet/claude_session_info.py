@@ -28,7 +28,7 @@ import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Iterable, NamedTuple
 
 from . import claude_hooks
 from .antigravity_records import AGENT as ANTIGRAVITY, AGENT_WSL as ANTIGRAVITY_WSL
@@ -93,10 +93,8 @@ class SessionDetail:
     last_prompt: str = ""
     git_branch: str = ""
     entrypoint: str = ""
-    version: str = ""
     name: str = ""
     pid: int | None = None
-    started_at: float | None = None    # Unix 秒
     alive: bool | None = None
     distro: str = ""                   # WSL 发行版名（仅 WSL 通道）
     model: str = ""                    # 最近一轮实际用的模型 id（会话记录 assistant.message.model）
@@ -145,7 +143,7 @@ def from_session(agent: str, info: dict) -> SessionDetail:
 
 # ---------------------------------------------------------------- 解析
 def parse_transcript_tail(text: str) -> dict:
-    """从 transcript 尾部取 ``last_prompt / title / git_branch / entrypoint / version / cwd``，
+    """从 transcript 尾部取 ``last_prompt / title / git_branch / entrypoint / cwd``，
     以及 ``model / effort / context_tokens``。
 
     逐行当 JSON 解析，从后往前、每个字段取最靠后的一次出现；解析不了的行（被截断的
@@ -154,7 +152,7 @@ def parse_transcript_tail(text: str) -> dict:
     found: dict[str, str] = {}
     # custom_title 也在必须找齐的名单里：没改过名的会话永远找不到它，于是整段尾部都会
     # 扫完——这是有意的，否则找齐其它字段提前收工时，可能还没扫到更靠前的那条改名记录。
-    wanted = {"last_prompt", "title", "custom_title", "git_branch", "entrypoint", "version", "cwd",
+    wanted = {"last_prompt", "title", "custom_title", "git_branch", "entrypoint", "cwd",
               "model", "effort", "context_tokens"}
     for line in reversed(text.splitlines()):
         if not line.startswith("{"):
@@ -175,8 +173,10 @@ def parse_transcript_tail(text: str) -> dict:
             # 所以它单独记，最后盖过自动标题。
             found.setdefault("custom_title", _clean(entry.get("customTitle"), 80))
         elif kind == "assistant" and not entry.get("isSidechain"):
-            # 主对话最近一轮用的模型与 effort（子代理的记录 isSidechain 为真，不算）
+            # 主对话最近一轮用的模型与 effort（子代理的记录 isSidechain 为真，不算；接口出错时补的那条也不算）
             message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+            if message.get("model") == "<synthetic>":
+                continue
             found.setdefault("model", _clean(message.get("model") or entry.get("requestedModel"), 60))
             found.setdefault("effort", _clean(entry.get("perTurnEffort") or entry.get("effort"), 20))
             used = context_used(message.get("usage"))
@@ -187,8 +187,7 @@ def parse_transcript_tail(text: str) -> dict:
             meta = entry.get("compactMetadata") if isinstance(entry.get("compactMetadata"), dict) else {}
             if isinstance(meta.get("postTokens"), int) and meta["postTokens"] > 0:
                 found.setdefault("context_tokens", meta["postTokens"])
-        for key, source in (("git_branch", "gitBranch"), ("entrypoint", "entrypoint"),
-                            ("version", "version"), ("cwd", "cwd")):
+        for key, source in (("git_branch", "gitBranch"), ("entrypoint", "entrypoint"), ("cwd", "cwd")):
             value = entry.get(source)
             if isinstance(value, str) and value:
                 found.setdefault(key, value)
@@ -279,9 +278,6 @@ def apply_registry(detail: SessionDetail, entry: dict | None) -> None:
         # user 的才是用户起的名字，这时它就是会话的标题。
         detail.title = _clean(detail.name, 80)
         detail.extra["title_by_user"] = True
-    detail.version = str(entry.get("version") or detail.version)
-    started = _number(entry.get("startedAt"))
-    detail.started_at = started / 1000.0 if started else None
     # 进程启动时所在的目录。会话中途 cd 走了之后 detail.cwd 跟着变，这个不变——
     # VS Code 插件把进程起在工作区的第一个文件夹里，跳转时靠它分辨窗口。
     detail.extra["start_cwd"] = str(entry.get("cwd") or "")
@@ -300,7 +296,6 @@ def apply_transcript(detail: SessionDetail, parsed: dict) -> None:
     detail.effort = parsed.get("effort", "")
     detail.context_tokens = int(parsed.get("context_tokens") or 0)
     detail.entrypoint = detail.entrypoint or parsed.get("entrypoint", "")
-    detail.version = detail.version or parsed.get("version", "")
     if parsed.get("custom_title"):
         detail.title = parsed["custom_title"]          # 用户改的名字盖过 hook 报上来的自动标题
     elif not detail.extra.get("title_by_user"):
@@ -402,20 +397,6 @@ def load_local(detail: SessionDetail, *, home: Path | None = None,
     return detail
 
 
-def local_liveness(session_ids: Iterable[str], *, home: Path | None = None,
-                   alive: Callable[[dict], bool | None] = process_alive) -> dict[str, bool | None]:
-    """一批本机会话是否还活着：``{sessionId: True / False / None}``。
-
-    清单里没有这条会话 = None（清单是内部文件，没有记录不等于会话没了）。
-    """
-    registry = read_registry(registry_dir(home))
-    result: dict[str, bool | None] = {}
-    for sid in session_ids:
-        entry = registry.get(sid)
-        result[sid] = alive(entry) if entry is not None else None
-    return result
-
-
 #: 运行清单的 ``status`` → 逐会话阶段（认领用）
 REGISTRY_PHASES = {"idle": "resting", "busy": "working", "waiting": "waiting"}
 
@@ -460,10 +441,27 @@ def adoptable_sessions(registry: dict[str, dict], *, alive: Callable[[dict], boo
     return found
 
 
+class RunList(NamedTuple):
+    """读一次运行清单得到的两样。"""
+
+    #: 清单里有的会话 → 进程还在不在（None = 判断不了）。没列的会话不在里面：没有记录不等于没了
+    alive: dict[str, bool | None]
+    #: 活着、可以认领的（见 ``adoptable_sessions``）
+    sessions: dict[str, dict]
+
+
+def local_run_list(*, home: Path | None = None,
+                   alive: Callable[[dict], bool | None] = process_alive) -> RunList:
+    """本机的运行清单。"""
+    registry = read_registry(registry_dir(home))
+    verdicts = {sid: alive(entry) for sid, entry in registry.items()}
+    return RunList(verdicts, adoptable_sessions(registry, alive=lambda entry: verdicts[str(entry["sessionId"])], home=home))
+
+
 def local_registry_sessions(*, home: Path | None = None,
                             alive: Callable[[dict], bool | None] = process_alive) -> dict[str, dict]:
     """本机运行清单里活着的会话（认领用，见 ``adoptable_sessions``）。"""
-    return adoptable_sessions(read_registry(registry_dir(home)), alive=alive, home=home)
+    return local_run_list(home=home, alive=alive).sessions
 
 
 # ---------------------------------------------------------------- WSL 读取
@@ -563,33 +561,21 @@ def load_wsl(detail: SessionDetail, *, runner=claude_hooks.run_wsl) -> SessionDe
     return detail
 
 
-def wsl_liveness(session_ids: Iterable[str], *,
-                 runner=claude_hooks.run_wsl) -> dict[str, bool | None]:
-    """一批 WSL 会话是否还活着（口径同 ``local_liveness``：清单里没有 = None）。
+def wsl_run_list(*, runner=claude_hooks.run_wsl) -> RunList:
+    """WSL 发行版里的运行清单（起一次 ``wsl.exe``）。
 
-    wsl.exe 起不来时抛 ``RuntimeError``——那不是「清单里没有」，这一轮核对要整个作废，
-    不然认领来的会话会被当成已经结束。"""
-    code, out = runner(["-e", "sh", "-c", WSL_SCRIPT, "sh", ""])
-    if code != 0 and not out:
-        raise RuntimeError(f"wsl.exe 返回 {code}，没有输出")
-    parsed = parse_wsl_output(out)
-    return {sid: (parsed["alive"].get(sid) if sid in parsed["registry"] else None)
-            for sid in session_ids}
-
-
-def wsl_registry_sessions(*, runner=claude_hooks.run_wsl) -> dict[str, dict]:
-    """WSL 发行版里运行清单上活着的会话（认领用）；起一次 ``wsl.exe``，失败返回空。
+    起不来时抛 ``RuntimeError``——那不是「清单里没有」，这一轮要整个作废，不然认领来的会话会被当成已经结束。
 
     肥鱼自己起的无界面运行（Slack 关注 / 工作简报的 ``claude -p``，环境里带 ``BIG_FAT_FISH_HEADLESS``）
     也在清单里：脚本按进程环境标出来（``@@headless``），这里不认——它们几十秒就结束、hook 又不报
     SessionEnd，认进来只会留下一条永远「工作中」的鱼。"""
     code, out = runner(["-e", "sh", "-c", WSL_SCRIPT, "sh", ""])
     if code != 0 and not out:
-        return {}
+        raise RuntimeError(f"wsl.exe 返回 {code}，没有输出")
     parsed = parse_wsl_output(out)
+    verdicts = parsed["alive"]
     registry = {sid: entry for sid, entry in parsed["registry"].items() if sid not in parsed["headless"]}
-    return adoptable_sessions(registry, local=False,
-                              alive=lambda entry: parsed["alive"].get(str(entry.get("sessionId") or "")))
+    return RunList(verdicts, adoptable_sessions(registry, local=False, alive=lambda entry: verdicts.get(str(entry["sessionId"]))))
 
 
 def load(detail: SessionDetail) -> SessionDetail:

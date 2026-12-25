@@ -6,7 +6,7 @@
 ``#23444d``）——深底配深字，对比度只有 1.3，看不清。
 
 所以详情卡改用自己的一组方案：每个方案把卡片底、正文、次要文字、按钮底、按钮字、
-悬停态都明确写出来，不再从别处推导。用户只在几个命名好的方案里选，不开放自定义颜色
+悬停时的描边都明确写出来，不再从别处推导。用户只在几个命名好的方案里选，不开放自定义颜色
 ——自定义就又回到「能配出看不清的组合」。``tests/test_session_card_themes.py`` 对每个
 方案逐项验对比度，新增或改动方案时过不了那里就别合。
 
@@ -21,43 +21,38 @@ from __future__ import annotations
 #: 顺序即菜单里的顺序
 CARD_THEMES: dict[str, dict[str, str]] = {
     "sea": {
-        "label": "海盐青",
-        "background": "#f1fafb", "border": "#0e5968", "shadow": "#0e5968",
+        "background": "#f1fafb", "border": "#0e5968",
         "text": "#12363d", "muted": "#47666c",
         "button": "#d3ecef", "button_border": "#7fb9c1", "button_text": "#0b3c45",
-        "hover": "#0e5968", "hover_text": "#ffffff", "disabled_text": "#8aa3a8",
+        "hover": "#0e5968", "disabled_text": "#8aa3a8",
         "accent": "#0e5968", "accent_text": "#ffffff",
     },
     "cream": {
-        "label": "奶油暖黄",
-        "background": "#fffaf0", "border": "#d9a63c", "shadow": "#6b542b",
+        "background": "#fffaf0", "border": "#d9a63c",
         "text": "#3a3020", "muted": "#6f6247",
         "button": "#f8e7b9", "button_border": "#d9a63c", "button_text": "#3a3020",
-        "hover": "#5a4a22", "hover_text": "#fffaf0", "disabled_text": "#b3a684",
+        "hover": "#5a4a22", "disabled_text": "#b3a684",
         "accent": "#7a4f0e", "accent_text": "#ffffff",
     },
     "paper": {
-        "label": "素白纸张",
-        "background": "#ffffff", "border": "#aeb8c6", "shadow": "#374151",
+        "background": "#ffffff", "border": "#aeb8c6",
         "text": "#1f2430", "muted": "#5b6472",
         "button": "#e9edf3", "button_border": "#aeb8c6", "button_text": "#1f2430",
-        "hover": "#1f2430", "hover_text": "#ffffff", "disabled_text": "#a3abb7",
+        "hover": "#1f2430", "disabled_text": "#a3abb7",
         "accent": "#0b4f96", "accent_text": "#ffffff",
     },
     "night": {
-        "label": "深夜墨蓝",
-        "background": "#1f2430", "border": "#5a6684", "shadow": "#0c0e14",
+        "background": "#1f2430", "border": "#5a6684",
         "text": "#f2f4f8", "muted": "#aab3c5",
         "button": "#343d53", "button_border": "#6a7798", "button_text": "#f2f4f8",
-        "hover": "#e6eaf2", "hover_text": "#1f2430", "disabled_text": "#6d778c",
+        "hover": "#e6eaf2", "disabled_text": "#6d778c",
         "accent": "#2a5699", "accent_text": "#ffffff",
     },
     "sakura": {
-        "label": "樱花粉",
-        "background": "#fff4f6", "border": "#dc8aa2", "shadow": "#8a3350",
+        "background": "#fff4f6", "border": "#dc8aa2",
         "text": "#4a2530", "muted": "#7a5560",
         "button": "#fbdbe3", "button_border": "#dc8aa2", "button_text": "#4a2530",
-        "hover": "#8a3350", "hover_text": "#ffffff", "disabled_text": "#c2a1aa",
+        "hover": "#8a3350", "disabled_text": "#c2a1aa",
         "accent": "#9c2f55", "accent_text": "#ffffff",
     },
 }
