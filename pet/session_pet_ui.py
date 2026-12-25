@@ -1277,7 +1277,6 @@ def resume_label(detail: SessionDetail) -> str:
 def build_session_pet_menu(shell, sprite, actions: SessionPetActions) -> QMenu:
     """会话小鱼的右键菜单：只有和这个会话有关的动作。"""
     from .context_menus.menu_styles import apply_modern_menu_style, install_modern_check_indicators
-    from .context_menus.menu_styles.common import install_responsive_menu_style
     from .context_menus.shared import add_action
     from .sprite_menu_facade import SpriteMenuFacade
 
@@ -1317,5 +1316,4 @@ def build_session_pet_menu(shell, sprite, actions: SessionPetActions) -> QMenu:
     # 上限 / 保留天数 / 配色 / 字号在配置全景的「会话小鱼」那组里改（2026-11-19 起，和主肥鱼菜单一致）
     add_action(menu, t("menu.session.session_fish_settings"), None, facade.open_session_fish_settings, close_on_trigger=True)
     install_modern_check_indicators(menu)
-    install_responsive_menu_style(menu)
     return menu

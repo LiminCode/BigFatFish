@@ -6,7 +6,7 @@ import sys
 
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QFont, QFontDatabase
-from PySide6.QtWidgets import QMenu, QProxyStyle, QStyle
+from PySide6.QtWidgets import QApplication, QMenu, QProxyStyle, QStyle
 
 # 右键菜单样式表的 font-family 在 Windows 上必须是**单族**，而且该族要覆盖菜单里的中文。
 # 2026-09-28 真 Qt(Windows 6.11) 分步实测：QFontDatabase 的族枚举本身只要 ~16MB，但只要
@@ -39,15 +39,12 @@ class ResponsiveMenuStyle(QProxyStyle):
             return overrides[hint]
         return super().styleHint(hint, option, widget, return_data)
 
-def install_responsive_menu_style(menu: QMenu) -> None:
-    for action in menu.actions():
-        submenu = action.menu()
-        if submenu is not None:
-            install_responsive_menu_style(submenu)
-    proxy = ResponsiveMenuStyle()
-    proxy.setParent(menu)
-    menu.setStyle(proxy)
-    menu._responsive_menu_style = proxy
+
+def install_responsive_menu_style(app: QApplication) -> None:
+    """给整个程序装上，启动时调一次、在建任何菜单之前。
+
+    ``QMenu`` 只在构造时问一次「下级菜单等多久展开」，建好再给它 ``setStyle`` 就晚了（一直是系统的 400 毫秒）。"""
+    app.setStyle(ResponsiveMenuStyle(app.style().name()))
 
 
 class StayOpenMenuFilter(QObject):

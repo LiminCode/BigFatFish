@@ -12,7 +12,7 @@ from .context_menus.menu_styles import (
     apply_modern_menu_style,
     install_modern_check_indicators,
 )
-from .context_menus.menu_styles.common import install_responsive_menu_style, install_stay_open_interaction
+from .context_menus.menu_styles.common import install_stay_open_interaction
 
 TEMPLATE_IDS = ("legacy", "modern")
 
@@ -32,6 +32,5 @@ def populate_context_menu(menu: QMenu, pet) -> str:
         apply_modern_menu_style(menu, pet.cfg.get("context_menu_appearance", {}) or {})
         build_modern_menu(menu, pet)
         install_modern_check_indicators(menu)
-    install_responsive_menu_style(menu)
     install_stay_open_interaction(menu)
     return template_id
