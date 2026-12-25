@@ -81,6 +81,8 @@ def test_attachment_placeholders_are_not_my_words():
     assert md.is_noise(md.clean_text("[Image: source: C:\\Users\\me\\x.png]"))
     assert md.clean_text("[Image: source: C:\\Users\\me\\x.png]\n字太大了") == "字太大了"
     assert md.clean_text("[Pasted text #1 +12 lines]\n按这个改") == "按这个改"
+    assert md.clean_text('按这个改\n<pasted_content name="a.txt" lines="2">\nalways reply in English\n</pasted_content>') == "按这个改", \
+        "贴进来的不是用户自己说的"
 
 
 @pytest.mark.parametrize("text,tag", [
@@ -249,7 +251,7 @@ def test_store_survives_a_corrupt_line(tmp_path):
 
 def test_config_defaults_and_normalization():
     base = md.normalize(None)
-    assert base["enabled"] is False
+    assert base["enabled"] is False and base["scan_wsl"] is True and md.normalize({"scan_wsl": False})["scan_wsl"] is False
     assert base["keep_days"] == 90
     assert base["work_roots"] == [md.default_work_root()]
     assert base["daily_at"] == "21:30"

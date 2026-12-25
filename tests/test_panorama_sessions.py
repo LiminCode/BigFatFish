@@ -250,6 +250,17 @@ def test_done_sticks_for_a_conversation_whose_transcript_sits_in_two_project_fol
     assert scanner.row((WIN, SID[0]))["last_prompt"] == "clean up merged worktrees"
 
 
+def test_an_unreadable_mark_file_is_reported_and_left_alone(board, tmp_path):
+    act, store, _scanner, log = board
+    path = tmp_path / sb.BOARD_FILE
+    path.write_bytes(b'{"sessions": [')
+    store.load()
+    for body in ({"op": "done", "keys": [f"{WSL}:{SID[0]}"]}, {"op": "note", "key": f"{WSL}:{SID[0]}", "text": "x"}):
+        assert act(body) == {"op": body["op"], "state": "unreadable"}
+    sessions.settle_decisions(lambda: store)([], [], [WSL])
+    assert path.read_bytes() == b'{"sessions": [' and log["dismissed"] == [] and log["after"] == 0
+
+
 def test_note_jump_rescan_and_refresh(board):
     act, store, scanner, log = board
     a = f"{WSL}:{SID[0]}"

@@ -405,7 +405,7 @@ export function sectionHtml(section, rows, S, view) {
       var b = r.body || {}, state = r.status === 200 ? b.state : 'failed';
       if (state === 'refreshed') return;
       var text = state === 'done' ? fill(S.sessions_act_done, {n: b.n}) : (S['sessions_act_' + state] || S.sessions_act_failed || '');
-      say(text, state === 'failed' || state === 'missing' ? 'bad' : 'ok');
+      say(text, state === 'failed' || state === 'missing' || state === 'unreadable' ? 'bad' : 'ok');
     }).then(null, function () { say(S.report_action_lost || '', 'bad'); });
   }
 

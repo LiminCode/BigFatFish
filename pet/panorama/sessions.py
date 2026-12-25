@@ -32,7 +32,7 @@ import threading
 import time
 from typing import Callable
 
-from .. import claude_hooks, claude_launchers, claude_session_history, claude_session_info, claude_session_jump
+from .. import claude_hooks, claude_launchers, claude_session_history, claude_session_info, claude_session_jump, json_store
 from .. import session_board as sb
 from ..client_chats import CLIENTS
 from ..gemini_sessions import SWITCH as GEMINI_SWITCH
@@ -272,8 +272,11 @@ def settle_decisions(decisions_of: Callable[[], sb.BoardDecisions | None]) -> Ca
         decisions = decisions_of()
         if decisions is None:
             return
-        decisions.clear(reopened)
-        decisions.prune(keep, asked)
+        try:
+            decisions.clear(reopened)
+            decisions.prune(keep, asked)
+        except json_store.StoreUnreadable:
+            pass                                     # 记号那份文件读不了：这一轮不清；用户点按钮时页面会说（``board_action``）
     return run
 
 
@@ -368,8 +371,16 @@ def board_action(decisions_of: Callable[[], sb.BoardDecisions | None], scanner: 
     - ``jump``：打开 ``key`` 那个对话。回 ``started`` / ``missing``；
     - ``rescan``：重新扫对话记录、重做这一页。回 ``started``；``refresh``：只重做这一页（扫描的缓存还新就不重扫）。回 ``refreshed``。
 
+    记号那份文件读不了（``json_store.StoreUnreadable``）：什么都不改，回 ``unreadable``，页面说出来。
+
     改完叫 ``after()``（应用在后台线程里重做这一页，开着的页面立刻拿到）。不认识的动作 / 行键 400，没接决定 503。"""
     def run(body) -> dict:
+        try:
+            return change(body)
+        except json_store.StoreUnreadable:           # 原因（哪个文件、怎么办）``BoardDecisions.load`` 记进日志了
+            return {"op": body["op"], "state": "unreadable"}
+
+    def change(body) -> dict:
         body = body if isinstance(body, dict) else {}
         op = body.get("op")
         if op not in OPS:

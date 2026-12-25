@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""会话记忆蒸馏·第二期——蒸馏这一步：挑候选、读现有记忆、拼提示词、调模型、解析成提案、存进提案库。
+"""会话记忆蒸馏——蒸馏这一步：挑候选、读现有记忆、拼提示词、调模型、解析成提案、存进提案库。
 
-只做个人侧（公司侧是第三期，在 WSL 里用公司账号）。全是纯函数 + 文件读写；模型调用由调用方注入
+两侧共用这一段（公司侧怎么进 WSL 见 ``memory_distill_wsl``）。全是纯函数 + 文件读写；模型调用由调用方注入
 （``complete``），测试里用假函数。每日一次 + 手动：``is_due`` 和工作简报同一套「到点、今天没做过、
 刚失败过就歇 20 分钟、一天最多 3 次」。
 
@@ -17,9 +17,10 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Callable, Iterable
 
+from . import json_store
 from . import memory_distill as md
 from . import work_briefing as wb
 from .i18n import t
@@ -99,13 +100,48 @@ def mark_attempt(state: dict, now: dt.datetime) -> dict:
 # ---------------------------------------------------------------- 挑候选
 
 
+#: 比游标早、但上次还没在库里的候选（那次没扫到 WSL），往回找这么多天。只在这个窗口里记「处理过的 id」
+LATE_DAYS = 30
+
+
+def _taken_by(state: dict) -> Callable[[dict], bool]:
+    """「这条候选以前那几次处理过了没有」。老的状态文件里没有 ``seen_ids``：只能按时间游标算。"""
+    since = str(state.get("last_candidate_time") or "")
+    if not isinstance(state.get("seen_ids"), list):
+        return lambda row: str(row.get("time") or "") <= since
+    seen, floor = set(state["seen_ids"]), _late_floor(since)
+    return lambda row: str(row.get("time") or "") <= floor or _row_id(row) in seen
+
+
+def _row_id(row: dict) -> str:
+    return str(row.get("id") or row.get("time") or "")
+
+
+def _late_floor(since: str) -> str:
+    try:
+        return (dt.datetime.fromisoformat(since.replace("Z", "+00:00")) - dt.timedelta(days=LATE_DAYS)).isoformat()
+    except (ValueError, OverflowError):
+        return since
+
+
+def _mark_taken(rows: Iterable[dict], state: dict, side: str, upto: str) -> dict:
+    """这一次处理到 ``upto`` 为止（含）之后的游标 + 窗口内处理过的 id。
+
+    只记时间不够：两边的会话不是同时扫到的，WSL 没在跑的那天，Windows 这边一条更新的候选会把游标推过它们。"""
+    cursor = max(upto, str(state.get("last_candidate_time") or ""))
+    floor, taken = _late_floor(cursor), _taken_by(state)
+    seen = [_row_id(r) for r in rows if r.get("side", md.SIDE_PERSONAL) == side and str(r.get("time") or "") > floor
+            and (str(r.get("time") or "") <= upto or taken(r))]
+    return {"last_candidate_time": cursor, "seen_ids": seen}
+
+
 def select_candidates(rows: Iterable[dict], state: dict, *, side: str = md.SIDE_PERSONAL,
                       limit: int = MAX_CANDIDATES_PER_RUN) -> tuple[list[dict], str]:
-    """上次蒸馏之后、这一侧的候选，按时间排；超预算先丢「任务」、再丢最老的。返回 (候选, 最新一条的时间)。"""
-    since = str(state.get("last_candidate_time") or "")
-    picked = sorted((r for r in rows if r.get("side", md.SIDE_PERSONAL) == side and str(r.get("time") or "") > since),
+    """这一侧还没处理过的候选，按时间排；超预算先丢「任务」、再丢最老的。返回 (候选, 最新一条的时间)。"""
+    taken = _taken_by(state)
+    picked = sorted((r for r in rows if r.get("side", md.SIDE_PERSONAL) == side and not taken(r)),
                     key=lambda r: str(r.get("time") or ""))
-    newest = str(picked[-1].get("time") or "") if picked else since
+    newest = str(picked[-1].get("time") or "") if picked else str(state.get("last_candidate_time") or "")
     if len(picked) > limit:
         keep = sorted(picked, key=lambda r: (_PRIORITY.get(r.get("tag"), 2), -_ts(r)))[:limit]
         picked = sorted(keep, key=lambda r: str(r.get("time") or ""))
@@ -128,12 +164,14 @@ def _local(stamp: str) -> str:
 
 
 def format_candidates(rows: Iterable[dict]) -> str:
-    """给模型看的候选清单，一条一行：时间 | 项目 | 标签 | Claude 说 → 我说。"""
+    """给模型看的候选清单，一条一行：时间 | 项目 | 标签 | Claude 说 → 我说。
+
+    项目写主仓库的名字（worktree 也是）：模型会照抄这个名字，``parse_proposals`` 按主仓库对回完整路径。"""
     lines = []
     for row in rows:
         before = " ".join(str(row.get("before") or "").split())[:MAX_BEFORE_PER_CANDIDATE]
         text = " ".join(str(row.get("text") or "").split())[:MAX_TEXT_PER_CANDIDATE]
-        head = f"- [{_local(str(row.get('time') or ''))} | {md.posix_home_label(str(row.get('project') or ''))} | {row.get('tag') or ''}]"
+        head = f"- [{_local(str(row.get('time') or ''))} | {md.posix_home_label(repo_root(str(row.get('project') or '')))} | {row.get('tag') or ''}]"
         lines.append(f"{head} Claude: “{before}” → 我: “{text}”" if before else f"{head} 我: “{text}”")
     return "\n".join(lines)
 
@@ -144,6 +182,11 @@ def format_candidates(rows: Iterable[dict]) -> str:
 def repo_root(cwd: str) -> str:
     """worktree（``<仓库>\\.claude\\worktrees\\<名>``）的会话归主仓库——Claude Code 的 memory 目录也是这么归的。"""
     return _WORKTREE_RE.sub("", str(cwd or ""))
+
+
+def is_project_path(project: str) -> bool:
+    """是一个完整目录（Windows 或 POSIX），不是只有名字：只有名字编不出 Claude Code 会读的那个 memory 目录。"""
+    return str(project or "").startswith("/") or PureWindowsPath(str(project or "")).is_absolute()
 
 
 def encode_project_dir(cwd: str) -> str:
@@ -290,7 +333,9 @@ def _recover(body: str) -> tuple[list, int, bool]:
         items.append(item)
 
 
-def _parse(text: str) -> tuple[list | None, int, bool]:
+def parse_output(text: str) -> tuple[list | None, int, bool]:
+    """模型输出里的那个 JSON 数组、丢了几项、最后一项是不是断在末尾。输出被截断、或中间某一项不合法（实机见过标题里
+    没转义的引号）时，别的项照样留下；一项都没有就是 None（没按约定输出）。"""
     body = _array_body(text)
     if body is None:
         return None, 0, False
@@ -305,19 +350,9 @@ def _parse(text: str) -> tuple[list | None, int, bool]:
     return (items or None), dropped, tail_cut
 
 
-def parse_array(text: str) -> tuple[list | None, int]:
-    """模型输出里的那个 JSON 数组 + 丢了几项。输出被截断、或中间某一项不合法（实机见过标题里没转义的引号）时，
-    别的项照样留下；一项都没有就是 None（没按约定输出）。"""
-    data, dropped, _tail_cut = _parse(text)
-    return data, dropped
-
-
-def parse_proposals(text: str, *, projects: Iterable[str] = (), run_at: str = "",
+def parse_proposals(data: list, *, projects: Iterable[str] = (), run_at: str = "",
                     side: str = md.SIDE_PERSONAL) -> list[Proposal]:
-    """解析模型输出；不合法的项丢掉。``projects`` 是本次候选涉及的 cwd：模型写的项目名对回完整路径。"""
-    data, _dropped = parse_array(text)
-    if data is None:
-        return []
+    """数组里的每一项 → 提案；不合法的项丢掉。``projects`` 是本次候选涉及的 cwd：模型写的项目名对回完整路径。"""
     cwds = {md.posix_home_label(p).lower(): p for p in projects}
     cwds.update({p.lower(): p for p in projects})
     out: list[Proposal] = []
@@ -359,33 +394,37 @@ class ProposalStore:
         self.path = Path(root) / PROPOSALS_FILE
 
     def load(self) -> list[Proposal]:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return []
-        items = data.get("items") if isinstance(data, dict) else data
-        return [Proposal.from_dict(i) for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+        """文件不存在是空表；在但读不了抛 ``json_store.StoreUnreadable``（历史和「别再提」名单只在这份文件里）。"""
+        return [Proposal.from_dict(i) for i in json_store.load_rows(self.path, "items", bare_list=True)]
 
     def save(self, items: Iterable[Proposal]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"items": [p.to_dict() for p in items]}, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        json_store.save(self.path, {"items": [p.to_dict() for p in items]})
 
     def add(self, proposals: Iterable[Proposal]) -> int:
         """并入新提案：和已有（任何状态）同 id 的不重复；返回真正新增的条数。"""
-        items = self.load()
-        known = {p.id for p in items}
-        added = 0
-        for proposal in proposals:
-            if proposal.id in known:
-                continue
-            items.append(proposal)
-            known.add(proposal.id)
-            added += 1
-        if added:
-            self.save(items)
-        return added
+        with json_store.LOCK:                        # 蒸馏线程在这里加，界面线程同时可能在审（``update``）
+            items = self.load()
+            known = {p.id for p in items}
+            added = 0
+            for proposal in proposals:
+                if proposal.id in known:
+                    continue
+                items.append(proposal)
+                known.add(proposal.id)
+                added += 1
+            if added:
+                self.save(items)
+            return added
+
+    def revive_skipped(self, side: str) -> None:
+        """「跳过」是这次不处理、下次还在：这一侧再总结一次时，跳过的回到待审。"""
+        with json_store.LOCK:
+            items = self.load()
+            skipped = [p for p in items if p.status == STATUS_SKIPPED and p.side == side]
+            for proposal in skipped:
+                proposal.status, proposal.reviewed_at = STATUS_PENDING, ""
+            if skipped:
+                self.save(items)
 
     def pending(self) -> list[Proposal]:
         return [p for p in self.load() if p.status == STATUS_PENDING]
@@ -394,14 +433,15 @@ class ProposalStore:
         return next((p for p in self.load() if p.id == pid), None)
 
     def update(self, proposal: Proposal) -> None:
-        items = self.load()
-        for index, item in enumerate(items):
-            if item.id == proposal.id:
-                items[index] = proposal
-                break
-        else:
-            items.append(proposal)
-        self.save(items)
+        with json_store.LOCK:
+            items = self.load()
+            for index, item in enumerate(items):
+                if item.id == proposal.id:
+                    items[index] = proposal
+                    break
+            else:
+                items.append(proposal)
+            self.save(items)
 
     def dismissed_titles(self, side: str = md.SIDE_PERSONAL) -> list[str]:
         """这一侧拒掉的标题。按侧分：它们会拼进提示词，公司侧的标题不能进个人侧（个人 key）的提示词。"""
@@ -428,8 +468,6 @@ class RunResult:
     tokens_out: int = 0
     seconds: float = 0.0
     run_at: str = ""
-    newest_candidate: str = ""
-    raw_text: str = ""
     truncated: bool = False       # 输出到了 max_tokens，只抢救到了前面几条
     dropped: int = 0              # 模型输出里解不出来、被丢掉的项数（截断的那半项不算）
     resend: bool = False          # 因为丢了项，这批候选下次整批重送
@@ -444,7 +482,7 @@ def build_prompt(settings: dict, rows: list[dict], memory: str, dismissed: Itera
 
 
 def run_once(now: dt.datetime, settings: dict, rows: list[dict], state: dict, provider, *,
-             store: ProposalStore, complete: Callable, memory: str | None = None, home: Path | None = None,
+             store: ProposalStore, complete: Callable, home: Path | None = None,
              entries_text: str = "", clock: Callable[[], float] | None = None, side: str = md.SIDE_PERSONAL,
              memory_fn: Callable[[list[dict]], str] | None = None) -> tuple[RunResult, dict]:
     """阻塞：挑候选 → 拼提示词 → 调模型 → 解析 → 并入提案库。返回 (结果, 新状态)。任何失败折成 ok=False。
@@ -459,8 +497,17 @@ def run_once(now: dt.datetime, settings: dict, rows: list[dict], state: dict, pr
     result = RunResult(run_at=run_at, side=side)
     picked, newest = select_candidates(rows, state, side=side)
     result.candidates = len(picked)
-    result.newest_candidate = newest
     new_state = mark_attempt(state, now)
+
+    def failed(reason: str) -> tuple[RunResult, dict]:
+        result.error = reason
+        return result, {**new_state, "last_error": reason}
+
+    try:
+        store.revive_skipped(side)
+        dismissed = store.dismissed_titles(side)
+    except OSError as exc:                              # 提案库读不了：先停下，别调了模型又存不进去
+        return failed(str(exc))
     if not picked:
         result.ok = True
         new_state = {**new_state, "done_date": now.date().isoformat(), "last_run_at": run_at, "last_error": "",
@@ -470,26 +517,22 @@ def run_once(now: dt.datetime, settings: dict, rows: list[dict], state: dict, pr
     effort = str(settings.get("effort") or "") or str(getattr(provider, "effort", "") or "")
     result.model, result.effort = model, effort
     projects = sorted({repo_root(str(r.get("project") or "")) for r in picked if r.get("project")})
-    if memory is None:
-        memory = memory_fn(picked) if memory_fn is not None else memory_context(picked, home=home, entries_text=entries_text)
-    prompt = build_prompt(settings, picked, memory, store.dismissed_titles(side))
+    memory = memory_fn(picked) if memory_fn is not None else memory_context(picked, home=home, entries_text=entries_text)
+    prompt = build_prompt(settings, picked, memory, dismissed)
     started = clock()
     try:
         completion = complete(prompt, "", provider, model=model, effort=effort, timeout=TIMEOUT_S, max_tokens=MAX_TOKENS)
     except Exception as exc:  # noqa: BLE001 - ProviderError 和别的都折成失败原因
         result.seconds = round(clock() - started, 1)
-        result.error = str(exc) or type(exc).__name__
-        return result, {**new_state, "last_error": result.error}
+        return failed(str(exc) or type(exc).__name__)
     result.seconds = round(clock() - started, 1)
     result.model = str(getattr(completion, "model", "") or model)
     result.tokens_in = int(getattr(completion, "input_tokens", 0) or 0)
     result.tokens_out = int(getattr(completion, "output_tokens", 0) or 0)
-    result.raw_text = str(getattr(completion, "text", "") or "")
-    proposals = parse_proposals(result.raw_text, projects=projects, run_at=run_at, side=side)
-    data, dropped, tail_cut = _parse(result.raw_text)
+    data, dropped, tail_cut = parse_output(str(getattr(completion, "text", "") or ""))
     if data is None:
-        result.error = t("distill.run.bad_json")
-        return result, {**new_state, "last_error": result.error}
+        return failed(t("distill.run.bad_json"))
+    proposals = parse_proposals(data, projects=projects, run_at=run_at, side=side)
     stop = str(getattr(completion, "stop_reason", "") or "")
     if stop == "max_tokens" and tail_cut:
         dropped -= 1                                    # 末尾那半项是截断，下面有它自己的规则
@@ -498,17 +541,18 @@ def run_once(now: dt.datetime, settings: dict, rows: list[dict], state: dict, pr
         # 输出到顶：模型只写完了前面几条。游标只推到这批的一半，后一半下次重送（提案按 id 去重，重送无害）
         result.truncated = True
         newest = str(picked[len(picked) // 2 - 1].get("time") or "")
-        result.newest_candidate = newest
     elif dropped and not int(state.get("dropped_streak") or 0):
         # 中间有项解不出来：不知道它讲的是哪几条候选，这批整批再送一次；连着两次都丢就放行，不无限重送
         result.resend = True
-        newest = str(state.get("last_candidate_time") or "")
-        result.newest_candidate = newest
     result.proposals = len(proposals)
-    result.added = store.add(proposals)
+    try:
+        result.added = store.add(proposals)
+    except OSError as exc:
+        return failed(str(exc))
     result.ok = True
-    new_state = {**new_state, "done_date": now.date().isoformat(), "last_run_at": run_at, "last_error": "",
-                 "last_candidate_time": newest, "dropped_streak": 1 if result.resend else 0,
+    taken = {} if result.resend else _mark_taken(rows, state, side, newest)
+    new_state = {**new_state, **taken, "done_date": now.date().isoformat(), "last_run_at": run_at, "last_error": "",
+                 "dropped_streak": 1 if result.resend else 0,
                  "last_result": {"candidates": result.candidates, "proposals": result.proposals, "added": result.added,
                                  "dropped": result.dropped,
                                  "model": result.model, "effort": result.effort, "tokens_in": result.tokens_in,

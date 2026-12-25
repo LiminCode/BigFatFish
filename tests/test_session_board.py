@@ -9,6 +9,9 @@ import datetime as dt
 import json
 import os
 
+import pytest
+
+from pet import json_store
 from pet import session_board as sb
 
 SID_A = "11111111-2222-4333-8444-555555555555"
@@ -346,16 +349,32 @@ def test_pruning_never_touches_a_side_that_did_not_answer(tmp_path):
     assert store.prune([local], agents=["claude", "claude_wsl"]) == 1 and set(store.snapshot()) == {local}
 
 
-def test_a_broken_or_foreign_file_loads_as_empty(tmp_path):
+def test_foreign_rows_are_ignored(tmp_path):
     path = tmp_path / sb.BOARD_FILE
     path.write_text('{"sessions": [{"agent": "claude", "session_id": "../x", "state": "done"}, 7, {"agent": "other", "session_id": "'
                     + SID_A + '", "state": "done"}]}', encoding="utf-8")
     store = sb.BoardDecisions(path)
     store.load()
     assert len(store) == 0
-    path.write_text("not json", encoding="utf-8")
+
+
+def test_a_damaged_file_is_kept_and_nothing_is_saved_over_it(tmp_path):
+    path = tmp_path / sb.BOARD_FILE
+    a, b = ("claude", SID_A), ("claude", SID_B)
+    first = sb.BoardDecisions(path)
+    first.mark(a, sb.STATE_DONE)
+    good = path.read_bytes()
+    path.write_bytes(good[:-9])
+    store = sb.BoardDecisions(path)
     store.load()
     assert len(store) == 0
+    for change in (lambda: store.mark(b, sb.STATE_DONE), lambda: store.set_note(b, "x"), lambda: store.set_fav(b, True),
+                   lambda: store.clear([a]), lambda: store.prune([], ["claude"])):
+        with pytest.raises(json_store.StoreUnreadable):
+            change()
+    assert path.read_bytes() == good[:-9] and len(list(tmp_path.glob("session-board.json.corrupt-*"))) == 1
+    path.write_bytes(good)                              # 只是一时没读到 / 用户把它修好了：下一次改动时重新读
+    assert store.mark(b, sb.STATE_DONE) is True and set(store.snapshot()) == {a, b}
 
 
 # ───────────────────────── 归类 ─────────────────────────

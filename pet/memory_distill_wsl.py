@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""会话记忆蒸馏·第三期（公司侧）——所有要进 WSL 才能做的事都经这里，全部走 ``wsl.exe``（``claude_hooks.run_wsl``）。
+"""会话记忆蒸馏（公司侧）——所有要进 WSL 才能做的事都经这里，全部走 ``wsl.exe``（``claude_hooks.run_wsl``）。
 
 为什么要有公司侧：用户工作时在 WSL 里用登录**公司账号**的 Claude Code，那边的会话记录写在 WSL 自己的
 ``~/.claude/projects``，Windows 这边扫不到（桌面版开的 WSL 会话例外，它们存在 Windows 的 ``projects/ssh-*``）。

@@ -52,6 +52,8 @@ class _Wsl:
 
     def __call__(self, args, *, input_text=None, timeout=30.0):
         command = args[-1]
+        if args[:2] == ["-l", "-v"]:
+            return 0, "* Ubuntu  Running  2\n"
         if "claude -p" in command:
             self.claude.append({"args": list(args), "prompt": input_text, "timeout": timeout})
             if self.code:
@@ -143,7 +145,7 @@ def test_run_once_for_the_work_side_only_sees_work_rows_and_work_rejections(tmp_
         return SimpleNamespace(text=WORK_RAW, model="claude-sonnet-5-5", input_tokens=1, output_tokens=2)
 
     settings = {**md.normalize(None), "enabled": True, "model": "sonnet"}
-    result, state = run.run_once(NOW, settings, ROWS, {}, None, store=store, complete=complete, memory="M",
+    result, state = run.run_once(NOW, settings, ROWS, {}, None, store=store, complete=complete, memory_fn=lambda rows: "M",
                                  side=md.SIDE_WORK)
     assert result.ok and result.candidates == 2 and result.added == 2 and result.model == "claude-sonnet-5-5"
     assert WORK_SECRET in prompts[0] and "以后回复用中文" not in prompts[0]

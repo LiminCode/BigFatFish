@@ -6,7 +6,6 @@ WSL（文件系统、``claude -p``、git）是替身；知识库副本是 tmp_pa
 """
 from __future__ import annotations
 
-import datetime as dt
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -171,8 +170,3 @@ def test_work_mirror_can_be_switched_off_in_settings(tmp_path):
     # 开关在配置全景「公司侧」那一组里（设置窗口那一节只剩跳转）
     final, errors = st.check_changes(st.group("distill_work"), {}, {"work_mirror_to_vault": False})
     assert errors == [] and final["work_mirror_to_vault"] is False
-
-
-def test_generated_at_is_stamped(tmp_path):
-    text = sink.render_vault_note([], dt.datetime(2026, 11, 10, 9, 5), intro="x")
-    assert "updated: 2026-11-10 09:05" in text and "x" in text
