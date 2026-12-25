@@ -156,6 +156,9 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
         self._position_timer.setSingleShot(True)
         self._position_timer.setInterval(2000)
         self._position_timer.timeout.connect(self._save_positions_after_drag)
+        self._autosave_timer = QTimer(self)     # 小肥鱼自己走开、被撞开的位置（start 时开始走）
+        self._autosave_timer.setInterval(30_000)
+        self._autosave_timer.timeout.connect(self._autosave_little_fish)
         self._bounds = QRect()
         # 4.2b 子肥鱼登记：sprite 顺序 = spawn 顺序 = 活跃宠清单顺序
         self._spawned: list = []
@@ -165,6 +168,7 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
         # 会话小鱼（每个 Claude Code 会话一只）：也在 _spawned 里（碰撞 / 绘制 /
         # 隐藏等全部复用），但没有 slot 身份——不进活跃清单、不接管主身份。
         self._session_pets: set = set()
+        self._session_pet_keys: dict = {}       # sprite → 它代表的会话 (agent, sessionId)
         # B7b per-slot 取源：逐 sprite 的配置视图（配置同步边界重建）与子 sprite
         # 的各自主气泡跟随器/自言自语宿主/ pet 形宿主。
         self._sprite_cfg_cache: dict = {}
@@ -184,7 +188,9 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
         # 4.3 后半：共享子系统注入
         self.agent_link_manager = agent_link_manager
         from .session_fish_decisions import DECISIONS_FILE, SessionFishDecisions
+        from .session_fish_places import PLACES_FILE, SessionFishPlaces
         decisions_dir = self._spawn_config_dir()
+        self.session_places = SessionFishPlaces(Path(decisions_dir) / PLACES_FILE if decisions_dir else None)
         self.session_pets = SessionPetController(
             self, enabled=self._session_pets_enabled,
             decisions=SessionFishDecisions(Path(decisions_dir) / DECISIONS_FILE if decisions_dir else None),
@@ -595,6 +601,7 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
         # 有效可播判定）：显示后必须补放行，否则子宠永久冻在首帧。逐只被藏起
         # 的仍在恢复侧被跳过（与整窗显隐同一条判据）。
         self._set_all_clips_paused(False)
+        self._autosave_timer.start()
         self._sync_runtime_marker()  # D7：设置进程避让
         if self.tray is not None:
             self.tray.show()
@@ -689,6 +696,7 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
         """
         steps = [
             ('停记位置的计时', self._position_timer.stop),
+            ('停定时记位置', self._autosave_timer.stop),
             ('停自言自语计时', self._self_talk_timer.stop),
             ('停小肥鱼的自言自语计时', self._stop_all_self_talk_hosts),
             ('摘设置命令监听', self._teardown_settings_command_watch),

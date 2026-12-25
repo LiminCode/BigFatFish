@@ -2252,7 +2252,7 @@
   "stores.distill_candidates.holds": "Your own words picked out of the transcripts, waiting to be distilled (work content included), kept 90 days",
   "stores.distill_candidates.why": "Kept local on purpose (ADR 0015 does not back up raw transcripts); can be picked again while the transcripts exist",
   "stores.assistant_state.name": "Personal-feature bookkeeping",
-  "stores.assistant_state.holds": "The latest personal briefing, active time, feeding stats, dismissed session fish, the names and order of the Gemini sidebar, shuffle state, screen-watch cooldown",
+  "stores.assistant_state.holds": "The latest personal briefing, active time, feeding stats, dismissed session fish, where session fish stand, the names and order of the Gemini sidebar, shuffle state, screen-watch cooldown",
   "stores.assistant_state.why": "Regenerated daily or grows back by itself",
   "stores.work_state.name": "Work-feature bookkeeping",
   "stores.work_state.holds": "The latest work briefing, the last Slack-watch result, note reminder times",
