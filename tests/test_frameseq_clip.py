@@ -17,6 +17,8 @@ from __future__ import annotations
 import gc
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 
@@ -293,6 +295,29 @@ def test_library_without_frameseq_keeps_webm_path(tmp_path):
     clip = lib.movie("x")
     from pet.webm_clip import WebMClip
     assert isinstance(clip, WebMClip)       # 现路径逐行不变
+
+
+_QUIT_SCRIPT = """
+import sys
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+from pet import frameseq_clip as fc
+app = QApplication([])
+fc._shared_prefetch_thread()
+threads = list(fc._shared_threads)
+app.aboutToQuit.connect(lambda: print([t.isRunning() for t in threads], flush=True))
+QTimer.singleShot(0, app.quit)
+app.exec()
+"""
+
+
+def test_prefetch_threads_stop_when_the_application_quits():
+    """正常退出时停线程（真进程）：接普通函数的 UniqueConnection 会被 Qt 拒绝，等于没接上。"""
+    done = subprocess.run([sys.executable, "-c", _QUIT_SCRIPT], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=60, cwd=Path(__file__).parents[1])
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "[False, False, False]", done.stderr
+    assert "unique connections" not in done.stderr
 
 
 def test_shared_prefetch_thread_shutdown_and_recreate(tmp_path):

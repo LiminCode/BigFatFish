@@ -4,7 +4,7 @@
 覆盖：点击音量走 click_sound_volume、碰撞 j 闸门与音量、80ms 节流、
 点击/碰撞**各自的**启用门（旧契约两门独立）、门在延迟回调前翻转即不发声、
 开关关掉再打开能恢复（门与音源都不被缓存钉死）、解析失败静默降级、
-shell 单击路由触发 click_feedback、shell 碰撞监听器挂接。
+shell 单击路由触发点击音效、shell 碰撞监听器挂接。
 play_sound 全程打桩，不出声。
 """
 from __future__ import annotations
@@ -484,13 +484,13 @@ def test_island_light_hit_uses_static_floor(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------- shell 接线
-def test_shell_click_feedback_and_collision_listener(tmp_path, monkeypatch):
+def test_shell_click_sound_and_collision_listener(tmp_path, monkeypatch):
     import tests.test_overlay_window_capabilities as cap
 
     shell = cap._make_shell(tmp_path)
     try:
         clicks = []
-        shell.overlay.click_feedback = lambda: clicks.append(1)
+        shell._sound.on_click = clicks.append
         # 单击路由：threshold 内 press→release
         from PySide6.QtCore import QPointF, Qt
         from PySide6.QtGui import QMouseEvent
@@ -507,7 +507,7 @@ def test_shell_click_feedback_and_collision_listener(tmp_path, monkeypatch):
         shell.overlay.behavior = type("B", (), {
             "on_sprite_clicked": lambda self, s: True})()
         shell.overlay.mouseReleaseEvent(event)
-        assert clicks == [1]
+        assert clicks == [sprite], "响的是被点的那只（音量 / 音源按它的配置取）"
         # 抽干 _submit 排到下一轮事件循环的延迟播放：本用例没打桩 play_sound，
         # 漏给下一个用例会让对方的播放记录里多一声（test_overlay_per_slot_settings
         # 的 test_click_sound_uses_clicked_sprite_config 因此红过）。

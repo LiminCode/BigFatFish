@@ -269,6 +269,7 @@ def test_main_refuses_second_overlay_instance_before_slot(tmp_path, monkeypatch,
 
     monkeypatch.setattr(app_mod, "_default_base", lambda: tmp_path)
     monkeypatch.setattr(app_mod, "QApplication", _FakeQApplication)
+    monkeypatch.setattr("pet.app_identity.apply_app_icon", lambda _app: None)   # 画图标要真 QApplication，没有就直接崩进程
 
     config_dir = tmp_path / APP_DIR_NAME
     holder = gate_mod.OverlayInstanceGate(config_dir)
@@ -294,6 +295,7 @@ def test_main_releases_gate_when_startup_fails(tmp_path, monkeypatch):
 
     monkeypatch.setattr(app_mod, "_default_base", lambda: tmp_path)
     monkeypatch.setattr(app_mod, "QApplication", _FakeQApplication)
+    monkeypatch.setattr("pet.app_identity.apply_app_icon", lambda _app: None)   # 画图标要真 QApplication，没有就直接崩进程
     # 隔离真实用户配置目录与日志（Config/_setup_logging 不走 _default_base）
     monkeypatch.setattr(app_mod, "Config", lambda *a, **k: RealConfig(base=tmp_path))
     monkeypatch.setattr(app_mod, "_setup_logging", lambda _config: None)
@@ -318,26 +320,29 @@ def test_main_releases_gate_when_startup_fails(tmp_path, monkeypatch):
     assert gate.path.exists() is False
 
 
-def test_session_end_releases_gate(tmp_path, monkeypatch):
-    """会话结束链：_on_session_end 释放门（幂等）；没有门时为 no-op。"""
+def test_session_end_releases_the_gate_and_a_cancelled_shutdown_takes_it_back(tmp_path):
+    """关机放开单实例锁；关机被取消就拿回来，不然能再开出第二只肥鱼。没有门时都是 no-op。"""
     from pet.app import AppShell
 
     gate = gate_mod.OverlayInstanceGate(tmp_path)
     assert gate.acquire() is True
 
     shell = object.__new__(AppShell)  # 只测退出链挂点，不建真壳
-    shell._session_end_done = False
     shell._overlay_gate = gate
-    monkeypatch.setattr(AppShell, "_mark_session_ending", lambda self: None)
 
     AppShell._on_session_end(shell)
     assert gate.held is False
     assert gate.path.exists() is False
-    AppShell._on_session_end(shell)  # 幂等：不再收口第二次
+    AppShell._on_session_resumed(shell)
+    assert gate.held is True
+    AppShell._on_session_end(shell)
+    AppShell._on_session_end(shell)  # 幂等
+    assert gate.held is False
 
     without = object.__new__(AppShell)
     without._overlay_gate = None
-    AppShell._release_overlay_gate(without)
+    AppShell._on_session_end(without)
+    AppShell._on_session_resumed(without)
 
 
 # ---------------------------------------------------------------- 真进程端到端

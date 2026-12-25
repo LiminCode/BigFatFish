@@ -32,14 +32,13 @@ def test_slot_from_instance_id():
 # ---------------------------------------------------------------- 写：原子
 def test_write_command_is_atomic_and_leaves_no_temp(tmp_path):
     assert cmd.write_command(
-        tmp_path, cmd.CMD_EXIT_SPAWNED_PETS, now=_now(), issuer_pid=4242) is True
+        tmp_path, cmd.CMD_EXIT_SPAWNED_PETS, now=_now()) is True
     path = cmd.command_path(tmp_path)
     assert path.is_file()
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["version"] == cmd.COMMAND_VERSION
     assert data["command"] == cmd.CMD_EXIT_SPAWNED_PETS
     assert data["issued_at"] == _now()
-    assert data["issuer_pid"] == 4242
     assert data["target"] is None
     assert list(tmp_path.glob("*.tmp")) == []          # tmp + replace，无残留
 
@@ -211,3 +210,11 @@ def test_exit_spawned_pets_takes_no_focus(tmp_path):
     assert cmd.write_command(tmp_path, cmd.CMD_EXIT_SPAWNED_PETS, focus="work_briefing", now=_now()) is False
     cmd.write_command(tmp_path, cmd.CMD_EXIT_SPAWNED_PETS, now=_now())
     assert cmd.consume_command(tmp_path, now=_now())["focus"] == ""
+
+
+def test_a_command_file_that_is_not_text_is_dropped(tmp_path):
+    """乱字节的指令文件要删掉：留着的话每 3 秒的轮询都会再抛一次。"""
+    path = cmd.command_path(tmp_path)
+    path.write_bytes(b"\xff\xfe\x00\x81")
+    assert cmd.consume_command(tmp_path) is None
+    assert not path.exists()

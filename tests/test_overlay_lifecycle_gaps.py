@@ -223,23 +223,6 @@ def test_about_to_quit_runs_mandatory_steps_when_earlier_step_raises(tmp_path):
         shell._delete_runtime_marker()
 
 
-def test_about_to_quit_shuts_down_main_library(tmp_path):
-    """退出收口必须显式 shutdown 主库（缺陷 14）。
-
-    此前 ``_on_about_to_quit`` 对主库只 ``pause_warm``（``stop()`` 则只遍历子宠
-    库），主宠在播 reader/clip 的终结（``WebMClip.cleanup`` / ``FrameSeqClip.close``）
-    退回 legacy 明确抛弃的"靠 GC + destroyed"收口。
-    """
-    shell, _lib = _make_persistent_shell(tmp_path)
-    main_lib = shell.lib
-    try:
-        shell._on_about_to_quit()
-
-        assert main_lib.shutdown_calls == 1
-    finally:
-        shell._delete_runtime_marker()
-
-
 def test_about_to_quit_shuts_down_real_main_library_and_closes_clips(tmp_path):
     """真库口径：退出后主库 ``_shutdown`` 为真、已建 clip 已 close。"""
     from pet.library import MovieLibrary

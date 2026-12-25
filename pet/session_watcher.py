@@ -10,7 +10,7 @@
 本模块只做两件事：
 1. **探测**会话结束：Windows 上经应用级原生事件过滤器捕获
    ``WM_QUERYENDSESSION`` / ``WM_ENDSESSION``；并连接 Qt 会话框架信号
-   ``commitDataRequest`` / ``aboutToQuit`` 作次生兜底。
+   ``commitDataRequest`` 作次生兜底。
 2. **置位**进程级闸门 ``pet.webm_clip.set_session_ending()``，并调用注入的
    安全网回调（``AppShell._on_session_end``）终止现有 reader。
 
@@ -25,6 +25,10 @@ clip 按帧率解码——故由这条事件链把档位压到 T3 并停播放�
 为什么原生过滤器是权威信号：``WM_QUERYENDSESSION`` 在会话拆除**之前**送达，
 是唯一能真正赶在窗口期前生效的时机；Qt 会话框架的信号是次生路径，且在
 Windows 上是否触发受 Qt 版本/会话管理器实现影响，不能单靠它。
+
+**关机可以被取消**：``WM_QUERYENDSESSION`` 只是询问，随后的 ``WM_ENDSESSION`` 带
+``wParam=0`` 就是「有程序拦下了，不关了」。这时放开闸门并调用注入的
+``on_session_resumed``，肥鱼接着动。
 
 平台：POSIX 上不安装原生过滤器（无此消息），仍保留闸门与信号接线，行为等价。
 线程：只在 GUI 线程创建/安装/触发（原生事件过滤器与 Qt 信号都在 GUI 线程）。
@@ -68,6 +72,9 @@ _SESSION_END_MESSAGES = {
     WM_QUERYENDSESSION: 'native_query_end_session',
     WM_ENDSESSION: 'native_end_session',
 }
+
+#: ``WM_ENDSESSION`` 带 ``wParam=0``：关机 / 注销被取消，会话继续
+SESSION_END_CANCELLED = 'cancelled'
 
 #: 锁屏/挂起消息：wParam → (是否挂起中, 日志标签)
 _SUSPEND_MESSAGES = {
@@ -161,6 +168,8 @@ def session_end_reason(message) -> Optional[str]:
         return reason
     logger.debug('原生会话消息 0x%04X wParam=%s lParam=%s',
                  int(win_msg.message), int(win_msg.wParam), int(win_msg.lParam))
+    if msg_id == WM_ENDSESSION and not int(win_msg.wParam):
+        return SESSION_END_CANCELLED
     return reason
 
 
@@ -225,7 +234,7 @@ def _wts_unregister_session_notification(hwnd: int) -> int:
 class SessionWatcher(QObject, QAbstractNativeEventFilter):
     """会话结束探测器：置位 ffmpeg spawn 闸门 + 跑安全网回调（幂等）。
 
-    生命周期：由 AppShell 创建并强引用持有，进程存活期间常驻。
+    全进程只有一个，由 OverlayShell 创建并强引用持有（它再转告 AppShell）。
 
     双继承不可省（缺陷 12）：``installNativeEventFilter`` 只接受
     ``QAbstractNativeEventFilter``——普通 QObject 子类会直接 TypeError，
@@ -234,7 +243,8 @@ class SessionWatcher(QObject, QAbstractNativeEventFilter):
 
     def __init__(self, app=None, on_session_end: Optional[Callable[[], None]] = None,
                  install_native_filter: bool = True,
-                 on_suspend_change: Optional[Callable[[bool, str], None]] = None) -> None:
+                 on_suspend_change: Optional[Callable[[bool, str], None]] = None,
+                 on_session_resumed: Optional[Callable[[], None]] = None) -> None:
         # 两个基类必须各自显式初始化：``super().__init__()`` 只走到第一个基类
         # （QObject），漏掉 ``QAbstractNativeEventFilter.__init__`` 时 C++ 侧的
         # 过滤器子对象没建起来，Qt 的原生消息派发不会回调到这里——实测表现为
@@ -244,6 +254,7 @@ class SessionWatcher(QObject, QAbstractNativeEventFilter):
         self._app = app if app is not None else QCoreApplication.instance()
         self._on_session_end = on_session_end
         self._on_suspend_change = on_suspend_change
+        self._on_session_resumed = on_session_resumed
         self._install_native_filter = bool(install_native_filter)
         self._armed = False
         self._installed = False
@@ -254,7 +265,7 @@ class SessionWatcher(QObject, QAbstractNativeEventFilter):
     # ------------------------------------------------------------ 状态
     @property
     def armed(self) -> bool:
-        """是否已收到会话结束通知（幂等 latch）。"""
+        """是否已收到会话结束通知（关机被取消才会复位）。"""
         return self._armed
 
     # ------------------------------------------------------------ 安装
@@ -310,15 +321,13 @@ class SessionWatcher(QObject, QAbstractNativeEventFilter):
         if self._signals_connected or self._app is None:
             return False
         connected = False
-        for name, reason in (('commitDataRequest', 'qt_commit_data_request'),
-                             ('aboutToQuit', 'about_to_quit')):
-            signal = getattr(self._app, name, None)
-            if signal is None:
-                continue
+        # 不接 aboutToQuit：那是普通退出，AppShell / OverlayShell 各有自己的退出收口
+        signal = getattr(self._app, 'commitDataRequest', None)
+        if signal is not None:
             try:
-                signal.connect(lambda _reason=reason: self.arm(_reason))
+                signal.connect(lambda *_: self.arm('qt_commit_data_request'))
             except Exception:
-                logger.debug('连接 %s 会话信号失败', name, exc_info=True)
+                logger.debug('连接 commitDataRequest 会话信号失败', exc_info=True)
             else:
                 connected = True
         self._signals_connected = connected
@@ -333,16 +342,16 @@ class SessionWatcher(QObject, QAbstractNativeEventFilter):
         的应答语义保持原样）。``event_type`` 是 Qt 给的 ``QByteArray``
         （Windows 上恒为 ``windows_generic_MSG``），本模块不解释它。
 
-        两条分支互不影响：会话结束 latch 一旦置位就不再观测（关机窗口里锁屏
-        消息没有意义）；锁屏/挂起在任何时候都转发给 ``on_suspend_change``
+        两条分支互不影响：锁屏/挂起在任何时候都转发给 ``on_suspend_change``
         （回调异常单独隔离，绝不影响关机探测）。
         """
-        if not self._armed:
-            reason = session_end_reason(message)
-            if reason is not None:
-                self.arm(reason)
-                return (False, 0)
-        self._report_suspend(message)
+        reason = session_end_reason(message)
+        if reason == SESSION_END_CANCELLED:
+            self.disarm()
+        elif reason is not None:
+            self.arm(reason)
+        else:
+            self._report_suspend(message)
         return (False, 0)
 
     def _report_suspend(self, message) -> None:
@@ -406,8 +415,7 @@ class SessionWatcher(QObject, QAbstractNativeEventFilter):
         """置位会话结束（幂等）：先关 spawn 闸门，再跑安全网回调。
 
         顺序不可颠倒：闸门先落，后续任何代码路径、任何回调异常都不可能再让
-        ffmpeg 起来。回调只跑一次（重复的 WM_QUERYENDSESSION/WM_ENDSESSION 与
-        aboutToQuit 都会到这里）。
+        ffmpeg 起来。重复的 WM_QUERYENDSESSION / WM_ENDSESSION 都会到这里，回调只跑一次。
 
         ``reason`` 是日志标签：Qt 的 ``commitDataRequest`` 会把 ``QSessionManager``
         作为信号参数传进来（实测打包产物日志里出现过对象 repr），非字符串一律
@@ -427,6 +435,19 @@ class SessionWatcher(QObject, QAbstractNativeEventFilter):
             except Exception:
                 logger.exception('会话结束收口失败（闸门已置位，不再派生进程）')
 
+    def disarm(self) -> None:
+        """关机被取消：放开 spawn 闸门并让肥鱼恢复。没有置位过则什么都不做。"""
+        if not self._armed:
+            return
+        self._armed = False
+        logger.info('关机 / 注销被取消：恢复动画')
+        webm_clip.set_session_ending(False)
+        if self._on_session_resumed is not None:
+            try:
+                self._on_session_resumed()
+            except Exception:
+                logger.exception('关机取消后的恢复失败')
+
     def apply_session_ending(self) -> None:
         """只置位 spawn 闸门（安全网回调的前置步，异常隔离）。"""
         try:
@@ -435,9 +456,9 @@ class SessionWatcher(QObject, QAbstractNativeEventFilter):
             logger.debug('置位会话结束闸门失败', exc_info=True)
 
 
-def install_session_watcher(app=None, on_session_end=None,
-                            on_suspend_change=None) -> SessionWatcher:
-    """便捷入口：创建并安装探测器（AppShell / OverlayShell 使用）。
+def install_session_watcher(app=None, on_session_end=None, on_suspend_change=None,
+                            on_session_resumed=None) -> SessionWatcher:
+    """便捷入口：创建并安装探测器（OverlayShell 使用）。
 
     平台判定在 ``SessionWatcher.install()`` 内完成：只有 Windows
     （``os.name == 'nt'``）才注册原生事件过滤器，POSIX 上仅保留闸门与 Qt
@@ -445,6 +466,7 @@ def install_session_watcher(app=None, on_session_end=None,
     在拿到窗口句柄后单独触发（非 Windows 上是 no-op）。
     """
     watcher = SessionWatcher(app=app, on_session_end=on_session_end,
-                             on_suspend_change=on_suspend_change)
+                             on_suspend_change=on_suspend_change,
+                             on_session_resumed=on_session_resumed)
     watcher.install()
     return watcher

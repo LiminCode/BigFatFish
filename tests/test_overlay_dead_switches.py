@@ -34,7 +34,7 @@ def _make_shell(tmp_path, values=None):
     """真实 PetSprite + 真 overlay 的壳（复用 facade 的测试装配）。"""
     shell, lib = fac._make_shell(tmp_path, values)
     # 点击音效在接线测试里只会引入无关副作用：显式摘掉
-    shell.overlay.click_feedback = None
+    shell._sound.on_click = lambda *_args: None
     return shell, lib
 
 

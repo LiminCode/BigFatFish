@@ -96,16 +96,18 @@
 DLL 初始化失败，系统弹「应用程序无法正常启动 (0xc0000142)」并卡住关机。肥鱼的动画链随时可能起一个
 ffmpeg 取帧进程，撞上的概率接近 100%。
 
-**规则**：收到会话结束通知后，**不再派生任何 ffmpeg 进程**，已有的 reader 停掉。闸门是单向的：
-关机被取消后进程也保持冻结，不恢复动画。
+**规则**：收到会话结束通知后，**不再派生任何 ffmpeg 进程**，已有的 reader 停掉。
+
+**关机可以被取消**：`WM_QUERYENDSESSION` 只是询问；别的程序拦下时，随后的 `WM_ENDSESSION` 带 `wParam=0`。
+这时放开闸门、把停掉的动画和 tick 接回来、把单实例锁拿回来（2026-12-24 起；以前会一直冻到重启肥鱼）。
 
 | 部件 | 位置 | 要点 |
 |---|---|---|
 | 闸门 | `pet/webm_clip.py`：`session_ending()` / `set_session_ending()` | 四条派生路径全部先查它：播放 reader、首帧预解码、元数据探测、ffmpeg 可执行文件探测。`start()` 返回 `False`，复用「启动被拒」的既有降级 |
 | 预热 | `pet/library.py`：`stop_all_clips()` | 关机时只 `stop()`，不 join、不登记孤儿 |
-| 探测 | `pet/session_watcher.py` | 应用级原生事件过滤器抓 `WM_QUERYENDSESSION` / `WM_ENDSESSION`，Qt 的 `commitDataRequest` / `aboutToQuit` 兜底。只读 `MSG` 的 `message` 字段，命中才解引用。恒返回 `(False, 0)`：只观测，不拦关机。同一个过滤器还处理锁屏 / 解锁和挂起 / 恢复 |
-| 编排 | `AppShell._on_session_end()` | 幂等：置闸门 → 放开单实例锁 → 记日志 |
-| 肥鱼 | `OverlayShell._on_session_end()` | 停掉主库和每只肥鱼自己那份素材库的全部 clip，停 tick |
+| 探测 | `pet/session_watcher.py` | 应用级原生事件过滤器抓 `WM_QUERYENDSESSION` / `WM_ENDSESSION`，Qt 的 `commitDataRequest` 兜底（普通退出不走这条路）。只读 `MSG` 的 `message` 字段，命中才解引用。全进程只装一个，由 `OverlayShell` 持有。恒返回 `(False, 0)`：只观测，不拦关机。同一个过滤器还处理锁屏 / 解锁和挂起 / 恢复 |
+| 肥鱼 | `OverlayShell._on_session_end()` / `_on_session_resumed()` | 停掉主库和每只肥鱼自己那份素材库的全部 clip，停 tick，发 `session_ending`；取消时反过来，发 `session_resumed` |
+| 应用外壳 | `AppShell._on_session_end()` / `_on_session_resumed()` | 放开 / 收回单实例锁 |
 
 - 关机时**不做**会话保存、写盘、解锁：既不必要，又拖长清理窗口。
 - **新增任何 ffmpeg 派生点必须放在闸门里。** `tests/test_session_end_ffmpeg_guard.py` 按源码清单检查，

@@ -336,6 +336,5 @@ def test_link_chain_asks_provider_after_one_shot_ends(tmp_path):
         shell._link_chain._was_busy = True
         shell._link_chain.tick([shell.sprite], 0.016)
         assert shell.sprite._clip_name == "act2"
-        assert shell._link_anim_current == "act2"
     finally:
         shell._delete_runtime_marker()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+from unittest.mock import MagicMock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -21,18 +22,18 @@ class _StubOverlayShell:
     """``AppShell.start()`` 只需要构造得出、能 start 的壳。"""
 
     def __init__(self, qapp, instance, **kwargs):
-        pass
+        self.session_ending = self.session_resumed = MagicMock()
 
     def start(self):
         pass
 
 
 def _start_shell(tmp_path, monkeypatch):
-    """真 AppShell.start()，只有"起肥鱼"那一层（合成窗、灵动岛、会话结束探测器、可选服务）置空。"""
+    """真 AppShell.start()，只有"起肥鱼"那一层（合成窗、灵动岛、可选服务）置空。"""
     config = Config(base=tmp_path)
     assert config.save()  # 落盘：外部变更监视的前提
     shell = AppShell(app, config)
-    for name in ("_sync_dynamic_island", "_install_session_watcher", "_sync_todo_service", "_sync_chime_service"):
+    for name in ("_sync_dynamic_island", "_sync_todo_service", "_sync_chime_service"):
         setattr(shell, name, lambda: None)
     monkeypatch.setattr(overlay_shell_mod, "OverlayShell", _StubOverlayShell)
     monkeypatch.setattr(app_mod.QTimer, "singleShot", lambda *a, **k: None)

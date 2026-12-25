@@ -69,10 +69,10 @@ def _make_shell(tmp_path, values=None, *, bindings=None):
     lib = fac.RichLibrary()
     shell.lib = lib
     shell.sprite.library = lib
-    # 点击音效有独立用例（test_sprite_sound.py 的 click_feedback 接线）；这里关掉，
+    # 点击音效有独立用例（test_sprite_sound.py 的单击接线）；这里关掉，
     # 否则点击路径投递的 0ms 延迟播放队列会跨用例泄漏（被下一条用例的 play_sound
     # 打桩收走，变成伪失败）。
-    shell.overlay.click_feedback = None
+    shell._sound.on_click = lambda *_args: None
     return shell, config
 
 

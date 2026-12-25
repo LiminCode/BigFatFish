@@ -35,9 +35,8 @@ class OverlayVisibilityGate:
     ``vision.get_cursor_visibility``）探测出的穿透态不可观测，纯属空转；
     但全屏探测不能停——它是全屏避让后恢复显示的唯一路径。
 
-    为什么用进程级登记而不是壳层直接接线：本批文件范围不含 ``overlay_shell``，
-    且语义上「只要还有任一 overlay 可见，光标探测就不该停」本就是进程级的
-    （多屏各一个 overlay 时，隐藏一块屏的窗口不该停掉另一块的探测）。
+    为什么登记显隐而不是壳层直接接线：换屏会重建合成窗，登记处认「还有没有可见的」，
+    新旧窗口交替时不用谁去重新接线。
     ``OverlayWindow.showEvent/hideEvent`` 上报，``FullscreenCursorWatcher``
     订阅；两者都用弱引用，窗口/watcher 被回收即自动摘除，不留悬挂登记。
     """

@@ -164,6 +164,7 @@ class ScreenRouter:
             if screen is None or not any(screen is s for s in others):
                 self._send_home(sprite)  # 屏没了，或者它现在就是主屏
                 continue
+            sprite.set_dpr(float(screen.devicePixelRatio()))
             new = self.home_bounds(screen)
             if new != old:
                 sprite.home_bounds = QRect(new)
@@ -270,7 +271,3 @@ class ScreenRouter:
             view.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, bool(on))
             if was_visible:
                 view.show()
-
-    def close(self) -> None:
-        for screen in list(self._views):
-            self._drop_view(screen)

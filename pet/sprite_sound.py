@@ -236,16 +236,7 @@ class SpriteSoundPlayer:
 
     # ---------------------------------------------------------------- 事件入口
     def on_click(self, sprite=None) -> None:
-        """单击音效：音量/门取**触发 sprite** 那份配置。
-
-        ``sprite=None`` 且播放器已接 ``config_for``（= 壳在做逐 sprite 路由）时
-        **不发声**：overlay 的 ``click_feedback`` 回调不带 sprite 身份，真正的播放
-        由壳在紧随其后的 ``_on_sprite_click(sprite)`` 里按被点的那只补上（同一个
-        点击分支，两者之间没有 return，所以一次点击只会响一声）。裸播放器
-        （无 ``config_for``：测试/脚本直调）行为不变。
-        """
-        if sprite is None and self._config_for is not None:
-            return
+        """单击音效：音量 / 开关 / 音源取**被点的那只**自己的配置。"""
         cfg = self._cfg_for(sprite)
         self._play(self._config_volume("click_sound_volume", cfg),
                    "click_sound_enabled", cfg)
