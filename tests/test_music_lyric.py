@@ -10,6 +10,8 @@ import logging
 import time
 import urllib.request
 
+import pytest
+
 from pet import music_lyric
 from pet.music_lyric import Lyrics, LyricLine, parse_lrc
 from pet.music_lyric_controller import LyricTracker
@@ -141,6 +143,55 @@ def test_fetch_lyrics_falls_back_to_lower_priority(monkeypatch):
     assert music_lyric.fetch_lyrics("歌", "手") == lrclib_lines
 
 
+def test_the_best_source_is_used_as_soon_as_it_answers(monkeypatch):
+    """排在前面的源已经给了结果：不等后面的，也不等满优势窗口。"""
+    import threading
+
+    release = threading.Event()
+    best = Lyrics(lines=(LyricLine(1.0, "x"),))
+    monkeypatch.setattr(music_lyric, "_SOURCES", (
+        ("none", lambda t, a: None), ("good", lambda t, a: best), ("slow", lambda t, a: release.wait(10) and None)))
+    monkeypatch.setattr(music_lyric, "_PRIORITY_GRACE", 1000.0)
+    monkeypatch.setattr(music_lyric, "HTTP_TIMEOUT", 3.0)
+    monkeypatch.setattr(music_lyric, "_write_cache", lambda *a, **k: None)
+    monkeypatch.setattr(music_lyric, "_read_cache", lambda *a, **k: None)
+    started = time.monotonic()
+    try:
+        assert music_lyric.fetch_lyrics("歌", "手") is best
+    finally:
+        release.set()
+    assert time.monotonic() - started < 3.0, "没有等到总时限"
+
+
+def test_an_unparseable_lrclib_answer_is_not_a_result(monkeypatch):
+    """lrclib 回了一段解析不出来的东西：算没命中，不能顶掉别的源的歌词。"""
+    monkeypatch.setattr(music_lyric, "_http_get_json", lambda *a, **k: {"syncedLyrics": "no stamps here"})
+    assert music_lyric._fetch_from_lrclib("歌", "手") is None
+
+
+@pytest.mark.parametrize("fetch, search, lyric", [
+    (music_lyric._fetch_from_qq,
+     lambda names: {"data": {"song": {"list": [{"songmid": n, "songname": n, "singer": [{"name": "周杰伦"}]} for n in names]}}},
+     lambda text: {"lyric": text}),
+    (music_lyric._fetch_from_netease,
+     lambda names: {"result": {"songs": [{"id": n, "name": n, "artists": [{"name": "周杰伦"}]} for n in names]}},
+     lambda text: {"lrc": {"lyric": text}}),
+])
+def test_the_song_with_the_same_title_wins_over_another_song_of_the_singer(monkeypatch, fetch, search, lyric):
+    asked = []
+
+    def answer(names):
+        def get(url, **_kw):
+            asked.append(url)
+            return search(names) if len(asked) % 2 else lyric("[00:01.00]x")
+        return get
+
+    monkeypatch.setattr(music_lyric, "_http_get_json", answer(["first", "nocturne"]))
+    assert fetch("nocturne", "周杰伦") and "nocturne" in asked[-1]
+    monkeypatch.setattr(music_lyric, "_http_get_json", answer(["first", "second"]))
+    assert fetch("nocturne", "周杰伦") and "first" in asked[-1], "没有同名的：还是按歌手取第一首"
+
+
 def test_fetch_lyrics_survives_source_exception(monkeypatch):
     """某个源抛异常不能拖垮整体，应继续尝试后续源。"""
     def boom(title, artist):
@@ -245,27 +296,22 @@ LINES = [
 def test_tracker_local_clock_mode():
     """无真实进度：从切歌时刻起本地累加。"""
     t = LyricTracker()
-    t.load(LINES, now=100.0, position=None)
-    assert t.text_at(t.advance(100.0)) == "A"
-    assert t.advance(102.0) == -1        # 同一句：不重复上报
-    assert t.text_at(t.advance(105.0)) == "B"
-    assert t.text_at(t.advance(110.0)) == "C"
-    assert t.text_at(t.advance(116.0)) == "D"
+    t.load(LINES, now=100.0, position=0.0)
+    assert [t.text_at(t.line_now(now)) for now in (100.0, 102.0, 105.0, 110.0, 116.0)] == ["A", "A", "B", "C", "D"]
 
 
 def test_tracker_reported_position_mode():
     """有真实进度：直接采用，且能跟随跳转/拖拽。"""
     t = LyricTracker()
     t.load(LINES, now=200.0, position=11.0)
-    assert t.text_at(t.advance(200.0)) == "C"
-    assert t.text_at(t.advance(201.0, reported=16.0)) == "D"
-    assert t.text_at(t.advance(202.0, reported=2.0)) == "A"
+    assert t.text_at(t.line_now(200.0)) == "C"
+    assert t.text_at(t.line_now(201.0, reported=16.0)) == "D"
+    assert t.text_at(t.line_now(202.0, reported=2.0)) == "A"
 
 
 def test_tracker_pause_freezes_position():
     t = LyricTracker()
-    t.load(LINES, now=300.0, position=None)
-    t.advance(306.0)
+    t.load(LINES, now=300.0, position=0.0)
     assert t.position(306.0) == 6.0
     t.set_paused(True, now=306.0)
     # 暂停 14 秒，位置不能前进
@@ -277,13 +323,13 @@ def test_tracker_pause_freezes_position():
 
 def test_tracker_line_before_first_line():
     t = LyricTracker()
-    t.load(LINES, now=0.0, position=None)
+    t.load(LINES, now=0.0, position=0.0)
     assert t.line_at(-5.0) == -1
 
 
 def test_tracker_keeps_last_line_past_end():
     t = LyricTracker()
-    t.load(LINES, now=0.0, position=None)
+    t.load(LINES, now=0.0, position=0.0)
     assert t.line_at(999.0) == len(LINES) - 1
 
 
@@ -291,16 +337,14 @@ def test_tracker_no_lyrics_returns_minus_one():
     t = LyricTracker()
     assert t.line_at(10.0) == -1
     assert t.has_lyrics is False
-    assert t.advance(10.0) == -1
+    assert t.line_now(10.0) == -1
 
 
 def test_tracker_reset_clears_state():
     t = LyricTracker()
-    t.load(LINES, now=0.0, position=None)
-    t.advance(6.0)
+    t.load(LINES, now=0.0, position=0.0)
     t.reset()
     assert t.has_lyrics is False
-    assert t.index == -1
     assert t.position(10.0) is None
 
 
@@ -320,7 +364,7 @@ def test_lead_makes_lyrics_early_not_late():
     from pet.music_lyric_controller import LYRIC_LEAD_SECONDS
 
     t = LyricTracker()
-    t.load(LINES, now=0.0, position=None)
+    t.load(LINES, now=0.0, position=0.0)
     assert t.lead == LYRIC_LEAD_SECONDS
 
     # 位置 4.0s：句 B 在 5.0s。有提前量 → 已显示 B；无提前量 → 仍是 A。
@@ -340,7 +384,7 @@ def test_lead_applies_to_reported_position_mode():
 def test_lead_does_not_show_line_far_in_future():
     """提前量只有 1 秒，不能把很靠后的句子提前拽出来。"""
     t = LyricTracker()
-    t.load(LINES, now=0.0, position=None)
+    t.load(LINES, now=0.0, position=0.0)
     assert t.text_at(t.line_at(0.0)) == "A"
 
 
@@ -382,7 +426,6 @@ def test_title_shows_immediately_on_track_change():
     win = _FakeWin()
     ctrl = MusicLyricController(win)
     ctrl._current_key = None
-    ctrl._primed = True          # 已过首次边界，不是"开启时已在播"那首
     playback = type("P", (), {"position": None, "updated_at": 0.0})()
 
     ctrl._start_track(("夜曲", "周杰伦"), "夜曲", "周杰伦", playback, 100.0)
@@ -397,7 +440,6 @@ def test_title_persists_after_lyrics_arrive():
     win = _FakeWin()
     ctrl = MusicLyricController(win)
     ctrl._current_key = ("t", "a")
-    ctrl._primed = True
     ctrl._title_line = "我在唱《t》"
     ctrl._on_lyrics_ready(("t", "a"), Lyrics(lines=tuple(LINES)))
 
@@ -484,32 +526,6 @@ def test_lyrics_dataclass_bool_and_len():
     assert with_lines and len(with_lines) == 1
 
 
-def test_instrumental_hints_fit_persona():
-    """提示文案要够多，且符合女仆人设（称主人 / 用人家 / 带「～」）。"""
-    from pet.music_lyric_controller import INSTRUMENTAL_HINTS
-
-    assert len(INSTRUMENTAL_HINTS) >= 4, "至少 4 条"
-    assert len(set(INSTRUMENTAL_HINTS)) == len(INSTRUMENTAL_HINTS), "不应重复"
-    joined = "".join(INSTRUMENTAL_HINTS)
-    assert "主人" in joined or "人家" in joined, "应体现女仆口吻"
-
-
-def test_pick_instrumental_hint_returns_member():
-    from pet.music_lyric_controller import (
-        INSTRUMENTAL_HINTS,
-        pick_instrumental_hint,
-    )
-
-    for _ in range(20):
-        assert pick_instrumental_hint() in INSTRUMENTAL_HINTS
-
-
-def test_now_listening_template():
-    from pet.music_lyric_controller import NOW_LISTENING_TEMPLATE
-
-    assert NOW_LISTENING_TEMPLATE.format(title="潮鳴り") == "正在听《潮鳴り》"
-
-
 # ---------------------------------------------------------------- 让路给别的弹窗
 
 
@@ -520,31 +536,33 @@ class _FakeSubtitle:
     def text(self):
         return self._text
 
-    def set(self, value):
-        self._text = value
-
 
 class _FakeBubble:
     """最小气泡替身：只暴露让路检测需要的东西。"""
 
     def __init__(self):
+        self._raw_text = ""
         self._subtitle_label = _FakeSubtitle()
         self._interactive_active = False
-        self._visible = True
-        self.moved = []
-        self._pos = type("P", (), {"x": lambda s: 0, "y": lambda s: 0})()
+        self._visible = False
 
     def isVisible(self):
         return self._visible
 
-    def move(self, pos):
-        self.moved.append(pos)
+    def put(self, text, subtitle=""):
+        self._raw_text, self._subtitle_label._text, self._visible = text, subtitle, True
 
 
 class _WinWithBubble(_FakeWin):
+    """气泡会真的变成最后写进去的样子（正文、副标题）。"""
+
     def __init__(self):
         super().__init__()
         self._speech_bubble = _FakeBubble()
+
+    def show_bubble(self, text, duration_ms=3200, subtitle=None, **kw):
+        super().show_bubble(text, duration_ms, subtitle, **kw)
+        self._speech_bubble.put(text, subtitle or "")
 
 
 def test_yields_when_other_bubble_takes_over():
@@ -553,14 +571,13 @@ def test_yields_when_other_bubble_takes_over():
 
     win = _WinWithBubble()
     ctrl = MusicLyricController(win)
-    ctrl._title_line = "我在唱《夜曲》"
 
     # 我们自己的歌词还在显示：不该让路
-    win._speech_bubble._subtitle_label.set("我在唱《夜曲》")
-    assert ctrl._yield_active() is False
+    ctrl._show("一句歌词", title="我在唱《夜曲》")
+    assert win.shown and ctrl._yield_active() is False
 
-    # 别的弹窗接管（没有我们的副标题）：开始让路
-    win._speech_bubble._subtitle_label.set("")
+    # 别的弹窗接管：开始让路
+    win.show_bubble("主人好")
     assert ctrl._yield_active() is True
     assert ctrl._lyric_yield_until > 0
     assert ctrl._lyric_yield_until >= time.monotonic() + LYRIC_YIELD_SECONDS - 0.5
@@ -571,10 +588,9 @@ def test_yield_blocks_show_while_active():
 
     win = _WinWithBubble()
     ctrl = MusicLyricController(win)
-    ctrl._title_line = "我在唱《夜曲》"
     ctrl._lyric_yield_until = time.monotonic() + 5.0   # 正在让路
 
-    ctrl._show("一句歌词", title="我在唱《夜曲》", force=True)
+    ctrl._show("一句歌词", title="我在唱《夜曲》")
     assert win.shown == [], "让路期间不应往气泡写任何东西"
 
 
@@ -584,11 +600,9 @@ def test_yield_expires_and_lyrics_resume():
 
     win = _WinWithBubble()
     ctrl = MusicLyricController(win)
-    ctrl._title_line = "我在唱《夜曲》"
-    win._speech_bubble._subtitle_label.set("我在唱《夜曲》")
     ctrl._lyric_yield_until = time.monotonic() - 0.1   # 已过期
 
-    ctrl._show("一句歌词", title="我在唱《夜曲》", force=True)
+    ctrl._show("一句歌词", title="我在唱《夜曲》")
     assert win.shown, "让路到期后应恢复显示"
     assert win.shown[-1] == ("我在唱《夜曲》", "一句歌词")
 
@@ -599,9 +613,55 @@ def test_hidden_bubble_is_not_treated_as_taken():
 
     win = _WinWithBubble()
     ctrl = MusicLyricController(win)
-    ctrl._title_line = "我在唱《夜曲》"
+    win._speech_bubble.put("主人好")
     win._speech_bubble._visible = False
     assert ctrl._bubble_taken_by_other() is False
+
+
+def _title_only_controller(monkeypatch):
+    """正在放一首还没有歌词的歌：气泡里只有我们写的歌名。"""
+    import pet.music_lyric_controller as mod
+
+    win = _WinWithBubble()
+    ctrl = mod.MusicLyricController(win)
+    monkeypatch.setattr(ctrl, "_fetch_worker", lambda *a, **k: None)
+    ctrl._on_playback_ready(_playback(None, title="夜曲"))
+    assert win.shown == [("", "我在唱《夜曲》")]
+    return win, ctrl
+
+
+def test_the_next_song_shows_at_once_after_a_title_only_bubble(monkeypatch):
+    """上一首没有歌词：屏幕上那条歌名是我们自己写的，切歌时不该当成别人的弹窗让路几秒。"""
+    win, ctrl = _title_only_controller(monkeypatch)
+    ctrl._on_playback_ready(_playback(None, title="晴天"))
+    assert win.shown[-1] == ("", "我在唱《晴天》")
+
+
+def test_an_instrumental_is_announced_while_its_title_bubble_is_still_up(monkeypatch):
+    win, ctrl = _title_only_controller(monkeypatch)
+    ctrl._on_lyrics_ready(("夜曲", "a"), Lyrics(instrumental=True))
+    assert win.shown[-1][0] == "正在听《夜曲》"
+
+
+def test_an_untitled_track_does_not_keep_the_previous_name(monkeypatch):
+    win, ctrl = _title_only_controller(monkeypatch)
+    ctrl._on_lyrics_ready(("夜曲", "a"), Lyrics(instrumental=True))
+    said = len(win.shown)
+    ctrl._on_playback_ready(_playback(None, title="", artist="b"))
+    ctrl._on_playback_ready(_playback(None, title="", artist="b"))
+    assert win.shown[said:] == [], "没有歌名就不显示，不能接着写上一首"
+
+
+def test_closing_a_paused_player_lets_the_fish_sing_again(monkeypatch):
+    """暂停着一首纯音乐把播放器关了：「这是纯音乐，别唱」的标志要跟着清掉。"""
+    win, ctrl = _title_only_controller(monkeypatch)
+    flags = []
+    win.set_instrumental_playing = flags.append
+    ctrl._on_lyrics_ready(("夜曲", "a"), Lyrics(instrumental=True))
+    ctrl._on_playback_ready(_playback(None, title="夜曲", playing=False))
+    assert flags[-1] is True
+    ctrl._on_playback_ready(None)
+    assert flags[-1] is False
 
 
 # ------------------------------------------------- 配置的缓存上限真正生效（P2-c）
@@ -778,6 +838,29 @@ def test_sampling_resumes_after_disable_enable(monkeypatch):
         ctrl.sync_enabled(False)
 
 
+def test_sampling_survives_a_thread_that_ended_with_its_answer_missing(monkeypatch):
+    """关掉马上又打开：旧线程可能看到停止信号退出了，没有交回那一拍。下一拍要换一条线程接着采。"""
+    from pet import now_playing
+    from pet.music_lyric_controller import MusicLyricController
+
+    calls = []
+    monkeypatch.setattr(now_playing, "get_now_playing", lambda *a, **k: calls.append(1))
+    ctrl = MusicLyricController(_FakeWinVisible())
+    try:
+        ctrl._start_sample_thread()
+        ended = ctrl._sample_thread
+        ctrl._stop_sample_thread()
+        ended.join(5.0)
+        assert not ended.is_alive()
+        ctrl._sample_thread, ctrl._sampling = ended, True
+        ctrl._sample_stop.clear()
+
+        ctrl._on_tick()
+        assert _wait_until(lambda: calls)
+    finally:
+        ctrl.sync_enabled(False)
+
+
 def test_shutdown_leaves_stop_flag_set():
     """shutdown 之后 ``_sample_stop`` 必须保持置位。
 
@@ -847,7 +930,7 @@ def _playback(position=None, *, title="t", artist="a", playing=True):
     )
 
 
-def _aligned_controller(monkeypatch, *, lines=None, position=None, now=100.0):
+def _aligned_controller(monkeypatch, *, lines=None, position=0.0, now=100.0):
     """建一个已装载歌词、标题就绪的控制器（取词线程打桩，保持离线）。"""
     import pet.music_lyric_controller as mod
 
@@ -856,7 +939,6 @@ def _aligned_controller(monkeypatch, *, lines=None, position=None, now=100.0):
     ctrl = mod.MusicLyricController(win)
     monkeypatch.setattr(ctrl, "_fetch_worker", lambda *a, **k: None)
     ctrl._current_key = ("t", "a")
-    ctrl._primed = True
     ctrl._title_line = "我在唱《t》"
     ctrl._tracker.lead = 0.0
     ctrl._tracker.load(list(lines if lines is not None else LINES), now=now,
@@ -864,28 +946,12 @@ def _aligned_controller(monkeypatch, *, lines=None, position=None, now=100.0):
     return win, ctrl, clock
 
 
-def test_tracker_line_now_reports_no_line_and_syncs_index():
-    """回到第一句之前必须报 -1 **并把 index 同步成 -1**。
-
-    这是缺陷 2 的根：advance() 用 -1 表示"本拍没有变化"，调用方无法区分
-    "当前没有行可显示"，于是继续显示上一句；而 _index 不更新又让后续
-    每一步都建立在错误状态上。
-    """
+def test_tracker_line_now_reports_no_line_before_the_first_one():
+    """回到第一句之前必须报 -1，不能沿用上一句；同一句也照常返回行号。"""
     t = LyricTracker()
     t.lead = 0.0
-    t.load([LyricLine(5.0, "A"), LyricLine(9.0, "B")], now=0.0, position=None)
-    assert t.line_now(0.0) == -1
-    assert t.index == -1
-    assert t.line_now(6.0) == 0
-    assert t.index == 0
-    # 与 advance() 的区别：同一句也照常返回行号，不做去重
-    assert t.line_now(6.5) == 0
-
-
-def test_tracker_line_now_without_lyrics_is_minus_one():
-    t = LyricTracker()
-    assert t.line_now(10.0) == -1
-    assert t.index == -1
+    t.load([LyricLine(5.0, "A"), LyricLine(9.0, "B")], now=0.0, position=0.0)
+    assert [t.line_now(now) for now in (0.0, 6.0, 6.5)] == [-1, 0, 0]
 
 
 def test_backward_seek_before_first_line_clears_stale_lyric(monkeypatch):

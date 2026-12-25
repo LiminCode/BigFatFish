@@ -16,7 +16,9 @@ from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics
 from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QMenu, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
-from .i18n import t
+from .host_icons import FALLBACK_GLYPHS, host_icon
+from .i18n import current_language, t
+from .text_wrap import wrap_lines
 
 ROW_HEIGHT = 58          # 56 的卡片 + 2 的缝
 _ROW_GAP = 2
@@ -31,9 +33,6 @@ _SCROLLBAR_PX = 6
 _TITLE_PX, _SMALL_PX = 12, 10
 _BODY_LINES = 2
 _STATUS_MS = 4000
-#: 从哪开的 → 图标名（``context_menus.icons``）
-HOST_ICONS = {"antigravity": "automation", "gemini": "sparkle", "vscode": "vscode", "desktop": "sparkle", "terminal": "terminal", "wsl": "ubuntu",
-              "script": "automation"}
 #: 大肥鱼自己的消息（不属于任何会话）用的图标（``context_menus.icons``）
 PET_ICON = "pet"
 _MENU_SESSION = (("open", "messages.menu.open"), None, ("dismiss", "messages.menu.dismiss"),
@@ -67,28 +66,6 @@ def tile_colors(primary: str) -> tuple[str, str]:
     if QColor(primary).lightness() >= 128:
         return "rgba(255, 255, 255, 18)", "rgba(255, 255, 255, 34)"
     return "rgba(0, 0, 0, 14)", "rgba(0, 0, 0, 26)"
-
-
-def body_lines(text: str, font, width: int, max_lines: int = _BODY_LINES) -> list[str]:
-    """正文按宽度折成最多 ``max_lines`` 行（按字折，CJK 没空格也行）；放不下的末尾省略。"""
-    metrics = QFontMetrics(font)
-    text = " ".join(str(text or "").split())
-    lines: list[str] = []
-    while text and len(lines) < max_lines:
-        if len(lines) == max_lines - 1 or metrics.horizontalAdvance(text) <= width:
-            lines.append(metrics.elidedText(text, Qt.TextElideMode.ElideRight, width))
-            break
-        cut = len(text)
-        while cut > 1 and metrics.horizontalAdvance(text[:cut]) > width:
-            cut -= max(1, cut // 8)
-        while cut < len(text) and metrics.horizontalAdvance(text[:cut + 1]) <= width:
-            cut += 1
-        space = text.rfind(" ", max(1, cut - 16), cut)
-        if space > 0:
-            cut = space
-        lines.append(text[:cut].rstrip())
-        text = text[cut:].lstrip()
-    return lines
 
 
 def row_body(row: dict) -> str:
@@ -158,7 +135,7 @@ class _MessageRow(QFrame):
             title, Qt.TextElideMode.ElideRight, max(20, inner - ago_width - 8)))
         self.title.setStyleSheet(f"color: {primary};")
         body = row_body(row)
-        self.body.setText("\n".join(body_lines(body, self.body.font(), inner)))
+        self.body.setText("\n".join(wrap_lines(body, self.body.font(), inner, _BODY_LINES)))
         where, path = str(row.get("where") or ""), str(row.get("path") or "")
         origin = " · ".join(part for part in (where, path) if part)
         self.setToolTip("\n".join(part for part in (title, origin, body) if part))
@@ -168,7 +145,7 @@ class _MessageRow(QFrame):
         self.tile.style().polish(self.tile)
 
     def _set_icon(self, host: str, session: bool, ink: str) -> None:
-        kind = (host if session and host in HOST_ICONS else PET_ICON, ink)
+        kind = (host if session and host in FALLBACK_GLYPHS else PET_ICON, ink)
         if kind == self._icon_kind:
             return
         self._icon_kind = kind
@@ -177,8 +154,6 @@ class _MessageRow(QFrame):
 
             self.icon.setPixmap(vector_widget_icon(self, PET_ICON, _ICON_PX, ink).pixmap(QSize(_ICON_PX, _ICON_PX)))
             return
-        from .host_icons import host_icon
-
         # 本机装着的那个程序自己的图标（VS Code / PowerShell / wsl.exe）；没有就是手绘记号
         self.icon.setPixmap(host_icon(self, kind[0], _ICON_PX).pixmap(_ICON_PX, _ICON_PX))
 
@@ -213,6 +188,7 @@ class MessagePanel(QWidget):
         self._max_visible = MAX_VISIBLE_ROWS
         self._row_budget: int | None = None    # 岛按屏幕高度给的额外上限（见 set_row_budget）
         self._width = 300
+        self._language = current_language()     # 行里的文字是按哪种语言填的
         self._colors = {"primary": "#e5eaf5", "secondary": "#a0aabe", "accent": "#40b8ff"}
         self._menu_appearance: dict = {}
         self._menu: QMenu | None = None
@@ -260,14 +236,16 @@ class MessagePanel(QWidget):
             pass
 
     # ---------------------------------------------------------------- 外观
-    def set_look(self, *, primary: str, secondary: str, accent: str, width: int,
+    def set_look(self, *, primary: str, secondary: str, accent: str, width: int | None = None,
                  menu_appearance: dict | None = None) -> None:
+        """颜色、右键菜单外观、行宽（``None`` = 不变）；颜色或行宽变了才重填。"""
         if menu_appearance is not None:
             self._menu_appearance = dict(menu_appearance)
         colors = {"primary": primary, "secondary": secondary, "accent": accent}
-        if colors == self._colors and int(width) == self._width:
+        width = self._width if width is None else int(width)
+        if colors == self._colors and width == self._width:
             return
-        self._colors, self._width = colors, int(width)
+        self._colors, self._width = colors, width
         self._restyle()
         self._refill()
 
@@ -336,6 +314,7 @@ class MessagePanel(QWidget):
         return min(len(self._rows), self._max_visible)
 
     def _refill(self) -> None:
+        self._language = current_language()
         cap = self.row_cap()
         scroll = len(self._rows) > cap
         width = self._width - (_SCROLLBAR_PX + 2 if scroll else 0)
@@ -357,7 +336,9 @@ class MessagePanel(QWidget):
             text, Qt.TextElideMode.ElideRight, max(40, self._width - 2 * _ROW_PAD_X - 4)))
 
     def retranslate(self) -> None:
-        self._refill()
+        """换了语言才重填：岛每次更新卡片文字都会叫到这里，50 行全排一遍要好几毫秒。"""
+        if self._language != current_language():
+            self._refill()
 
     # ---------------------------------------------------------------- 折叠
     def is_open(self) -> bool:
@@ -402,4 +383,5 @@ class MessagePanel(QWidget):
 
     def popup_row_menu(self, key, pos: QPoint) -> None:
         self._menu = self.row_menu(key)
+        self._menu.aboutToHide.connect(self._menu.deleteLater)       # 每次右键新建一个，关掉就删
         self._menu.popup(pos)

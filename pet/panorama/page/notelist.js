@@ -1,13 +1,12 @@
 /* 笔记页的纯函数：筛选、计数片、筛选片、左栏一行、右栏详情、仓库状态、Slack 检查状态条的 HTML。
    不碰 DOM、不认识具体功能（只认识「一条有标题 / 类型 / 状态 / 提醒 / 摘要 / 原文的东西」），测试里直接调。
    服务给的 details_html / original_html 是服务端渲染好的（markdown.py 只产出那几个标签，其余全转义），直接放；别的文字这里转义。 */
-import {esc} from './util.js';
+import {esc, fill} from './util.js';
 
 export const FILTERS = ['all', 'open', 'due', 'busy', 'done'];
 var KINDS = ['slack', 'jira', 'confluence', 'link', 'text'];
 
 function kindOf(note) { return KINDS.indexOf(note.kind) >= 0 ? note.kind : 'text'; }
-function fill(text, values) { return String(text || '').replace(/\{(\w+)\}/g, function (_m, key) { return key in values ? values[key] : '{' + key + '}'; }); }
 
 /* 筛选片的含义：全部 / 待办（未完成）/ 有提醒 / 总结中 / 已完成；搜索看标题、摘要、标签、类型 */
 export function matches(note, filter, query) {

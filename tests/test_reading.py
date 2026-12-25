@@ -182,26 +182,27 @@ def test_a_failure_or_a_stop_leaves_nothing_behind(tmp_path):
     assert empty.value.code == mm.BAD_INPUT and list(tmp_path.iterdir()) == []
 
 
-def test_a_rate_limit_is_waited_out_a_few_times_then_given_up(tmp_path):
+@pytest.mark.parametrize("code", [reading.RATE_LIMIT_CODE, mm.NETWORK])
+def test_a_rate_limit_or_a_network_error_is_waited_out_a_few_times_then_given_up(tmp_path, code):
     slept, attempts = [], []
 
     def limited(chunk):
         attempts.append(chunk)
         if len(attempts) <= 2:
-            raise mm.MiniMaxError(reading.RATE_LIMIT_CODE, "rate limit")
+            raise mm.MiniMaxError(code, "try again")
         return b"ok"
 
     info = reading.synthesize_to("一句话。", tmp_path / "a.mp3", synth=limited, sleep=slept.append)
-    assert info["bytes"] == 2 and len(attempts) == 3 and slept == list(reading.RATE_LIMIT_WAITS[:2])
+    assert info["bytes"] == 2 and len(attempts) == 3 and slept == list(reading.RETRY_WAITS[:2])
 
     slept.clear()
 
     def always(chunk):
-        raise mm.MiniMaxError(reading.RATE_LIMIT_CODE, "rate limit")
+        raise mm.MiniMaxError(code, "try again")
 
     with pytest.raises(mm.MiniMaxError):
         reading.synthesize_to("一句话。", tmp_path / "b.mp3", synth=always, sleep=slept.append)
-    assert slept == list(reading.RATE_LIMIT_WAITS) and not (tmp_path / "b.mp3").exists()
+    assert slept == list(reading.RETRY_WAITS) and not (tmp_path / "b.mp3").exists()
 
     other = []
 

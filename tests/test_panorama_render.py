@@ -90,6 +90,13 @@ def _strings(value):
             yield from _strings(item)
 
 
+def test_nothing_in_the_data_can_open_or_close_a_script_tag():
+    graph = sources.build(samples.facts())
+    nasty = "<!-- <script> </script>"
+    page = render.render({**graph, "note": nasty})
+    assert nasty not in page and _embedded(page)["note"] == nasty
+
+
 def test_write_replaces_the_file_in_one_step(tmp_path):
     graph = sources.build(samples.facts())
     target = render.write(graph, tmp_path / "out")

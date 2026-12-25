@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import subprocess
 from pathlib import Path
 
 from pet.panorama import claude_home_probe, probes
@@ -50,6 +51,23 @@ def test_home_probe_reads_hooks_memory_and_the_managed_block(tmp_path):
     md = out["claude_md"]
     assert md["managed_block"] and md["managed_rules"] == 2 and md["managed_updated"] == "2026-01-01 10:00"
     assert out["credentials_file"] is True and out["connectors"] is None       # 没让它跑 claude mcp list
+
+
+def test_a_claude_md_that_is_not_utf8_does_not_take_the_probe_down(tmp_path):
+    home = _fake_home(tmp_path)
+    (home / ".claude" / "CLAUDE.md").write_bytes("# 规矩\n".encode("gbk") + b"## a\n")
+    out = claude_home_probe.probe(home)
+    assert out["claude_md"]["exists"] and out["claude_md"]["lines"] == 3 and out["memory_index"]["sections"][-1] == "a"
+
+
+def test_a_missing_claude_command_is_unknown_not_no_connectors(monkeypatch):
+    def answer(code, text):
+        monkeypatch.setattr(claude_home_probe.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, code, stdout=text))
+        return claude_home_probe._mcp_list(1)
+
+    assert answer(127, "bash: claude: command not found\n") is None
+    assert answer(0, "No MCP servers configured.\n") == []
+    assert [row["name"] for row in answer(1, "notes: npx notes - ✓ Connected\n")] == ["notes"]       # 出了错但列出来了：照用
 
 
 def test_home_probe_never_carries_a_secret_out(tmp_path):
@@ -219,13 +237,13 @@ def test_the_schedule_probe_gives_the_settings_in_force_and_the_recent_runs_of_b
 
     clock = [dt.datetime(2026, 11, 22, 9, 0, 0)]
     journal = run_journal.Journal(tmp_path / run_journal.DIR_NAME, now=lambda: clock[0])
-    assert probes.vault_schedule({}, tmp_path) == {
+    assert probes.vault_schedule({}, probes.schedules(tmp_path)) == {
         "settings": {"enabled": False, "mode": "auto", "interval_minutes": 60, "idle_minutes": 5}, "runs": [], "last_age_s": None}
     for hour, job, result in ((9, "vault_sync", "ok"), (10, "work_briefing", "ok"), (11, "vault_check", "noop"), (12, "vault_sync", "needs_you")):
         clock[0] = dt.datetime(2026, 11, 22, hour, 0, 0)
         journal.start(job, "schedule").finish(result)
     now = dt.datetime(2026, 11, 22, 12, 30, 0).timestamp()
-    info = probes.vault_schedule({"vault_sync": {"enabled": True, "interval_minutes": 30}}, tmp_path, now=now)
+    info = probes.vault_schedule({"vault_sync": {"enabled": True, "interval_minutes": 30}}, probes.schedules(tmp_path, now=now))
     assert info["settings"]["enabled"] is True and info["settings"]["interval_minutes"] == 30
     assert [(run["job"], run["result"]) for run in info["runs"]] == [("vault_sync", "needs_you"), ("vault_check", "noop"), ("vault_sync", "ok")], \
         "新的在前；别的任务的运行不算"

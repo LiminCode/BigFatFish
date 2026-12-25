@@ -18,12 +18,18 @@ artist/album/subtitle 全空，SMTC 里没有任何字段能把它与网页音�
 from __future__ import annotations
 
 import sys
+import time
 
 # 峰值电平阈值：0.0=静音，1.0=满幅。取 0.02 过滤极低电平/数字静音。
 MUSIC_PEAK_THRESHOLD = 0.02
 
 
+# 每隔这么久重新找一次默认输出设备：换了耳机 / 音箱之后，旧设备的电平一直是静音。
+METER_REOPEN_SECONDS = 60.0
+
+
 _meter = None
+_meter_at = 0.0
 
 # 「浏览器媒体会话参与歌词与唱歌」：由宿主每拍按配置推送（见
 # ``set_browser_media_enabled``）。默认关闭——浏览器对视频恒报音乐类型，
@@ -57,15 +63,8 @@ def session_vetoed() -> bool:
         return False
 
 
-def _get_meter():
-    """惰性创建并复用一个音频峰值检测 COM 对象。
-
-    每次调用都重新 Activate 会持续产生 COM 接口句柄，长时间运行（如音乐自动
-    唱歌每 4 秒检测一次）可能累积并导致崩溃；这里只初始化一次。
-    """
-    global _meter
-    if _meter is not None:
-        return _meter
+def _open_meter():
+    """打开当前默认输出设备的电平表；没有设备或没装 pycaw 返回 ``None``。"""
     try:
         import comtypes
         from ctypes import POINTER, cast
@@ -76,9 +75,20 @@ def _get_meter():
         interface = device.Activate(
             IAudioMeterInformation._iid_, comtypes.CLSCTX_ALL, None
         )
-        _meter = cast(interface, POINTER(IAudioMeterInformation))
+        return cast(interface, POINTER(IAudioMeterInformation))
     except Exception:
-        _meter = None
+        return None
+
+
+def _get_meter():
+    """复用同一个电平表，每 ``METER_REOPEN_SECONDS`` 重开一次。
+
+    不能每次检测都 Activate：COM 接口句柄会持续累积，长时间运行可能导致崩溃。
+    """
+    global _meter, _meter_at
+    now = time.monotonic()
+    if _meter is None or now - _meter_at >= METER_REOPEN_SECONDS:
+        _meter, _meter_at = _open_meter(), now
     return _meter
 
 
@@ -89,6 +99,7 @@ def is_music_playing() -> bool:
     （见 :func:`session_vetoed`）。没有会话、或会话类型是音乐/未上报时，退化成
     只看峰值——即旧行为。
     """
+    global _meter
     if sys.platform != 'win32':
         return False
     try:
@@ -98,6 +109,7 @@ def is_music_playing() -> bool:
         if meter.GetPeakValue() <= MUSIC_PEAK_THRESHOLD:
             return False
     except Exception:
-        # 无 pycaw / 音频设备不可用 / COM 初始化失败时按“未播放”处理，不打扰用户
+        # 设备没了（耳机拔掉、音箱断开）：这个电平表再也读不出来，丢掉，下次开当前的默认设备
+        _meter = None
         return False
     return not session_vetoed()

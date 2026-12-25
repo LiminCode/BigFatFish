@@ -186,7 +186,7 @@ def stack(env):
         probed.append(secret_get(pv.GITHUB_TOKEN_REF)[-4:])
         return {**samples.facts(), "github_token": {"present": True, "tail": probed[-1]}}
 
-    service = PanoramaService(config, windows=windows, wsl=lambda: samples.facts()["wsl"], write=lambda facts, out_dir: out_dir / "p.html",
+    service = PanoramaService(config, windows=windows, wsl=lambda: samples.facts()["wsl"], write=lambda graph, out_dir: out_dir / "p.html",
                               open_page=lambda target: None, spawn=lambda run: run(), server=False, secret_get=ring.get, secret_set=ring.set)
     server = srv.PanoramaServer(routes.build_router(service._feed, settings=service), poll_seconds=0.02)
     server.start()

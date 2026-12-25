@@ -34,8 +34,6 @@ from .chat.service import ChatService
 from .chat.session_store import SessionStore
 from .i18n import t
 
-_PAGE_SIZE = 500
-
 # 气泡内 AI 回答的展示上限：超长回答不进气泡（头顶气泡只有几百像素），
 # 截断到 _REPLY_PREVIEW_LIMIT 字并提示全文在聊天窗（气泡内提供直达按钮）。
 # 回复区加高到两倍后上限随之翻倍（原 150）：不然加高的部分只是空白。
@@ -120,8 +118,6 @@ class QuickChatBubble(QFrame):
         self._reply_full = ""       # AI 回答全文（会话历史/聊天窗用，不截断）
         self._reply_text = ""       # 气泡内展示文本（超上限截断 + 提示看聊天窗）
         self._reply_truncated = False
-        self._page = 0
-        self._pages: list[str] = []
         self._deactivate_check_pending = False
 
         self._build()
@@ -172,24 +168,16 @@ class QuickChatBubble(QFrame):
         self.output_scroll.setWidget(self.output)
         layout.addWidget(self.output_scroll)
 
-        self.page_widget = QWidget()
-        self.page_row = QHBoxLayout(self.page_widget)
-        self.page_row.setContentsMargins(0, 0, 0, 0)
-        self.prev_btn = QPushButton("←")
-        self.page_label = QLabel("")
-        self.next_btn = QPushButton("→")
-        for btn in (self.prev_btn, self.next_btn):
-            btn.setObjectName("quick-chat-page")
-            btn.setFixedSize(px(28), px(24))
+        # 只在回答被截断时露出来（全文在聊天窗）
+        self.full_reply_row = QWidget()
+        full_reply_layout = QHBoxLayout(self.full_reply_row)
+        full_reply_layout.setContentsMargins(0, 0, 0, 0)
         self.open_chat_btn = QPushButton(t("quick_chat.ui.open_chat_window"))
         self.open_chat_btn.setObjectName("quick-chat-open")
-        self.page_row.addWidget(self.prev_btn)
-        self.page_row.addWidget(self.page_label)
-        self.page_row.addWidget(self.next_btn)
-        self.page_row.addStretch(1)
-        self.page_row.addWidget(self.open_chat_btn)
-        layout.addWidget(self.page_widget)
-        self.page_widget.setVisible(False)
+        full_reply_layout.addStretch(1)
+        full_reply_layout.addWidget(self.open_chat_btn)
+        layout.addWidget(self.full_reply_row)
+        self.full_reply_row.setVisible(False)
 
         input_row = QHBoxLayout()
         self.input = QLineEdit()
@@ -204,8 +192,7 @@ class QuickChatBubble(QFrame):
         fg = self._preset["foreground"]
         border = self._preset["border"]
         self.setStyleSheet(f"""
-            QLabel#quick-chat-title, QLabel#quick-chat-hint, QLabel#quick-chat-output,
-            QLabel#quick-chat-page {{ background: transparent; color: {fg}; border: none; }}
+            QLabel#quick-chat-title, QLabel#quick-chat-hint, QLabel#quick-chat-output {{ background: transparent; color: {fg}; border: none; }}
             QScrollArea#quick-chat-output-scroll {{ background: transparent; border: none; }}
             QPushButton {{
                 background: {border}; color: {fg}; border: none; border-radius: {px(8)}px;
@@ -222,8 +209,6 @@ class QuickChatBubble(QFrame):
         self.close_btn.clicked.connect(self.close)
         self.send_btn.clicked.connect(self._send)
         self.input.returnPressed.connect(self._send)
-        self.prev_btn.clicked.connect(lambda: self._show_page(self._page - 1))
-        self.next_btn.clicked.connect(lambda: self._show_page(self._page + 1))
         self.open_chat_btn.clicked.connect(self._open_full_chat)
         self.service.started.connect(self._started)
         self.service.delta.connect(self._delta)
@@ -276,7 +261,9 @@ class QuickChatBubble(QFrame):
         return sessions[0] if sessions else self._new_session()
 
     def refresh_session(self) -> None:
-        """从磁盘重取最近会话（公开 seam；角色切换后外部刷新用，替代私访 _get_session）。"""
+        """从磁盘重取最近会话（重新打开气泡时用）。这一问还没答完就不换：答案要落回它自己的会话。"""
+        if self._active_request_id is not None:
+            return
         self.session = self._get_session()
 
     def _new_session(self):
@@ -326,21 +313,10 @@ class QuickChatBubble(QFrame):
         if not text:
             return
         self.input.clear()
-        # 陈旧快照防护（DS-M7 → R3 P1 硬修）：原子「读-追加-提交」
-        synced, _absorbed = self.store.append_message(
-            self.session, ChatMessage("user", text)
-        )
-        if synced is None:
-            self.session.messages.append(ChatMessage("user", text))
-            self.store.save(self.session)
-        else:
-            self.session = synced
+        self.session, _ = self.store.append_or_start(self.session, ChatMessage("user", text))
         self._notify_chat_sync()
-        self.output.setText("")
         self._set_reply_text("")
-        self._page = 0
-        self._pages = []
-        self.page_widget.setVisible(False)
+        self._render_reply()
         self.hint_label.setText(t("quick_chat.ui.thinking"))
         # 气泡一直开着时，人设 / 模型可能刚在别处改过：发送这一刻重读，不用开气泡时那份
         self.settings = self.config.chat_settings()
@@ -369,16 +345,14 @@ class QuickChatBubble(QFrame):
             return
         # 落库/聊天窗用全文；气泡展示文本另行截断（见 _set_reply_text）。
         self._set_reply_text(text)
-        synced, _absorbed = self.store.append_message(self.session, ChatMessage("assistant", self._reply_full))
-        if synced is None:
-            self.session.messages.append(ChatMessage("assistant", self._reply_full))
-            self.store.save(self.session)
-        else:
-            self.session = synced
         self._active_request_id = None
         self._handoff = False
         self.hint_label.setText("")
         self._render_reply()
+        self._store_reply()
+
+    def _store_reply(self) -> None:
+        self.session, _ = self.store.append_or_start(self.session, ChatMessage("assistant", self._reply_full))
         self._notify_chat_sync()
 
     def _error(self, request_id: str, text: str) -> None:
@@ -396,6 +370,8 @@ class QuickChatBubble(QFrame):
         self._active_request_id = None
         self._handoff = False
         self.hint_label.setText(t("quick_chat.ui.stopped"))
+        if self._reply_full.strip():        # 已经写出来的部分要留住：接着问「继续」得有上文
+            self._store_reply()
 
     # ------------------------------------------------------------ 显示
     def _set_reply_text(self, full_text: str) -> None:
@@ -410,40 +386,14 @@ class QuickChatBubble(QFrame):
         )
         self._reply_truncated = self._reply_text != self._reply_full
 
-    def _set_page_controls_visible(self, on: bool) -> None:
-        """显示/隐藏分页箭头与页码（截断预览时只保留「去聊天窗」按钮）。"""
-        for widget in (self.prev_btn, self.page_label, self.next_btn):
-            widget.setVisible(on)
-
     def _render_reply(self) -> None:
-        text = self._reply_text
-        if len(text) > _PAGE_SIZE:
-            self._pages = [text[i:i + _PAGE_SIZE] for i in range(0, len(text), _PAGE_SIZE)]
-            self._show_page(0)
-            self._set_page_controls_visible(True)
-            self.page_widget.setVisible(True)
-            return
-        self._pages = []
-        # 截断预览：文案末尾已提示「全文见聊天窗」，这里只露出直达按钮；
-        # 分页箭头/页码对一段预览没有意义，隐藏。
-        self._set_page_controls_visible(not self._reply_truncated)
-        self.page_widget.setVisible(self._reply_truncated)
-        self._set_output_markdown(text)
-
-    def _show_page(self, index: int) -> None:
-        if not self._pages:
-            return
-        self._page = max(0, min(index, len(self._pages) - 1))
-        self._set_output_markdown(self._pages[self._page])
-        self.page_label.setText(f"{self._page + 1}/{len(self._pages)}")
-        self.prev_btn.setEnabled(self._page > 0)
-        self.next_btn.setEnabled(self._page < len(self._pages) - 1)
+        self.full_reply_row.setVisible(self._reply_truncated)
+        self._set_output_markdown(self._reply_text)
 
     def _set_output_markdown(self, text: str) -> None:
         """助手回复按 Markdown 渲染（与现代聊天窗同一 markdown_to_html 口径，上游 5b9b39a3）。
 
-        空文本清空即可；非空走 RichText。分页是对纯文本切的，跨页围栏代码块可能渲染不完整
-        ——气泡本来就是预览面，全文在聊天窗（分页为既有行为，不在这里改）。"""
+        空文本清空即可；非空走 RichText。截断后的围栏代码块可能渲染不完整——气泡只是预览，全文在聊天窗。"""
         if not text:
             self.output.setText("")
             return
@@ -459,7 +409,7 @@ class QuickChatBubble(QFrame):
             pet.on_open_chat()
         elif hasattr(self, "open_chat_callback") and callable(self.open_chat_callback):
             self.open_chat_callback()
-        # 聊天窗是隐藏后复用的，手里可能还是旧快照，甚至停在别的会话上
+        # 聊天窗可能本来就开着：手里是旧快照，甚至停在别的会话上
         self._notify_chat_sync(focus=True)
 
     def _notify_chat_sync(self, *, focus: bool = False) -> None:

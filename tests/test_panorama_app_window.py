@@ -48,7 +48,7 @@ def _service(tmp_path, *, window, app_ok=True):
         return app_ok
 
     config = SimpleNamespace(data=samples.all_on_config(), path=tmp_path / "config.json", dir=tmp_path)
-    service = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda facts, out_dir: out_dir / "p.html",
+    service = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda graph, out_dir: out_dir / "p.html",
                               open_page=opened.append, open_app=open_app, spawn=lambda run: None, server=_FakeServer(),
                               reports={"board": provider})
     return service, opened, in_app

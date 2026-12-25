@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""pet/island_bridge.py 的 offscreen 测试（4.3 前段：岛桥迁入 pet/ + 产品化）。
+"""pet/island_bridge.py 的 offscreen 测试。
 
 覆盖：
 - 核心桥 ``IslandCollisionBridge``（零 Qt，几何经参数喂入）：attach 注册 /
@@ -14,7 +14,7 @@
 - Qt 适配层 ``IslandWindowBridge``：真实 QWidget 岛的几何与显隐跟踪、
   无参几何回调通道、事件过滤通道、``set_origin`` 屏迁移重定位、无效几何
   防御、双 attach 幂等、真实 ``DynamicIsland`` 构造接线、退出零残留；
-- 模块级零 Qt 守卫（PySide6 只落在惰性事件过滤器里）。
+- import 本模块不带进 PySide6。
 
 纪律（AGENTS.md）：``QT_QPA_PLATFORM=offscreen``；同步直调 + Qt 同步发送的
 Show/Hide 事件，不 sleep、不赌时序；碰撞世界断言沿用 ``test_overlay_peripherals``
@@ -23,6 +23,8 @@ Show/Hide 事件，不 sleep、不赌时序；碰撞世界断言沿用 ``test_ov
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -31,7 +33,6 @@ from PySide6.QtCore import QPoint, QRect
 from PySide6.QtWidgets import QApplication, QWidget
 
 from pet import collision as collision_mod
-from pet import island_bridge as island_bridge_mod
 from pet.config import Config
 from pet.dynamic_island import DynamicIsland
 from pet.island_bridge import IslandCollisionBridge, IslandWindowBridge
@@ -185,13 +186,10 @@ class FakeIsland(QWidget):
 
 
 class StubSound:
-    def __init__(self, *, boom: bool = False):
+    def __init__(self):
         self.events: list = []
-        self._boom = boom
 
     def on_collision(self, event):
-        if self._boom:
-            raise RuntimeError("sound backend down")
         self.events.append(event)
 
 
@@ -405,43 +403,12 @@ def test_core_bump_feedback_ignores_light_and_non_island_pairs():
         bridge.detach()
 
 
-def test_core_does_not_dispatch_sound_world_listener_is_single_entry():
-    """岛击音效只有一个派发入口：世界侧监听（不再由桥内重复调用）。
-
-    同一个 ``SpriteSoundPlayer`` 已由壳在世界侧注册（
-    ``overlay_shell._build`` 的 ``collision.add_collision_listener(self._sound.
-    on_collision)``），世界扇出必然覆盖岛击事件；桥内再调一次 = 每个岛击事件
-    两遍 ``on_collision``（精灵解析/配置读取做两遍，节流窗口一跨就双响）。
-    桥仍收 ``sound=`` 入参（调用点兼容），但不再自行派发。
-    """
-    world = SpriteCollisionWorld()
-    sound = StubSound()
-    bridge, bumps = _core(sound=sound)
-    try:
-        bridge.attach(world)
-        bridge.on_collision(_island_event(10.0))     # 阈值下：连 bump 都没有
-        bridge.on_collision(_island_event(120.0))    # 过门：bump 照常
-        assert bridge.bumps == 1 and bumps
-        assert sound.events == [], "桥内仍在自行派发音效（与世界监听重复）"
-
-        # 后端炸的桩件同样不该被桥碰到（桥内已无音效调用；旧用例的
-        # 「音效失败静默降级」在新入口下由 SpriteSoundPlayer 自己负责）
-        boom = StubSound(boom=True)
-        bridge2, bumps2 = _core(sound=boom)
-        bridge2.attach(world)
-        bridge2.on_collision(_island_event(120.0))   # 不抛
-        assert bumps2 and bridge2.bumps == 1
-        bridge2.detach()
-    finally:
-        bridge.detach()
-
-
 def test_island_hit_plays_sound_once_through_world_listener():
     """端到端：真世界 tick 的岛击，音效回调只发生一次（双入口时是两次）。"""
     world = SpriteCollisionWorld()
     sound = StubSound()
     world.add_collision_listener(sound.on_collision)  # 口径同 overlay_shell._build
-    bridge, bumps = _core(sound=sound)
+    bridge, bumps = _core()
     try:
         bridge.attach(world)
         bridge.update_geometry(100.0, 100.0, 400.0, 80.0)  # 宽扁岛（胶囊圆链）
@@ -657,25 +624,6 @@ def test_window_bridge_rejects_invalid_island_geometry():
         island.close()
 
 
-def test_window_bridge_bump_feedback_uses_island_bump_only():
-    overlay = OverlayWindow()
-    world = SpriteCollisionWorld()
-    island = FakeIsland()
-    island.show()
-    sound = StubSound()
-    bridge = IslandWindowBridge(island, world, overlay, sound=sound)
-    try:
-        bridge.on_collision(_island_event(100.0))
-        assert island.bump_calls == [(0.25, 0.6, 0.8)]
-        assert bridge.bumps == 1
-        assert sound.events == [], "桥不再自行派发音效（世界监听是唯一入口）"
-        bridge.on_collision(_island_event(20.0))  # 阈值下
-        assert len(island.bump_calls) == 1 and bridge.bumps == 1
-    finally:
-        bridge.close()
-        island.close()
-
-
 def test_window_bridge_attach_is_idempotent_and_detach_restores():
     world = RecordingWorld()
     island = StubIsland()
@@ -703,7 +651,7 @@ def test_window_bridge_real_dynamic_island_registers_in_world(tmp_path):
     world = SpriteCollisionWorld()
     cfg = Config(base=tmp_path)
     island = DynamicIsland(cfg)
-    bridge = IslandWindowBridge(island, world, overlay, sound=StubSound())
+    bridge = IslandWindowBridge(island, world, overlay)
     try:
         island.show()
         g = island.geometry()
@@ -712,7 +660,9 @@ def test_window_bridge_real_dynamic_island_registers_in_world(tmp_path):
             g.x() - origin.x(), g.y() - origin.y(), g.width(), g.height())
         assert world._static_member_circles[ISLAND] == capsule_circles(
             g.x() - origin.x(), g.y() - origin.y(), g.width(), g.height())
-        bridge.on_collision(_island_event(200.0))  # 真实岛 bump 调用不炸
+        for listener in list(world._listeners):
+            listener(_island_event(200.0))
+        assert bridge.bumps == 1 and island._debug_state()["mode"] == "normal", "真实岛的 bump 调用不炸"
     finally:
         bridge.close()
         island.close()
@@ -852,11 +802,10 @@ def test_island_without_dragging_flag_never_touches_overlay_polling():
 
 
 # ---------------------------------------------------------------- 零 Qt 守卫
-def test_qt_import_is_confined_to_lazy_event_filter():
-    """核心桥零 Qt：全模块只有一处 PySide6 import，且在惰性过滤器函数体内。"""
-    src = Path(island_bridge_mod.__file__).read_text(encoding="utf-8")
-    qt_imports = [ln for ln in src.splitlines()
-                  if ln.lstrip().startswith(("import PySide6", "from PySide6"))]
-    assert len(qt_imports) == 1, f"PySide6 只应有一处惰性 import：{qt_imports}"
-    assert qt_imports[0].startswith("    ")  # 缩进 = 函数体内，非模块级
-    assert "import QEvent, QObject" in qt_imports[0]
+def test_importing_the_bridge_does_not_load_qt():
+    """核心桥能在没有 Qt 的纯逻辑里用：import 本模块不带进 PySide6。"""
+    code = "import sys, pet.island_bridge; print(sorted(m for m in sys.modules if m.startswith('PySide6')))"
+    done = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parent.parent,
+                          capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "[]"

@@ -598,7 +598,7 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
         kinetic = getattr(driver, "note_kinetic", None)
         from .island_bridge import IslandWindowBridge
         self.island_bridge = IslandWindowBridge(
-            island, self.collision, self.overlay, sound=self._sound,
+            island, self.collision, self.overlay,
             kinetic=kinetic if callable(kinetic) else None)
 
     # ---------------------------------------------------------------- 生命周期

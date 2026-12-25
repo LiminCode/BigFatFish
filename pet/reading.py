@@ -44,7 +44,8 @@ BITRATE = 64_000
 USD_PER_MILLION = {"speech-2.8-turbo": 60.0, "speech-2.8-hd": 100.0, "speech-2.6-turbo": 60.0}
 CONFIRM_USD = 0.20                      # 估价超过它，页面先问一句、把数字给人看
 RATE_LIMIT_CODE = 1002                  # 服务的「限流」（每分钟 60 次）
-RATE_LIMIT_WAITS = (2.0, 5.0, 15.0)     # 撞上限流：等这几次，还不行就算失败
+RETRY_WAITS = (2.0, 5.0, 15.0)          # 撞上限流、一时连不上：同一段等这几次再试，还不行就算失败
+_RETRY_CODES = (RATE_LIMIT_CODE, minimax_tts.NETWORK)
 #: 页面里播放是把整个文件取成一段 blob，所以一次响应有上限：64 MiB ≈ 64 kbps 下 2 小时 20 分。更大的文件照样在
 #: 朗读库里，只是页面上不能播（回 413），用播放器打开。
 AUDIO_MAX_BYTES = 64 << 20
@@ -371,8 +372,8 @@ def synthesize_to(text: str, out_path, *, synth: Callable[[str], bytes], should_
     """把 ``text`` 切段、逐段 ``synth``、接成一个 mp3。先写 ``<out_path>.part``，全部成了才改名；失败或被叫停什么都不留。
 
     每段都是同样的采样率和码率，mp3 是一帧一帧的，所以几段的声音帧接起来就是一个能播的文件；每段自带的文件头先去掉
-    （``clean_mp3``），不然播放器的总时长和拖动对不上。撞上限流
-    （``RATE_LIMIT_CODE``）按 ``RATE_LIMIT_WAITS`` 等几次再试，别的错误不重试。``out_path`` 已经有文件就换个名字
+    （``clean_mp3``），不然播放器的总时长和拖动对不上。撞上限流或网络出错（``_RETRY_CODES``）时同一段按 ``RETRY_WAITS``
+    等几次再试，别的错误不重试。``out_path`` 已经有文件就换个名字
     （``名字 (2).mp3``），绝不覆盖。返回 ``{path（实际写到哪）, chunks, chars, billed, bytes}``；被叫停抛 ``Stopped``。
     目录要先在：这里不建目录。会联网、会等，只该在后台线程里调。"""
     parts = chunks(text, limit)
@@ -404,13 +405,14 @@ def synthesize_to(text: str, out_path, *, synth: Callable[[str], bytes], should_
 
 
 def _synth_with_retry(synth, chunk: str, should_stop, sleep) -> bytes:
-    for wait in (*RATE_LIMIT_WAITS, None):
+    """超时的那一次服务可能已经计费：重试最多多花一段的钱，整个任务作废要赔上前面所有段的。"""
+    for wait in (*RETRY_WAITS, None):
         if should_stop():
             raise Stopped()
         try:
             return synth(chunk)
         except minimax_tts.MiniMaxError as exc:
-            if exc.code != RATE_LIMIT_CODE or wait is None:
+            if exc.code not in _RETRY_CODES or wait is None:
                 raise
             sleep(wait)
     raise AssertionError("unreachable")

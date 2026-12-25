@@ -137,6 +137,25 @@ def test_nonwav_qt_unavailable_on_windows_skips_silently(monkeypatch, tmp_path):
     assert click_sound.play_sound(path) is False
 
 
+def test_one_file_is_decoded_once_at_a_time_and_again_after_a_failure(monkeypatch, tmp_path):
+    """按下 / 松开那一对音每次点击都会来要：上一次还没解完就别再起一个；解码失败了下次可以重试。"""
+    started = []
+
+    class Decoder(FakeQtDecoder):
+        def start(self):
+            started.append(self)
+
+    pool = click_sound.ClickSoundPool()
+    monkeypatch.setattr(pool, "qt_multimedia_classes", lambda: (Decoder, *_fake_classes()[1:]))
+    path = _make_file(tmp_path, "Ya1.mp3")
+    for _ in range(3):
+        pool.decode_to_wav(path, tmp_path / "Ya1.wav")
+    assert len(started) == 1
+    started[0].error.callback("decode failed")
+    pool.decode_to_wav(path, tmp_path / "Ya1.wav")
+    assert len(started) == 2
+
+
 def test_mp3_second_click_uses_decoded_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(click_sound, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(click_sound._pool, "_qt_effects", {})
@@ -167,15 +186,6 @@ def test_mp3_second_click_uses_decoded_cache(monkeypatch, tmp_path):
     assert list(cache_dir.glob("*.wav"))
     assert click_sound.play_sound(path) is True
     assert FakeQtEffect.instances[-1].play_count == 1
-
-
-def test_warm_player_pool_precreates_qt_players(monkeypatch):
-    monkeypatch.setattr(click_sound._pool, "qt_multimedia_classes", _fake_classes)
-    monkeypatch.setattr(click_sound._pool, "_qt_player_pool", [])
-
-    click_sound._pool.warm_player_pool()
-
-    assert len(click_sound._pool._qt_player_pool) == 4
 
 
 def test_warm_click_sound_effects_precreates_wav_effect_and_pool(monkeypatch, tmp_path):

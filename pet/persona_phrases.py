@@ -4,8 +4,7 @@
 内置表达风格的文案不写死在代码里，而是
 各自对应仓库数据文件 ``pet/persona_presets/<mode>.json``（中文）与
 ``<mode>.<lang>.json``（其他界面语言，2026-10-19 起有 en；按键覆盖、缺键回退中文）：
-模块导入（启动）时加载一次；:func:`reload_builtin_presets` 供测试与未来「重设/恢复内置」设置
-入口重新读盘（当前无生产调用方）。custom 模式的台词属于用户数据，持久化在
+模块导入（启动）时加载一次。custom 模式的台词属于用户数据，持久化在
 config.json 的 ``dialogue_phrases`` 键（按 agent_key 分层的统一预设），同样
 不落任何代码文件。
 """
@@ -120,7 +119,7 @@ def render_template(template: str, values: Mapping[str, Any] | None = None, auto
             output.append(literal)
             if field_name is None:
                 continue
-            root = re.split(r"[.\[]", field_name, 1)[0]
+            root = re.split(r"[.\[]", field_name, maxsplit=1)[0]
             hide = root in autohide
             try:
                 obj = _safe_get_field(field_name, values)
@@ -193,11 +192,7 @@ def _read_preset_file(mode: str, language: str = "") -> dict[str, list[str]]:
 
 
 def load_builtin_presets() -> dict[str, dict[str, list[str]]]:
-    """（启动/模块导入时）读盘加载全部内置预设。
-
-    返回读盘快照；渲染实时读全局注册表，:func:`reload_builtin_presets` 供
-    测试/未来设置入口重新读盘，已持有的 PhrasePicker 无需重建。
-    """
+    """读盘加载全部内置预设，返回这一次的快照；渲染时读的是模块里的注册表。"""
     global _presets, _presets_by_lang
     _presets = {mode: _read_preset_file(mode) for mode in _BUILTIN_MODES}
     _presets_by_lang = {language: {mode: _read_preset_file(mode, language) for mode in _BUILTIN_MODES}
@@ -263,8 +258,6 @@ class PhrasePicker:
         variants = builtin_phrases(mode).get(key)
         if not variants:
             return fallback
-        if isinstance(variants, str):
-            variants = [variants]
         last = self._last[key]
         index = (last + 1) % len(variants)
         self._last[key] = index
@@ -273,34 +266,12 @@ class PhrasePicker:
         except (KeyError, ValueError):
             return fallback
 
-    def custom(self, custom_phrases: dict, key: str, fallback: str, autohide=None, **values) -> str:
-        """Render a custom phrase, rotating through all configured variants.
-
-        统一走 ``phrase_for_agent`` 解析（route="" 只读 global 层）：兼容
-        旧扁平 ``{key: [...]}`` 与统一预设双层 ``{global: {key: [...]},
-        agents: …}`` 两种存档结构——后者若只按顶层 ``custom_phrases.get(key)``
-        查会漏掉 global 层文案，让应用级事件误落 fallback。
-        """
-        raw = phrase_for_agent(custom_phrases, "", key)
-        if raw is None:
-            return fallback
-        if isinstance(raw, list):
-            variants = [str(item).strip() for item in raw if isinstance(item, str) and item.strip()]
-        else:
-            variants = [str(raw).strip()] if isinstance(raw, str) and raw.strip() else []
-        if not variants:
-            return fallback
-        last = self._last[key]
-        index = (last + 1) % len(variants)
-        self._last[key] = index
-        return render_template(variants[index], values, autohide=autohide)
-
     def custom_for_agent(self, phrases: Mapping[str, Any] | None, route_agent: str, key: str,
                          fallback: str, autohide=None, **values) -> str:
         """Render a custom phrase with agent routing (ticket 02/05).
 
         Resolution: ``agents[route_agent][key]`` → ``global[key]``（route_agent="" 只查
-        global）→ fallback。与 ``custom()`` 共享轮换与渲染语义。
+        global）→ fallback。
 
         ``route_agent`` 命名避开 ``agent_key``：后者可能是渲染模板字段
         （_dialogue_context 注入），不参与路由以免关键字冲突。
@@ -331,5 +302,4 @@ PUBLIC_DIALOGUE_EVENTS: frozenset[str] = frozenset({
 })
 
 
-# 启动即加载内置预设（此后可经 reload_builtin_presets() 在「重设」时重新读盘）。
 load_builtin_presets()

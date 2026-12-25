@@ -358,7 +358,7 @@ class BubbleMixin:
     def show_alert(self, text: str, *, subtitle: str = "", duration_ms: int = 0,
                    buttons: list | None = None, sticky: bool = True,
                    alert_id: str = "", priority: int = 3,
-                   alert_type: str = "watchdog", metadata: dict | None = None,
+                   alert_type: str = "watchdog",
                    origin: dict | None = None) -> None:
         """提醒入队（审批/问题/硬失败/卡住提醒；一次只展示一个）。``origin`` 见 ``show_bubble``。"""
         self._note_message(text, subtitle, "alert", origin)
@@ -367,7 +367,7 @@ class BubbleMixin:
         window_alerts.show_alert(
             self, text, subtitle=subtitle, duration_ms=duration_ms,
             buttons=buttons, sticky=sticky, alert_id=alert_id,
-            priority=priority, alert_type=alert_type, metadata=metadata, origin=origin)
+            priority=priority, alert_type=alert_type, origin=origin)
 
     def resolve_alert(self, alert_id: str) -> None:
         """按 alert_id 精确收起某条提醒（并发审批各自定位，不误关他人）。"""
@@ -460,7 +460,7 @@ class BubbleMixin:
             if bubble is None:
                 bubble = cls(self._config, pet_window=anchor)
                 bubble.open_chat_callback = self.open_full_chat
-                # 完整聊天窗归实例管（隐藏后复用）：气泡写了会话就让它重读
+                # 完整聊天窗归实例管：气泡写了会话就让它重读
                 bubble.chat_sync_callback = getattr(
                     self._instance, "sync_chat_windows", None)
                 self._quick_chat = bubble

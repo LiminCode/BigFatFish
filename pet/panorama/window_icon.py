@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """给浏览器开的应用窗口换一个清楚的图标（Windows）。
 
-会话看板开在 Chrome / Edge 的 ``--app`` 窗口里，浏览器拿页面图标当标题栏和任务栏图标。
+肥鱼的页面开在 Chrome / Edge 的 ``--app`` 窗口里，浏览器拿页面图标当标题栏和任务栏图标。
 但它总是取 16 px 的那一张、再放大到窗口要的尺寸（大图标 40 px 左右），给 SVG 或一整套大 PNG 都一样：边是糊的。
-所以肥鱼自己来：找到那扇窗（类名 ``Chrome_WidgetWin_1`` + 标题正好是看板的窗口标题），用 ``WM_SETICON`` 换上按系统
-图标尺寸现画的 SVG（``page/sessions-icon.svg``，和页面图标同一个源）。
+所以肥鱼自己来：找到那扇窗（类名 ``Chrome_WidgetWin_1`` + 标题正好是那张页的窗口标题），用 ``WM_SETICON`` 换上按系统
+图标尺寸现画的 SVG（``page/`` 下那张页自己的图标，同一个源）。
 
 任务栏只在**建按钮的时候**读一次窗口图标，之后的 ``WM_SETICON`` 它不理（2026-12-07 实机：标题栏换了，任务栏不变）。
 所以换完图标再用 ``ITaskbarList`` 把那扇窗的按钮删掉、加回来（``DeleteTab`` / ``AddTab``）：窗口本身不动、不抢焦点，
@@ -12,9 +12,10 @@
 
 浏览器在页面载入、刷新（F5）、换 DPI 时会把它自己那张糊的再设回去，所以这不是设一次就完：
 
-- ``watch()``：刚开窗时调。每 0.5 秒看一次、看 20 秒——页面载完、浏览器设完它那张以后，下一次就换回来。
-- 之后只要有页面挂在看板上（``watched()``），每 10 秒看一次；没人看了就停，什么都不跑。
-- ``keep()``：看板重新发布时调（会话变了）；肥鱼重启后，开着的看板靠它重新被照看起来。
+- ``watch()``：刚开窗、页面刚载入时调（肥鱼重启后，开着的页自己重连上来也算载入）。每 0.5 秒看一次、看 20 秒——页面载完、浏览器设完它那张以后，下一次就换回来。
+- 之后只要有页面开着（``watched()``），每 10 秒看一次；没人看了就停，什么都不跑。
+
+给窗口发消息要等它那边的线程回话。那边卡死了不能连累鱼：最多等 ``SEND_LIMIT_MS``，这一次就不动它，下次再看。
 
 只在界面线程上用（``QTimer``、``QImage``）。不是 Windows 时什么都不做。
 """
@@ -35,6 +36,7 @@ log = logging.getLogger(__name__)
 
 WM_GETICON, WM_SETICON = 0x007F, 0x0080
 ICON_SMALL, ICON_BIG = 0, 1
+SMTO_ABORTIFHUNG, SEND_LIMIT_MS = 0x0002, 300
 SM_CXICON, SM_CXSMICON = 11, 49
 #: Chrome 和 Edge 的顶层窗口都是这个类名
 BROWSER_CLASS = "Chrome_WidgetWin_1"
@@ -51,10 +53,19 @@ def _user32():
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
-    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    user32.SendMessageW.restype = ctypes.c_ssize_t
+    user32.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM, wintypes.UINT,
+                                           wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
     user32.GetSystemMetrics.argtypes = [ctypes.c_int]
     return user32
+
+
+def send_message(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+    """给一扇窗发消息、要回它的答复；它没在限时内回话（或者窗已经没了）抛 ``TimeoutError``。"""
+    answer = ctypes.c_size_t()
+    if not _user32().SendMessageTimeoutW(hwnd, msg, wparam, lparam, SMTO_ABORTIFHUNG, SEND_LIMIT_MS, ctypes.byref(answer)):
+        raise TimeoutError(f"window {hwnd:#x} did not answer")
+    return int(answer.value)
 
 
 def find_windows(title: str) -> list[int]:
@@ -143,7 +154,7 @@ class WindowIconKeeper(QObject):
         self._watched = watched
         self._find = find or find_windows
         self._sizes = sizes or icon_sizes
-        self._send = send or (lambda hwnd, msg, wparam, lparam: int(_user32().SendMessageW(hwnd, msg, wparam, lparam)))
+        self._send = send or send_message
         self._retab = retab or TaskbarTabs().refresh
         self._clock = clock
         self._icons: dict[int, int] = {}          # 边长 → HICON（画一次，进程活着就一直用）
@@ -166,16 +177,6 @@ class WindowIconKeeper(QObject):
         self._timer.start(FAST_MS)
         self.check()
 
-    def keep(self) -> None:
-        """有页面挂在看板上而还没在照看：按慢节奏照看起来。"""
-        if self._enabled and not self._timer.isActive() and self._watched():
-            self._timer.start(SLOW_MS)
-            self.check()
-
-    def stop(self) -> None:
-        """不再照看（计时器停掉）；换上的图标留着。"""
-        self._timer.stop()
-
     def release(self) -> None:
         """肥鱼要退出：把换掉的浏览器图标还回去。肥鱼画的图标归肥鱼进程，进程一退它就没了，窗口会剩一个空图标。
         被直接杀掉时来不及还：下次肥鱼起来、页面重连时（``PanoramaService`` 收到页面载入）再换上。"""
@@ -194,6 +195,8 @@ class WindowIconKeeper(QObject):
         try:
             for hwnd in self._find(self._title()):
                 self._apply(hwnd)
+        except TimeoutError as exc:
+            log.debug("应用窗口图标：%s，下次再看", exc)
         except Exception:                                    # 换不了图标只是难看，不能连累界面线程
             log.warning("应用窗口图标：照看失败", exc_info=True)
         fast = self._clock() < self._fast_until

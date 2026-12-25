@@ -628,7 +628,13 @@ def _make_svc(cfg: dict | None = None):
     svc._precache_text = None
     svc._precache_bubble = None
     svc._precache_path = None
+    svc._paid_slot = None
     svc._pending_bubble = None
+    svc._pending_speech = None
+    svc._queued_fire = None
+    svc._stopped = False
+    svc._tts = {}
+    svc._job = 0
     svc._last_slot = None
     svc._busy = False
     svc._busy_since = 0.0
@@ -663,7 +669,7 @@ def test_release_stale_busy_resets_timed_out_lock():
 def test_on_tick_recovers_timed_out_synthesis_lock(monkeypatch):
     svc = _make_svc({"enabled": True})
     monkeypatch.setattr(svc, "_maybe_precache", lambda now: None)
-    monkeypatch.setattr(svc, "_fire", lambda sentence, now, bubble=None: None)
+    monkeypatch.setattr(svc, "_fire", lambda sentence, now, bubble=None, **_kw: None)
     svc._busy = True
     svc._busy_since = -1e9
     svc._on_tick(datetime(2026, 9, 15, 9, 30, 0))
@@ -865,7 +871,7 @@ def test_on_tick_uses_precached_bubble_text(monkeypatch, tmp_path):
     svc._precache_text = "现在是下午三点整。加油"
     svc._precache_bubble = "现在下午 15:00。加油"
     svc._precache_path = str(audio)
-    monkeypatch.setattr(svc, "_fire", lambda sentence, now, bubble=None: seen.append((sentence, bubble)))
+    monkeypatch.setattr(svc, "_fire", lambda sentence, now, bubble=None, **_kw: seen.append((sentence, bubble)))
 
     svc._on_tick(datetime(2026, 9, 15, 15, 0, 5))
     assert seen == [("现在是下午三点整。加油", "现在下午 15:00。加油")]

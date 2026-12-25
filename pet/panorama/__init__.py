@@ -9,7 +9,7 @@
 页面有两种交付方式：肥鱼里点开的走本机回环服务（``server`` 守门、``routes`` 登记网址、``service`` 采集并发布）；
 同时写一份自带数据的离线快照，肥鱼没开时也能看。
 
-命令行：``python -m pet.panorama [--no-wsl] [--no-open]``。
+命令行：``python -m pet.panorama [--no-wsl] [--no-mcp] [--no-open]``。
 """
 
 #: 本机服务的端口和令牌记在数据目录的这个文件里（见 ``server.py``）。放在包这一层：应用启动时只拿它查一次文件在不在，

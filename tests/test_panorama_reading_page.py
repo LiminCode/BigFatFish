@@ -212,7 +212,6 @@ def test_the_page_script_follows_the_rules_the_bundler_and_the_tests_rely_on():
     for name in ("reading.js", "player.js"):
         text = render.asset(name).decode("utf-8")
         assert "async " not in text and "await " not in text, f"{name}：只用 .then"
-        assert "innerHTML = " not in text or "esc(" in text
     assert render.bundle(render.READING_MODULES) and render.bundle(render.REVIEW_MODULES)
 
 

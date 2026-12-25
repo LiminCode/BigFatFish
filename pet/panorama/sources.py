@@ -1074,11 +1074,11 @@ def storage(g: Graph, f: dict) -> None:
             items = [_store_item(s, seen.get(s.root), paths.get(s.root, "")) for s in stores]
             present = [i["name"] for i in items if i["state"] != "off"]
             counts = [c for c in ((seen.get(s.root) or {}).get(s.id) for s in stores) if c and "files" in c]
-            files, size = sum(c["files"] for c in counts), sum(c["bytes"] for c in counts)
+            total, size = sum(c["files"] for c in counts), sum(c["bytes"] for c in counts)
             sub = L("store.sub", owner=short, n=len(present), size=_size(size)) if counts else L("store.sub_plain", owner=short, n=len(present))
             state = "warn" if stand == "local" and present else "ok"
             where = _join(dict.fromkeys(paths.get(s.root, "") for s in stores))
-            facts = [[L("fact.location"), where], [L("store.total"), L("store.total_value", n=files, size=_size(size)) if counts else ""],
+            facts = [[L("fact.location"), where], [L("store.total"), L("store.total_value", n=total, size=_size(size)) if counts else ""],
                      [L("fact.basis"), L("store.basis")], [L("fact.note"), "" if checked else L("store.not_surveyed")]]
             backed_up = stand == "kept" and any(s.restore.via == "config_backup" for s in stores)
             if backed_up:
@@ -1154,7 +1154,7 @@ def _memory_sides(f: dict) -> list[tuple[str, dict | None]]:
 def memory_view(f: dict) -> dict:
     """页面上「记忆一览」要的那一份：``memory_scope.analyse`` 的结果配上界面文字。
 
-    每个标记带一句话说明和「另一份在哪」；这台机器上打得开的条目带 ``view``（WSL 一侧的这一步还打不开）。
+    每个标记带一句话说明和「另一份在哪」；能在页面上看的条目带 ``view``。
     """
     view = memory_scope.analyse(_memory_sides(f))
     titles = {"win": L("memory.side.win"), "wsl": L("memory.side.wsl", distro=(f.get("wsl") or {}).get("distro", "")).rstrip(" ·")}

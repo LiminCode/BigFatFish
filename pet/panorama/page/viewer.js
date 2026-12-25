@@ -37,5 +37,5 @@ box.addEventListener('click', ev => {
   if (ev.target === box || ev.target.closest('[data-close]')) return close();
   const f = ev.target.closest('[data-file]'); if (f) show(box.dataset.store, f.dataset.file); }, on);
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !box.hidden) { ev.preventDefault(); close(); } }, on);
-return {open, close, show};
+return {open, close};
 }

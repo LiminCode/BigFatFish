@@ -7,6 +7,7 @@ Chrome / Edge 的 ``--app`` 窗口拿 16 px 的页面图标放大当窗口图标
 """
 from __future__ import annotations
 
+import sys
 import threading
 from types import SimpleNamespace
 
@@ -115,16 +116,34 @@ def test_fast_for_twenty_seconds_then_slow_while_the_board_is_open_then_stop():
     assert not keeper.active, "没有页面开着：什么都不跑"
 
 
-def test_keep_only_starts_when_a_page_is_open():
-    browser, watching = _Browser(), [False]
-    keeper, _clock, _asked = _keeper(browser, watched=lambda: watching[0])
-    keeper.keep()
-    assert not keeper.active and browser.retabbed == 0
-    watching[0] = True
-    keeper.keep()
-    assert keeper.active and keeper._timer.interval() == window_icon.SLOW_MS and browser.retabbed == 1
-    keeper.stop()
-    assert not keeper.active
+@pytest.mark.skipif(sys.platform != "win32", reason="window messages are a Windows thing")
+def test_a_browser_window_that_hangs_does_not_hang_the_fish():
+    """窗口那边的线程不收消息：问它图标要在限时内放弃，这一次就不动它。"""
+    import ctypes
+
+    ready, done, box = threading.Event(), threading.Event(), {}
+
+    def window_that_never_answers():
+        create = ctypes.WinDLL("user32").CreateWindowExW
+        create.argtypes = [ctypes.c_ulong, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_ulong, *[ctypes.c_int] * 4, *[ctypes.c_void_p] * 4]
+        create.restype = ctypes.c_void_p
+        box["hwnd"] = create(0, "STATIC", "hung", 0, 0, 0, 0, 0, ctypes.c_void_p(-3), None, None, None)     # HWND_MESSAGE：只收消息、看不见
+        ready.set()
+        done.wait(60)
+
+    thread = threading.Thread(target=window_that_never_answers, daemon=True)
+    thread.start()
+    assert ready.wait(15) and box["hwnd"]
+    retabbed = []
+    keeper = window_icon.WindowIconKeeper(SVG, lambda: "x", lambda: False, find=lambda title: [box["hwnd"]], sizes=lambda: (20, 40),
+                                          retab=retabbed.append)
+    checked = threading.Thread(target=keeper.check, daemon=True)
+    checked.start()
+    checked.join(15)
+    hung = checked.is_alive()
+    done.set()
+    thread.join(15)
+    assert not hung and keeper.applied == 0 and retabbed == []
 
 
 def test_a_failing_lookup_does_not_escape_to_the_gui_thread():
@@ -168,10 +187,6 @@ class _FakeKeeper:
         self.calls.append("watch")
         self.active = True
 
-    def stop(self):
-        self.calls.append("stop")
-        self.active = False
-
     def release(self):
         self.calls.append("release")
         self.active = False
@@ -194,7 +209,7 @@ def _service(tmp_path, *, icon="sessions-icon.svg", app_ok=True):
         return keepers[-1]
 
     config = SimpleNamespace(data=samples.all_on_config(), path=tmp_path / "config.json", dir=tmp_path)
-    service = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda facts, out_dir: out_dir / "p.html",
+    service = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda graph, out_dir: out_dir / "p.html",
                               open_page=lambda url: None, open_app=lambda url: app_ok, spawn=lambda run: None,
                               server=_FakeServer(), reports={"board": provider}, icon_keeper=make)
     return service, keepers

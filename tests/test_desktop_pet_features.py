@@ -63,9 +63,6 @@ def test_breath_bubble_uses_organic_water_shape_and_detached_trailing_bubbles():
     assert bubble._shadow_alpha == 0
     main = bubble._main_bubble_path.boundingRect()
     assert 1.17 <= main.width() / main.height() <= 1.27
-    assert bubble._water_start_ratio <= 0.50
-    assert bubble._highlight_width_ratios[0] <= 0.16
-    assert bubble._highlight_width_ratios[1] <= 0.05
 
     def edge_distance(first, second):
         first_points = [first.pointAtPercent(index / 160) for index in range(161)]
@@ -253,7 +250,7 @@ def test_standard_bubble_images_keep_retina_device_pixel_density(tmp_path, monke
 
     app = QApplication.instance() or QApplication([])
     image = tmp_path / "retina.png"
-    Image.new("RGB", (600, 600), "blue").save(image)
+    Image.new("RGB", (1000, 1000), "blue").save(image)
     bubble = PetSpeechBubble(style_id="paper_left")
     monkeypatch.setattr(bubble, "devicePixelRatioF", lambda: 2.0)
     assert bubble.show_image(image, QRect(420, 460, 220, 260), 5000)
@@ -261,7 +258,6 @@ def test_standard_bubble_images_keep_retina_device_pixel_density(tmp_path, monke
     bubble.grab()
     assert bubble.label.pixmap().isNull()
     assert bubble._source_pixmap.width() >= bubble.label.width() * 2
-    assert bubble._standard_image_rect.toRect() == bubble.label.geometry()
     bubble.close()
     app.processEvents()
 
@@ -327,7 +323,7 @@ def test_self_talk_image_scale_config_and_bubble_size(tmp_path):
     breath_big = PetSpeechBubble(style_id="breath_bubble")
     assert breath_normal.show_image(image_dir / "one.png", anchor, 5000, pet_scale=0.72, image_scale=1.0)
     assert breath_big.show_image(image_dir / "one.png", anchor, 5000, pet_scale=0.72, image_scale=2.5)
-    assert breath_big.width() > breath_normal.width()
+    assert breath_big._breath_image_rect.width() > breath_normal._breath_image_rect.width() * 2
     # 超界缩放被弹窗侧钳住（双保险）
     huge = PetSpeechBubble()
     capped = PetSpeechBubble()

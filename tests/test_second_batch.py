@@ -30,23 +30,6 @@ def test_quick_chat_bubble_instantiates(tmp_path: Path):
         app.processEvents()
 
 
-def test_quick_chat_long_reply_uses_pagination(tmp_path: Path):
-    app = QApplication.instance() or QApplication([])
-    from pet.quick_chat import QuickChatBubble
-
-    cfg = _config(tmp_path)
-    bubble = QuickChatBubble(cfg)
-    try:
-        bubble._reply_text = "长" * 1200
-        bubble._render_reply()
-        assert bubble.page_widget.isVisibleTo(bubble) or bubble.page_widget.isVisible()
-        assert len(bubble._pages) == 3
-        assert bubble.page_label.text() == "1/3"
-    finally:
-        bubble.close()
-        app.processEvents()
-
-
 def _plain(bubble) -> str:
     """快捷气泡的回复按 Markdown 渲染（RichText）：把富文本信封还原成纯文本再比对。"""
     doc = QTextDocument()
@@ -80,12 +63,7 @@ def test_quick_chat_bubble_truncates_long_ai_reply(tmp_path: Path):
         assert bubble._reply_text == "长" * limit + suffix
         assert _plain(bubble) == bubble._reply_text   # 回复按 Markdown 渲染：富文本信封 → 纯文本比对
         assert bubble.session.messages[-1].content == long_reply, "会话历史必须保留全文"
-        # 截断预览：只留「去聊天窗」直达按钮，分页箭头/页码无意义
-        assert bubble.page_widget.isVisibleTo(bubble)
         assert bubble.open_chat_btn.isVisibleTo(bubble)
-        assert not bubble.prev_btn.isVisibleTo(bubble)
-        assert not bubble.page_label.isVisibleTo(bubble)
-        assert not bubble.next_btn.isVisibleTo(bubble)
 
         # 流式增量用同一口径：越过上限的那一刻开始截断
         bubble._set_reply_text("")  # 等价于 _send() 里的新一轮重置
@@ -96,12 +74,12 @@ def test_quick_chat_bubble_truncates_long_ai_reply(tmp_path: Path):
         assert bubble._reply_truncated is True
         assert _plain(bubble).endswith(suffix)
 
-        # 短回答：不截断、不显示分页/跳转行
+        # 短回答：不截断、不显示跳转行
         bubble._active_request_id = "req-short"
         bubble._finished("req-short", "短回答")
         assert _plain(bubble) == "短回答"
         assert bubble._reply_truncated is False
-        assert not bubble.page_widget.isVisibleTo(bubble)
+        assert not bubble.open_chat_btn.isVisibleTo(bubble)
     finally:
         bubble.close()
         app.processEvents()

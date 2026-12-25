@@ -47,6 +47,11 @@ export const soften = (hex, ks = .6, kv = .8) => { const [h, s, v] = hsv(hex); r
 export const tint = (hex, kv) => { const [h, s] = hsv(hex); return rgb(h, Math.min(s, .55) * .5, kv); };
 export const pale = (hex, ks, kv) => { const [h, s] = hsv(hex); return rgb(h, Math.min(s, 1) * ks, kv); };
 
+/* 文案里的 {名字} 换成值；没给的原样留着 */
+export function fill(text, values) {
+  return String(text || '').replace(/\{(\w+)\}/g, (all, name) => name in values ? values[name] : all);
+}
+
 /* 「3 小时前」：值长得像 YYYY-MM-DD HH:MM(:SS) 才算，别的给空串；now 可注入（测试）。不到 1 分钟是「刚刚」。 */
 export function ago(value, S, now) {
   const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(value || '').trim());

@@ -98,10 +98,6 @@ def test_showing_the_icons_repaints_the_cached_capsule(island):
     assert len({before, with_board, island._content_cache_key}) == 3, "同宽的两种摆法也要重画"
 
 
-def test_the_card_has_no_recent_conversations_box_any_more(island):
-    assert not hasattr(island, "_history_panel") and not hasattr(island, "set_session_history")
-
-
 # ---------------------------------------------------------------- AppShell
 
 def test_the_app_shows_the_board_icon_only_where_the_board_is_wired(tmp_path):

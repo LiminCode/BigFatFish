@@ -39,7 +39,7 @@ def stack(tmp_path, monkeypatch):
     config.set("work_briefing", wb.normalize({"enabled": False, "time": "09:00"}))
     assert config.save()
     applied = []
-    service = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda facts, out_dir: out_dir / "p.html",
+    service = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda graph, out_dir: out_dir / "p.html",
                               open_page=lambda target: None, spawn=lambda run: None,
                               apply=lambda: applied.append(threading.current_thread() is threading.main_thread()))
     server = srv.PanoramaServer(routes.build_router(service._feed, settings=service), poll_seconds=0.02)

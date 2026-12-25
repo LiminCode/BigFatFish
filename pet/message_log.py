@@ -29,7 +29,7 @@ import json
 import logging
 import os
 import time
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable
 
@@ -58,17 +58,13 @@ class Message:
     host: str = ""
     where: str = ""
     path: str = ""
-    extra: dict = field(default_factory=dict)
 
     @property
     def key(self) -> tuple[str, str] | None:
         return (self.agent, self.session_id) if self.agent and self.session_id else None
 
     def to_json(self) -> dict:
-        data = asdict(self)
-        if not data["extra"]:
-            data.pop("extra")
-        return data
+        return asdict(self)
 
     @classmethod
     def from_json(cls, data) -> "Message | None":
@@ -82,13 +78,11 @@ class Message:
         if uid <= 0 or not text:
             return None
         kind = str(data.get("kind") or "bubble")
-        extra = data.get("extra")
         return cls(uid=uid, at=at, text=text[:_TEXT_LIMIT], subtitle=str(data.get("subtitle") or ""),
                    kind=kind if kind in KINDS else "bubble",
                    agent=str(data.get("agent") or ""), session_id=str(data.get("session_id") or ""),
                    title=str(data.get("title") or ""), host=str(data.get("host") or ""),
-                   where=str(data.get("where") or ""), path=str(data.get("path") or ""),
-                   extra=dict(extra) if isinstance(extra, dict) else {})
+                   where=str(data.get("where") or ""), path=str(data.get("path") or ""))
 
 
 def _clamp(value, default: int, bounds: tuple[int, int]) -> int:
@@ -143,8 +137,7 @@ class MessageLog:
 
     # ---------------------------------------------------------------- 记
     def record(self, text: str, *, subtitle: str = "", kind: str = "bubble", agent: str = "",
-               session_id: str = "", title: str = "", host: str = "", where: str = "", path: str = "",
-               extra: dict | None = None) -> Message | None:
+               session_id: str = "", title: str = "", host: str = "", where: str = "", path: str = "") -> Message | None:
         """记一条；空文案不记，``DEDUP_S`` 秒内同一会话的同一条文案不重复记。返回新记录或 None。"""
         text = " ".join(str(text or "").split())[:_TEXT_LIMIT]
         if not text:
@@ -162,7 +155,7 @@ class MessageLog:
         message = Message(uid=self._next_uid, at=now, text=text, subtitle=subtitle,
                           kind=kind if kind in KINDS else "bubble", agent=agent, session_id=session_id,
                           title=str(title or ""), host=str(host or ""), where=str(where or ""),
-                          path=str(path or ""), extra=dict(extra or {}))
+                          path=str(path or ""))
         self._next_uid += 1
         self._messages.insert(0, message)
         del self._messages[self.keep:]
@@ -194,23 +187,6 @@ class MessageLog:
         self._changed()
         return True
 
-    def retitle(self, key: tuple[str, str], **fields) -> bool:
-        """会话标题 / 来源后来才知道：把这个会话已有的记录补上（只填空的字段）。"""
-        changed = False
-        updated = []
-        for message in self._messages:
-            if message.key == key:
-                patch = {name: str(value) for name, value in fields.items()
-                         if value and not getattr(message, name, None) and name in ("title", "host", "where", "path")}
-                if patch:
-                    message = replace(message, **patch)
-                    changed = True
-            updated.append(message)
-        if changed:
-            self._messages = updated
-            self._changed()
-        return changed
-
     # ---------------------------------------------------------------- 落盘
     def _changed(self) -> None:
         self.save()
@@ -225,9 +201,15 @@ class MessageLog:
             return
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            if not isinstance(data, dict):
+                raise ValueError("not a JSON object")
+        except FileNotFoundError:
             return
-        if not isinstance(data, dict):
+        except OSError:
+            log.warning("消息记录：读不了 %s，从空的开始", self._path, exc_info=True)
+            return
+        except ValueError:
+            self._set_aside()
             return
         messages = [m for m in (Message.from_json(item) for item in data.get("messages") or []) if m is not None]
         messages.sort(key=lambda m: m.uid, reverse=True)
@@ -237,6 +219,16 @@ class MessageLog:
         self._next_uid = max(_clamp(data.get("next_uid"), 1, (1, 1 << 62)), top + 1)
         self._seen_uid = min(_clamp(data.get("seen_uid"), 0, (0, 1 << 62)), self._next_uid - 1)
         self.ui_open = bool(data.get("ui_open", True))
+
+    def _set_aside(self) -> None:
+        """文件坏了（崩溃时没落盘）：改名留一份 ``.corrupt``，不然下一条消息就把它盖掉了。"""
+        kept = self._path.with_name(self._path.name + ".corrupt")
+        try:
+            os.replace(self._path, kept)
+        except OSError:
+            log.warning("消息记录：%s 坏了，也没能留一份", self._path, exc_info=True)
+        else:
+            log.warning("消息记录：%s 坏了，另存为 %s，从空的开始", self._path, kept.name)
 
     def save(self) -> None:
         if self._path is None:

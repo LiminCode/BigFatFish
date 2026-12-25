@@ -1,19 +1,17 @@
 # -*- coding: utf-8 -*-
 """灵动岛对话气泡。
 
-肥鱼隐藏后灵动岛是唯一常驻的交互面：点击岛（或 AI 回复到达时）在岛上
-弹出对话气泡，发送/流式回复与快速对话气泡共用同一套会话链路
+肥鱼隐藏后灵动岛是唯一常驻的交互面：AI 回复或联动反馈到达时在岛旁
+弹出对话气泡（单击岛是展开卡片，不弹气泡），发送/流式回复与快速对话气泡共用同一套会话链路
 （SessionStore / ChatService / PromptBuilder），只是锚点从肥鱼换成岛。
 
 与 QuickChatBubble 的行为差异：
 
 - 锚定岛胶囊几何：默认在岛下方弹出（尾巴朝上指向岛），下方放不下
   （岛停靠屏幕底边）翻转到岛上方；
-- 支持两种弹出形态：交互式（激活窗口、聚焦输入框，用户主动点击）与
-  预览式（不激活不抢焦点，AI 回复到达时自动弹出，超时自动收回）；
-- 预览态若用户点进气泡（窗口激活）则视为开始交互，不再自动收回；
-- 附带「显示肥鱼」按钮：肥鱼隐藏时点击岛弹的是气泡而不是卡片，
-  恢复肥鱼的入口要留在气泡里。
+- 弹出是预览式的：不激活不抢焦点，超时自动收回；
+- 用户点进气泡（窗口激活）则视为开始交互，不再自动收回；
+- 附带「显示肥鱼」按钮：肥鱼藏着时，在气泡里就能叫它回来。
 """
 from __future__ import annotations
 
@@ -59,7 +57,11 @@ class IslandChatBubble(QuickChatBubble):
     # ------------------------------------------------------------ 弹出
     def show_for_island(self, island: QWidget, *, activate: bool = True,
                         reply_text: str | None = None) -> None:
-        """在岛旁弹出：activate=True 交互式（点击触发），False 预览式（回复到达）。"""
+        """在岛旁弹出：activate=True 交互式（点击触发），False 预览式（回复到达 / 联动消息）。
+
+        自己这一问还没答完时，预览式弹出不理会：换掉文字、到点收回都会让用户等的答案没了。"""
+        if not activate and self._active_request_id is not None:
+            return
         self._anchor = island
         if reply_text is not None:
             self.show_reply(reply_text)
@@ -87,7 +89,10 @@ class IslandChatBubble(QuickChatBubble):
 
         供肥鱼隐藏时的气泡改道使用（window_alerts.redirect_hidden_bubble →
         AppShell 注入调用）；后到的反馈覆盖前一条并重置收回定时器（最新
-        状态优先）。``duration_ms`` 缺省用预览态统一时长。"""
+        状态优先）。``duration_ms`` 缺省用预览态统一时长。自己这一问还没答完时不弹
+        （这条消息调用方已经记进消息记录）。"""
+        if self._active_request_id is not None:
+            return
         self.show_for_island(island, activate=False, reply_text=text)
         self.hint_label.setText(str(subtitle or ""))
         if duration_ms:

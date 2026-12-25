@@ -182,3 +182,12 @@ def test_the_web_page_gets_the_programs_own_icon_as_a_data_uri():
     assert uri.startswith("data:image/png;base64,iVBOR")
     assert host_icons.host_icon_uri("gemini", executable=lambda kind: pytest.fail("取过了")) == uri
     host_icons.clear_cache()
+
+
+def test_a_probe_deleted_behind_our_back_is_made_again():
+    """probe 没有父窗口：清扫顶层窗口的一方（测试收尾）会把它删掉，之后再要得到的必须是活的。"""
+    import shiboken6
+
+    shiboken6.delete(host_icons.probe_widget(1.5))
+    assert not host_icons.host_icon_for_dpr("wsl", 16, 1.5, executable=lambda kind: "").isNull()
+    assert host_icons.probe_widget(1.5) is host_icons.probe_widget(1.5)

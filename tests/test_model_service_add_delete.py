@@ -168,7 +168,7 @@ def test_the_keychain_forgets_the_old_name_too(monkeypatch):
 @pytest.fixture
 def service(config):
     calls = []
-    made = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda facts, out: out / "p.html", open_page=lambda url: None,
+    made = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda graph, out: out / "p.html", open_page=lambda url: None,
                            spawn=lambda run: None, apply=lambda: calls.append("apply"), secret_get=Ring().get, secret_set=Ring().set,
                            secret_delete=Ring().delete)
     made.refresh = lambda side: calls.append(side)
@@ -201,7 +201,7 @@ def test_an_older_probe_does_not_bring_a_deleted_service_back(config):
     """两次重探挨着：先起的那次拿的是旧配置，它后回来也不许盖掉新的。"""
     runs, written = [], []
     made = PanoramaService(config, windows=lambda cfg, **k: {"n": len(cfg["chat"]["providers"])}, wsl=dict,
-                           write=lambda facts, out: written.append(facts["n"]) or out / "p.html", open_page=lambda url: None, spawn=runs.append,
+                           write=lambda graph, out: out / "p.html", open_page=lambda url: None, spawn=runs.append,
                            secret_get=Ring().get, secret_set=Ring().set, secret_delete=Ring().delete)
     made._publish = lambda facts, out: written.append(facts["n"])
     made._last_published = ({}, config.dir)

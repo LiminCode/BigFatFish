@@ -4,8 +4,8 @@
 三种来源：
 
 - **复习笔记**（``start_review``）：标题 + 要点 + 我的话念成一段，存进肥鱼自己管的朗读缓存
-  ``<数据目录>/reading_cache/<指纹>.mp3``。指纹盖着要念的字、音色、模型、码率，所以笔记没改就不再合成；每个任务跑完
-  按设置里的上限清一次缓存（最旧的先删）。
+  ``<数据目录>/reading_cache/<指纹>.mp3``。指纹盖着要念的字、音色、模型、码率，所以笔记没改就不再合成；每个
+  复习任务跑完按设置里的上限清一次缓存（最旧的先删）。
 - **收件箱文件**（``start_inbox``）：``<朗读目录>/inbox`` 里的一个 ``.md`` / ``.txt``，念成 ``<朗读目录>/<文件名>.mp3``，
   已经有同名的就加 `` (2)``。朗读库里的东西这里只会多、不会少。
 - **贴一段字**（``start_text``，朗读页最上面那一块）：用户贴进来的一大段字，模型、保存目录、文件名在页面上选；同样从不覆盖。
@@ -53,7 +53,8 @@ def _spawn_thread(target: Callable[[], None]) -> None:
 
 @dataclass
 class ReadingResult:
-    """一次朗读任务的结果。``state``：ok / stopped（取消）/ no_key / no_drive / missing / too_large / empty / failed。
+    """一次朗读任务的结果。``state``：ok / stopped（取消）/ no_key / no_drive / missing / too_large / empty /
+    needs_confirm（收件箱文件变长了，比点头时的估价贵，没发出去）/ failed。
     几个数是**真的发出去**的量（失败、取消时是已经合成的那几段——它们已经计费了）。"""
 
     ok: bool = False
@@ -127,8 +128,8 @@ class ReadingService(QObject):
 
     @property
     def source(self) -> str:
-        """最近一个任务（正在跑的，或者刚跑完的）念的是哪一种：review / inbox；还没跑过是空串。
-        应用拿它决定 ``changed`` 之后要不要重画复习页——收件箱里一本书几十段，犯不上每段都把笔记重读一遍。"""
+        """最近一个任务（正在跑的，或者刚跑完的）念的是哪一种：review / inbox / paste；还没跑过是空串。
+        应用拿它决定 ``changed`` 之后要不要重画复习页——一本书几十段，犯不上每段都把笔记重读一遍。"""
         return self._source
 
     def snapshot(self) -> dict:
@@ -205,7 +206,8 @@ class ReadingService(QObject):
 
     def start_inbox(self, file_id: str, *, voice: str = "", confirmed: bool = False) -> dict:
         """念收件箱里的一个文件。``{state}``：started / busy / missing（标识不在最近一次清点里）/ needs_confirm / failed。
-        文件此刻还在不在、多大、目录在不在，到后台线程里才看（结果里的 no_drive / missing / too_large / empty）。
+        文件此刻还在不在、多大、目录在不在，到后台线程里才看（结果里的 no_drive / missing / too_large / empty）；
+        清点之后变长了、比点头的估价贵的也在那里拦下（结果里的 needs_confirm）。
         ``voice``：只管这一次的音色，空 = 设置里的。"""
         if self._job is not None:
             return {"state": "busy"}
@@ -214,7 +216,8 @@ class ReadingService(QObject):
             return {"state": "missing"}
         if known["usd"] > reading.CONFIRM_USD and not confirmed:
             return {"state": "needs_confirm", "usd": known["usd"]}
-        return self._launch("inbox", file_id, name=known["name"], text=None, target=None, voice=voice)
+        return self._launch("inbox", file_id, name=known["name"], text=None, target=None, voice=voice,
+                            agreed_usd=max(known["usd"], reading.CONFIRM_USD))
 
     def start_text(self, text: str, *, model: str, folder: str, name: str, voice: str = "", confirmed: bool = False) -> dict:
         """（界面线程，朗读页贴的一段字）把一段贴进来的字念成 ``<folder>/<name>.mp3``，已经有同名的就加 `` (2)``。
@@ -272,7 +275,7 @@ class ReadingService(QObject):
 
     # ---------------------------------------------------------- 跑
     def _launch(self, source: str, key: str, *, name: str, text: str | None, target: Path | None,
-                model: str = "", voice: str = "") -> dict:
+                model: str = "", voice: str = "", agreed_usd: float = 0.0) -> dict:
         self._generation += 1
         generation, settings, stop = self._generation, self.settings(), threading.Event()
         if model:
@@ -296,7 +299,7 @@ class ReadingService(QObject):
 
         def run() -> None:
             result, out = _work(source, name, text, target, settings, synth=synth, key_of=key_of, clock=clock, stop=stop,
-                                on_progress=progress, cache_dir=cache_dir, cache_cap=cap)
+                                on_progress=progress, cache_dir=cache_dir, cache_cap=cap, agreed_usd=agreed_usd)
             try:
                 self._done.emit(generation, result, out)
             except RuntimeError:
@@ -342,8 +345,8 @@ class ReadingService(QObject):
 
 
 def _work(source: str, name: str, text: str | None, target: Path | None, settings: dict, *, synth, key_of, clock, stop,
-          on_progress, cache_dir: Path, cache_cap: int) -> tuple[ReadingResult, Path | None]:
-    """（后台线程）一个任务从头到尾。不碰 Qt、不抛：结果都折进 ``ReadingResult``。"""
+          on_progress, cache_dir: Path, cache_cap: int, agreed_usd: float) -> tuple[ReadingResult, Path | None]:
+    """（后台线程）一个任务从头到尾。不碰 Qt、不抛：结果都折进 ``ReadingResult``。``agreed_usd``：收件箱文件最多花到这个数。"""
     result = ReadingResult(source=source, model=str(settings["minimax_model"]))
     started, out = clock(), None
     reported: list[int] = []
@@ -377,6 +380,9 @@ def _work(source: str, name: str, text: str | None, target: Path | None, setting
                 result.state = "missing"
                 return result, None
             text = reading.speakable(reading.read_inbox(entry))
+            if reading.estimate_usd(text, settings["minimax_model"]) > agreed_usd:
+                result.state = "needs_confirm"
+                return result, None
             target = root / f"{reading.safe_name(Path(name).stem)}{reading.AUDIO_SUFFIX}"
         elif source == "review":
             cache_dir.mkdir(parents=True, exist_ok=True)

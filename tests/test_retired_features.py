@@ -11,8 +11,7 @@
 - 聊天窗的「肥鱼牌小手机」风格、背景填充方式和裁切取景（ADR 0031）：只留宽屏窗口，背景固定铺满、按主题主体取景。
 - 聊天用的知识库 zip 副本（ADR 0032）：下载、每日同步、仓库名设置。聊天改成直接读个人知识库的 git 克隆，见 ``tests/test_knowledge_base.py``。
 - 灵动岛卡片里的「最近的对话」列表（ADR 0033）：会话看板替掉。背后的记录（``claude_session_history``）留着，冻结鱼和消息跳转在用。
-- 节日提醒（ADR 0030）：服务、设置、文案库、菜单动作。放假日查询（``statutory_holidays``，余额的峰谷计价用）留着，
-  见 ``tests/test_balance.py``。
+- 节日提醒（ADR 0030）：服务、设置、文案库、菜单动作。
 """
 from __future__ import annotations
 

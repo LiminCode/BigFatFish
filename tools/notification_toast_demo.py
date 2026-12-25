@@ -66,7 +66,11 @@ class Poller(QObject):
 
         def run():
             started = time.perf_counter()
-            notices, logos = nc.read_toasts(self._apps, want_logos=_all_app_ids(known), known=known)
+            try:
+                notices, logos = nc.read_toasts(self._apps, want_logos=_all_app_ids(known), known=known)
+            except Exception as exc:  # noqa: BLE001 - 试用工具：这一轮作废，下一轮再读
+                print(f"[poll] failed: {exc!r}", flush=True)
+                notices, logos = known, {}
             print(f"[poll] {len(notices)} in center, {(time.perf_counter() - started) * 1000:.0f} ms", flush=True)
             self.got.emit(notices, logos)
 

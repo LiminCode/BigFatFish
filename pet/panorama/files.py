@@ -27,7 +27,6 @@ WSL 里那个家目录的文件（``claude_home_wsl``）经 ``wsl.exe`` 去读�
 """
 from __future__ import annotations
 
-import datetime as dt
 import json
 import os
 import re
@@ -36,6 +35,7 @@ from pathlib import Path, PurePosixPath
 from .. import data_stores as ds
 from . import wsl_file_agent
 from .claude_home_probe import BLOCK_RE
+from .store_walk import walk_is_junction, walk_stamp
 
 #: 能在页面上打开看的存储：设置、人和 AI 写的文字内容、JSON 簿记。加一项之前先确认它是文字。
 VIEWABLE = (
@@ -77,13 +77,6 @@ def viewable(store_id: str) -> bool:
 
 
 _STORES = {store.id: store for store in ds.STORES}
-
-
-def _stamp(seconds: float) -> str:
-    try:
-        return dt.datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M")
-    except (OSError, OverflowError, ValueError):
-        return ""
 
 
 def _clean(path: str) -> str:
@@ -190,7 +183,8 @@ class Reader:
                     continue
                 for entry in entries:
                     if entry.is_dir(follow_symlinks=False):
-                        stack.append(entry.path)
+                        if not walk_is_junction(entry):          # 联接后面的文件反正过不了第四关
+                            stack.append(entry.path)
                         continue
                     relative = os.path.relpath(entry.path, root).replace(os.sep, "/")
                     if ds.match(store.root, relative) is store:
@@ -203,7 +197,7 @@ class Reader:
                 continue
             stat = real.stat()
             files.append({"path": item["path"], "label": _label(store, item["path"]), "bytes": stat.st_size,
-                          "mtime": _stamp(stat.st_mtime)})
+                          "mtime": walk_stamp(stat.st_mtime)})
         return {"store": store_id, "files": files[:LIST_LIMIT], "truncated": len(files) > LIST_LIMIT}
 
     def read(self, store_id: str, path: str) -> dict:
@@ -230,5 +224,5 @@ class Reader:
             raise FileError("not_found") from None
         binary = b"\x00" in raw[:BINARY_PROBE]
         text = "" if binary else raw[:MAX_BYTES].decode("utf-8", "replace")
-        return {"store": store_id, "path": relative, "text": text, "bytes": stat.st_size, "mtime": _stamp(stat.st_mtime),
+        return {"store": store_id, "path": relative, "text": text, "bytes": stat.st_size, "mtime": walk_stamp(stat.st_mtime),
                 "truncated": not binary and len(raw) > MAX_BYTES, "binary": binary, "marks": _marks(text)}

@@ -15,7 +15,8 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+import threading
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -119,7 +120,6 @@ def test_session_without_timeline_yields_none_position(monkeypatch):
 
     assert playback is not None
     assert playback.position is None, "无时间轴时必须回退本地时钟，而不是报 0 秒"
-    assert playback.track.duration == 0.0
     assert playback.track.playing is True
 
 
@@ -130,7 +130,32 @@ def test_session_with_timeline_reports_real_position(monkeypatch):
 
     assert playback is not None
     assert playback.position == 42.0
-    assert playback.track.duration == 200.0
+
+
+@pytest.mark.parametrize("age, expected", [(4.0, 64.0), (20.0, 80.0), (500.0, 200.0), (-3.0, 60.0)])
+def test_position_keeps_moving_between_two_reports(monkeypatch, age, expected):
+    """有的播放器只在播放、暂停、拖动时报一次进度：隔多久都往前推，到结尾为止。"""
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(now_playing, "_utc_now", lambda: now)
+    session = _Session("QQMusic", position=60.0, end=200.0, stamp=now - timedelta(seconds=age))
+    assert _read(monkeypatch, [session]).position == expected
+
+
+def test_a_request_that_never_returns_counts_as_no_player(monkeypatch):
+    """WinRT 请求不返回：超时放弃这一拍，采样线程不能被钉死。"""
+    class _Hangs:
+        @staticmethod
+        async def request_async():
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(now_playing, "_import_winrt", lambda: _Hangs)
+    monkeypatch.setattr(now_playing.sys, "platform", "win32")
+    monkeypatch.setattr(now_playing, "SESSION_PROBE_TIMEOUT_SECONDS", 0.05)
+    answers = []
+    thread = threading.Thread(target=lambda: answers.append(now_playing.get_now_playing()), daemon=True)
+    thread.start()
+    thread.join(10.0)
+    assert answers == [None]
 
 
 def test_playback_carries_source_app_id(monkeypatch):
@@ -161,7 +186,3 @@ def test_get_now_playing_accepts_tracked_id(monkeypatch):
     assert playback.app_id == "cloudmusic.exe"
 
 
-@pytest.mark.parametrize("tracked", [None, "cloudmusic.exe"])
-def test_read_async_accepts_optional_tracked_id(monkeypatch, tracked):
-    _install(monkeypatch, [_Session("cloudmusic.exe")])
-    assert asyncio.run(now_playing._read_async(tracked)) is not None

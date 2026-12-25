@@ -63,7 +63,7 @@ def test_the_probe_reads_the_journal_once_and_hands_each_feature_its_own_runs(tm
     assert info["briefing"]["last_age_s"] == 5 * 3600 and info["assistant"]["runs"][0]["result"] == "ok"
     assert [run["job"] for run in info["vault_sync"]["runs"]] == ["vault_check", "vault_sync"], "核对和同步归同一块磁贴"
     assert probes.schedules(tmp_path / "nowhere")["briefing"] == {"runs": [], "last_age_s": None}
-    schedule = probes.vault_schedule({}, tmp_path, now=now)
+    schedule = probes.vault_schedule({}, info)
     assert schedule["runs"] == info["vault_sync"]["runs"] and schedule["settings"]["enabled"] is False
 
 

@@ -10,6 +10,7 @@ import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import shiboken6
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QImageReader, QMouseEvent, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
@@ -36,10 +37,8 @@ from PySide6.QtWidgets import (
 )
 
 from .geometry import best_position_near_pet
-from .lifecycle import release_window_when_idle
 from .markdown_view import markdown_to_html
 from .models import ChatMessage
-from .pet_link import PetChatLink
 from .prompt import PromptBuilder, load_character_manifest
 from . import themes as chat_themes
 from .service import ChatService
@@ -155,10 +154,10 @@ def _initial(character_id: str) -> str:
 
 def _session_group(session, now: datetime | None = None) -> str:
     try:
-        updated = datetime.fromisoformat(session.updated_at)
+        updated = datetime.fromisoformat(session.updated_at).astimezone()
     except (TypeError, ValueError):
         return t("chat.window.earlier")
-    now = now or datetime.now(updated.tzinfo)
+    now = (now or datetime.now()).astimezone()      # 存的是 UTC，「今天」要按本地日期算
     age = now - updated
     if bool(getattr(session, "pinned", False)):
         return t("chat.window.pinned")
@@ -186,9 +185,9 @@ class SessionListRow(QFrame):
     action_requested = Signal(str, str)
     selection_requested = Signal(str, bool)
 
-    def __init__(self, session, parent=None):
+    def __init__(self, session_id: str, title: str, parent=None):
         super().__init__(parent)
-        self.session_id = session.session_id
+        self.session_id = session_id
         self.setObjectName("session-row")
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 0, 4, 0)
@@ -204,7 +203,7 @@ class SessionListRow(QFrame):
         )
         self.selector.hide()
         layout.addWidget(self.selector)
-        self.title = QLabel(_short_title(session), self)
+        self.title = QLabel(title, self)
         self.title.setObjectName("session-row-title")
         self.title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(self.title, 1)
@@ -675,7 +674,9 @@ class AttachmentChip(QFrame):
         # 整图解码进内存只为显示 34×34 缩略图
         reader = QImageReader(str(self.path))
         reader.setAutoTransform(True)
-        reader.setScaledSize(self.preview.size())
+        size = reader.size()
+        if size.isValid():
+            reader.setScaledSize(size.scaled(self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio))
         image = reader.read()
         if not image.isNull():
             self.preview.setPixmap(
@@ -762,7 +763,6 @@ class ChatComposer(QFrame):
         footer.setSpacing(5)
         self.attach_button = _chat_tool_button(self.toolbar, "composer-attach-button", "attach", t("chat.window.add_attachment"))
         self.attach_button.clicked.connect(self.choose_attachments)
-        self.mode_button = None
         footer.addWidget(self.attach_button)
         self.hint = QLabel(t("chat.window.messages_are_saved_character_local"))
         self.hint.setObjectName("composer-hint")
@@ -920,12 +920,14 @@ class SidebarScrim(QFrame):
 
 
 class ChatWindow(QDialog):
-    def __init__(self, config, character_id: str, parent=None, pet_window=None, notifier=None, auth_callback=None):
+    def __init__(self, config, character_id: str, parent=None, pet_window=None, notifier=None, auth_callback=None,
+                 reopen_callback=None):
         super().__init__(parent)
         self.config = config
         self.character_id = str(character_id)
         self._system_notifier = notifier
         self._auth_callback = auth_callback
+        self._reopen_callback = reopen_callback
         self.setObjectName("chat-window")
         self.setWindowTitle(t("chat.window.ai_chat"))
         # 窗口级图标主题：QSS 表面为浅色，深色系统 palette 前景是白色，
@@ -943,12 +945,7 @@ class ChatWindow(QDialog):
         self._resize_edges: set[str] = set()
         self._resize_global_start: QPoint | None = None
         self._resize_start_geometry: QRect | None = None
-        # 关闭即销毁（见 lifecycle.release_window_when_idle，上游 833b053d）。**不挂
-        # WA_DeleteOnClose**：Qt 那一条会在 close() 里无条件 deleteLater，可能赶在在飞
-        # worker 退出之前把窗口（连同 worker 的宿主对象）删掉；销毁时机必须由 lifecycle
-        # 判定，所以这里只留生命周期标记。
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
-        self._release_scheduled = False
+        # 关闭即销毁：排在 done() 里，不挂 WA_DeleteOnClose——那一条只管 close()，Esc 不经过它。
         # 无边框圆角窗：窗口自身透明（QSS #chat-window 背景同步置 transparent），
         # 只显示圆角的 phone-shell，去掉窗外一圈方形背景（浅色系统白框/深色系统黑框）
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -962,7 +959,7 @@ class ChatWindow(QDialog):
         self.store = SessionStore(config.dir, getattr(config, "instance_id", ""))
         self.session = self._get_session()
         self.service = ChatService(parent=self)
-        self.pet_link = PetChatLink(pet_window)
+        self.pet_window = pet_window
         self._bubble: MessageBubble | None = None
         self._bubbles: list[MessageBubble] = []
         self._text = ""
@@ -981,10 +978,19 @@ class ChatWindow(QDialog):
         self._typewriter_timer = QTimer(self)
         self._typewriter_timer.setInterval(18)
         self._typewriter_timer.timeout.connect(self._typewriter_tick)
+        # 贴底的两次补滚（见 _bottom）：用固定的定时器，打字机每拍重启它们，不会越攒越多
+        self._bottom_timers = []
+        for delay_ms in (0, 80):
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(delay_ms)
+            timer.timeout.connect(self._apply_bottom)
+            self._bottom_timers.append(timer)
         self._compact_layout = False
         self._sidebar_open = True
         self._multi_select_mode = False
         self._selected_session_ids: set[str] = set()
+        self._session_rows: list[tuple] = []        # 会话列表现在画的是哪几行，见 _refresh_sessions
         self.accent_color = _DEFAULT_ACCENT
         self._base_accent = _DEFAULT_ACCENT
         self._bg_pixmap = None
@@ -1014,7 +1020,7 @@ class ChatWindow(QDialog):
         if old is not None and hasattr(old, "remove_position_listener"):
             old.remove_position_listener(self._on_pet_moved)
         self._follow_pet_window = None
-        self.pet_link.set_window(pet_window)
+        self.pet_window = pet_window
         if hasattr(self, "avatar_label"):
             self._update_header_avatar()
         if self.follow_pet and pet_window is not None and hasattr(pet_window, "add_position_listener"):
@@ -1032,7 +1038,7 @@ class ChatWindow(QDialog):
         if persist:
             self.config.set("chat_follow_pet", self.follow_pet)
             self.config.save()
-        self.set_pet_window(self.pet_link.pet_window)
+        self.set_pet_window(self.pet_window)
         if self.follow_pet and self.isVisible():
             self.position_near_pet()
 
@@ -1067,7 +1073,7 @@ class ChatWindow(QDialog):
 
     def position_near_pet(self, pet_window=None, gap: int = 14) -> None:
         """Place the phone chat window beside the visible pet bounds."""
-        pet = pet_window or self.pet_link.pet_window
+        pet = pet_window or self.pet_window
         if pet is None:
             return
         if pet_window is not None:
@@ -1173,8 +1179,6 @@ class ChatWindow(QDialog):
         self.session_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.session_list.setSpacing(2)
         context_layout.addWidget(self.session_list, 1)
-        # Compatibility alias for callers that only need count/current session.
-        self.session_combo = self.session_list
 
         self.batch_action_bar = QFrame(context)
         self.batch_action_bar.setObjectName("session-batch-action-bar")
@@ -1371,7 +1375,6 @@ class ChatWindow(QDialog):
         self.sidebar_scrim.setObjectName("sidebar-scrim")
         self.sidebar_scrim.hide()
 
-        self.title = self.title_label
         self._set_empty_state(True)
 
     def _connect(self) -> None:
@@ -1550,7 +1553,7 @@ class ChatWindow(QDialog):
         self._apply_header_avatar_style()
 
     def _update_header_avatar(self) -> None:
-        pet_window = self.pet_link.pet_window
+        pet_window = self.pet_window
         icon_pixmap = getattr(pet_window, "icon_pixmap", None)
         pixmap = icon_pixmap(34) if callable(icon_pixmap) else QPixmap()
         if pixmap is not None and not pixmap.isNull():
@@ -1689,21 +1692,39 @@ class ChatWindow(QDialog):
         if not sessions:
             self.session = self._new_session()
             sessions = [self.session]
-        self.session_list.blockSignals(True)
-        self.session_list.clear()
+
         def session_order(value):
             try:
                 stamp = datetime.fromisoformat(value.updated_at).timestamp()
             except (TypeError, ValueError):
                 stamp = 0.0
-            return (not bool(getattr(value, "pinned", False)), -stamp)
+            return (not value.pinned, -stamp)
 
         sessions.sort(key=session_order)
-        selected = -1
-        first_session_row = -1
+        if self.session.session_id not in {session.session_id for session in sessions}:
+            self.session = sessions[0]
+        rows = [(_session_group(session), session.session_id, _short_title(session)) for session in sessions]
+        self.session_list.blockSignals(True)
+        if rows != self._session_rows:      # 重建几百行要一两百毫秒；多数刷新时列表其实没变
+            self._rebuild_session_list(rows)
+        for index in range(self.session_list.count()):
+            item = self.session_list.item(index)
+            session_id = item.data(Qt.ItemDataRole.UserRole)
+            if not session_id:
+                continue
+            self.session_list.itemWidget(item).set_selection_mode(
+                self._multi_select_mode, session_id in self._selected_session_ids)
+            if session_id == self.session.session_id:
+                self.session_list.setCurrentRow(index)
+        self.session_list.blockSignals(False)
+        self.title_label.setText(_short_title(self.session))
+        self.session_list.setToolTip(t("chat.window.current_session_v", v=self.session.session_id[:8]))
+
+    def _rebuild_session_list(self, rows: list[tuple]) -> None:
+        self._session_rows = rows
+        self.session_list.clear()
         current_group = None
-        for session in sessions:
-            group = _session_group(session)
+        for group, session_id, title in rows:
             if group != current_group:
                 header = QListWidgetItem(group)
                 header.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -1712,29 +1733,14 @@ class ChatWindow(QDialog):
                 self.session_list.addItem(header)
                 current_group = group
             item = QListWidgetItem()
-            item.setData(Qt.ItemDataRole.UserRole, session.session_id)
-            item.setToolTip(session.session_id)
+            item.setData(Qt.ItemDataRole.UserRole, session_id)
+            item.setToolTip(session_id)
             item.setSizeHint(QSize(1, 36))
             self.session_list.addItem(item)
-            if first_session_row < 0:
-                first_session_row = self.session_list.row(item)
-            row = SessionListRow(session, self.session_list)
+            row = SessionListRow(session_id, title, self.session_list)
             row.action_requested.connect(self._session_action)
             row.selection_requested.connect(self.set_session_selected)
-            row.set_selection_mode(
-                self._multi_select_mode,
-                session.session_id in self._selected_session_ids,
-            )
             self.session_list.setItemWidget(item, row)
-            if session.session_id == self.session.session_id:
-                selected = self.session_list.row(item)
-        if selected < 0:
-            selected = first_session_row
-            self.session = sessions[0]
-        self.session_list.setCurrentRow(selected)
-        self.session_list.blockSignals(False)
-        self.title_label.setText(_short_title(self.session))
-        self.session_list.setToolTip(t("chat.window.current_session_v", v=self.session.session_id[:8]))
 
     def _on_session_changed(self, index: int) -> None:
         if index < 0 or self._multi_select_mode:
@@ -1794,13 +1800,16 @@ class ChatWindow(QDialog):
             session = self.store.load(session_id, self.character_id)
             if session is not None:
                 session.pinned = True
-                self.store.save(session)
+                self._save_label(session)
         self.set_multi_select_mode(False)
 
     def delete_selected_sessions(self) -> None:
         self._delete_sessions(tuple(self._selected_session_ids))
 
     def _session_action(self, session_id: str, operation: str) -> None:
+        if operation == "delete":
+            self._delete_sessions((session_id,))
+            return
         session = self.store.load(session_id, self.character_id)
         if session is None:
             return
@@ -1808,22 +1817,32 @@ class ChatWindow(QDialog):
             title, accepted = QInputDialog.getText(
                 self, t("chat.window.rename_session"), t("chat.window.session_name"), text=_short_title(session),
             )
-            if not accepted:
+            # 对话框开着的时候回答可能刚好写完：重取一份再改名，别把它盖掉
+            session = self.store.load(session_id, self.character_id)
+            if not accepted or session is None:
                 return
             session.custom_title = str(title).strip()[:60]
-            self.store.save(session)
         elif operation == "pin":
-            session.pinned = not bool(getattr(session, "pinned", False))
-            self.store.save(session)
-        elif operation == "delete":
-            self._delete_sessions((session.session_id,))
-            return
+            session.pinned = not session.pinned
+        self._save_label(session)
         self._refresh_sessions()
 
-    def new_session(self) -> None:
-        if self.service.busy:
-            self._active_request_id = None
+    def _save_label(self, session) -> None:
+        """存改过的名字 / 置顶；是当前会话的话手里那份也跟着改，不然下次整份保存又写回旧的。"""
+        self.store.save(session)
+        if session.session_id == self.session.session_id:
+            self.session.custom_title, self.session.pinned = session.custom_title, session.pinned
+
+    def _settle_reply(self) -> None:
+        """离开当前这轮回答之前先收好它：已经说完、只是还在打字的存全文；还在生成的停下，
+        存已收到的部分（``stop`` 当场回到 ``_stopped``，在那里存）。"""
+        if self._pending_finish_text is not None:
+            self._complete_finished(self._pending_finish_text)
+        else:
             self.service.stop()
+
+    def new_session(self) -> None:
+        self._settle_reply()
         self.session = self._new_session()
         self._clear_message_rows()
         self._set_empty_state(True)
@@ -1833,9 +1852,7 @@ class ChatWindow(QDialog):
     def select_session(self, session_id: str) -> None:
         if not session_id or session_id == self.session.session_id:
             return
-        if self.service.busy:
-            self._active_request_id = None
-            self.service.stop()
+        self._settle_reply()
         session = self.store.load(session_id, self.character_id)
         if session is None:
             self._refresh_sessions()
@@ -1928,9 +1945,7 @@ class ChatWindow(QDialog):
     def switch_character(self, character_id: str) -> None:
         if not character_id or character_id == self.character_id:
             return
-        if self.service.busy:
-            self._active_request_id = None
-            self.service.stop()
+        self._settle_reply()
         self.character_id = str(character_id)
         self._apply_character_theme()
         self.session = self._get_session()
@@ -1943,6 +1958,8 @@ class ChatWindow(QDialog):
         if self.service.busy:
             self.service.stop()
             return
+        if self._pending_finish_text is not None:       # 回答已经到齐、只是还在打字：直接打完
+            self._settle_reply()
         text = self.input.toPlainText().strip()
         if not text and not self.composer.attachment_paths:
             return
@@ -1957,20 +1974,13 @@ class ChatWindow(QDialog):
             request_text += "\n\n" + attachment_context
         self.input.clear()
         self.composer.clear_attachments()
-        # 陈旧快照防护（DS-M7 → R3 P1 硬修）：原子「读-追加-提交」，
-        # 另一前端在本窗打开期间的写入不会被覆盖
-        synced, absorbed = self.store.append_message(
-            self.session, ChatMessage("user", display_text)
-        )
-        if synced is None:
-            # 会话已被并发删除等边界：本地兜底（保持旧行为）
-            self.session.messages.append(ChatMessage("user", display_text))
+        # 原子「读-追加-提交」：另一前端在本窗打开期间的写入不会被覆盖
+        self.session, absorbed = self.store.append_or_start(self.session, ChatMessage("user", display_text))
+        if absorbed:
+            self._load()
+            self._refresh_sessions()
         else:
-            self.session = synced
-            if absorbed:
-                self._load()
-                self._refresh_sessions()
-        self._add("user", display_text)
+            self._add("user", display_text)
         self._last_user_text = request_text
         self._begin_generation(request_text, image_payloads=image_payloads)
 
@@ -1998,18 +2008,13 @@ class ChatWindow(QDialog):
         self._bubble.set_state("streaming")
         self._bubble.retry_requested.connect(self.retry_last)
         self._text = ""
-        # 整会话冗余 save：send_message 已经过 append_message 原子落盘，
-        # 这里是「会话被并发删除后本地兜底 append」路径的复活机制
-        # （append_message 返回 None 时消息只在内存）。与并发 append 的
-        # 覆盖窗口是同调用栈内的微秒级，可接受（R3 复审结论：保留）。
-        self.store.save(self.session)
         config = self.settings.active_config
         config.api_key = self.config.resolve_api_key(config)
         config.mcp_servers = self.config.resolve_mcp_servers(config)
         config.client_tools = self.config.resolve_client_tools(config)
         messages = self.prompt_builder.build_messages(self.settings, self.character_id, self.session.messages[:-1], text)
         if image_payloads:
-            messages[-1]["content"] = [{"type": "text", "text": text}, *image_payloads]
+            messages[-1]["content"] = [{"type": "text", "text": messages[-1]["content"]}, *image_payloads]
         self._last_user_payload = messages[-1].get("content") if image_payloads else None
         # request id 必须先落到本窗在途状态再 send：`started` 是在 send() 内**同步**发出的，
         # 若沿用 `_active_request_id = send(...)` 的写法，`_started` 拿到的 id 与此刻的
@@ -2021,7 +2026,11 @@ class ChatWindow(QDialog):
         self._bottom()
 
     def _focus_chat(self) -> None:
-        """把聊天窗口带回前台，供系统通知点击后跳回页面处理。"""
+        """系统通知被点了：把聊天窗带回前台；通知弹出之后窗口已经关掉（即销毁）的，重新打开一个。"""
+        if not shiboken6.isValid(self):
+            if callable(self._reopen_callback):
+                self._reopen_callback()
+            return
         if self.isMinimized():
             self.showNormal()
         self.show()
@@ -2062,7 +2071,6 @@ class ChatWindow(QDialog):
         self.composer.set_busy(True)
         if self._bubble:
             self._bubble.set_state("streaming")
-        self.pet_link.thinking()
 
     def _delta(self, request_id: str, text: str) -> None:
         if request_id != self._active_request_id:
@@ -2085,7 +2093,6 @@ class ChatWindow(QDialog):
                 self._bubble.set_content(self._text)
                 self._bubble.set_state("streaming")
             self._update_conversation_height()
-            self.pet_link.streaming(self._text)
             if self._stream_follow_output:
                 self._bottom()
         if not self._pending_output and self._pending_finish_text is not None:
@@ -2129,18 +2136,17 @@ class ChatWindow(QDialog):
         if self._bubble:
             self._bubble.set_content(text)
             self._bubble.set_state("normal")
-        synced, _absorbed = self.store.append_message(self.session, ChatMessage("assistant", text))
-        if synced is None:
-            self.session.messages.append(ChatMessage("assistant", text))
-            self.store.save(self.session)
-        else:
-            self.session = synced
-        self._refresh_sessions()
+        self._store_reply(text)
         self._reset()
-        self.pet_link.success()
         self._show_system_notice(t("chat.window.reply_finished"), t("chat.window.ai_has_finished_replying_click"))
         if self._stream_follow_output:
             self._bottom()
+
+    def _store_reply(self, text: str) -> None:
+        self.session, absorbed = self.store.append_or_start(self.session, ChatMessage("assistant", text))
+        if absorbed:        # 生成期间别的入口也往这个会话写过：那几条还没画出来
+            self._load()
+        self._refresh_sessions()
 
     def _error(self, request_id: str, text: str) -> None:
         if request_id != self._active_request_id:
@@ -2152,7 +2158,6 @@ class ChatWindow(QDialog):
             self._bubble.set_content(t("chat.window.request_failed") + str(text), markdown=False)
             self._bubble.set_state("error")
         self._reset()
-        self.pet_link.error(text)
         if self._looks_like_authorization_error(text):
             self._show_system_notice(
                 t("chat.window.authorization_needed"),
@@ -2166,21 +2171,19 @@ class ChatWindow(QDialog):
     def _stopped(self, request_id: str) -> None:
         if request_id != self._active_request_id:
             return
-        self._typewriter_timer.stop()
-        self._pending_output = ""
-        self._pending_finish_text = None
-        if self._bubble:
-            if self._text:
-                self._bubble.set_content(self._text)
-                self._bubble.set_state("stopped")
-            else:
-                self._remove_bubble(self._bubble)
+        written = self._text + self._pending_output
         self._reset()
+        if not written.strip():
+            self._remove_bubble(self._bubble)
+            return
+        if self._bubble:
+            self._bubble.set_content(written)
+            self._bubble.set_state("stopped")
+        self._store_reply(written)
 
     def _reset(self) -> None:
-        # 停止打字机并丢弃未排空的输出：模型完成后若仍有 ~1 秒的逐字
-        # 排空窗口，此时切换/新建/删除会话或换角色会把这轮回复继续
-        # append 并保存进"新"会话（原会话丢回复、新会话多幻影消息）。
+        # 停止打字机并丢弃未排空的输出，否则残活的逐字排空会把这轮回复写进之后换上的会话。
+        # 要保住这轮回复的调用方先走 _settle_reply。
         self._typewriter_timer.stop()
         self._pending_output = ""
         self._pending_finish_text = None
@@ -2228,10 +2231,9 @@ class ChatWindow(QDialog):
             self._stream_follow_output = True
         self._scroll_pin = True
         self._apply_bottom()
-        QTimer.singleShot(0, self, self._apply_bottom)
-        # 切会话后布局更新可能晚于 singleShot(0)（内容高度尚未重算，
-        # maximum 仍为 0）；再加一拍兜底，保证切回长会话时落在底部。
-        QTimer.singleShot(80, self, self._apply_bottom)
+        # 布局可能晚一拍才重算内容高度（切到长会话时尤其明显），所以隔 0 和 80 毫秒各补一次
+        for timer in self._bottom_timers:
+            timer.start()
 
     def _apply_bottom(self) -> None:
         if self._scroll_pin and not self._stream_follow_output:
@@ -2358,8 +2360,7 @@ class ChatWindow(QDialog):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        # 窗口是复用的（关闭=隐藏）：每次从菜单/灵动岛打开都回到最新一条回复，
-        # 而不是停在上次关闭时的位置。系统自发的 show（如从最小化还原）保留阅读位置。
+        # 从菜单 / 灵动岛打开都回到最新一条回复；系统自发的 show（如从最小化还原）保留阅读位置。
         if not event.spontaneous():
             self._bottom(always=True)
 
@@ -2370,17 +2371,11 @@ class ChatWindow(QDialog):
         解除肥鱼位置监听）必须和销毁一样挂在这个公共出口上，只写 closeEvent 会让 Esc 留下指向
         已销毁窗口的监听器。``WA_DeleteOnClose`` 只覆盖 ``close()``，所以销毁也排在这里。
         """
-        # 模型已完成、打字机仍在排空时关窗：worker 已回收，service.stop() 既不取消任何东西
-        # 也不会补发 stopped 信号，而定时器一停 _pending_finish_text 就再没有落库机会——回复
-        # 丢失、重开后按钮仍卡在「停止」。故先按完成路径落库并复位（_complete_finished 内含
-        # _reset），再走原有关窗流程（上游 ed78e6e8 X3）。
-        if self._pending_finish_text is not None:
-            self._complete_finished(self._pending_finish_text)
+        self._settle_reply()
         self._typewriter_timer.stop()
-        self.service.stop()
         self.set_pet_window(None)
         super().done(result)
-        release_window_when_idle(self, self.service)
+        self.deleteLater()      # 请求线程可能还没退，它由 service 模块拿着，不随窗口一起死
 
     def closeEvent(self, event) -> None:
         """收尾与销毁统一在 ``done()``（X 与 Esc 的公共出口），这里只转发。

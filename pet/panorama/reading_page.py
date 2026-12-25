@@ -30,6 +30,7 @@ from .. import minimax_tts, reading, tts_settings
 from ..i18n import t
 from .actions import ActionError
 from .render import own_window
+from .store_walk import walk_stamp
 
 REPORT = "reading"                      # 朗读页的报告名（/report/reading）
 PASTE_REPORT = "reading_paste"          # 长文转语音那一页（/report/reading_paste）
@@ -47,7 +48,7 @@ _PASTE_REFUSED = {"busy": "reading.paste.busy", "empty": "reading.error.empty", 
 #: 服务的错误码 → 给人看的那句话的键（``reading.error.<键>``）；不在这里的码说「错误码 N」
 _CODE_WORDS = {1008: "balance", 1004: "bad_key", 2049: "bad_key", reading.RATE_LIMIT_CODE: "rate_limit",
                minimax_tts.NETWORK: "network", 20132: "bad_voice", 2054: "bad_voice", 2042: "bad_voice", 2043: "voice_model"}
-_STATE_WORDS = ("no_key", "no_drive", "missing", "too_large", "empty")
+_STATE_WORDS = ("no_key", "no_drive", "missing", "too_large", "empty", "needs_confirm")
 
 
 def size_text(count: int) -> str:
@@ -302,7 +303,7 @@ def provider(service_of: Callable[[], object], config, on_gui: Callable[[Callabl
             known_shelf[item] = entry.path
             playable = entry.size <= reading.AUDIO_MAX_BYTES
             data["library"].append({"id": item, "name": entry.name, "playable": playable,
-                                    "detail": t("reading.library.detail", size=size_text(entry.size), when=_when(entry.mtime)),
+                                    "detail": t("reading.library.detail", size=size_text(entry.size), when=walk_stamp(entry.mtime)),
                                     "status": "" if playable else t("reading.library.too_large", limit=reading.AUDIO_MAX_BYTES // MB)})
         on_gui(lambda: service.adopt(known_inbox, known_shelf))
         data["inbox_empty"] = t("reading.inbox.empty", inbox=str(inbox_dir)) if where == "ok" and not inbox else ""
@@ -319,13 +320,6 @@ def provider(service_of: Callable[[], object], config, on_gui: Callable[[Callabl
     build.off_gui = True            # type: ignore[attr-defined]
     build.page = PAGE               # type: ignore[attr-defined]
     return own_window(build, "reading-icon.svg", lambda: t("reading.paste.title" if paste else "reading.title"))
-
-
-def _when(seconds: float) -> str:
-    try:
-        return dt.datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M")
-    except (OSError, OverflowError, ValueError):
-        return ""
 
 
 def _job_line(job: dict | None) -> dict | None:

@@ -314,6 +314,8 @@ class AnthropicProvider:
                                       client_tools) as stream:
                         if response_holder is not None:
                             response_holder.append(stream)      # 取消时由 ChatService 调它的 close()
+                        if cancel_event.is_set():               # 连接还没建好时就取消了：那时没有东西可关
+                            return
                         for text in stream.text_stream:
                             if cancel_event.is_set():
                                 return

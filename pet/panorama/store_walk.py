@@ -17,13 +17,20 @@ import os
 
 WALK_UNKNOWN_LIMIT = 30         # 不认得的文件最多报这么多个名字（总数照实报）
 WALK_MAX_FILES = 50_000         # 一个目录最多数这么多个文件：会话记录攒多了也不至于拖住采集
+WALK_JUNCTION_TAG = 0xA0000003       # IO_REPARSE_TAG_MOUNT_POINT。只认它：OneDrive 的目录也是重解析点，照样要走
 
 
-def _walk_stamp(seconds):
+def walk_stamp(seconds):
+    """时间戳 → 页面上写的「日期 时:分」；没有（0）或不像话的是空串。"""
     try:
         return datetime.datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M") if seconds else ""
     except (OSError, OverflowError, ValueError):
         return ""
+
+
+def walk_is_junction(entry):
+    """这一项是不是 Windows 的目录联接：``is_dir(follow_symlinks=False)`` 对它也说真，跟进去可能绕圈。别的系统上没有这回事。"""
+    return getattr(entry.stat(follow_symlinks=False), "st_reparse_tag", 0) == WALK_JUNCTION_TAG
 
 
 def survey_tree(root_key, root_dir, match, max_files=WALK_MAX_FILES, unknown_limit=WALK_UNKNOWN_LIMIT):
@@ -46,7 +53,8 @@ def survey_tree(root_key, root_dir, match, max_files=WALK_MAX_FILES, unknown_lim
         for entry in entries:
             try:
                 if entry.is_dir(follow_symlinks=False):
-                    stack.append(entry.path)
+                    if not walk_is_junction(entry):
+                        stack.append(entry.path)
                     continue
                 stat = entry.stat(follow_symlinks=False)
             except OSError:
@@ -64,7 +72,7 @@ def survey_tree(root_key, root_dir, match, max_files=WALK_MAX_FILES, unknown_lim
             row["files"] += 1
             row["bytes"] += stat.st_size
             row["mtime"] = max(row["mtime"], stat.st_mtime)
-    out["stores"] = {store_id: dict(row, mtime=_walk_stamp(row["mtime"])) for store_id, row in sorted(tally.items())}
+    out["stores"] = {store_id: dict(row, mtime=walk_stamp(row["mtime"])) for store_id, row in sorted(tally.items())}
     unknown.sort()
     out["unknown"], out["unknown_count"] = unknown[:unknown_limit], len(unknown)
     return out

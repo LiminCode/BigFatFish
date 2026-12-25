@@ -85,7 +85,10 @@ def setup(tmp_path):
 
 def _adopt(service, library) -> dict:
     """页面数据那一步做的事：清点收件箱和朗读库，把标识表交给服务。返回 {文件名: 标识}。"""
-    inbox = {reading.item_id("i", entry.name): {"name": entry.name, "usd": 0.01} for entry in reading.inbox_files(library)}
+    model = service.settings()["minimax_model"]
+    inbox = {reading.item_id("i", entry.name): {
+        "name": entry.name, "usd": 0.0 if entry.too_large else reading.estimate_usd(reading.speakable(reading.read_inbox(entry)), model)}
+        for entry in reading.inbox_files(library)}
     shelf = {reading.item_id("l", entry.name): entry.path for entry in reading.library_files(library)}
     service.adopt(inbox, shelf)
     return {row["name"]: item for item, row in inbox.items()}
@@ -230,6 +233,37 @@ def test_an_expensive_item_wants_a_yes_first(setup):
     assert service.listen(pricey)["usd"] > reading.CONFIRM_USD
     assert service.start_review(pricey.path)["state"] == "needs_confirm"
     assert service.start_review(pricey.path, confirmed=True) == {"state": "started"}
+
+
+@pytest.mark.parametrize("listed, confirmed", [(10, False), (1500, True)])
+def test_a_file_that_grew_past_what_was_agreed_is_not_sent(setup, listed, confirmed):
+    """列出来之后文件变长了：按列出来时的估价点的头（或者便宜得不用问），不能拿来念一个贵得多的。"""
+    service, _config, synth, library, events = setup
+    book = library / "inbox" / "book.txt"
+    book.write_text("贵" * listed, encoding="utf-8")
+    ids = _adopt(service, library)
+    book.write_text("贵" * 60_000, encoding="utf-8")
+
+    assert service.start_inbox(ids["book.txt"], confirmed=confirmed) == {"state": "started"}
+    result = events[-1][1]
+    assert (result.ok, result.state, result.chunks) == (False, "needs_confirm", 0) and synth.calls == []
+    assert sorted(path.name for path in library.iterdir()) == ["inbox"]
+
+    ids = _adopt(service, library)                      # 页面重新清点过，看到的是新的估价
+    assert service.start_inbox(ids["book.txt"])["state"] == "needs_confirm"
+    service.start_inbox(ids["book.txt"], confirmed=True)
+    assert events[-1][1].ok and synth.calls
+
+
+def test_one_network_error_does_not_throw_away_what_is_already_paid_for(setup, monkeypatch):
+    service, _config, synth, _library, events = setup
+    monkeypatch.setattr(reading, "RETRY_WAITS", (0.0,))
+    synth.fail_at, synth.error = 3, mm.MiniMaxError(mm.NETWORK, "TimeoutError")
+    note = _note(points=LONG)
+    service.listen(note)
+    service.start_review(note.path, confirmed=True)
+    assert events[-1][1].ok and events[-1][1].chunks == 3
+    assert [call["text"] for call in synth.calls[2:]] == [synth.calls[2]["text"]] * 2, "只重发断掉的那一段"
 
 
 # ───────────────────────── 没成的各种样子 ─────────────────────────

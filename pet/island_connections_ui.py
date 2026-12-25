@@ -2,7 +2,7 @@
 """「模型连接」面板的窗口：每个模型服务一张 Metro 实色磁贴（纯界面）。
 
 数据由 ``island_connections`` 给好（``set_rows``），这里只管画，外壳与近 7 天仪表盘同一套
-（``usage_dashboard_ui``）：透明底、磁贴浮在桌面上带一圈柔和阴影；页头 / 页脚文字带反色光晕；
+（``usage_dashboard_ui.TileWindow``）：透明底、磁贴浮在桌面上带一圈柔和阴影；页头 / 页脚文字带反色光晕；
 白天 / 黑夜跟「外观」里的主题。
 
 磁贴底色就是状态：翡翠绿 = 连得上，红 = 连不上，钢灰 = 还没查 / 正在查。白字三行：名称（在用的
@@ -13,15 +13,16 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
-from PySide6.QtWidgets import QHBoxLayout, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from .i18n import t
 from .island_connections import BAD, CHECKING, OK, ServiceRow
 from .settings_theme_qss import METRO_TOKENS
 from .settings_widgets import TiltButton
-from .usage_dashboard_ui import _TILE_SHADOW_LAYERS, _HaloLabel, _font, resolve_dark
+from .usage_dashboard_ui import TileWindow, _font, _HaloLabel
+from .window_theme import resolve_dark
 
 TILE_W, TILE_H = 340, 78
 TILE_GAP = 8
@@ -91,7 +92,7 @@ class ServiceTile(QWidget):
                              Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided)
 
 
-class ConnectionsWindow(QWidget):
+class ConnectionsWindow(TileWindow):
     """面板窗口：页头 + 一列磁贴 + 两行按钮（重新检查 / 去设置修改；配置全景）。"""
 
     recheck_requested = Signal()
@@ -99,21 +100,8 @@ class ConnectionsWindow(QWidget):
     panorama_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
-                         | Qt.WindowType.WindowStaysOnTopHint)
-        self.setObjectName("connectionsPanel")
-        self.setWindowTitle(t("island.connections.title"))
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setProperty("coversIsland", True)      # 开着时岛不重申置顶（见 DynamicIsland.reassert_topmost）
-        self.app_label = _HaloLabel(t("island.connections.app"), self, px=12, weight=QFont.Weight.DemiBold,
-                                    spacing=1.0)
-        self.title_label = _HaloLabel(t("island.connections.title"), self, px=28, weight=QFont.Weight.Light)
-        self.close_btn = TiltButton("×", self)
-        self.close_btn.setObjectName("connectionsClose")
-        self.close_btn.setAccessibleName(t("dashboard.close"))
-        self.close_btn.setToolTip(t("dashboard.close"))
-        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.close_btn.clicked.connect(self.hide)
+        super().__init__(name="connectionsPanel", close_name="connectionsClose", app=t("island.connections.app"),
+                         title=t("island.connections.title"), parent=parent)
         self.recheck_btn = TiltButton(t("island.connections.recheck"), self)
         self.recheck_btn.setObjectName("connectionsAction")
         self.recheck_btn.clicked.connect(self.recheck_requested)
@@ -127,17 +115,7 @@ class ConnectionsWindow(QWidget):
         self.footer_label = _HaloLabel(t("island.connections.footer"), self, px=11)
         self.footer_label.setWordWrap(True)
         self.footer_label.setFixedWidth(TILE_W)
-        self.tiles: list[ServiceTile] = []
 
-        head = QHBoxLayout()
-        head.setContentsMargins(0, 0, 0, 0)
-        names = QVBoxLayout()
-        names.setSpacing(0)
-        names.addWidget(self.app_label)
-        names.addWidget(self.title_label)
-        head.addLayout(names)
-        head.addStretch(1)
-        head.addWidget(self.close_btn, 0, Qt.AlignmentFlag.AlignTop)
         self._tiles_layout = QVBoxLayout()
         self._tiles_layout.setSpacing(TILE_GAP)
         actions = QHBoxLayout()
@@ -149,14 +127,9 @@ class ConnectionsWindow(QWidget):
         more.setContentsMargins(0, 0, 0, 0)
         more.addWidget(self.panorama_btn)
         more.addStretch(1)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 14)
-        layout.setSpacing(10)
-        layout.addLayout(head)
-        layout.addLayout(self._tiles_layout)
-        layout.addLayout(actions)
-        layout.addLayout(more)
-        layout.addWidget(self.footer_label)
+        for part in (self._tiles_layout, actions, more):
+            self.column.addLayout(part)
+        self.column.addWidget(self.footer_label)
         self.colors = METRO_TOKENS["light"]
         self.apply_theme("system")
 
@@ -165,16 +138,8 @@ class ConnectionsWindow(QWidget):
         self.setStyleSheet("")      # 先清空再设：窗口还没显示过时第二次 setStyleSheet 不生效（同仪表盘）
         for label, key in ((self.app_label, "muted"), (self.title_label, "title"), (self.footer_label, "muted")):
             label.set_ink(QColor(colors[key]))
-        self.setStyleSheet(f"""
-            QWidget#connectionsPanel {{ background: transparent; }}
-            QPushButton#connectionsClose {{
-                background: transparent; color: {colors['text']}; border: 2px solid transparent; border-radius: 0;
-                font-size: 16px; min-width: 28px; min-height: 26px; padding: 0 4px;
-            }}
-            QPushButton#connectionsClose:hover {{ border-color: {colors['outline']}; }}
-            QPushButton#connectionsClose:focus, QPushButton#connectionsAction:focus {{
-                border-color: {colors['accent']};
-            }}
+        self.setStyleSheet(self._close_qss(colors) + f"""
+            QPushButton#connectionsAction:focus {{ border-color: {colors['accent']}; }}
             QPushButton#connectionsAction {{
                 background: {colors['tile']}; color: {colors['text']}; border: 2px solid transparent;
                 border-radius: 0; padding: 5px 12px; font-size: 12px; font-weight: 600;
@@ -197,32 +162,3 @@ class ConnectionsWindow(QWidget):
         if self.isVisible():
             self.adjustSize()
         self.update()
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        """透明底上只画每张磁贴底下的阴影（磁贴自己画自己）。"""
-        super().paintEvent(event)
-        painter = QPainter(self)
-        painter.setPen(Qt.PenStyle.NoPen)
-        for tile in self.tiles:
-            if not tile.isVisible():
-                continue
-            geometry = QRectF(tile.geometry())
-            for spread, dy, alpha in _TILE_SHADOW_LAYERS:
-                painter.setBrush(QColor(0, 0, 0, alpha))
-                painter.drawRect(geometry.adjusted(-spread, -spread + dy, spread, spread + dy))
-
-    def hideEvent(self, event) -> None:  # noqa: N802
-        QToolTip.hideText()
-        super().hideEvent(event)
-
-    def changeEvent(self, event) -> None:  # noqa: N802
-        # 点了别处（别的应用、桌面）：窗口失去激活就收起。岛本身不抢焦点，点它不会走到这里
-        if event.type() == QEvent.Type.ActivationChange and self.isVisible() and not self.isActiveWindow():
-            self.hide()
-        super().changeEvent(event)
-
-    def keyPressEvent(self, event) -> None:  # noqa: N802
-        if event.key() == Qt.Key.Key_Escape:
-            self.hide()
-            return
-        super().keyPressEvent(event)

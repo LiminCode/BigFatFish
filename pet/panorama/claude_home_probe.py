@@ -72,13 +72,14 @@ def hooks_summary(settings):
 
 def claude_md_summary(path):
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
+        size = os.path.getsize(path)
     except OSError:
         return {"exists": False, "path": path}
     block = BLOCK_RE.search(text)
     updated = re.search(r"<!-- 更新：(.*?) -->", block.group(1)) if block else None
-    return {"exists": True, "path": path, "bytes": len(text.encode("utf-8")), "lines": text.count("\n") + 1,
+    return {"exists": True, "path": path, "bytes": size, "lines": text.count("\n") + 1,
             "mtime": _mtime(path), "managed_block": bool(block),
             "managed_rules": len(re.findall(r"^- \*\*", block.group(1), re.M)) if block else 0,
             "managed_updated": updated.group(1) if updated else ""}
@@ -304,9 +305,11 @@ def parse_mcp_list(output):
 
 
 def _mcp_list(timeout):
+    """问不出来（超时、找不到 ``claude``）是 ``None``，和「一个连接器都没有」（空列表）不是一回事。"""
     try:
         done = subprocess.run(["bash", "-lc", "cd ~ && claude mcp list 2>&1"], capture_output=True, text=True, timeout=timeout)
-        return parse_mcp_list(done.stdout)
+        rows = parse_mcp_list(done.stdout)
+        return rows if rows or done.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -346,7 +349,7 @@ def _stamp(path):
 
 
 def _clone_contact(folder, branch):
-    """上一次碰到远端是什么时候、最近一次 fetch 是不是没连上：和 ``probes.remote_contact`` 同一个读法（这边不能 import 它）。"""
+    """上一次碰到远端是什么时候、最近一次 fetch 是不是没连上：和 ``personal_vault.remote_contact`` 同一个读法（这边不能 import 它）。"""
     git_dir = os.path.join(folder, ".git")
     try:
         stat = os.stat(os.path.join(git_dir, "FETCH_HEAD"))

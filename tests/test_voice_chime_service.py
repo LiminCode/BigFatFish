@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
 from PySide6.QtWidgets import QApplication
 
 from pet.config import Config
@@ -122,18 +123,23 @@ class _WorkerSpy:
 
     instances: list["_WorkerSpy"] = []
 
-    def __init__(self, text, voice, rate, pitch, out_path, on_done) -> None:
+    def __init__(self, text, voice, rate, pitch, out_path, on_done, backend=None) -> None:
         self.text = text
+        self.voice = voice
         self.out_path = out_path
         self.on_done = on_done
+        self.backend = backend
         _WorkerSpy.instances.append(self)
 
     def start(self) -> None:
         pass
 
     def finish(self, path=None, text=None, error="") -> None:
-        """模拟后台线程完成：把结果交回服务（真实实现走 queued 信号）。"""
-        self.on_done(path or str(self.out_path), text or self.text, error)
+        """模拟后台线程完成：成了就留下音频文件，再把结果交回服务（真实实现走 queued 信号）。"""
+        target = Path(path or self.out_path)
+        if not error:
+            target.write_bytes(b"mp3")
+        self.on_done(str(target), text or self.text, error)
 
 
 def _service(tmp_path, monkeypatch, *, tts_available=True):
@@ -645,55 +651,28 @@ def test_service_bubbles_install_hint_when_edge_tts_import_fails(tmp_path, monke
     assert "pip install edge-tts" in app.win.bubbles[-1][0]
 
 
-def test_fire_blocked_by_busy_queues_and_plays_after_synthesis_completes(tmp_path, monkeypatch):
-    """到点回退即时合成不得被 busy 门挡死：预合成在飞时 _fire 必须排队，
-    合成完成后自动补播——此前直接丢弃且 _last_slot 已盖戳，到点静默丢报时。"""
-    import time as _time
-    from datetime import datetime as _dt
+def test_a_chime_due_while_its_precache_is_running_plays_when_it_is_done(tmp_path, monkeypatch):
+    """到点时预合成还没回来：报时排队，合成一完成就补播，不许静默丢掉。"""
+    service, app, _cfg = _hourly_service(tmp_path, monkeypatch)
+    service._on_tick(BEFORE_TEN)
+    service._on_tick(TEN)
+    (worker,) = _WorkerSpy.instances
+    assert _played(service) == [], "合成在飞：不起第二路，也没有东西可播"
 
-    service, app, cfg = _service(tmp_path, monkeypatch)
-    service.apply_config()
-    # 预合成在飞（_maybe_precache 置 busy，角色 precache）
-    service._busy = True
-    service._busy_since = _time.monotonic()
-    service._synthesis_role = "precache"
-    played: list = []
-    service._play_and_bubble = lambda path, text, bubble_text=None: played.append(text)
-    workers_before = len(_WorkerSpy.instances)
-
-    service._fire("现在时刻，上午十点整", _dt.now(), "10:00")
-    assert played == [], "合成在飞时不得立即播放"
-    assert len(_WorkerSpy.instances) == workers_before, "合成在飞时不得再起一路合成"
-
-    # 预合成完成：排队的报时必须补播（缓存未落盘则新起一路即时合成）
-    service._on_synthesized(str(service._cache_dir / "p.mp3"), "现在时刻，上午十点整", "")
-    assert played or len(_WorkerSpy.instances) > workers_before, \
-        "合成完成后，被 busy 门拦下的报时必须补播"
-    if not played:
-        _WorkerSpy.instances[-1].finish(path=str(service._cache_dir / "x.mp3"))
-    assert played, "补播链路必须到达播放"
+    worker.finish()
+    assert _played(service) == [worker.out_path] and len(app.win.bubbles) == 1
 
 
 def test_queued_fire_discarded_after_stop(tmp_path, monkeypatch):
     """stop()（关闭开关/退出）后，排队的待补播报一并作废，不得再出声。"""
-    import time as _time
-    from datetime import datetime as _dt
-
-    service, app, cfg = _service(tmp_path, monkeypatch)
-    service.apply_config()
-    service._busy = True
-    service._busy_since = _time.monotonic()
-    service._synthesis_role = "precache"
-    played: list = []
-    service._play_and_bubble = lambda path, text, bubble_text=None: played.append(text)
-    workers_before = len(_WorkerSpy.instances)
-
-    service._fire("现在时刻，上午十点整", _dt.now(), "10:00")
+    service, app, _cfg = _hourly_service(tmp_path, monkeypatch)
+    service._on_tick(BEFORE_TEN)
+    service._on_tick(TEN)
     service.stop()
-    service._on_synthesized(str(service._cache_dir / "p.mp3"), "现在时刻，上午十点整", "")
+    _WorkerSpy.instances[0].finish()
 
-    assert played == []
-    assert len(_WorkerSpy.instances) == workers_before, "stop 后不得补播排队项"
+    assert _played(service) == [] and app.win.bubbles == []
+    assert len(_WorkerSpy.instances) == 1, "stop 后不得补播排队项"
 
 
 # ------------------------------------------------- 点击自言自语朗读（本地预缓存）
@@ -866,3 +845,195 @@ def test_speak_self_talk_falls_back_when_local_playback_fails(tmp_path, monkeypa
     assert shell.speak_self_talk(text) is True
     assert played, "先尝试本地文件"
     assert spoken == [text], "本地播不了要回退在线合成"
+
+
+# ------------------------------------------------- 一条通道、一次一个合成：谁排队、谁作废
+
+
+BEFORE_TEN = datetime(2026, 9, 15, 9, 59, 30)
+TEN = datetime(2026, 9, 15, 10, 0, 5)
+
+
+def _hourly_service(tmp_path, monkeypatch, **tts):
+    """报时开着（整点）的服务；``played`` 记下播过哪些文件。"""
+    service, app, cfg = _service(tmp_path, monkeypatch)
+    cfg.set("voice_chime_enabled", True)
+    cfg.set("voice_chime_schedule", "hourly")
+    if tts:
+        cfg.set("tts", tts)
+    service.apply_config()
+    return service, app, cfg
+
+
+def _played(service) -> list[Path]:
+    return [Path(source) for source in service._player.sources]
+
+
+def _expire(service) -> None:
+    """让正在跑的合成看起来早就超时了（不等 45 秒）。"""
+    service._busy_since = float("-inf")
+
+
+@pytest.mark.parametrize("error", ["", "NoAudioReceived"])
+def test_a_sentence_waiting_behind_a_silent_job_is_spoken_when_that_job_ends(tmp_path, monkeypatch, error):
+    """排在「预先合成」后面的一句：那个任务不出声，不能等到下一次有声音播完才轮到它。"""
+    service, _app, _cfg = _service(tmp_path, monkeypatch)
+    service.apply_config()
+    assert service.prepare("另一个对话")
+    assert service.speak("等你回复")
+    _WorkerSpy.instances[0].finish(error=error)
+
+    assert [worker.text for worker in _WorkerSpy.instances] == ["另一个对话", "等你回复"]
+    _WorkerSpy.instances[1].finish()
+    assert _played(service) == [_WorkerSpy.instances[1].out_path]
+
+
+def test_a_sentence_waiting_behind_a_playing_one_waits_for_the_playback(tmp_path, monkeypatch):
+    service, _app, _cfg = _service(tmp_path, monkeypatch)
+    service.apply_config()
+    service._terminal_statuses = ("END",)
+    playing = [False]
+    monkeypatch.setattr(service, "_player_busy", lambda: playing[0])
+    service.speak("第一句")
+    service.speak("第二句")
+    playing[0] = True                               # 第一句一合成完就开始播
+    monkeypatch.setattr(service._player, "play", lambda: None)
+    _WorkerSpy.instances[0].finish()
+    assert len(_WorkerSpy.instances) == 1, "第一句还在念，第二句不许插进来"
+
+    playing[0] = False
+    service._on_media_status("END")
+    assert [worker.text for worker in _WorkerSpy.instances] == ["第一句", "第二句"]
+
+
+def test_a_late_result_of_a_timed_out_job_is_dropped(tmp_path, monkeypatch):
+    """超时复位之后才回来的合成：预合成不许提前念出来，静默的预备失败也不许冒泡。"""
+    service, app, _cfg = _hourly_service(tmp_path, monkeypatch)
+    service._on_tick(BEFORE_TEN)
+    (precache,) = _WorkerSpy.instances
+    _expire(service)
+    service._release_stale_busy()
+    precache.finish()
+    assert _played(service) == [] and app.win.bubbles == [], "还没到整点"
+
+    service.prepare("改登录，等你回复")
+    _expire(service)
+    service._release_stale_busy()
+    _WorkerSpy.instances[-1].finish(error="boom")
+    assert app.win.bubbles == []
+
+
+def test_a_late_result_does_not_end_the_job_that_replaced_it(tmp_path, monkeypatch):
+    service, _app, _cfg = _service(tmp_path, monkeypatch)
+    service.apply_config()
+    service.prepare("第一句")
+    _expire(service)
+    service._release_stale_busy()
+    service.speak("第二句")
+    old, new = _WorkerSpy.instances
+
+    old.finish(error="boom")
+    assert service.prepare("第三句") is False, "第二句还在合成，通道没空出来"
+    new.finish()
+    assert _played(service) == [new.out_path]
+
+
+def test_a_lost_synthesis_is_released_while_the_chime_is_off(tmp_path, monkeypatch):
+    """报时关着时这条通道也在用（等你提醒、台词朗读）：卡住的合成一样要放开。"""
+    service, _app, cfg = _service(tmp_path, monkeypatch)
+    cfg.set("voice_chime_enabled", False)
+    service.apply_config()
+    service.speak("第一句")
+    _expire(service)
+
+    service._on_tick(TEN)
+    service.speak("第二句")
+    assert [worker.text for worker in _WorkerSpy.instances] == ["第一句", "第二句"]
+
+
+def test_a_chime_asks_the_paid_source_only_once(tmp_path, monkeypatch):
+    """预合成时付费来源没成、退回了 edge-tts：到点直接播那一份，不再问一次。"""
+    service, app, _cfg = _hourly_service(tmp_path, monkeypatch, provider="minimax")
+    service._on_tick(BEFORE_TEN)
+    (worker,) = _WorkerSpy.instances
+    worker.finish(path=worker.backend["fallback_path"])
+
+    service._on_tick(TEN)
+    assert _played(service) == [worker.backend["fallback_path"]]
+    assert len(_WorkerSpy.instances) == 1 and len(app.win.bubbles) == 1
+
+
+def test_a_chime_due_while_its_paid_attempt_is_still_running_does_not_ask_again(tmp_path, monkeypatch):
+    service, _app, _cfg = _hourly_service(tmp_path, monkeypatch, provider="minimax")
+    service._on_tick(BEFORE_TEN)
+    (worker,) = _WorkerSpy.instances
+    service._on_tick(TEN)
+    worker.finish(path=worker.backend["fallback_path"])
+    assert _played(service) == [worker.backend["fallback_path"]] and len(_WorkerSpy.instances) == 1
+
+
+def test_a_chime_whose_paid_attempt_failed_altogether_retries_the_free_source_only(tmp_path, monkeypatch):
+    service, _app, _cfg = _hourly_service(tmp_path, monkeypatch, provider="minimax")
+    service._on_tick(BEFORE_TEN)
+    _WorkerSpy.instances[0].finish(error="MiniMax 1008；edge-tts 合成失败")
+    service._on_tick(datetime(2026, 9, 15, 9, 59, 50))
+    service._on_tick(TEN)
+
+    assert [bool(worker.backend) for worker in _WorkerSpy.instances] == [True, False]
+    _WorkerSpy.instances[-1].finish()
+    assert _played(service) == [_WorkerSpy.instances[-1].out_path]
+
+
+def test_the_precache_asks_for_the_voice_that_will_really_be_used(tmp_path, monkeypatch):
+    """配置里是下架的音色：预合成直接用默认音色，不先白试两次。"""
+    service, _app, _cfg = _hourly_service(tmp_path, monkeypatch, edge_voice="zh-CN-XiaohanNeural")
+    service._on_tick(BEFORE_TEN)
+    assert _WorkerSpy.instances[-1].voice == DEFAULT_VOICE
+
+
+def test_a_chime_waits_for_the_sentence_being_spoken(tmp_path, monkeypatch):
+    service, _app, _cfg = _hourly_service(tmp_path, monkeypatch)
+    service._terminal_statuses = ("END",)
+    service._on_tick(BEFORE_TEN)
+    _WorkerSpy.instances[0].finish()
+    playing = [True]
+    monkeypatch.setattr(service, "_player_busy", lambda: playing[0])
+
+    service._on_tick(TEN)
+    assert _played(service) == [], "报时不打断正在念的那一句"
+
+    playing[0] = False
+    service._on_media_status("END")
+    assert _played(service) == [_WorkerSpy.instances[0].out_path]
+
+
+def test_a_background_sentence_that_cannot_be_spoken_only_writes_a_log(tmp_path, monkeypatch):
+    """speak() 的约定：念不出来只记日志；用户点的「试听」要说为什么。"""
+    service, app, _cfg = _service(tmp_path, monkeypatch, tts_available=False)
+    service.apply_config()
+    service.speak("改登录，等你回复")
+    assert app.win.bubbles == []
+    service.speak("改登录，等你回复", report_failure=True)
+    assert "edge-tts" in app.win.bubbles[-1][0]
+
+    service, app, _cfg = _service(tmp_path, monkeypatch)
+    service.apply_config()
+    service.speak("改登录，等你回复")
+    _WorkerSpy.instances[-1].finish(error="offline")
+    assert app.win.bubbles == []
+
+
+def test_the_cache_limit_also_holds_between_settings_saves(tmp_path, monkeypatch):
+    service, _app, _cfg = _service(tmp_path, monkeypatch)
+    service.apply_config()
+    service._cache_dir.mkdir(parents=True, exist_ok=True)
+    for index in range(4):
+        old = service._cache_dir / f"old-{index}.mp3"
+        old.write_bytes(b"mp3")
+        os.utime(old, (1000 + index, 1000 + index))
+    service.MAX_CACHE_FILES = 2
+    service._last_prune_at = float("-inf")          # 上一次清理早就过了节流的那几分钟
+
+    service.speak("新的一句")
+    _WorkerSpy.instances[-1].finish()
+    assert {path.name for path in service._cache_dir.glob("*.mp3")} == {"old-3.mp3", _WorkerSpy.instances[-1].out_path.name}

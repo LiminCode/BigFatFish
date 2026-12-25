@@ -44,10 +44,11 @@ OBSIDIAN_ACTION = "open_obsidian"                   # 个人简报页「在 Obsi
 GENERATE_ACTION = "generate_report"                 # 页面上「重新生成」走的动作名（actions.generate_report）
 USAGE_ORDER = ("model", "effort", "time", "tokens_in", "tokens_out", "cost")
 SETTINGS_URL = "__SETTINGS_URL__"                   # 详情 HTML 里的占位：页面换成 /#<令牌>&settings=<组>
-#: 分区标题里的关键词 → 来源 id（只用来配色和图标；提示词模板是用户可改的，所以按词猜，猜不到就是 other）
-SOURCE_WORDS = (("sprint", ("sprint", "迭代")), ("jira", ("jira", "工单")), ("pr", ("pull request", "pr")), ("slack", ("slack",)),
-                ("calendar", ("日程", "日历", "calendar", "schedule", "meeting")), ("email", ("邮件", "email", "mail")),
-                ("suggestions", ("建议", "suggest", "first")))
+#: 来源 id → 分区标题里的关键词（正则，对小写的标题）（只用来配色和图标；提示词模板是用户可改的，所以按词猜，猜不到就是 other）
+SOURCE_WORDS = (("sprint", r"sprint|迭代"), ("jira", r"jira|工单"),
+                ("pr", r"pull request|(?<![a-z])prs?(?![a-z])"),         # 单独的 PR / PRs；problem、priority 不算
+                ("slack", r"slack"), ("calendar", r"日程|日历|calendar|schedule|meeting"), ("email", r"邮件|email|mail"),
+                ("suggestions", r"建议|suggest|first"))
 _H3 = re.compile(r"<h3>(.*?)</h3>\n?", re.S)
 _TAG = re.compile(r"<[^>]+>")
 _STATUSES = ("connected", "needs-auth", "failed")
@@ -147,9 +148,6 @@ def generate_briefing(service_of: Callable[[], object]) -> Callable[[], str]:
             return "busy"
         return "started" if service.generate_now() else "failed"
     return run
-
-
-generate_work_briefing = generate_briefing      # 老名字
 
 
 def capture_composer(service) -> dict:
@@ -348,7 +346,7 @@ def usage(briefing: wb.Briefing) -> list[dict]:
 def source_of(title: str) -> str:
     """分区标题 → 来源 id（``SOURCE_WORDS`` 的第一个命中；都不中是 ``other``）。"""
     low = title.lower()
-    return next((source for source, words in SOURCE_WORDS if any(word in low for word in words)), "other")
+    return next((source for source, words in SOURCE_WORDS if re.search(words, low)), "other")
 
 
 def split_sections(rendered: str) -> list[dict]:

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Windows 通知中心里的通知（第一期只认 Slack）：读出来、合并、跳回去。
+"""Windows 通知中心里的通知：读出来、合并、跳回去。
 
 为什么要有它：Windows 一次只弹一条 toast，叠不起来，Slack 连着来几条就只剩最后一条；通知中心
-里虽然都在，但要先点开再找。灵动岛把它们按卡片铺开，点一条就跳到 Slack 里那条消息。
+里虽然都在，但要先点开再找。自家弹窗（``notification_toast``）把它们叠成卡片，点一条就跳到那条消息。
 
 三件事，三层：
 
@@ -11,7 +11,8 @@
   一个整数 id。它不给频道 id、消息时间戳，也不给 Slack 自己点击时用的启动参数。没有包身份
   的进程订阅不了变更事件（实测报「Element not found」），所以只能隔几秒读一次。
 - **合并**（``merge``，纯函数）：这次读到的是通知中心里**现有**的；用户在 Windows 那边划掉的、
-  我们这边跳过的会从里面消失，但卡片里还留着（``in_center=False``），只是跳不回原消息了。
+  我们这边跳过的会从里面消失，但名单里还留着（``in_center=False``）：弹窗卡片可能还在屏幕上，点了要知道
+  该不该再去通知中心里找。
 - **启动参数**（``launch_targets``，2026-10-26）：通知自己点开时用的参数（toast XML 根上的
   ``launch`` / ``activationType``）监听接口不给，但 Windows 的通知数据库
   （``%LOCALAPPDATA%\\Microsoft\\Windows\\Notifications\\wpndatabase.db``）里有，而且数据库的
@@ -30,7 +31,7 @@
   就再退一步：``slack://open?team=<id>`` 打开 Slack（team id 读 Slack 自己的 ``root-state.json``）。
 
 本模块不碰 Qt。所有 Windows 调用都设计成在工作线程里跑（WinRT 走 ``asyncio.run``，UIA 的 COM
-在线程里自己初始化）；缺包、非 Windows、没权限时读出来是空列表，不抛。
+在线程里自己初始化）；缺包、非 Windows、没权限时读出来是空列表，读取出错才抛（轮询服务接住，那一轮作废）。
 """
 
 from __future__ import annotations
@@ -195,11 +196,6 @@ class Notice:
     activation: str = ""     # 启动参数的类型：protocol / foreground / background；"none" = 查过没有；"" = 还没查
 
     @property
-    def source(self) -> str:
-        """同一来源归一组用的键（``source_key``）；空 = 不归组。"""
-        return source_key(self)
-
-    @property
     def launchable(self) -> bool:
         """能不经通知中心直接跳：协议型的启动参数（正常的 URI），或 Chrome 自己的启动参数。"""
         if self.activation == "protocol":
@@ -215,14 +211,6 @@ class Notice:
         if "chrome" in haystack:
             return "chrome"
         return "claude" if "claude" in haystack else "other"
-
-    @property
-    def sender(self) -> str:
-        return split_body(self.body)[0]
-
-    @property
-    def message(self) -> str:
-        return split_body(self.body)[1]
 
 
 def source_key(notice: Notice, stack: dict | None = None) -> str:
@@ -269,22 +257,23 @@ def split_body(body: str) -> tuple[str, str]:
     return match.group("sender").strip(), match.group("message").strip()
 
 
-def merge(known: Iterable[Notice], fresh: Iterable[Notice], *, keep: int,
-          hidden: Iterable[int] = ()) -> tuple[list[Notice], list[int]]:
+def merge(known: Iterable[Notice], fresh: Iterable[Notice], *, keep: int) -> tuple[list[Notice], list[int]]:
     """这次读到的（``fresh``，通知中心里现有的）并进已知的（``known``）。
 
-    返回 (新列表（新到旧，最多 ``keep`` 条）, 这次新出现的 uid)。已知但这次没读到的保留下来，
-    标成 ``in_center=False``；``hidden`` 里的（用户在卡片里移除过的）不再出现。
+    返回 (新列表（新到旧）, 这次新出现的 uid)。已知但这次没读到的保留下来，标成 ``in_center=False``。
+    ``keep`` 只裁已经离开通知中心的：还在里面的全部记着，忘掉一条下一轮就又当它是新的重读一遍。
     """
-    hidden_set = set(hidden)
-    fresh_by_uid = {n.uid: replace(n, in_center=True) for n in fresh if n.uid not in hidden_set}
-    known_list = [n for n in known if n.uid not in hidden_set]
-    known_uids = {n.uid for n in known_list}
-    merged = list(fresh_by_uid.values())
-    merged += [replace(n, in_center=False) for n in known_list if n.uid not in fresh_by_uid]
-    merged.sort(key=lambda n: (n.created, n.uid), reverse=True)
-    new_uids = [n.uid for n in fresh_by_uid.values() if n.uid not in known_uids]
-    return merged[:max(1, int(keep))], new_uids
+    known = list(known)
+    fresh_by_uid = {n.uid: replace(n, in_center=True) for n in fresh}
+    left = sorted((replace(n, in_center=False) for n in known if n.uid not in fresh_by_uid), key=_newest, reverse=True)
+    merged = [*fresh_by_uid.values(), *left[:max(0, int(keep) - len(fresh_by_uid))]]
+    merged.sort(key=_newest, reverse=True)
+    known_uids = {n.uid for n in known}
+    return merged, [uid for uid in fresh_by_uid if uid not in known_uids]
+
+
+def _newest(notice: Notice) -> tuple[float, int]:
+    return notice.created, notice.uid
 
 
 # ---------------------------------------------------------------- 启动参数（通知数据库的副本）
@@ -459,20 +448,17 @@ def read_toasts(fragments: Iterable[str], *, want_logos: Iterable[str] = (),
     """通知中心里现有的、应用名匹配的 toast，以及 ``want_logos`` 里那些应用的图标字节。
 
     ``known`` 是上一轮的结果：同一 id 直接复用，不再逐条取应用信息（一条约 10 ms，列表本身
-    才几十毫秒），启动参数也只给新来的查一次（``with_launch``）。在工作线程里调用（里面是 ``asyncio.run``）。不可用 / 没权限 / 出错都返回 ``([], {})``。
+    才几十毫秒），启动参数也只给新来的查一次（``with_launch``）。在工作线程里调用（里面是 ``asyncio.run``）。
+    不可用 / 没权限返回 ``([], {})``；读取出错就抛——「没读到」不能当成「通知中心里没有了」。
     """
     if _import_winrt() is None:
         return [], {}
-    try:
-        notices, logos = asyncio.run(_read_async(tuple(fragments), set(want_logos), {n.uid: n for n in known}))
-    except Exception:  # noqa: BLE001 - 读失败这一轮算空，下一轮再来
-        log.debug("通知中心：读取失败", exc_info=True)
-        return [], {}
+    notices, logos = asyncio.run(_read_async(tuple(fragments), set(want_logos), {n.uid: n for n in known}))
     return with_launch(notices), logos
 
 
 def remove_from_center(uid: int) -> bool:
-    """把一条从 Windows 通知中心里拿掉（用户在卡片里「移除」时顺手同步）。"""
+    """把一条从 Windows 通知中心里拿掉（跳过去之后，像系统自己点开那样）。"""
     mods = _import_winrt()
     if mods is None:
         return False

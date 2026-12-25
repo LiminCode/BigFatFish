@@ -22,8 +22,8 @@ _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _ITEM = re.compile(r"^(\s*)(?:([-*])|(\d{1,3})[.)])\s+(.*)$")
 _CODE = re.compile(r"`([^`\n]+)`")
 # 链接文字里允许一层方括号（日历事件的标题常是「[Daily] …」）：``[[Daily] 标题](https://…)``
-_LINK = re.compile(r"\[((?:[^\[\]\n]|\[[^\[\]\n]*\])+)\]\((https?://[^\s)]+)\)")
-_BARE_URL = re.compile(r"(?<![\w\"'=/(])https?://[^\s<>()\"']+")
+_LINK = re.compile(r"\[((?:[^\[\]\n]|\[[^\[\]\n]*\])+)\]\((https?://[^\s)\x00]+)\)")
+_BARE_URL = re.compile(r"(?<![\w\"'=/(])https?://[^\s<>()\"'\x00]+")
 _BOLD = re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*")
 _STARS = re.compile(r"^(★{1,3})\s*")
 _HOLD = "\x00%d\x00"
@@ -64,8 +64,6 @@ def render(text: str, *, bug_mark: str = "") -> str:
         line = raw.rstrip()
         if not line.strip():
             flush_paragraph()
-            if not lists:
-                continue
             continue                         # 列表中间的空行不算结束：下一行决定
         heading = _HEADING.match(line)
         if heading is not None:
@@ -129,7 +127,9 @@ def linkify(text: str) -> str:
 
 
 def _inline(text: str) -> str:
-    """行内：先把代码和链接摘出来占位（里面的东西不再被别的规则碰），转义，再放回去。"""
+    """行内：先把代码和链接摘出来占位（里面的东西不再被别的规则碰），转义，再放回去。
+
+    链接文字里可以有代码：那一块已经是占位了，链接摘出来时原样带着它，所以放回去要一直放到没有占位为止。"""
     held: list[str] = []
 
     def hold(piece: str) -> str:
@@ -140,18 +140,22 @@ def _inline(text: str) -> str:
         return hold(f'<code class="chip">{html.escape(match.group(1))}</code>')
 
     def link(match: re.Match) -> str:
-        return hold(_anchor(match.group(2), _inline(match.group(1))))
+        return hold(_anchor(match.group(2), styled(match.group(1))))
 
     def bare(match: re.Match) -> str:
         url = match.group(0).rstrip(".,;:!?，。；：")
         return hold(_anchor(url, html.escape(url))) + html.escape(match.group(0)[len(url):])
 
-    text = _CODE.sub(code, text)
+    def styled(piece: str) -> str:
+        return _BOLD.sub(r"<strong>\1</strong>", html.escape(piece, quote=False))
+
+    text = _CODE.sub(code, text.replace("\x00", ""))
     text = _LINK.sub(link, text)
     text = _BARE_URL.sub(bare, text)
-    text = html.escape(text, quote=False)
-    text = _BOLD.sub(r"<strong>\1</strong>", text)
-    return _HOLD_RE.sub(lambda m: held[int(m.group(1))], text)
+    text = styled(text)
+    while _HOLD_RE.search(text):
+        text = _HOLD_RE.sub(lambda m: held[int(m.group(1))], text)
+    return text
 
 
 def _anchor(url: str, inner: str) -> str:

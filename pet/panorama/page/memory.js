@@ -3,13 +3,15 @@
 
    数据在图里（G.memory，由 sources.memory_view 配好了文字），这里只管画，不向服务要东西。
    带 view 的条目能点「查看」：交给 openFile（文件查看面板）；离线快照没有服务，openFile 是空的，就不给按钮。
-   名字和说明都是别人写的文字：一律转义。 */
+   名字和说明都是别人写的文字：一律转义。
+
+   图每重画一次，interact() 就换一个新的 memory()；面板可能正开着，所以「只看有标记的」记在面板元素上，新的一个接过来、马上按新数据画。 */
 import {esc} from './util.js';
 
 export function memory(G, S, on, openFile) {
 const box = document.getElementById('memory');
 const sides = (G.memory || {}).sides || [];
-let only = false;
+let only = box.dataset.only === '1';
 const keep = row => !only || (row.flags || []).length > 0;
 const marks = row => (row.flags || []).map(f => `<i class="flag f-${esc(f.kind)}" title="${esc(f.tip)}">${esc(f.label)}</i>`).join('');
 const peek = (row, title) => row.view && openFile
@@ -28,12 +30,15 @@ function column(side) {
     (side.truncated ? `<p class="hint">${esc(S.memory_truncated)}</p>` : '') + `</section>`;
 }
 function draw() {
+  const before = box.querySelector('.mbody'), top = before ? before.scrollTop : 0;
+  box.dataset.only = only ? '1' : '';
   box.innerHTML = `<div class="sheet"><header><b>${esc(S.memory_title)}</b>` +
     `<button class="btn" data-only="1">${esc(only ? S.memory_all : S.memory_only_flagged)}</button>` +
     `<button class="btn" data-close="1">${esc(S.viewer_close)}</button></header>` +
     `<p class="mnote">${esc(S.memory_note)}</p><div class="mbody">${sides.map(column).join('') || `<p class="hint">${esc(S.memory_empty)}</p>`}</div></div>`;
+  const body = box.querySelector('.mbody'); if (body) body.scrollTop = top;
 }
-function open(flagged) { only = !!flagged; box.hidden = false; draw(); }
+function open() { only = false; box.hidden = false; draw(); }
 function close() { box.hidden = true; box.innerHTML = ''; }
 box.addEventListener('click', ev => {
   if (ev.target === box || ev.target.closest('[data-close]')) return close();
@@ -41,5 +46,6 @@ box.addEventListener('click', ev => {
   const see = ev.target.closest('[data-store]'); if (see && openFile) openFile(see.dataset.store, see.dataset.title, see.dataset.path); }, on);
 /* Esc 一次只关最上面那一层：文件查看面板先处理并标记了这次按键，这里就不动 */
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !box.hidden && !ev.defaultPrevented) { ev.preventDefault(); close(); } }, on);
-return {open, close};
+if (box.hidden === false) draw();
+return {open};
 }
