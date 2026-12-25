@@ -49,7 +49,7 @@ class _World:
         return self.prepare_ok
 
     def _nudge(self, row, waited, sentence):
-        self.nudges.append((row["sessionId"], round(waited), sentence))
+        self.nudges.append((row["sessionId"], None if waited is None else round(waited), sentence))
         return self.nudge_spoke
 
     def _speak(self, text):
@@ -82,10 +82,10 @@ def test_a_session_left_waiting_is_called_out_within_seconds_once():
     world.after(wc.GRACE - 0.5)
     assert world.spoken == [], "留几秒：同时答完的合成一句、那句话也来得及备好"
     world.after(0.5)
-    assert world.spoken == ["改登录，等你回复"]
+    assert world.spoken == ["改登录，刚刚完成，等你回复"]
 
     world.after(300)
-    assert world.spoken == ["改登录，等你回复"], "同一次等待不重复念"
+    assert world.spoken == ["改登录，刚刚完成，等你回复"], "同一次等待不重复念"
     assert not world.callout.is_armed(), "没有还没念的，就不再空转"
 
 
@@ -93,7 +93,7 @@ def test_an_approval_prompt_says_it_is_waiting_for_approval():
     world = _World()
     world.set(_s(phase="waiting", title="迁移数据库"))
     world.after(wc.GRACE)
-    assert world.spoken == ["迁移数据库，等你批准"]
+    assert world.spoken == ["迁移数据库，刚刚停下，等你批准"]
 
 
 def test_nothing_is_said_while_the_human_is_still_there_and_it_catches_them_leaving_later():
@@ -111,7 +111,7 @@ def test_nothing_is_said_while_the_human_is_still_there_and_it_catches_them_leav
 
     world.away = True
     world.after(wc.RECHECK)
-    assert world.spoken == ["改登录，等你回复"]
+    assert world.spoken == ["改登录，刚刚完成，等你回复"]
 
 
 def test_replying_in_time_cancels_it_and_the_next_finish_starts_over():
@@ -128,7 +128,7 @@ def test_replying_in_time_cancels_it_and_the_next_finish_starts_over():
     world.after(wc.GRACE - 1)
     assert world.spoken == []
     world.after(1)
-    assert world.spoken == ["改登录，等你回复"]
+    assert world.spoken == ["改登录，刚刚完成，等你回复"]
 
 
 def test_looking_at_the_session_or_closing_it_cancels_it():
@@ -144,7 +144,7 @@ def test_a_quiet_wait_is_never_called_out_and_starts_when_its_row_says():
     world = _World()
     world.set({**_s("A"), "quiet": True, "since": world.now - 5000}, _s("B", title="查日志"))
     world.after(wc.GRACE)
-    assert world.spoken == ["查日志，等你回复"], "只念不安静的那个"
+    assert world.spoken == ["查日志，刚刚完成，等你回复"], "只念不安静的那个"
     assert world.callout._waits[("claude", "A")].since == world.now - wc.GRACE - 5000
 
     later = _World()
@@ -176,12 +176,15 @@ def test_a_session_adopted_while_already_working_is_not_an_instruction():
 
 
 def test_the_bubble_says_how_long_in_minutes_hours_or_days():
-    assert wc.waited_text("改登录", 20) == "下一个：改登录，刚答完"
+    assert wc.waited_text("改登录", 20) == "下一个：改登录，刚刚完成"
+    assert wc.waited_text("改登录", 20, "waiting") == "下一个：改登录，刚刚停下，等你批准"
     assert wc.waited_text("改登录", 6 * 60 + 5) == "下一个：改登录，等了 6 分钟"
     assert wc.waited_text("改登录", 119 * 60) == "下一个：改登录，等了 119 分钟"
     assert wc.waited_text("改登录", 5 * 3600 + 100) == "下一个：改登录，等了 5 小时"
     assert wc.waited_text("改登录", 47 * 3600) == "下一个：改登录，等了 47 小时"
     assert wc.waited_text("改登录", 1292986) == "下一个：改登录，等了 14 天", "恢复出来的等待可以是两周前的：不写成两万多分钟"
+    assert wc.waited_text("改登录", None) == "下一个：改登录，之前就完成了，等你回复", "不知道从什么时候等起：不编一个时间"
+    assert wc.waited_text("改登录", None, "waiting") == "下一个：改登录，之前就停下了，等你批准"
 
 
 def test_several_waiting_sessions_become_one_sentence():
@@ -191,11 +194,11 @@ def test_several_waiting_sessions_become_one_sentence():
     world.now += 1.5                          # 乙晚一秒半答完：还在同一个窗口里
     world.set(_s("A", title="甲"), _s("B", phase="waiting", title="乙"))
     world.after(wc.GRACE)
-    assert world.spoken == ["2 个对话在等你"]
+    assert world.spoken == ["2 个对话刚刚停下，都在等你"]
 
     world.set(_s("A", title="甲"), _s("B", phase="waiting", title="乙"), _s("C", title="丙"))
     world.after(wc.GRACE)
-    assert world.spoken == ["2 个对话在等你", "丙，等你回复"]
+    assert world.spoken == ["2 个对话刚刚停下，都在等你", "丙，刚刚完成，等你回复"]
 
 
 def test_do_not_disturb_or_a_hidden_fish_holds_it_back_until_lifted():
@@ -208,7 +211,7 @@ def test_do_not_disturb_or_a_hidden_fish_holds_it_back_until_lifted():
 
     world.muted = False
     world.after(5)
-    assert world.spoken == ["改登录，等你回复"]
+    assert world.spoken == ["改登录，之前就完成了，还在等你回复"], "压了一分多钟才念：不能说成刚刚完成"
 
 
 def test_switched_off_it_stays_silent_and_does_not_tick():
@@ -222,7 +225,7 @@ def test_switched_off_it_stays_silent_and_does_not_tick():
     world.callout.sync()
     assert world.callout.is_armed()
     world.after(5)
-    assert world.spoken == ["改登录，等你回复"], "它已经等了一分多钟"
+    assert world.spoken == ["改登录，之前就完成了，还在等你回复"], "它已经等了一分多钟"
 
 
 def test_switching_it_off_stops_the_ticking_at_the_next_check():
@@ -238,7 +241,7 @@ def test_the_configured_seconds_are_how_long_without_input_counts_as_away():
     world = _World(seconds=120.0)
     world.set(_s())
     world.after(wc.GRACE)
-    assert world.spoken == ["改登录，等你回复"] and world.away_limits == [120.0]
+    assert world.spoken == ["改登录，刚刚完成，等你回复"] and world.away_limits == [120.0]
 
 
 def test_the_timer_is_set_for_the_moment_something_is_due_and_stops_when_nothing_is():
@@ -274,7 +277,7 @@ def test_the_real_timer_speaks_without_waiting_for_a_tick(monkeypatch):
     callout.sync()
     QTimer.singleShot(10_000, loop.quit)            # 宽预算：慢机器上也不赌时序
     loop.exec()
-    assert spoken and spoken[0][0] == "改登录，等你回复"
+    assert spoken and spoken[0][0] == "改登录，刚刚完成，等你回复"
     assert spoken[0][1] - started < 3.0, "到点就念，不是下一个 5 秒的整点"
 
 
@@ -284,21 +287,22 @@ def test_a_failed_speak_is_not_retried_every_tick():
     world.set(_s())
     world.after(wc.GRACE)
     world.after(30)
-    assert world.spoken == ["改登录，等你回复"] and not world.callout.is_armed()
+    assert world.spoken == ["改登录，刚刚完成，等你回复"] and not world.callout.is_armed()
 
 
 # ---------------------------------------------------------------- 预先合成：到用时立即出声
 
 def test_a_new_wait_has_its_sentence_prepared_once_so_it_can_be_spoken_instantly():
     world = _World()
+    world.away = False                            # 人在窗口前：还没念，那句话之后还用得上
     world.set(_s(title="改登录"))
-    assert world.prepared == ["改登录，等你回复"]
+    assert world.prepared == ["改登录，刚刚完成，等你回复"]
     world.set(_s(title="改登录"))                 # 清单又变了一次，句子没变：不重复合成
     world.after(5)
-    assert world.prepared == ["改登录，等你回复"]
+    assert world.prepared == ["改登录，刚刚完成，等你回复"]
 
     world.set(_s(title="改登录页面"))             # 标题晚到 / 改了：新句子再备一次
-    assert world.prepared == ["改登录，等你回复", "改登录页面，等你回复"]
+    assert world.prepared == ["改登录，刚刚完成，等你回复", "改登录页面，刚刚完成，等你回复"]
 
 
 def test_a_busy_voice_channel_is_asked_again_shortly():
@@ -308,23 +312,24 @@ def test_a_busy_voice_channel_is_asked_again_shortly():
     world.set(_s())
     assert world.callout.next_check_ms() == int(wc.PREPARE_RETRY * 1000), "通道在忙：很快再问，不等 5 秒一跳"
     world.after(wc.PREPARE_RETRY)
-    assert world.prepared == ["改登录，等你回复"] * 2
+    assert world.prepared == ["改登录，刚刚完成，等你回复"] * 2
     world.prepare_ok = True
     world.after(wc.PREPARE_RETRY)
-    assert world.callout.next_check_ms() is None
+    assert world.callout.next_check_ms() > wc.PREPARE_RETRY * 1000, "备好了就不再问，睡到该备「下一个」那句的时候"
     world.after(wc.PREPARE_RETRY)
-    assert world.prepared == ["改登录，等你回复"] * 3, "备好了就不再问"
+    assert world.prepared == ["改登录，刚刚完成，等你回复"] * 3
 
 
 def test_a_fresh_finish_is_prepared_before_the_backlog_of_restored_waits():
     """启动时恢复出一串等你回复（安静的、几天前的）；这时刚答完的那个要先备好——几秒后就要念它。"""
     world = _World()
+    world.next_on = True
     world.prepare_ok = False                      # 通道一次只接一句：每次检查只问到第一句
     old = [{**_s(f"R{i}", title=f"旧{i}"), "quiet": True, "since": world.now - 9000 + i} for i in range(5)]
     world.set(*old)
     world.prepared.clear()
     world.set(*old, _s("N", title="新的"))
-    assert world.prepared == ["新的，等你回复"]
+    assert world.prepared == ["新的，刚刚完成，等你回复"]
 
 
 def test_nothing_is_prepared_while_both_features_are_off():
@@ -333,7 +338,7 @@ def test_nothing_is_prepared_while_both_features_are_off():
     assert world.prepared == []
     world.next_on = True                          # 只开「下一个」也要备：它出声靠的就是这份
     world.callout.sync()
-    assert world.prepared == ["改登录，等你回复"]
+    assert world.prepared == ["改登录，刚刚完成，等你回复"]
 
 
 # ---------------------------------------------------------------- 下一个：你刚发出指令，别的对话在等
@@ -358,7 +363,7 @@ def _prompt_in_c(world):
 def test_sending_a_prompt_while_others_wait_points_at_the_one_waiting_longest():
     world = _nudging_world()
     _prompt_in_c(world)
-    assert world.nudges == [("A", 90, "甲，等你回复")], "等得最久的那个，连同它等了多少秒和要念的那句"
+    assert world.nudges == [("A", 90, "下一个：甲，之前就完成了，等你回复")], "等得最久的那个，连同它等了多少秒和要念的那句"
 
 
 def test_each_wait_is_pointed_at_once_and_the_next_prompt_moves_on_to_the_next_one():
@@ -379,7 +384,7 @@ def test_a_nudge_that_was_spoken_counts_as_the_one_callout_for_that_wait():
     world.nudge_spoke = True
     _prompt_in_c(world)
     world.after(600)
-    assert world.spoken == ["乙，等你回复"], "甲已经念过了（发指令那一刻），之后只剩乙"
+    assert world.spoken == ["乙，之前就完成了，还在等你回复"], "甲已经念过了（发指令那一刻），之后只剩乙"
 
 
 def test_a_nudge_that_was_only_a_bubble_leaves_the_callout_in_place():
@@ -413,18 +418,177 @@ def test_nobody_else_waiting_or_the_feature_off_means_no_nudge():
     assert off.nudges == []
 
 
+# ---------------------------------------------------------------- 只凭这一句分清「刚刚完成」和「早就在等的下一个」
+
+def test_the_conversation_that_just_finished_and_the_next_one_that_waited_long_sound_different():
+    """用户 2026-12-25：答完一个对话，马上听到「某某，等你回复」，以为它刚完成；其实它是等了很久的下一个。"""
+    world = _nudging_world()
+    world.set(_s("C", phase="working", title="丙"), _s("A", title="甲"), _s("B", title="乙"))
+    (_sid, _waited, next_up), = world.nudges
+    finished = _World()
+    finished.set(_s("A", title="甲"))
+    finished.after(wc.GRACE)
+    assert finished.spoken == ["甲，刚刚完成，等你回复"]
+    assert next_up == "下一个：甲，之前就完成了，等你回复"
+
+
+def test_another_one_finishing_just_as_you_reply_is_said_to_have_just_finished():
+    """答完丙的同时甲刚好完成：它确实是刚刚完成的，就照实说，不说「之前」。"""
+    world = _World(enabled=False)
+    world.next_on = True
+    world.set(_s("C", title="丙"))
+    world.set(_s("C", title="丙"), _s("A", title="甲"))
+    world.now += 2
+    world.set(_s("C", phase="working", title="丙"), _s("A", title="甲"))
+    assert world.nudges == [("A", 2, "甲，刚刚完成，等你回复")]
+    assert "甲，刚刚完成，等你回复" in world.prepared, "这一句已经为它备过：能立即出声"
+
+
+def test_replying_while_one_waited_long_and_another_just_finished_names_each_correctly():
+    """答完丙的同一刻乙刚完成，甲早就在等：先提的是甲（下一个、之前），几秒后乙自己那句说的是刚刚。"""
+    world = _World()
+    world.next_on = world.nudge_spoke = True
+    world.away = False                                          # 人在窗口前：甲完成时没念
+    world.set(_s("C", title="丙"), _s("A", title="甲"))
+    world.now += 1200
+    world.set(_s("C", phase="working", title="丙"), _s("A", title="甲"), _s("B", title="乙"))
+    assert world.nudges == [("A", 1200, "下一个：甲，之前就完成了，等你回复")]
+    world.away = True
+    world.after(wc.GRACE)
+    assert world.spoken == ["乙，刚刚完成，等你回复"]
+
+
+def test_leaving_long_after_it_finished_does_not_claim_it_just_finished():
+    """完成时人在窗口前，二十分钟后才走开：念的是「之前就完成了」。等批准的同理。"""
+    for phase, sentence in (("review", "甲，之前就完成了，还在等你回复"), ("waiting", "甲，之前就停下了，还在等你批准")):
+        world = _World()
+        world.away = False
+        world.set(_s("A", phase=phase, title="甲"))
+        world.after(1200)
+        world.away = True
+        world.after(wc.RECHECK)
+        assert world.spoken == [sentence]
+
+
+def test_an_approval_that_waited_long_is_named_as_the_next_one_too():
+    world = _World(enabled=False)
+    world.next_on = True
+    world.set(_s("C", phase="resting", title="丙"), _s("A", phase="waiting", title="甲"))
+    world.now += 300
+    world.set(_s("C", phase="working", title="丙"), _s("A", phase="waiting", title="甲"))
+    assert world.nudges == [("A", 300, "下一个：甲，之前就停下了，等你批准")]
+
+
+def test_several_at_once_only_say_just_now_when_all_of_them_are():
+    world = _World()
+    world.away = False
+    world.set(_s("A", title="甲"))
+    world.now += 1200
+    world.set(_s("A", title="甲"), _s("B", title="乙"))
+    world.away = True
+    world.after(wc.GRACE)
+    assert world.spoken == ["2 个对话在等你"], "一个早就在等、一个刚完成：不说「刚刚」"
+
+
+def test_after_a_restart_the_wait_still_starts_where_the_record_says():
+    """恢复出来的等待从记录的时刻算起：三天前的说「之前」；重启前半分钟内刚完成的说「刚刚」。"""
+    for age, sentence in ((3 * 86400, "下一个：甲，之前就完成了，等你回复"), (30, "甲，刚刚完成，等你回复")):
+        world = _World()
+        world.next_on = True
+        old = {**_s("A", title="甲"), "quiet": True, "since": world.now - age}
+        world.set(old, _s("C", phase="resting", title="丙"))
+        world.set(old, _s("C", phase="working", title="丙"))
+        assert world.nudges == [("A", age, sentence)]
+
+
+@pytest.mark.parametrize("row, sentence", [
+    ({**_s("A", phase="waiting", title="甲"), "adopted": True}, "下一个：甲，之前就停下了，等你批准"),
+    ({**_s("A", title="甲"), "quiet": True, "since": None}, "下一个：甲，之前就完成了，等你回复"),
+])
+def test_a_wait_whose_start_is_unknown_never_claims_just_now(row, sentence):
+    """认领进来时就停着等批准的、恢复出来却没有时刻的：起点不知道，不能当成此刻才开始，也不报一个编出来的时长。"""
+    world = _World(enabled=False)
+    world.next_on = True
+    world.set(_s("C", phase="resting", title="丙"))
+    world.set(row, _s("C", phase="resting", title="丙"))
+    world.set(row, _s("C", phase="working", title="丙"))
+    assert world.nudges == [("A", None, sentence)]
+
+
+def test_an_adopted_approval_is_called_out_as_already_waiting():
+    world = _World()
+    world.set({**_s("A", phase="waiting", title="甲"), "adopted": True})
+    world.after(wc.GRACE)
+    assert world.spoken == ["甲，之前就停下了，还在等你批准"]
+
+
+def test_a_finish_seen_on_an_adopted_conversation_is_still_a_fresh_one():
+    """认领来的对话在我们眼前干完活：起点看见了，照说「刚刚」。"""
+    world = _World()
+    world.set({**_s("A", phase="working", title="甲"), "adopted": True})
+    world.now += 100
+    world.set({**_s("A", title="甲"), "adopted": True})
+    world.after(wc.GRACE)
+    assert world.spoken == ["甲，刚刚完成，等你回复"]
+
+
+def test_the_next_up_sentence_is_ready_before_the_wait_stops_counting_as_just_now():
+    """「下一个」只播备好的音频：跨过一分钟之前就把「之前就完成了」那句备好，跨过去那一刻不会只剩气泡。"""
+    world = _World(enabled=False)
+    world.next_on = True
+    world.set(_s("A", title="甲"))
+    assert world.prepared == ["甲，刚刚完成，等你回复"]
+    lead = wc.JUST_NOW - wc.PREPARE_LEAD
+    assert world.callout.next_check_ms() == int(lead * 1000), "单发定时器定在该备下一句的那一刻，不轮询"
+    world.after(lead)
+    assert world.prepared == ["甲，刚刚完成，等你回复", "下一个：甲，之前就完成了，等你回复"]
+    assert not world.callout.is_armed()
+
+
+def test_the_next_up_sentence_is_not_synthesized_when_it_will_never_be_spoken():
+    """每一句合成都可能要付费：「下一个」关着、或者这次等待已经念过了，就不备那一句。"""
+    off = _World()
+    off.away = False
+    off.set(_s("A", title="甲"))
+    off.after(300)
+    assert off.prepared == ["甲，刚刚完成，等你回复"]
+    said = _World()
+    said.next_on = True
+    said.set(_s("A", title="甲"))
+    said.after(wc.GRACE)
+    said.after(300)
+    assert said.spoken and said.prepared == ["甲，刚刚完成，等你回复"] and not said.callout.is_armed()
+
+
+def test_english_tells_the_two_apart_as_well():
+    from pet import i18n
+
+    before = i18n.current_language()
+    i18n.set_language("en")
+    try:
+        world = _nudging_world()
+        world.set(_s("C", phase="working", title="c"), _s("A", title="login"), _s("B", title="logs"))
+        fresh = _World()
+        fresh.set(_s("A", title="login"))
+        fresh.after(wc.GRACE)
+        assert fresh.spoken == ["login just finished and is waiting for your reply"]
+        assert world.nudges[0][2] == "Next up: login. It finished earlier and is waiting for your reply"
+    finally:
+        i18n.set_language(before)
+
+
 # ---------------------------------------------------------------- 念什么
 
 def test_an_untitled_session_is_named_by_its_folder_then_generically_never_by_its_id():
     world = _World()
     world.set(_s(title="", project="web"))
     world.after(wc.GRACE)
-    assert world.spoken == ["web，等你回复"]
+    assert world.spoken == ["web，刚刚完成，等你回复"]
 
     other = _World()
     other.set(_s(sid="0f3a9c1e-77", title="", project=""))
     other.after(wc.GRACE)
-    assert other.spoken == ["有个对话，等你回复"], "十六进制的会话号念出来没人听得懂"
+    assert other.spoken == ["有个对话，刚刚完成，等你回复"], "十六进制的会话号念出来没人听得懂"
 
 
 def test_a_long_title_is_cut_for_speech():
@@ -432,7 +596,7 @@ def test_a_long_title_is_cut_for_speech():
     world.set(_s(title="很" * 200))
     world.after(wc.GRACE)
     (sentence,) = world.spoken
-    assert sentence == "很" * wc.NAME_MAX + "，等你回复"
+    assert sentence == "很" * wc.NAME_MAX + "，刚刚完成，等你回复"
 
 
 # ---------------------------------------------------------------- 人在不在
@@ -636,5 +800,5 @@ def test_the_shell_points_at_the_next_session_with_a_bubble_that_jumps_and_speak
 
     ready["ok"] = True
     assert shell.push_next_waiting(row, 20.0, "改登录，等你回复") is True
-    assert overlay.bubbles[-1][0] == "下一个：改登录，刚答完"
+    assert overlay.bubbles[-1][0] == "下一个：改登录，刚刚完成"
     assert asked == ["改登录，等你回复"] * 2

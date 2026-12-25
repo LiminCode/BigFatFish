@@ -737,7 +737,7 @@ class AppShell:
         return bool(link.get("waiting_next_enabled", False)) if isinstance(link, dict) else False
 
     def prepare_waiting_sentence(self, sentence: str = "") -> bool:
-        """把一句「某某，等你回复」先合成进语音缓存（不出声），到用时才能立即念出来。"""
+        """把一句「某某，刚刚完成，等你回复」先合成进语音缓存（不出声），到用时才能立即念出来。"""
         try:
             channel = self.ensure_audio_channel()
             if channel is None:
@@ -749,8 +749,8 @@ class AppShell:
             logging.exception("会话等你：预先合成失败")
             return False
 
-    def push_next_waiting(self, row: dict, waited: float, sentence: str = "") -> bool:
-        """人刚发出一条指令，而 ``row`` 这个对话已经等了 ``waited`` 秒：冒一个气泡说下一个是它，点气泡跳过去。
+    def push_next_waiting(self, row: dict, waited: float | None, sentence: str = "") -> bool:
+        """人刚发出一条指令，而 ``row`` 这个对话已经等了 ``waited`` 秒（None = 不知道从什么时候等起）：冒一个气泡说下一个是它，点气泡跳过去。
 
         ``sentence`` 是要念的那句；只有它的音频已经备好才念（立即出声），没备好、要闭嘴或为空就只有气泡。
         返回有没有出声。"""
@@ -760,7 +760,7 @@ class AppShell:
         from .waiting_callout import display_name, waited_text
 
         key = (str(row.get("agent") or ""), str(row.get("sessionId") or ""))
-        text = waited_text(display_name(row), waited)
+        text = waited_text(display_name(row), waited, str(row.get("phase") or ""))
 
         def jump() -> None:
             actions = getattr(shell, "session_actions", None)
