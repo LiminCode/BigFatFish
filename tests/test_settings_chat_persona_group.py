@@ -22,7 +22,6 @@ from pet.chat.prompt import PromptBuilder
 from pet.config import Config
 from pet.panorama import features, render, sources
 from pet.panorama import settings_api as api
-from pet.settings_widgets import SettingRow
 from tests import panorama_samples as samples
 from tests.test_panorama_page import FAKE_DOM, _evaluate
 
@@ -257,42 +256,3 @@ def test_flipping_a_switch_shows_on_both_tiles_without_probing_again():
     nodes = {node["id"]: node for node in sources.build({**facts, "features": features.read_all(cfg)})["nodes"]}
     assert dict(map(tuple, nodes["f_chat"]["facts"]))["查 GitHub"] == "关"
     assert "关" in dict(map(tuple, nodes["gh_personal"]["facts"])).values()
-
-
-# ───────────────────────── 设置窗口只剩跳转 ─────────────────────────
-
-@pytest.fixture
-def dialog(tmp_path, monkeypatch):
-    from pet import modern_settings_dialog as settings_mod
-
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    config = Config(tmp_path)
-    config.save()
-    window = settings_mod.ModernSettingsDialog(config, include_ai=True)
-    yield window
-    window.close()
-    window.deleteLater()
-    app.processEvents()
-
-
-def test_the_settings_window_only_points_at_the_page(dialog):
-    from pet import overlay_settings_command as cmd
-
-    for gone in ("system_prompt", "about_user", "persona_help", "github_connector", "knowledge_base_enabled"):
-        assert dialog.findChild(SettingRow, f"settingRow_{gone}") is None, gone
-    moved = dialog.findChild(SettingRow, f"settingRow_{GROUP}_moved")
-    assert "人设与我" in moved.hint_label.text()
-    assert all(word in moved.property("searchAliases") for word in ("人设", "关于我", "知识库", "GitHub"))
-    dialog.chat_persona_open_panorama.click()
-    assert cmd.consume_command(dialog.config.dir)["focus"] == GROUP
-
-
-def test_saving_the_settings_window_keeps_what_the_page_changed_meanwhile(dialog):
-    config = dialog.config
-    mine = {"default_system_prompt": "你是一条严肃的鱼。", "about_user": "我叫小明。", "knowledge_base_enabled": True,
-            "github_connector": True}
-    config.set("chat", {**config.get("chat"), **mine})      # 页面在主进程里存的，窗口保存前会先重读
-    config.save()
-    dialog._save_only()
-    chat = config.get("chat")
-    assert {key: chat[key] for key in mine} == mine

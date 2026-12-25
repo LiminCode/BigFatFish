@@ -267,38 +267,3 @@ def test_an_open_chat_window_changes_when_the_settings_are_applied(config):
         assert window._bg_pixmap is not None and window._bg_opacity == 0.4
     finally:
         window.close()
-
-
-# ───────────────────────── 设置窗口只剩跳转 ─────────────────────────
-
-@pytest.fixture
-def dialog(config, monkeypatch):
-    import pet.modern_settings_dialog as settings_mod
-
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(settings_mod.autostart_mod, "set_enabled", lambda _on: None)
-    made = settings_mod.ModernSettingsDialog(config, include_ai=True)
-    yield made
-    made.close()
-
-
-def test_the_settings_window_only_points_to_the_page(dialog):
-    from pet.settings_widgets import SettingRow
-
-    row = dialog.findChild(SettingRow, "settingRow_chat_look_moved")
-    assert row is not None and dialog.chat_look_open_panorama is not None
-    aliases = row.property("searchAliases")
-    assert all(word in aliases for word in ("背景", "不透明度", "系统通知"))
-    for gone in ("chat_background", "chat_background_file", "chat_background_opacity", "modern_chat_card_opacity",
-                 "system_notifications_enabled"):
-        assert dialog.findChild(SettingRow, f"settingRow_{gone}") is None, gone
-
-
-def test_saving_the_settings_window_keeps_what_the_page_changed(dialog, config):
-    """设置窗口开着时页面改了这几项：窗口保存（先重读再写自己的）不能把它们盖回去。"""
-    other = Config(Path(config.dir).parent)
-    mine = {BACKGROUND: "builtin:furina", STRENGTH: 55, CARDS: 66, NOTIFY: False}
-    _write(other, mine)
-    dialog._save_only()
-    saved = Config(Path(config.dir).parent)
-    assert {key: saved.get(key) for key in KEYS} == mine

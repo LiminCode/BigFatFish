@@ -741,7 +741,7 @@ def test_settings_roundtrip_todo_prefs(tmp_path):
 
         row = dialog.findChild(SettingRow, "settingRow_todo_reminder_enabled")
         assert row is not None
-        assert section_title(row) == "待办提醒"  # 显式 claim，不落「待分类」
+        assert section_title(row) == "待办提醒"
     finally:
         dialog.deleteLater()
 

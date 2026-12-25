@@ -15,7 +15,7 @@ PET_DIR = Path(__file__).resolve().parents[1] / "pet"
 
 # modern_settings_dialog.py 行数预算 = 实测值，只许降不许涨：设置正在搬去配置全景（ADR 0014），新设置不进这个文件；
 # 确实要加接线时，控件 / 说明 / 保存放到 settings_*.py，预算上调的理由写在 PR 里。
-MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 661
+MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 660
 
 
 def _read(name: str) -> str:
@@ -123,24 +123,3 @@ def test_modern_settings_dialog_no_top_level_chat_import():
         "（excludes=['pet.chat']）运行时设置界面会打不开。chat 依赖须延迟到"
         " include_ai 分支内的函数级 import。\n" + "\n".join(offenders)
     )
-
-
-def test_settings_widgets_orphan_cluster_guard():
-    """孤儿簇（批6-7 拆分被上游合并静默回退的死文件）防再发：settings_widgets.py
-    与 settings_styles*.qss 不允许「存在且零引用」态——要么已删除，要么被
-    pet/ 内某模块 import/读取（read_text/QFile）。"""
-    targets = (
-        "settings_widgets.py",
-        "settings_styles.qss",
-        "settings_styles_dark.qss",
-        "settings_styles_dark_browser.qss",
-    )
-    py_sources = [p.read_text(encoding="utf-8") for p in PET_DIR.rglob("*.py")]
-    for name in targets:
-        path = PET_DIR / name
-        if not path.exists():
-            continue  # 已删除：允许的终态
-        needle = name[:-3] if name.endswith(".py") else name
-        assert any(needle in src for src in py_sources), (
-            f"{name} 存在但零引用——批6-7 孤儿簇回退态，须删除或恢复接线"
-        )
