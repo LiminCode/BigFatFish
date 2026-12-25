@@ -438,7 +438,7 @@ class SlotSettingsMixin:
     def _consume_settings_command(self) -> None:
         """消费一条设置进程指令（幂等；无指令 = 空转）。
 
-        指令语义：``target`` 为空 = 退出全部子肥鱼（设置页「一键退出子肥鱼」）；
+        指令语义：``target`` 为空 = 退出全部子肥鱼（设置页「收起子肥鱼」）；
         否则只退那个 slot 身份（身份已不在活跃清单 = 空操作，只留日志）。
         """
         config_dir = self._spawn_config_dir()
@@ -466,7 +466,7 @@ class SlotSettingsMixin:
         if sprite is None:
             logging.info("overlay: 指令目标 slot-%s 已不在活跃清单，跳过", target)
             return
-        logging.info("overlay: 收到设置进程指令 → 退出子肥鱼 slot-%s", target)
+        logging.info("overlay: 收到设置进程指令 → 收起子肥鱼 slot-%s", target)
         self.exit_pet(sprite)
 
     def _teardown_settings_command_watch(self) -> None:

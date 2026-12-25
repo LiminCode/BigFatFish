@@ -5,7 +5,7 @@
 - 界面语言是 English 时，新版 / 旧版两种模板的右键菜单（含所有子菜单与置灰提示）没有中文，只剩彩蛋那一行的
   标题——它是配置里的内容（默认「厉害了我的鲸」，可在设置里改），不是界面文字；
 - 会话小鱼的右键菜单、托盘菜单（含逐只子菜单标题）英文；
-- 按文字找锚点的两处（新项插在「退出」前、「隐藏肥鱼」接在「退出子肥鱼」后）英文下照样对得上；
+- 按文字找锚点的两处（新项插在「退出」前、「隐藏肥鱼」接在「收起子肥鱼」后）英文下照样对得上；
 - 模板自带的子菜单（「肥鱼控制」）即使存在用户保存的编排里，英文下也翻译；用户自建 / 改过名的原样；
 - 导入时求值的表（动作名、图标选项、开关标签、置灰原因）显示时跟随语言；
 - 中文界面不受影响；menu.* 键中英占位符一致。
@@ -132,7 +132,7 @@ def test_the_tray_menu_speaks_english(tmp_path):
     try:
         shell_._refresh_tray_menu()
         labels = tray_labels(_tray_menu(shell_))
-        for expected in ("Show / hide", "Back to the corner", "Spawn a little fish", "Close little fish",
+        for expected in ("Show / hide", "Back to the corner", "Spawn a little fish", "Put little fish away",
                          "Fish Settings", "Click-through", "Start at sign-in", "Quit"):
             assert expected in labels, labels
         assert not [label for label in labels if CJK.search(label)]

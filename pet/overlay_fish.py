@@ -514,7 +514,7 @@ class FishMixin:
 
     @property
     def can_recall_pets(self) -> bool:
-        """有没有被「退出子肥鱼」退掉、还没叫回来的（菜单据此决定出不出「召回子肥鱼」）。"""
+        """有没有被「收起子肥鱼」退掉、还没叫回来的（菜单据此决定出不出「召回子肥鱼」）。"""
         return bool(self._recall_slots) or bool(getattr(getattr(self, "session_pets", None), "away", False))
 
     def recall_pets(self) -> None:

@@ -50,7 +50,7 @@ ACTION_LABELS = {
     "size": "大小", "drag_physics": "拖动物理", "no_move": "不移动",
     "on_top": "窗口置顶", "autostart": "开机自启",
     "return_corner": "回到右下角", "hide_pet": "隐藏肥鱼",
-    "spawn_pet": "生小肥鱼", "clear_spawned_pets": "退出子肥鱼",
+    "spawn_pet": "生小肥鱼", "clear_spawned_pets": "收起子肥鱼",
     "rally_pets": "护驾", "lineup_pets": "列队",
     "golden_spin": "黄金回旋", "edge_probe": "边缘探头",
     "vscode_workspaces": "VS Code 工作区", "youtube_music": "YouTube Music",
