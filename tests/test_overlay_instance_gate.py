@@ -362,7 +362,7 @@ def test_real_second_process_refused_on_overlay_topology(tmp_path):
     assert holder.acquire() is True
 
     env = os.environ.copy()
-    env["QT_QPA_PLATFORM"] = "offscreen"
+    env.update(QT_QPA_PLATFORM="offscreen", PYTHONUTF8="1")     # 输出里有中文，别跟着系统编码走
     if sys.platform == "win32":
         env["APPDATA"] = str(tmp_path)
     else:
@@ -370,7 +370,7 @@ def test_real_second_process_refused_on_overlay_topology(tmp_path):
     try:
         proc = subprocess.run(
             [sys.executable, "-m", "pet"], cwd=str(_REPO_ROOT), env=env,
-            capture_output=True, text=True, timeout=180,
+            capture_output=True, encoding="utf-8", timeout=180,
         )
     finally:
         holder.release()

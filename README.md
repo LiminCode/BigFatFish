@@ -336,7 +336,7 @@ costs.
 - [docs/development.md](docs/development.md): how to run, test, open and merge a PR (in Chinese).
 - [CHANGELOG.md](CHANGELOG.md): user-visible changes, one line each.
 - [CONTEXT.md](CONTEXT.md): domain glossary.
-- Tests: `python -m pytest -q` (set `QT_QPA_PLATFORM=offscreen` when headless).
+- Tests: `python tools/run_tests.py` (every file in its own process, away from your real settings).
 - The screenshots in this README come from the real widgets and pages fed with demo data. To regenerate them, run
   `python scripts/capture_readme_shots.py` (desktop; needs the frame sequences a first run of the fish generates,
   or `BFF_FRAMES_ROOT` pointing at a checkout that has them) and `python scripts/capture_readme_pages.py` (browser
