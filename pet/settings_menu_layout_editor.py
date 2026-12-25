@@ -361,6 +361,17 @@ class MenuLayoutEditor(QWidget):
         self._on_changed()
 
     def _append_node(self, parent: QTreeWidgetItem | None, node: dict) -> None:
+        item = QTreeWidgetItem()
+        self._configure_item(item, node)
+        if parent is None:
+            self.tree.addTopLevelItem(item)
+        else:
+            parent.addChild(item)
+        for child in node.get("children", []):
+            self._append_node(item, child)
+
+    def _configure_item(self, item: QTreeWidgetItem, node: dict) -> None:
+        """按节点把一项配好（文字、数据、能不能拖 / 勾），不管它挂在哪。"""
         node_type = str(node.get("type") or "")
         node_id = str(node.get("id") or "")
         alias = str(node.get("alias") or "").strip()
@@ -368,7 +379,7 @@ class MenuLayoutEditor(QWidget):
         label = f"{alias}（{original}）" if alias else original
         if node_type == "separator":
             label = t("settings.menu_editor.divider")
-        item = QTreeWidgetItem([label, "", ""])
+        item.setText(0, label)
         item.setData(0, Qt.ItemDataRole.UserRole, {
             "type": node_type,
             "id": node_id,
@@ -403,12 +414,6 @@ class MenuLayoutEditor(QWidget):
         if not available:
             item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
         self._sync_item_icon(item)
-        if parent is None:
-            self.tree.addTopLevelItem(item)
-        else:
-            parent.addChild(item)
-        for child in node.get("children", []):
-            self._append_node(item, child)
 
     def item_for_action(self, action_id: str) -> QTreeWidgetItem | None:
         def find(parent):
@@ -513,32 +518,12 @@ class MenuLayoutEditor(QWidget):
         while f"user.separator-{number}" in existing_ids:
             number += 1
         item = QTreeWidgetItem()
-        self._configure_detached_node(item, {
+        self._configure_item(item, {
             "type": "separator", "id": f"user.separator-{number}", "visible": True,
         })
         owner.insertChild(index, item)
         self.tree.setCurrentItem(item)
         self._on_changed()
-
-    def _configure_detached_node(self, item: QTreeWidgetItem, node: dict) -> None:
-        """Configure a node before insertion without coupling to tree ownership."""
-        node_type = str(node.get("type") or "")
-        node_id = str(node.get("id") or "")
-        original = MENU_ACTIONS.default_label({**node, "id": node_id})
-        alias = str(node.get("alias") or "").strip()
-        label = (
-            t("settings.menu_editor.divider") if node_type == "separator"
-            else f"{alias}（{original}）" if alias else original
-        )
-        item.setText(0, label)
-        item.setData(0, Qt.ItemDataRole.UserRole, {
-            "type": node_type, "id": node_id, "section": node.get("section"),
-            "label": node.get("label"), "alias": alias,
-            "icon": node.get("icon") if "icon" in node else None,
-        })
-        item.setData(0, Qt.ItemDataRole.UserRole + 1, True)
-        item.setData(0, Qt.ItemDataRole.UserRole + 2, True)
-        item.setFlags((item.flags() | Qt.ItemFlag.ItemIsDragEnabled) & ~Qt.ItemFlag.ItemIsDropEnabled)
 
     def _set_item_alias(self, item: QTreeWidgetItem, alias: str) -> None:
         data = dict(item.data(0, Qt.ItemDataRole.UserRole) or {})

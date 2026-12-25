@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from pet import catalog
 from pet.click_sound import resolve_builtin_sound
 from pet.config import Config
 from pet.modern_settings_dialog import ModernSettingsDialog
@@ -470,3 +471,18 @@ def test_clear_spawned_pets_button_writes_the_command(qapp, tmp_path: Path, monk
     finally:
         dialog.deleteLater()
         qapp.processEvents()
+
+
+def test_selects_show_the_saved_value_even_when_it_is_not_a_step(qapp, tmp_path):
+    """手改过的 / 旧配置里的数值不在档位里：下拉显示的就是它，而不是第一项。"""
+    config = Config(tmp_path)
+    config.set("scale", catalog.SCALE_STEPS[1] + 0.0004)
+    config.set("playback_speed", 1.1)
+    config.set("context_menu_appearance", {"corner_radius": 10})
+    dialog = ModernSettingsDialog(config, include_ai=False)
+    try:
+        assert dialog.scale_combo.currentData() == catalog.SCALE_STEPS[1], "差一点点的算那一档"
+        assert (dialog.speed_select.currentData(), dialog.speed_select.currentText()) == (1.1, "1.1x")
+        assert (dialog.menu_radius_select.currentData(), dialog.menu_radius_select.currentText()) == (10, "10 px")
+    finally:
+        dialog.deleteLater()

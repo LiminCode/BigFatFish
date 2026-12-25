@@ -33,7 +33,12 @@ class _AnimationIconWorker(QRunnable):
         self.signals = _AnimationIconSignals()
 
     def run(self) -> None:
-        self.signals.ready.emit(self.loader(self.animation_name))
+        try:
+            image = self.loader(self.animation_name)
+        except Exception:
+            log.warning("菜单缩略图解码失败：%s", self.animation_name, exc_info=True)
+            image = None
+        self.signals.ready.emit(image)         # 失败也要报到：收到才会接着解下一张
 
 
 class _AnimationIconApplier(QObject):
@@ -473,15 +478,14 @@ def add_on_top(menu: QMenu, pet, *, icons: bool = True):
     return action
 
 
-def add_autostart(menu: QMenu, pet=None, *, icons: bool = True):
+def add_autostart(menu: QMenu, pet, *, icons: bool = True):
     action = add_action(menu, t("menu.shared.start_at_sign"), "autostart" if icons else None)
     action.setCheckable(True)
     action.setChecked(autostart_mod.is_enabled())
     def toggle(enabled: bool) -> None:
         autostart_mod.set_enabled(enabled)
-        if pet is not None:
-            pet.cfg.set("autostart_wanted", bool(enabled))
-            pet.cfg.save()
+        pet.cfg.set("autostart_wanted", bool(enabled))
+        pet.cfg.save()
 
     action.toggled.connect(toggle)
     return action
@@ -675,22 +679,13 @@ def add_wsl_claude_code(menu: QMenu, pet, *, icons: bool = True):
     return action
 
 
-#: 模板 JSON 里的切换文字（zh 原文）→ 文案键
-_TEMPLATE_SWITCH_KEYS = {"切换到新版菜单": "menu.template.switch_to_modern",
-                         "切换回旧版菜单": "menu.template.switch_to_legacy"}
-
-
-def add_template_switch(menu: QMenu, pet, label: str, target: str, *, icons: bool = True):
-    key = _TEMPLATE_SWITCH_KEYS.get(label)
-    label = t(key) if key else label
-
+def add_switch_to_modern(menu: QMenu, pet):
+    """旧版菜单里「切换到新版菜单」：换完在原位重开。"""
     def switch_and_reopen() -> None:
-        pet.set_context_menu_template(target)
-        reopen = getattr(pet, "reopen_context_menu", None)
-        if callable(reopen):
-            reopen(menu)
+        pet.set_context_menu_template("modern")
+        pet.reopen_context_menu(menu)
 
-    return add_action(menu, label, "template" if icons else None, switch_and_reopen)
+    return add_action(menu, t("menu.template.switch_to_modern"), None, switch_and_reopen)
 
 
 def add_quit(menu: QMenu, pet, *, icons: bool = True):

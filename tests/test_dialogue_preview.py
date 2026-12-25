@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -91,7 +92,7 @@ def test_adopting_copies_the_whole_set_and_switches_to_custom(tmp_path, monkeypa
         assert dialog.dialogue_mode_select.currentData() == "custom"
         edit = dialog.dialogue_phrase_edits["done.success"]
         assert not edit.isReadOnly() and edit.toPlainText() == "\n".join(builtin_phrases("whale_maid")["done.success"])
-        assert dialog.dialogue_phrases_box.is_expanded() and dialog.dialogue_scope_select.isEnabled()
+        assert dialog.dialogue_phrases_box.toggle.isChecked() and dialog.dialogue_scope_select.isEnabled()
         edit.setPlainText("主人～改成我自己的话")
         dialog._save()
         saved = config.get("dialogue_phrases")
@@ -125,5 +126,43 @@ def test_the_preview_speaks_english(tmp_path, monkeypatch):
     try:
         assert dialog.dialogue_adopt_btn.text().startswith("Start my lines from")
         assert dialog.dialogue_phrases_box.toggle.text().startswith("Lines of “") and "read-only" in dialog.dialogue_phrases_box.toggle.text()
+    finally:
+        _close(dialog)
+
+
+def _import(dialog, monkeypatch, document):
+    from pet import settings_pet_controls
+
+    monkeypatch.setattr(settings_pet_controls.QMessageBox, "information", lambda *a, **k: None)
+    dialog.dialogue_template_import_edit.setPlainText(json.dumps(document, ensure_ascii=False))
+    dialog._import_dialogue_template_json()
+
+
+LAYERS = {"global": {"start": ["开工"]}, "agents": {"claude": {"activity.default": ["克劳德在忙"]}}}
+
+
+def test_the_exported_template_brings_every_layer_back(tmp_path, monkeypatch):
+    """导出能当备份：Agent 专属的台词也在里面，导入再保存和原来一样。"""
+    config, dialog = _dialog(tmp_path, monkeypatch, mode="custom", phrases=LAYERS)
+    try:
+        document = dialog._current_dialogue_template()
+        assert document["agents"]["claude"]["activity.default"] == ["克劳德在忙"]
+        _import(dialog, monkeypatch, document)
+        dialog._save()
+        assert Config(tmp_path).get("dialogue_phrases") == LAYERS
+    finally:
+        _close(dialog)
+
+
+def test_import_puts_the_global_lines_in_the_global_layer(tmp_path, monkeypatch):
+    """导入时正停在某个 Agent 那层：模板顶层的台词照样进全局，不进那个 Agent。"""
+    config, dialog = _dialog(tmp_path, monkeypatch, mode="custom", phrases=LAYERS)
+    try:
+        dialog.dialogue_scope_select.setCurrentData("claude")
+        _import(dialog, monkeypatch, {"phrases": {"activity.default": ["新的全局"]}})
+        dialog._save()
+        saved = Config(tmp_path).get("dialogue_phrases")
+        assert saved["global"] == {"activity.default": ["新的全局"]}
+        assert saved["agents"] == LAYERS["agents"], "模板没带专属层：原来的留着"
     finally:
         _close(dialog)

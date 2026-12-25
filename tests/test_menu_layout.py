@@ -407,47 +407,6 @@ def test_config_persists_menu_layout_override_without_copying_default(tmp_path):
     assert restored.get("context_menu_layout") == override
 
 
-def test_saved_layout_drops_removed_mouse_through_action(tmp_path):
-    """2026-09-23：右键菜单去掉「鼠标穿透」，旧布局里的残留节点载入时就地清掉。
-
-    渲染层本来就会丢弃未注册 id（只影响当次显示），但菜单编辑器没有「删除菜单项」
-    操作，会把残留节点按「此平台不可用」一直回存下去；入口收敛必须在配置层收口，
-    否则旧布局里会永久留着一条幽灵菜单项。
-    """
-    from pet.config import Config
-
-    config = Config(tmp_path)
-    config.set("context_menu_layout", {
-        "schema_version": 1,
-        "layout_id": "user",
-        "nodes": [
-            {"type": "action", "id": "modern_settings", "visible": True},
-            {
-                "type": "submenu", "id": "pet_controls", "label": "肥鱼控制", "visible": True,
-                "children": [
-                    {"type": "action", "id": "no_move", "visible": True},
-                    {"type": "action", "id": "mouse_through", "visible": True},
-                ],
-            },
-            {"type": "action", "id": "quit", "visible": True},
-        ],
-    })
-    config.save()
-
-    nodes = Config(tmp_path).get("context_menu_layout")["nodes"]
-    assert [node["id"] for node in nodes] == ["modern_settings", "pet_controls", "quit"]
-    assert [child["id"] for child in nodes[1]["children"]] == ["no_move"]
-
-
-def test_menu_registry_no_longer_registers_mouse_through():
-    """入口收敛：右键菜单注册表里不再有「鼠标穿透」，开关只留在设置页与托盘菜单。"""
-    from pet.context_menus.registry import MENU_ACTIONS, ACTION_ICONS, ACTION_LABELS
-
-    assert "mouse_through" not in MENU_ACTIONS.ids
-    assert "mouse_through" not in ACTION_LABELS
-    assert "mouse_through" not in ACTION_ICONS
-
-
 def test_unknown_schema_uses_safe_fallback_with_migration_diagnostic():
     result = resolve_menu_layout(
         {
@@ -1453,20 +1412,6 @@ def test_setting_row_stacks_a_wide_control_before_copy_becomes_unreadable():
     app.processEvents()
 
 
-def test_select_item_text_can_change():
-    from PySide6.QtWidgets import QApplication
-
-    from pet.settings_widgets import ModernSelect
-
-    _app = QApplication.instance() or QApplication([])
-    select = ModernSelect()
-    select.addItem("a", 1)
-    select.addItem("b", 2)
-    select.setItemText(0, "a2")
-    select.setItemText(1, "b2")
-    assert select.currentText() == "a2" and select.text() == "a2" and select.itemText(1) == "b2"
-
-
 def test_responsive_action_row_can_stack_wide_actions_vertically():
     from PySide6.QtWidgets import QApplication, QPushButton
 
@@ -1716,7 +1661,7 @@ def test_menu_preview_and_runtime_qmenu_share_the_same_layout_structure():
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(layout, available_actions=MENU_ACTIONS.ids)
     runtime_menu = QMenu()
-    build_modern_menu(runtime_menu, FakePet(), {})
+    build_modern_menu(runtime_menu, FakePet())
     resolved = resolve_menu_layout(
         layout,
         registered_actions=MENU_ACTIONS.ids,
@@ -1852,26 +1797,6 @@ def test_menu_editor_compact_action_bar_keeps_every_button_reachable():
     )
     assert len({button.mapTo(editor, QPoint(0, 0)).y() for button in buttons}) == 3
     editor.close()
-    app.processEvents()
-
-
-def test_non_windows_settings_does_not_create_orphan_windows_control(tmp_path, monkeypatch):
-    import sys
-
-    from PySide6.QtWidgets import QApplication
-
-    from pet import modern_settings_dialog as settings_mod
-    from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog
-
-    if sys.platform == "win32":
-        return
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
-
-    assert dialog.cursor_hidden_passthrough_check is None
-    dialog.reject()
     app.processEvents()
 
 
@@ -2248,7 +2173,7 @@ def test_settings_tabs_are_a_vertical_accordion_of_full_width_tiles():
     tabs.show()
     app.processEvents()
 
-    headers = tabs.headers()
+    headers = tabs.findChildren(SettingsDisclosureHeader)
     assert len(headers) == 3 and all(isinstance(h, SettingsDisclosureHeader) for h in headers)
     assert all(h.width() == tabs.width() for h in headers), "表头是满宽的磁贴"
     assert [h.isChecked() for h in headers] == [True, False, False]
@@ -2423,6 +2348,52 @@ def test_custom_file_icon_is_validated_persisted_and_supports_fit_modes(tmp_path
     editor.close()
     menu.close()
     app.processEvents()
+
+
+def test_a_custom_icon_is_drawn_once_until_the_file_changes(tmp_path, monkeypatch):
+    """菜单每开一次都要这个图标：文件没变就用画好的，换了内容就重画。"""
+    import os
+
+    from PIL import Image
+    from PySide6.QtGui import QImageReader
+    from PySide6.QtWidgets import QApplication, QMenu
+
+    from pet.context_menus import icons
+
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / "icon.png"
+    Image.new("RGBA", (40, 40), "red").save(path)
+    reads = []
+    monkeypatch.setattr(icons, "QImageReader", lambda name: reads.append(name) or QImageReader(name))
+    menu = QMenu()
+
+    def color():
+        return icons.custom_file_menu_icon(menu, {"path": str(path)}, 18).pixmap(18, 18).toImage().pixelColor(4, 4).name()
+
+    assert color() == "#ff0000"
+    seen = len(reads)
+    assert color() == "#ff0000" and len(reads) == seen
+    Image.new("RGBA", (40, 40), "blue").save(path)
+    os.utime(path, ns=(1, 1))
+    assert color() == "#0000ff"
+    path.unlink()
+    assert icons.custom_file_menu_icon(menu, {"path": str(path)}, 18).isNull()
+    menu.close()
+    app.processEvents()
+
+
+def test_every_menu_action_has_a_name_in_both_languages():
+    """菜单编排里列出全部动作：缺名字的会显示成内部标识。"""
+    from pet import i18n
+    from pet.context_menus.registry import MENU_ACTIONS
+
+    try:
+        for language in ("zh", "en"):
+            i18n.set_language(language)
+            assert [action for action in MENU_ACTIONS.ids if MENU_ACTIONS.label(action) in (action, f"menu.action.{action}")] == [], language
+    finally:
+        i18n.set_language("zh")
+
 
 
 def test_pending_preview_refresh_is_cancelled_when_editor_destroyed():

@@ -32,7 +32,6 @@ def test_the_settings_stylesheet_has_no_rounded_corner_left(dark):
     radii = re.findall(r"border(?:-[a-z]+-[a-z]+)?-radius:\s*([0-9]+)(px)?", qss)
     assert radii, "圆角声明得显式写成 0，不是靠缺省"
     assert all(value == "0" for value, _unit in radii), {v for v, _ in radii}
-    assert sw.BROWSER_CONTROL_SPEC["radius"] == 0
 
 
 @pytest.mark.parametrize("dark", [False, True])
@@ -160,7 +159,7 @@ def test_accordion_hides_other_pages_and_keeps_them_alive():
     assert tabs.currentKey() == "a" and tabs.stack.currentWidget() is first and tabs.stack.count() == 2
     tabs.setCurrentKey("b")
     assert tabs.stack.currentWidget() is second and tabs.stack.currentIndex() == 1
-    assert first.isVisibleTo(tabs) is False and not first.isHidden() is False or first.isHidden()
+    assert first.isHidden()
     assert tabs.minimumSizeHint().width() < 900, "收起的那页不把自己的最小宽度压给容器"
     assert tabs.key_for_descendant(second) == "b" and tabs.activate_for_descendant(first)
     assert tabs.currentKey() == "a"

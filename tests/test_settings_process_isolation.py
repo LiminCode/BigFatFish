@@ -689,3 +689,25 @@ def test_the_warning_respects_the_notification_switch(tmp_path):
         assert shown == []
     finally:
         held.unlock()
+
+
+def test_settings_process_page_deep_link_is_passed(tmp_path, monkeypatch):
+    """设置页深链：``open_settings_process(page=…)`` 把要翻到的页交给设置进程。"""
+    from pet.app import AppShell
+    from pet.config import Config
+
+    shell = AppShell.__new__(AppShell)
+    shell.config = Config(tmp_path)
+    shell._settings_process_running = lambda: False
+    shell._settings_launch_pending = lambda: False
+    shell._install_config_watcher = lambda: None
+    shell._mark_settings_child = lambda active: None
+    calls = []
+    monkeypatch.setattr(
+        shell,
+        "_launch_settings_process",
+        lambda instance=None, *, page=None: calls.append((instance, page)) or True,
+    )
+    instance = object()
+    assert shell.open_settings_process(instance, page="语音") is True
+    assert calls == [(instance, "语音")]

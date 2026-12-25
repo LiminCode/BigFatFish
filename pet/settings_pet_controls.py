@@ -75,16 +75,26 @@ def idle_low_fps_hint() -> str:
     return t(IDLE_LOW_FPS_HINT)
 
 
+def _fill_number_select(select: ModernSelect, steps, current: float, label) -> None:
+    """数字档位下拉。当前值不在档位里（手改过的配置）就按大小插进去：下拉里选中的永远是真实值。"""
+    values = list(steps)
+    selected = next((value for value in values if abs(value - current) < 0.001), None)
+    if selected is None:
+        selected = current
+        values = sorted([*values, current])
+    for value in values:
+        select.addItem(label(value), value)
+    select.setCurrentData(selected)
+
+
+def _width_label(scale: float) -> str:
+    return f"{int(round(catalog.CANVAS_W * scale))} px"
+
+
 def build_pet_controls(host) -> None:
     host.scale_combo = ModernSelect(host, width=132)
-    current_scale = float(host.config.get("scale", catalog.DEFAULT_SCALE))
-    scales = list(catalog.SCALE_STEPS)
-    if not any(abs(current_scale - value) < 0.001 for value in scales):
-        scales.append(current_scale)
-        scales.sort()
-    for scale in scales:
-        host.scale_combo.addItem(f"{int(round(catalog.CANVAS_W * scale))} px", scale)
-    host.scale_combo.setCurrentIndex(host.scale_combo.findData(current_scale))
+    _fill_number_select(host.scale_combo, catalog.SCALE_STEPS,
+                        float(host.config.get("scale", catalog.DEFAULT_SCALE)), _width_label)
 
     # 生小肥鱼尺寸策略：默认继承主肥鱼大小；关闭后使用 spawn_scale 独立选择。
     host.spawn_inherit_size_check = ToggleSwitch(host)
@@ -92,14 +102,8 @@ def build_pet_controls(host) -> None:
     host.spawn_smaller_check = ToggleSwitch(host)
     host.spawn_smaller_check.setChecked(bool(host.config.get("spawn_smaller_than_main", True)))
     host.spawn_scale_combo = ModernSelect(host, width=132)
-    current_spawn_scale = float(host.config.get("spawn_scale", catalog.DEFAULT_SCALE))
-    spawn_scales = list(catalog.SCALE_STEPS)
-    if not any(abs(current_spawn_scale - value) < 0.001 for value in spawn_scales):
-        spawn_scales.append(current_spawn_scale)
-        spawn_scales.sort()
-    for scale in spawn_scales:
-        host.spawn_scale_combo.addItem(f"{int(round(catalog.CANVAS_W * scale))} px", scale)
-    host.spawn_scale_combo.setCurrentIndex(host.spawn_scale_combo.findData(current_spawn_scale))
+    _fill_number_select(host.spawn_scale_combo, catalog.SCALE_STEPS,
+                        float(host.config.get("spawn_scale", catalog.DEFAULT_SCALE)), _width_label)
     host.clear_spawned_pets_btn = TiltButton(t("settings.pet.close_all"), host)
     host.clear_spawned_pets_btn.clicked.connect(host._on_clear_spawned_pets)
 
@@ -227,14 +231,8 @@ def build_pet_controls(host) -> None:
     host.edge_probe_check.setChecked(bool(host.config.get("edge_probe_enabled", False)))
 
     host.speed_select = ModernSelect(host, width=112)
-    current_speed = float(host.config.get("playback_speed", 1.0))
-    speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0]
-    if not any(abs(current_speed - value) < 0.001 for value in speeds):
-        speeds.append(current_speed)
-        speeds.sort()
-    for speed in speeds:
-        host.speed_select.addItem(f"{speed:g}x", speed)
-    host.speed_select.setCurrentData(current_speed)
+    _fill_number_select(host.speed_select, (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0),
+                        float(host.config.get("playback_speed", 1.0)), lambda speed: f"{speed:g}x")
     host.gap_spin = BrowserDoubleSpinBox(host)
     host.gap_spin.setRange(0.0, 3600.0)
     host.gap_spin.setSingleStep(0.5)
@@ -431,9 +429,8 @@ def build_pet_controls(host) -> None:
         host.menu_density_select.addItem(label, value)
     host.menu_density_select.setCurrentData(appearance.get("density", "standard"))
     host.menu_radius_select = ModernSelect(host, width=112)
-    for radius in (8, 12, 16, 18):
-        host.menu_radius_select.addItem(f"{radius} px", radius)
-    host.menu_radius_select.setCurrentData(int(appearance.get("corner_radius", 12)))
+    _fill_number_select(host.menu_radius_select, (8, 12, 16, 18),
+                        int(appearance.get("corner_radius", 12)), lambda radius: f"{radius} px")
     host.menu_font_select = ModernSelect(host, width=172)
     host.menu_font_select.addItem(t("settings.pet.system_default"), "system")
     host._menu_fonts_populated = False
@@ -494,9 +491,7 @@ def _dialogue_flush_scope(host, scope: str | None = None) -> None:
     select.currentData()——切换信号触发时下拉已是新值，用它 flush 会把
     编辑内容误写进目标层。
     """
-    if not hasattr(host, "dialogue_scope_select") or not hasattr(host, "dialogue_phrase_edits"):
-        return
-    if getattr(host, "_dialogue_preview", False):
+    if host._dialogue_preview:
         return  # 编辑框里是内置模式的只读预览，不是用户的自定义台词，不能写回缓冲
     scope = host._dialogue_scope if scope is None else scope
     host._dialogue_scope_buffer[str(scope)] = {
@@ -514,21 +509,10 @@ def _load_dialogue_scope_into_editors(host, scope: str) -> None:
 def _apply_dialogue_scope_rows(host) -> None:
     """Agent 专属层只显示该层可定制（Agent 路由）事件，公共事件行隐藏。
 
-    global 层（""）显示全部事件。行尚未构建（对话框 __init__ 中途）时静默跳过。
+    global 层（""）显示全部事件。
     """
-    scope = str(getattr(host, "_dialogue_scope", "") or "")
-    if not hasattr(host, "dialogue_phrase_edits"):
-        return
-    show_all = scope == ""
-    for key in host.dialogue_phrase_edits:
-        row = host.findChild(SettingRow, f"settingRow_dialogue_{key}")
-        if row is None:
-            continue
-        if show_all:
-            row.setVisible(True)
-            continue
-        if key in PUBLIC_DIALOGUE_EVENTS:
-            row.setVisible(False)
+    for key in PUBLIC_DIALOGUE_EVENTS & host.dialogue_phrase_edits.keys():
+        host.findChild(SettingRow, f"settingRow_dialogue_{key}").setVisible(not host._dialogue_scope)
 
 
 def _builtin_lines_text(mode: str) -> dict[str, str]:
@@ -538,11 +522,9 @@ def _builtin_lines_text(mode: str) -> dict[str, str]:
 
 def _apply_dialogue_mode_view(host) -> None:
     """表达风格变了：内置模式 → 编辑框只读地显示那套台词；自定义 → 恢复用户的台词、可编辑。"""
-    if not hasattr(host, "dialogue_phrase_edits") or not hasattr(host, "dialogue_mode_select"):
-        return
     mode = str(host.dialogue_mode_select.currentData() or "legacy")
     preview = mode != "custom"
-    box = getattr(host, "dialogue_phrases_box", None)
+    box = host.dialogue_phrases_box
     if preview:
         if not host._dialogue_preview:
             _dialogue_flush_scope(host)          # 先把用户在自定义模式下打的字收进缓冲
@@ -554,20 +536,17 @@ def _apply_dialogue_mode_view(host) -> None:
         host.dialogue_scope_select.setEnabled(False)
         host.dialogue_adopt_btn.setVisible(True)
         host.dialogue_adopt_btn.setText(t("settings.pet.adopt_builtin_named", mode=host.dialogue_mode_select.currentText()))
-        if box is not None:
-            box.toggle.setText(t("settings.dlg.builtin_lines_readonly", mode=host.dialogue_mode_select.currentText()))
+        box.toggle.setText(t("settings.dlg.builtin_lines_readonly", mode=host.dialogue_mode_select.currentText()))
     else:
         if host._dialogue_preview:
             host._dialogue_preview = False
-            _load_dialogue_scope_into_editors(host, str(getattr(host, "_dialogue_scope", "") or ""))
+            _load_dialogue_scope_into_editors(host, host._dialogue_scope)
         for edit in host.dialogue_phrase_edits.values():
             edit.setReadOnly(False)
         host.dialogue_scope_select.setEnabled(True)
         host.dialogue_adopt_btn.setVisible(False)
-        if box is not None:
-            box.toggle.setText(t("settings.dlg.custom_lines_per_event"))
-    if box is not None:
-        box._sync_accessible_name()
+        box.toggle.setText(t("settings.dlg.custom_lines_per_event"))
+    box._sync_accessible_name()
 
 
 def _confirm_adopt(host, mode_name: str) -> bool:
@@ -590,16 +569,12 @@ def _adopt_builtin_phrases(host, confirm=None) -> bool:
     host._dialogue_scope = ""
     host.dialogue_scope_select.setCurrentData("")
     host.dialogue_mode_select.setCurrentData("custom")      # 触发 _apply_dialogue_mode_view：载入缓冲、可编辑
-    box = getattr(host, "dialogue_phrases_box", None)
-    if box is not None:
-        box.set_expanded(True)
+    host.dialogue_phrases_box.set_expanded(True)
     return True
 
 
 def _on_dialogue_scope_changed(host, index: int) -> None:
     """切换 global/某 Agent 专属文案编辑层：flush 当前层后载入目标层内容。"""
-    if not hasattr(host, "dialogue_scope_select"):
-        return
     _dialogue_flush_scope(host)
     target = str(host.dialogue_scope_select.currentData() or "")
     host._dialogue_scope = target
@@ -620,19 +595,22 @@ def _dialogue_scope_values(host, scope: str) -> dict[str, list[str]]:
 def _current_dialogue_template(host) -> dict:
     # 导出 = 字段参考模板 + **当前显示的台词**（内置模式就是那套内置台词，自定义就是用户的 global 层）：
     # 既能当备份，也能直接交给 AI 依角色卡改写（用户 2026-10-18：内置模式不能是黑箱）。
-    # agents：为「全部 Agent（含自定义）」各生成一层事件脚手架（值空 = 沿用 global/内置）。
+    # agents：为「全部 Agent（含自定义）」各生成一层事件，填上已有的专属台词（值空 = 沿用 global/内置）。
     agent_keys = [
         str(host.dialogue_scope_select.itemData(index) or "")
         for index in range(host.dialogue_scope_select.count())
     ]
     agent_keys = [key for key in agent_keys if key]
     mode = str(host.dialogue_mode_select.currentData() or "legacy")
-    if getattr(host, "_dialogue_preview", False):
+    if host._dialogue_preview:
         phrases: dict = {key: list(lines) for key, lines in builtin_phrases(mode).items()}
     else:
         _dialogue_flush_scope(host)
         phrases = _dialogue_scope_values(host, "")
-    return build_persona_template({"dialogue_mode": mode, "dialogue_phrases": phrases}, agent_keys=agent_keys or None)
+    document = build_persona_template({"dialogue_mode": mode, "dialogue_phrases": phrases}, agent_keys=agent_keys or None)
+    for agent, events in document.get("agents", {}).items():
+        events.update(_dialogue_scope_values(host, agent))
+    return document
 
 
 def _export_dialogue_template(host) -> None:
@@ -674,6 +652,7 @@ def _import_dialogue_template_json(host) -> None:
         return
     # 先切到自定义模式：内置模式下编辑框是只读预览，写进去的会在切换时被缓冲覆盖
     host.dialogue_mode_select.setCurrentData("custom")
+    host.dialogue_scope_select.setCurrentData("")       # 模板顶层的台词是全局的：正停在某个 Agent 那层时先切回来
     for key, edit in host.dialogue_phrase_edits.items():
         value = phrases.get(key, "")
         if isinstance(value, list):

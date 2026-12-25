@@ -17,9 +17,7 @@ from PySide6.QtWidgets import QApplication, QMenu
 
 from pet import menu_layout
 from pet.config import Config
-from pet.context_menu import load_menu_template
 from pet.context_menus import build_legacy_menu, registry, shared
-from tests.test_menu_music_entries_removed import _LegacyHost
 from tests.test_sprite_menu_parity import _make_overlay
 
 app = QApplication.instance() or QApplication([])
@@ -34,6 +32,44 @@ def opened(monkeypatch):
     monkeypatch.setattr(shared.QDesktopServices, "openUrl",
                         lambda url: (urls.append(url.toString()), True)[1])
     return urls
+
+
+class _LegacyHost:
+    """旧版建造器要的宿主面（照 test_desktop_pet_features 里那只替身）：配置 + 任意回调都接住。"""
+
+    on_open_chat = lambda self: None  # noqa: E731
+    idles, turns, moves, clicks, acts = ["待机"], ["转向"], ["移动"], ["点击"], ["动作"]
+    playback_speed = 1.0
+    drag_physics = False
+    no_move = False
+    scale = 1.0
+
+    def __init__(self):
+        self._data = {"character": "shenshen", "on_top": True, "context_menu_template": "legacy",
+                      "music_lyric_enabled": True}
+
+    @property
+    def cfg(self):
+        return self
+
+    def get(self, key, default=None):
+        return self._data.get(key, default)
+
+    def set(self, key, value):
+        self._data[key] = value
+
+    def save(self):
+        return None
+
+    def icon_pixmap(self, size=64):
+        from PySide6.QtGui import QPixmap
+
+        pixmap = QPixmap(size, size)
+        pixmap.fill()
+        return pixmap
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: None
 
 
 def _action(menu: QMenu, label: str):
@@ -78,7 +114,7 @@ def test_clicking_it_opens_the_home_page_in_the_default_browser(tmp_path, monkey
 
 def test_the_old_petwindow_menu_has_it_too(opened):
     menu = QMenu()
-    build_legacy_menu(menu, _LegacyHost(), load_menu_template("legacy"))
+    build_legacy_menu(menu, _LegacyHost())
     action = _action(menu, "YouTube Music")
     assert action is not None
     action.trigger()

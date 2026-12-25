@@ -116,6 +116,14 @@ def test_audit_appends_one_line_per_change_and_reads_newest_first(tmp_path):
     assert [r["setting"] for r in log.read(limit=2)] == ["effort", "enabled"]
 
 
+def test_audit_reads_back_text_with_unusual_line_separators(tmp_path):
+    """台词 / 提示词里可以有 U+2028、U+0085：它们在行内，不是一条记录的结尾。"""
+    log = settings_audit.AuditLog(tmp_path / "a.jsonl", clock=lambda: "t")
+    entry = {**_entry(), "new": "一\u2028二\u0085三"}
+    assert log.append([entry])
+    assert [row["new"] for row in log.read()] == ["一\u2028二\u0085三"]
+
+
 def test_audit_keeps_only_the_most_recent_entries(tmp_path):
     log = settings_audit.AuditLog(tmp_path / "a.jsonl", limit=5, clock=lambda: "t")
     for i in range(12):

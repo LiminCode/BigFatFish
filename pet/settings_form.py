@@ -72,7 +72,7 @@ def collect(dialog) -> dict:
         "dialogue_mode": str(d.dialogue_mode_select.currentData() or "legacy"),
         "dialogue_phrases": _dialogue_phrases(d),
         # 记住上次编辑层：下次打开设置直接回到该 Agent 专属层（未知值回落全局）
-        "dialogue_last_scope": str(getattr(d, "_dialogue_scope", "") or ""),
+        "dialogue_last_scope": d._dialogue_scope,
         "todo_reminder_enabled": d.todo_reminder_check.isChecked(),
         "todo_reminder_lead_minutes": int(d.todo_reminder_lead_spin.value()),
         "context_menu_appearance": {

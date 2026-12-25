@@ -46,16 +46,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QInputDialog, QMenu
 
 from . import catalog
-from .context_menu import load_menu_template, normalize_template_id
-from .context_menus import build_legacy_menu, build_modern_menu
-from .context_menus.menu_styles import (
-    apply_modern_menu_style,
-    install_modern_check_indicators,
-)
-from .context_menus.menu_styles.common import (
-    install_responsive_menu_style,
-    install_stay_open_interaction,
-)
+from .context_menu import normalize_template_id, populate_context_menu
 from .context_menus.shared import add_action as _add_action
 from .i18n import t
 
@@ -210,32 +201,33 @@ class SpriteMenuFacade:
                 log.debug("overlay: 挂载菜单图标缓存失败", exc_info=True)
         return cache
 
+    def _clip_path(self, name: str):
+        return self.sprite.library.clip_path(name)
+
     def animation_icon_cached_image(self, name: str):
         """只读缓存查询（shared 侧用它决定是否先放占位图标）。"""
-        cached = self._icon_cache().get(name)
+        cached = self._icon_cache().get(self._clip_path(name))
         return QImage(cached) if cached is not None else QImage()
 
     def animation_icon_image(self, name: str):
         """解码一个代表性帧（worker 线程安全：只碰 clip_path + 解码器）。
 
-        缓存落在壳上（128 条上限）。
+        缓存落在壳上（128 条上限），按素材文件认：不同角色会有同名的动画。
         """
-        cache = self._icon_cache()
-        cached = cache.get(name)
-        if cached is not None:
-            return QImage(cached)
-        library = getattr(self.sprite, "library", None)
-        clip_path = getattr(library, "clip_path", None)
-        path = clip_path(name) if callable(clip_path) else None
+        path = self._clip_path(name)
         if path is None:
             return QImage()
+        cache = self._icon_cache()
+        cached = cache.get(path)
+        if cached is not None:
+            return QImage(cached)
         from .animation_thumbnail import decode_representative_frame
 
         image = decode_representative_frame(path)
         if image is not None and not image.isNull():
             if len(cache) >= 128:
                 cache.clear()
-            cache[name] = QImage(image)
+            cache[path] = QImage(image)
         return image
 
     # ---------------------------------------------------------------- 素材清单（动画分类建造器）
@@ -285,15 +277,6 @@ class SpriteMenuFacade:
         if not self._chat_enabled():
             return None
         return _first_callable(self._hosts(), ("open_chat_settings",))
-
-    @property
-    def on_open_legacy_settings(self):
-        """legacy 布局的旧设置槽：app.py 自 ae6838a 起恒注入 ``None``。
-
-        逐点对齐（否则 overlay 会凭空多出/少掉一个设置入口）；legacy 模板真正
-        可用的设置入口由 ``build_sprite_full_menu`` 追加的「肥鱼设置」承担。
-        """
-        return None
 
     @property
     def on_open_modern_settings(self):
@@ -713,19 +696,9 @@ def build_sprite_full_menu(shell, sprite=None) -> QMenu:
     条件显示（聊天门 / win32 门）由 ``tests/test_sprite_menu_parity.py`` 守着。
     """
     facade = SpriteMenuFacade(shell, sprite)
-    cfg = facade.cfg
-    template_id = normalize_template_id(cfg.get("context_menu_template", "modern"))
-    template = load_menu_template(template_id)
     menu = QMenu()
-    if template_id == "legacy":
-        build_legacy_menu(menu, facade, template)
-        install_responsive_menu_style(menu)
-        install_stay_open_interaction(menu)
-        # 旧布局缺的两个入口由这里补（legacy.py 自身没有；删掉就是实机可见的
-        # 功能回退——用户当前菜单里这两项本来就在）：
-        # 1) 肥鱼设置：app 把 on_open_legacy_settings 恒注入 None，旧布局没有
-        #    设置入口，不补则切到旧版后无处可开设置；
-        # 2) 隐藏肥鱼：overlay 的隐藏语义（set_pet_visible）没有别的菜单入口。
+    if populate_context_menu(menu, facade) == "legacy":
+        # 旧布局自己没有这两项，不补的话切到旧版后就没处开设置、也没处隐藏
         settings_action = _add_action(
             menu, t("menu.facade.fish_settings"), None, facade.on_open_modern_settings,
             close_on_trigger=True)
@@ -734,13 +707,6 @@ def build_sprite_full_menu(shell, sprite=None) -> QMenu:
             menu, t("menu.facade.hide_fish"), None, facade.hide, close_on_trigger=True)
         if not _move_after_label(menu, t("menu.shared.close_little_fish"), hide_action):   # 同 add_clear_spawned_pets
             _move_before_quit(menu, hide_action)
-    else:
-        apply_modern_menu_style(
-            menu, cfg.get("context_menu_appearance", {}) or {})
-        build_modern_menu(menu, facade, template)
-        install_modern_check_indicators(menu)
-        install_responsive_menu_style(menu)
-        install_stay_open_interaction(menu)
     # 「退出这只」只在多宠时出现（legacy parity：单窗不注入该入口，只有 app.quit
     # 语义的「退出」）——没有子肥鱼时它等价于「退出」，不重复列出
     if getattr(shell, "_spawned", None):

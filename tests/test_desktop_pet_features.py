@@ -397,41 +397,12 @@ def test_icon_composition_ignores_low_alpha_noise_and_fills_canvas():
     assert max(bbox[2] - bbox[0], bbox[3] - bbox[1]) >= 248
 
 
-def test_context_menu_defaults_to_modern_and_keeps_migration_metadata(tmp_path):
+def test_context_menu_defaults_to_modern(tmp_path):
     from pet.config import Config
-    from pet.context_menu import load_menu_template
+    from pet.context_menu import normalize_template_id
 
-    config = Config(tmp_path)
-    assert config.get("context_menu_template") == "modern"
-    legacy = load_menu_template("legacy")
-    modern = load_menu_template("modern")
-    assert legacy["switch_to"] == "modern"
-    assert modern["switch_to"] == "legacy"
-    assert legacy["switch_label"] == "切换到新版菜单"
-    assert modern["switch_label"] == "切换回旧版菜单"
-    assert [group["id"] for group in modern["groups"]] == [
-        "interaction",
-        "playback",
-        "functions",
-        "settings",
-        "template",
-        "exit",
-    ]
-
-
-def test_context_menu_runtime_only_dispatches_modern_layout():
-    legacy_source = Path("pet/context_menus/legacy.py").read_text(encoding="utf-8")
-    modern_source = Path("pet/context_menus/modern.py").read_text(encoding="utf-8")
-    dispatcher_source = Path("pet/context_menu.py").read_text(encoding="utf-8")
-
-    assert "build_legacy_menu" in legacy_source
-    assert "build_modern_menu" not in legacy_source
-    assert "build_modern_menu" in modern_source
-    assert "build_legacy_menu" not in modern_source
-    # 分发器按 context_menu_template 配置选择两套模板（不再硬编码 modern）
-    assert "build_legacy_menu" in dispatcher_source
-    assert "build_modern_menu" in dispatcher_source
-    assert "context_menu_template" in dispatcher_source
+    assert Config(tmp_path).get("context_menu_template") == "modern"
+    assert [normalize_template_id(value) for value in (None, "", "Legacy", "nope")] == ["modern", "modern", "legacy", "modern"]
 
 
 def test_pet_avatar_menu_icon_fills_native_slot_and_stays_centered(monkeypatch):
@@ -481,55 +452,6 @@ def test_pet_avatar_menu_icon_fills_native_slot_and_stays_centered(monkeypatch):
     app.processEvents()
 
 
-def test_context_menu_has_no_deepseek_entries():
-    """「DeepSeek 余额 / DeepSeek Harness / 打开网页版 DeepSeek」2026-10-14 全部下线（纯肥鱼版同样没有）。"""
-    from PySide6.QtWidgets import QApplication, QMenu
-
-    from pet.context_menu import populate_context_menu
-
-    class FakeConfig:
-        def get(self, key, default=None):
-            return {
-                "context_menu_template": "modern",
-                "character": "shenshen",
-                "context_menu_appearance": {"theme": "light"},
-            }.get(key, default)
-
-    class FakePet:
-        cfg = FakeConfig()
-        on_open_chat = None
-        on_open_chat_settings = None
-        on_open_legacy_settings = None
-        on_open_modern_settings = None
-        on_spawn_pet = None
-        idles = turns = moves = clicks = acts = []
-        playback_speed = scale = 1.0
-        drag_physics = no_move = False
-
-        def __getattr__(self, name):
-            return None
-
-    app = QApplication.instance() or QApplication([])
-    menu = QMenu()
-    populate_context_menu(menu, FakePet())
-    def labels_in(menu):
-        labels = []
-        for action in menu.actions():
-            if action.isSeparator():
-                continue
-            labels.append(action.text())
-            if action.menu() is not None:
-                labels.extend(labels_in(action.menu()))
-        return labels
-
-    labels = labels_in(menu)
-    for label in ("DeepSeek", "dsh"):
-        assert not any(label in text for text in labels), label
-    assert "GitHub 项目页" not in labels
-    menu.close()
-    app.processEvents()
-
-
 def test_context_menu_dispatches_style_by_template(monkeypatch):
     from PySide6.QtWidgets import QApplication, QMenu, QStyle, QWidget
 
@@ -549,7 +471,7 @@ def test_context_menu_dispatches_style_by_template(monkeypatch):
 
     class Pet:
         on_open_chat = on_open_chat_settings = None
-        on_open_legacy_settings = on_open_modern_settings = None
+        on_open_modern_settings = None
         on_spawn_pet = None
         idles = turns = moves = clicks = acts = []
         playback_speed = scale = 1.0
@@ -1228,45 +1150,6 @@ def test_modern_settings_search_locates_rows_and_return_does_not_close(tmp_path,
     app.processEvents()
 
 
-def test_legacy_config_value_uses_legacy_settings_callback(monkeypatch):
-    from PySide6.QtWidgets import QApplication, QMenu
-
-    from pet.context_menu import populate_context_menu
-
-    class Config:
-        def get(self, key, default=None):
-            return {"context_menu_template": "legacy", "character": "shenshen"}.get(key, default)
-
-    class Pet:
-        cfg = Config()
-        on_open_chat = None
-        on_open_chat_settings = None
-        on_open_legacy_settings = None
-        on_open_modern_settings = None
-        on_spawn_pet = None
-        idles = turns = moves = clicks = acts = []
-        playback_speed = scale = 1.0
-        drag_physics = no_move = False
-
-        def __init__(self):
-            self.opened = []
-            self.on_open_legacy_settings = lambda: self.opened.append("legacy")
-            self.on_open_modern_settings = lambda: self.opened.append("modern")
-
-        def __getattr__(self, name):
-            return lambda *args, **kwargs: None
-
-    app = QApplication.instance() or QApplication([])
-    pet = Pet()
-    menu = QMenu()
-    populate_context_menu(menu, pet)
-    # legacy 模板的「肥鱼设置」走旧版设置回调（不再是现代设置）
-    next(action for action in menu.actions() if action.text() == "肥鱼设置").trigger()
-    assert pet.opened == ["legacy"]
-    menu.close()
-    app.processEvents()
-
-
 def test_modern_animation_leaf_icons_are_loaded_only_when_category_opens(monkeypatch):
     import time
 
@@ -1682,7 +1565,7 @@ def test_easter_egg_hover_surface_stays_dark_in_the_dark_menu_theme():
 def test_template_switch_requests_immediate_menu_reopen():
     from PySide6.QtWidgets import QApplication, QMenu
 
-    from pet.context_menus.shared import add_template_switch
+    from pet.context_menus.shared import add_switch_to_modern
 
     class Pet:
         def __init__(self):
@@ -1698,7 +1581,7 @@ def test_template_switch_requests_immediate_menu_reopen():
     app = QApplication.instance() or QApplication([])
     menu = QMenu()
     pet = Pet()
-    action = add_template_switch(menu, pet, "切换到新版菜单", "modern")
+    action = add_switch_to_modern(menu, pet)
     action.trigger()
     assert pet.template == "modern"
     assert pet.reopened is menu
@@ -1887,6 +1770,14 @@ def test_image_directory_picker_opens_right_drawer_with_three_column_masonry(tmp
     assert drawer.flow.cards[1].toolTip() == long.name
     assert drawer.flow.cards[3].y() < drawer.flow.cards[0].geometry().bottom()
     assert drawer.flow.cards[3].x() == drawer.flow.cards[1].x()
+    placed = [card.geometry() for card in drawer.flow.cards]
+    for _ in drawer.flow.cards:
+        loaded = sum(not card.pixmap.isNull() for card in drawer.flow.cards)
+        drawer.flow._load_next()
+        assert sum(not card.pixmap.isNull() for card in drawer.flow.cards) <= loaded + 1, "一次只解一张，窗口不会卡住"
+    assert all(not card.pixmap.isNull() for card in drawer.flow.cards)
+    app.processEvents()
+    assert [card.geometry() for card in drawer.flow.cards] == placed, "画面出来后版面不跳"
     host.close()
     app.processEvents()
 

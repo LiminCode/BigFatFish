@@ -39,11 +39,11 @@ def _discover_click_names(character_id: str) -> list[str]:
 class ClickTalkBindingsDialog(QDialog):
     """维护当前角色的 动画id → [台词...] 绑定。"""
 
-    def __init__(self, config, click_names: list[str] | None = None, parent=None):
+    def __init__(self, config, parent=None):
         super().__init__(parent)
         self.config = config
         self.character_id = str(config.get("character", catalog.DEFAULT_CHARACTER))
-        self.click_names = list(click_names) if click_names else _discover_click_names(self.character_id)
+        self.click_names = _discover_click_names(self.character_id)
         self.bindings = {
             str(action_id): list(texts)
             for action_id, texts in config.click_talk_bindings(self.character_id).items()
@@ -83,25 +83,27 @@ class ClickTalkBindingsDialog(QDialog):
         buttons.addWidget(save)
         layout.addLayout(buttons)
 
-        self.list.currentRowChanged.connect(self._load_selected)
-        if self.click_names:
-            self.list.setCurrentRow(0)
+        self._row = -1                      # 编辑框里现在是哪个动画的台词
+        self.list.currentRowChanged.connect(self._on_row_changed)
+        self.list.setCurrentRow(0)
 
-    def _load_selected(self, row: int) -> None:
-        if row < 0 or row >= len(self.click_names):
-            self.text_edit.setPlainText("")
+    def _on_row_changed(self, row: int) -> None:
+        """换动画：先收下编辑框里的，再换上那个动画的（保存时存的是全部动画的）。"""
+        self._keep_edits()
+        self._row = row
+        self.text_edit.setPlainText("\n".join(self.bindings.get(self.click_names[row], [])))
+
+    def _keep_edits(self) -> None:
+        if self._row < 0:
             return
-        action_id = self.click_names[row]
-        self.text_edit.setPlainText("\n".join(self.bindings.get(action_id, [])))
+        action_id = self.click_names[self._row]
+        texts = [line.strip() for line in self.text_edit.toPlainText().splitlines() if line.strip()]
+        if texts:
+            self.bindings[action_id] = texts[:50]
+        else:
+            self.bindings.pop(action_id, None)
 
     def _save(self) -> None:
-        row = self.list.currentRow()
-        if 0 <= row < len(self.click_names):
-            action_id = self.click_names[row]
-            texts = [line.strip() for line in self.text_edit.toPlainText().splitlines() if line.strip()]
-            if texts:
-                self.bindings[action_id] = texts[:50]
-            else:
-                self.bindings.pop(action_id, None)
+        self._keep_edits()
         self.config.set_click_talk_bindings(self.character_id, self.bindings)
         self.accept()
