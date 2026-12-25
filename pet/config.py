@@ -102,9 +102,9 @@ _MENU_LAYOUT_DROPPED_ACTIONS = frozenset({"mouse_through", "check_update", "quar
     # 2026-10-13 「音乐」从右键菜单下线（功能本身保留在设置页）
     "music_pause", "music_next", "music_prev", "music_quit", "music_lyric_align",
     "music_open_netease", "music_open_qqmusic",
-    # 2026-10-13 「显示本轮消费」（DeepSeek 余额差）从右键菜单和设置页下线；配置键与结算代码保留
+    # 2026-10-13 「显示本轮消费」（DeepSeek 余额差）从右键菜单和设置页下线
     "agent_cost",
-    # 2026-10-14 DeepSeek 的三个入口下线（余额查询 / Harness 启动器代码保留，只摘菜单）
+    # 2026-10-14 DeepSeek 的三个入口下线；代码 2026-12-24 删掉（ADR 0035）
     "balance", "harness", "deepseek_web",
     # 2026-11-18 看屏幕整个删掉（ADR 0016）：「看看屏幕」和「主动识屏」子菜单（它在编排里是一个动作）
     "look_screen", "proactive_screen",
@@ -229,7 +229,6 @@ def _clean_menu_easter_egg(value):
 
 def _default_agent_link_data() -> dict:
     return {
-        "dsh": False,
         # Claude Code 联动默认开（用户 2026-11-14）：配置被崩溃清零重建后联动是关的，正在用的对话全成了
         # 冻结的小鱼。只开监视器（读事件文件 + 运行清单认领），不写 hooks——注入 ~/.claude/settings.json
         # 仍然只在用户从菜单打开、点了同意之后（AgentLinkManager.set_enabled）。存着 false 的照旧是 false。
@@ -307,7 +306,7 @@ def _clean_click_sound_pack(value: Any) -> dict:
 
 
 # 内置联动 Agent 键：custom_agents 的 key 不得与之重复
-_AGENT_LINK_BUILTIN_KEYS = ("dsh", "claude", "claude_wsl", "antigravity", "gemini_app", "cursor", "opencode")
+_AGENT_LINK_BUILTIN_KEYS = ("claude", "claude_wsl", "antigravity", "gemini_app", "cursor", "opencode")
 # 自定义联动 Agent 条目上限（防配置文件被塞爆）
 _CUSTOM_AGENT_MAX = 8
 
@@ -315,6 +314,7 @@ _CUSTOM_AGENT_MAX = 8
 # （report_gates 及旧布尔/百分比前身）、卡住检测、行为模式检测、探索看门狗。
 # 读入即丢弃，不再写回。
 _AGENT_LINK_REMOVED_KEYS = (
+    "dsh",                           # DSH 联动 2026-12-24 整个删掉（ADR 0035）
     "report_gates",
     "notify_state", "notify_activity", "notify_approval", "notify_done",
     "notify_exec_failed", "report_probability",
@@ -350,7 +350,7 @@ def _clean_custom_agents(raw: Any) -> list[dict]:
         key = str(item.get("key") or "").strip().lower()
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", key):
             continue
-        if key in _AGENT_LINK_BUILTIN_KEYS or key in seen:
+        if key in _AGENT_LINK_BUILTIN_KEYS or key in _AGENT_LINK_REMOVED_KEYS or key in seen:
             continue
         path = str(item.get("path") or "").strip()[:500]
         if not path:
@@ -370,7 +370,6 @@ def _clean_agent_link_data(raw: Any) -> dict:
     result.update(raw)
     result["custom_agents"] = _clean_custom_agents(raw.get("custom_agents"))
     for key in (
-        "dsh",
         "claude",
         "claude_wsl",
         "antigravity",
@@ -621,9 +620,6 @@ def _default_dynamic_island_data() -> dict:
         # 信息槽：time（当前时间）/ usage_today（Claude Code 今日用量）。旧的
         # balance_tier / balance / custom 已去掉，存着这些值的配置回落成 time
         "info_mode": "time",
-        # 展开卡片显示什么：auto（开着 Claude Code 联动就显示会话，否则余额）/
-        # balance（DeepSeek 余额与峰谷）/ claude（Claude Code 会话汇总）
-        "card_source": "auto",
         "show_status": True,
         "style": "dark",  # dark / light / glass
         "opacity": 1.0,  # 背景不透明度 0.4~1.0
@@ -633,7 +629,7 @@ def _default_dynamic_island_data() -> dict:
         "icon": "auto",
         "click_action": "expand",  # expand（展开卡片）/ toggle_pet（切换显隐，旧行为）
         "hidden_chat": True,  # 肥鱼隐藏时：联动提醒 / AI 回复到达时岛上弹预览（单击岛照常展开卡片）
-        "event_effects": True,  # 事件动效：AI 回复/余额刷新弹跳
+        "event_effects": True,  # 事件动效：AI 回复弹跳
         "edge_dock": True,  # 拖到屏幕边缘收成细条，鼠标靠近滑出
         "dock_edge": "none",  # none / top / bottom / left / right（拖拽落点写入）
         "collision_enabled": True,  # 果冻墙：岛注册为静态碰撞体，肥鱼撞到会弹开
@@ -655,8 +651,6 @@ def _clean_dynamic_island_data(value) -> dict:
     result["show_status"] = bool(result["show_status"])
     mode = str(result.get("info_mode") or "time").strip()
     result["info_mode"] = mode if mode in {"time", "usage_today"} else "time"
-    card_source = str(result.get("card_source") or "auto").strip()
-    result["card_source"] = card_source if card_source in {"auto", "balance", "claude"} else "auto"
     style = str(result.get("style") or "dark").strip()
     result["style"] = style if style in {"dark", "light", "glass", "metro"} else "dark"
     try:
@@ -960,15 +954,9 @@ class Config:
             "throw_strength": "standard",  # gentle / standard / strong / crazy
             "idle_low_fps_enabled": False,  # 闲置降帧（灰度默认关）：长时间无交互时动画隔帧呈现
             "idle_low_fps_threshold": 30.0,  # 闲置阈值（秒）：超过该时长无交互且窗口可见才降帧
-            "click_show_balance": False,  # 点击显示 DeepSeek 余额
             "click_show_self_talk": False,  # 点击随机显示自定义自言自语
             "self_talk_speak_enabled": False,  # 点击自言自语同句朗读（复用语音报时音频通道，默认关）
             "self_talk_voice_precache_enabled": False,  # 台词/点击绑定本地语音预缓存（需本机 TTS 服务，默认关）
-            "balance_refresh_minutes": 0,  # DeepSeek 余额自动刷新间隔（分钟，0=关闭）
-            "balance_tier_labels_mode": "default",  # 峰谷提示文案：default / liangwen / custom
-            "balance_tier_label_peak": "",  # 自定义“高峰”文本（custom 模式）
-            "balance_tier_label_idle": "",  # 自定义“空闲”文本（custom 模式）
-            "balance_tier_color_enabled": True,  # 峰谷提示颜色：高峰红/低谷绿
             "music_sing_enabled": False,  # 检测到后台播放音乐时自动播放唱歌动画
             "music_sing_grace_seconds": 6.0,  # 持续静音多久才判定音乐停止（避开间奏）
             "music_lyric_enabled": False,  # 在气泡里显示当前播放歌曲的歌词（Windows SMTC）
@@ -979,22 +967,10 @@ class Config:
             # 不否决就会对着视频显示「我在唱《视频标题》」。网页版音乐平台
             # 需要用户显式打开。
             "music_browser_media_enabled": False,
-            # 手动指定播放器路径 {netease|qqmusic: exe 路径}：自动搜索找不到时的
-            # 逃生口，只能手改 config.json（暂无设置页控件），空 = 走自动搜索。
-            "agent_cost_enabled": False,  # Agent 本轮结束时显示消费金额（用余额差值估算）
             "golden_spin_on_click": False,  # 点击回应动画结束后自动接一段黄金回旋
             "golden_spin_direct": False,  # 点击触发黄金回旋时跳过点击动画，直接回旋并逐圈加速
             "edge_probe_enabled": False,  # 拖到屏幕左右边缘后自动进入探头姿态
             "autostart_wanted": False,  # 用户曾开启过开机自启（用于启动自检：被安全软件清理时提醒）
-            "harness_autostart": False,  # 随肥鱼启动自动拉起（web 目标=只起服务不开浏览器；桌面端目标=打开界面）
-            # 自启目标：auto=检测到桌面端安装则桌面端、否则 web；web/desktop 显式指定。
-            # **只作用于「随肥鱼启动」**：右键菜单/托盘的启动入口是显式选择，不受它影响；
-            # 「重启/停止服务」始终只作用于 dsh web 服务进程。
-            "harness_launch_target": "auto",
-            # 手动指定 pnpm 入口（文件 / 目录 / 包装脚本都行，语义同 DSH_PNPM_BIN）。
-            # 默认空 = 走内置的自动发现（PATH/注册表/各版本管理器/多布局）；
-            # 面向"环境特殊又不想改环境变量"的用户，属于开发者向高级键，不进设置页。
-            "pnpm_bin": "",
             "stream_capture_mode": False,  # 直播捕获兼容模式（Windows：Tool 窗口直播姬/OBS 枚举不到）
             "modern_chat_background": "",  # 聊天窗背景：空=纯色；builtin:* = 内置主题；否则为图片路径
             "modern_chat_background_opacity": 100,
@@ -1235,30 +1211,20 @@ class Config:
             "throw_strength",
             "idle_low_fps_enabled",
             "idle_low_fps_threshold",
-            "click_show_balance",
             "click_show_self_talk",
             "self_talk_speak_enabled",
             "self_talk_voice_precache_enabled",
-            "balance_refresh_minutes",
             "autostart_wanted",
-            "harness_autostart",
-            "harness_launch_target",
             "stream_capture_mode",
-            "pnpm_bin",
             "music_sing_enabled",
             "music_sing_grace_seconds",
             "music_lyric_enabled",
             "music_lyric_cache_limit",
             "music_lyric_lead_seconds",
             "music_browser_media_enabled",
-            "agent_cost_enabled",
             "golden_spin_on_click",
             "golden_spin_direct",
             "edge_probe_enabled",
-            "balance_tier_labels_mode",
-            "balance_tier_label_peak",
-            "balance_tier_label_idle",
-            "balance_tier_color_enabled",
             "modern_chat_background",
             "modern_chat_background_opacity",
             "modern_chat_card_opacity",
@@ -1412,21 +1378,12 @@ class Config:
         ("{errorText}", "{errorMessage}"),
     )
 
-    # 事件键改名表：旧事件键（曾按状态码命名）→ 新语义键。内置 preset JSON 直接
-    # 改源文件；用户自定义 dialogue_phrases 里的旧键在加载时迁移一次（幂等）。
-    # 新键已存在时以新配置为准，丢弃旧键（不合并、不留别名）。
-    _DIALOGUE_EVENT_KEY_MIGRATIONS = (
-        ("rate_limit.one", "model_access.one"),
-        ("rate_limit.many", "model_access.many"),
-    )
-
     @classmethod
     def _migrate_dialogue_phrase_fields(cls, phrases) -> None:
-        """迁移 dialogue_phrases（global/agents 各层文案）里的旧事件键与旧占位符。
+        """迁移 dialogue_phrases（global/agents 各层文案）里的旧占位符。
 
-        先按 ``_DIALOGUE_EVENT_KEY_MIGRATIONS`` 改键，再把 list/str 值里的旧占位符
-        替换为新名（``_DIALOGUE_PLACEHOLDER_MIGRATIONS``）。原地修改；对新配置
-        （无旧键、无旧占位符）幂等无副作用。
+        把 list/str 值里的旧占位符替换为新名（``_DIALOGUE_PLACEHOLDER_MIGRATIONS``）。
+        原地修改；对新配置（无旧占位符）幂等无副作用。
         """
         if not isinstance(phrases, dict):
             return
@@ -1435,13 +1392,6 @@ class Config:
             node = stack.pop()
             if not isinstance(node, dict):
                 continue
-            for old_key, new_key in cls._DIALOGUE_EVENT_KEY_MIGRATIONS:
-                if old_key not in node:
-                    continue
-                if new_key in node:
-                    node.pop(old_key)  # 新配置优先：同名新键已在，丢弃旧键
-                else:
-                    node[new_key] = node.pop(old_key)
             for key, value in node.items():
                 if isinstance(value, str):
                     replaced = value
@@ -1463,8 +1413,6 @@ class Config:
 
     def _normalize_pet_settings(self):
         self.data["ui_language"] = i18n.set_language(self.data.get("ui_language"))
-        target = str(self.data.get("harness_launch_target") or "auto").strip().lower()
-        self.data["harness_launch_target"] = target if target in ("auto", "web", "desktop") else "auto"
         dialogue_mode = str(self.data.get("dialogue_mode") or "legacy").lower()
         self.data["dialogue_mode"] = dialogue_mode if dialogue_mode in {"legacy", "whale_maid", "custom"} else "legacy"
         raw_phrases = self.data.get("dialogue_phrases")
@@ -1579,7 +1527,6 @@ class Config:
         # （bool('false') is True，歌词功能自己打开）。布尔走 _bool_or_default、
         # 数值夹回消费端可用区间，与其它键同规。
         self.data["music_lyric_enabled"] = _bool_or_default(self.data.get("music_lyric_enabled"), False)
-        self.data["agent_cost_enabled"] = _bool_or_default(self.data.get("agent_cost_enabled"), False)
         # 唱歌动画检测开关：同族漏网的第六个键（交付前审查 P2-b）——字符串
         # "false" 被 bool() 判真，用户明确关掉的开关会自己打开，与上面两键同规。
         self.data["music_sing_enabled"] = _bool_or_default(self.data.get("music_sing_enabled"), False)
@@ -1744,7 +1691,6 @@ class Config:
             "music_lyric_lead_seconds",
             "music_lyric_cache_limit",
             "music_browser_media_enabled",
-            "agent_cost_enabled",
             "character_profiles",
             "chat_always_on_top",
             "dynamic_island",

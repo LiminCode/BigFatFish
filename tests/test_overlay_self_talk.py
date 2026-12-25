@@ -272,22 +272,6 @@ def test_click_with_self_talk_off_keeps_bubble_quiet(tmp_path):
         _cleanup(shell)
 
 
-def test_click_show_balance_routes_to_shell_show_balance(tmp_path):
-    """click_show_balance 优先：转 ``AppShell.show_balance``（window.py:3370-3371）。"""
-    shell, _config = _make_shell(
-        tmp_path, _talk_values(click_show_balance=True, click_show_self_talk=True))
-    calls: list = []
-    shell._instance.shell = type(
-        "_Shell", (), {"show_balance": lambda self, parent=None: calls.append(parent)})()
-    try:
-        shell.overlay.show()
-        _click_sprite(shell)
-        assert calls == [shell]                 # 余额气泡锚在本壳（有 show_bubble）
-        assert shell._self_talk_timer.interval() == 5000  # 走余额分支，不重排自言自语
-    finally:
-        _cleanup(shell)
-
-
 # ---------------------------------------------------------------- 7. 配置热改
 def test_refresh_settings_hot_reloads_self_talk_fields(tmp_path):
     """运行期改 self_talk 开关经 refresh_settings 即生效（不等重启）。"""

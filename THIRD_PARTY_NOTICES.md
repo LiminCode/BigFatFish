@@ -76,19 +76,6 @@ SOFTWARE.
 
 ---
 
-## 3. lunar-python（中国法定放假日）
-
-- **Package**: [`lunar-python`](https://pypi.org/project/lunar-python/)（import 名 `lunar_python`）
-- **Author**: 6tail
-- **License**: MIT License
-- **Used by**: `pet/statutory_holidays.py`（DeepSeek 峰谷计价要知道今天是不是法定放假日）
-- **为何选它**：流传更广的 `lunardate` / `zhdate` 均为 **GPL-3.0-or-later**
-  （同源于 1988 年 Fung F. Lee / Ricky Yeung 的 GPLv2 `lunar` 项目），与本项目
-  的 MIT 许可不兼容，**不可引入**。`lunar-python` 为 MIT、纯 Python、无数据
-  文件、无传递依赖。
-
----
-
 ## 3a. VirtualDesktop（挪别的程序的窗口）
 
 - **Source**: [MScholtes/VirtualDesktop](https://github.com/MScholtes/VirtualDesktop)，提交 `a725cbd3cd`（V1.21）的 `VirtualDesktop11-24H2.cs`，原样未改

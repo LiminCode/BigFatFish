@@ -300,7 +300,7 @@ it is done, the page states how many characters MiniMax actually billed and what
 | Removed | Why |
 |---|---|
 | Online updates, installers, release builds, and their CI workflows | They installed upstream's releases. This project runs from source (`run.bat` / `python -m pet`). |
-| DeepSeek entries: balance, Harness, web page, and the balance slots on the island | This project centers on Claude Code. The code is still there, only the entry points are gone. |
+| DeepSeek balance, the Harness launcher and the DSH agent link | This project centers on Claude Code ([ADR 0035](docs/adr/0035-drop-dsh-harness-and-balance.md)). |
 | NetEase / QQ Music launchers and the startup disk scan for them | Replaced by YouTube Music. The scan took 3–5 s at every start. Lyrics still work. |
 | The status dot on the island capsule | Replaced by the API connection icon and session counts. |
 | Screen watching, "interpret this dropped file" and the vision model settings | Not used here ([ADR 0016](docs/adr/0016-drop-screen-watching-and-file-interpret.md)). |

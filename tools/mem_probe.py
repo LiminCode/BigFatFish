@@ -244,10 +244,10 @@ def _gc_census() -> dict:
                         'QTimer', 'QThread', 'QObject', 'DynamicIsland', 'QMenu', 'QAction',
                         'AgentLinkManager', 'SharedAgentLinkManager', 'SharedSubsystems',
                         'MultiWindowProxy', 'SharedProactiveWatcher', 'SharedFullscreenWatcher',
-                        'ProactiveScreenWatcher', 'DshStateConverger', 'DecodeFanoutHub',
+                        'ProactiveScreenWatcher', 'DecodeFanoutHub',
                         'TodoReminderService', 'VoiceChimeService', 'FestivalReminderService',
                         'IslandChatBubble', 'PetSpeechBubble', 'QSystemTrayIcon',
-                        'DirGlobTailer', 'ByteOffsetTailer', 'DshMonitor', 'OpenCodeMonitor',
+                        'DirGlobTailer', 'ByteOffsetTailer', 'OpenCodeMonitor',
                         'QNetworkAccessManager', 'AppShell', 'PetInstance'):
                 class_hist[name] = class_hist.get(name, 0) + 1
             if name == 'QImage':

@@ -376,7 +376,7 @@ PER_SLOT_SETTING_KEYS = frozenset({
     "self_talk_image_max_edge",
     "self_talk_min_interval", "self_talk_max_interval",
     "self_talk_speak_enabled", "self_talk_bubble_style", "bubble_text_scale",
-    "click_show_balance", "click_show_self_talk",
+    "click_show_self_talk",
     # 角色（per-pet 素材库）
     "character",
 })
@@ -431,15 +431,15 @@ class _SpriteConfig:
 
 
 class _SpritePetHost:
-    """被点 sprite 的 pet 形宿主（余额/识屏等 host 形消费方的 per-sprite 落点）。
+    """被点 sprite 的 pet 形宿主（host 形消费方的 per-sprite 落点）。
 
-    ``_show_balance_payload`` / ``window_alerts`` 这类消费方按 PetWindow 面取值
+    ``window_alerts`` 这类消费方按 PetWindow 面取值
     （``show_bubble`` / ``cfg`` / ``isVisible``），旧架构每窗各有一个这样的宿主，
     所以"点小肥鱼 → 气泡出现在小肥鱼头顶"。这里给子 sprite 一只最小宿主，主
     sprite 仍直接用壳本身（行为与历史逐点一致）。
 
     刻意不暴露 ``request_link_anim``：联动动作链的落点是主 sprite 的行为控制器，
-    子宠没有等价面（``_show_balance_payload`` 对该属性本就有 hasattr 守卫）。
+    子宠没有等价面。
     """
 
     def __init__(self, shell, sprite) -> None:
@@ -781,7 +781,7 @@ class ShellOverlayWindow(OverlayWindow):
             cb = getattr(self, "click_feedback", None)
             if callable(cb):
                 cb()  # 4.1c 点击音效（有无 click 素材都发声，同旧架构）
-            # 点击气泡族（余额/自言自语）：回调由壳注入（与 click_feedback 同位置）。
+            # 点击气泡（自言自语）：回调由壳注入（与 click_feedback 同位置）。
             # click_name = 本次点击实际绑定的动画名——只有 on_sprite_clicked 真改绑
             # 了 click clip（返回 True）anim_of 才是点击动画名；无 click 素材时它
             # 读到的是按下前/拖拽名的残留，按契约传 ""（调用方回退全局随机台词）。
@@ -1137,7 +1137,7 @@ class OverlayShell(QObject):
         self.overlay.behavior = self.behavior
         self.overlay.edge_probe = self._probe
         self.overlay.click_feedback = self._sound.on_click
-        # 点击气泡族（余额/点击自言自语）+ 点击音效：与 click_feedback 同位置注入
+        # 点击气泡（自言自语）+ 点击音效：与 click_feedback 同位置注入
         self.overlay._on_sprite_click = self._on_sprite_click
         # M5e：点击触发黄金回旋路由（与 _on_sprite_click 同位置注入）
         self.overlay._click_route_spin = self._route_click_golden_spin
@@ -1372,7 +1372,7 @@ class OverlayShell(QObject):
         return self._sprite_visible(sprite)
 
     def _sprite_host(self, sprite):
-        """sprite 的 pet 形宿主（余额/识屏等 host 形消费方用；主 = 壳本身）。"""
+        """sprite 的 pet 形宿主（host 形消费方用；主 = 壳本身）。"""
         if sprite is None or sprite is getattr(self, "sprite", None):
             return self
         host = self._sprite_hosts.get(sprite)
@@ -1613,7 +1613,6 @@ class OverlayShell(QObject):
         self._last_self_talk_text: str | None = None
         # 表达风格 picker：window_alerts.expression_style_text 惰性建，先占位
         self._expression_picker = None
-        self.click_show_balance = bool(config.get("click_show_balance", False))
         self.click_show_self_talk = bool(config.get("click_show_self_talk", False))
         # 配图缓存按**签名**重建（清单 mtime/size + 目标显示尺寸），后台解码预热
         # ——GUI 只在出泡时取缓存（同步读图是 100-256ms 慢帧源，py-spy 实测）。
@@ -1865,7 +1864,7 @@ class OverlayShell(QObject):
         window_alerts.hide_bubble(self)
 
     def clear_alerts(self) -> None:
-        """清空提醒队列并关闭当前提醒（DSH 离线/重启收口）。"""
+        """清空提醒队列并关闭当前提醒。"""
         if self._speech_bubble is None:
             self._alert_queue.clear()
             self._clear_sticky_state()
@@ -2150,15 +2149,15 @@ class OverlayShell(QObject):
         """单击 sprite 后的点击分支（``window.py:3370-3377`` 的 sprite 等价物）。
 
         由 ``ShellOverlayWindow.mouseReleaseEvent`` 注入调用（``click_name`` =
-        本次点击实际绑定的动画名，取不到为 ""）。旧架构一窗一宠：点击音效、余额
-        气泡、点击台词全部落在**被点的那一只**身上（B7b：逐 sprite 取源/落点）。
-        余额优先于自言自语，二者都不开就只发声；自言自语显示成功后按
+        本次点击实际绑定的动画名，取不到为 ""）。旧架构一窗一宠：点击音效、
+        点击台词全部落在**被点的那一只**身上（B7b：逐 sprite 取源/落点）。
+        没开自言自语就只发声；自言自语显示成功后按
         ``after_display`` 重排**它的**周期定时器（避免与刚弹出的点击气泡叠一起）。
         """
         target = self.sprite if sprite is None else sprite
         actions = getattr(self, "session_actions", None)
         if actions is not None and self.is_session_pet(target):
-            # 会话小鱼是状态指示：单击看这个会话的详情，不走余额 / 自言自语气泡
+            # 会话小鱼是状态指示：单击看这个会话的详情，不走自言自语气泡
             if callable(getattr(self.overlay, "click_feedback", None)):
                 self._sound.on_click(target)
             actions.show_card(target)
@@ -2170,13 +2169,7 @@ class OverlayShell(QObject):
         if callable(getattr(self.overlay, "click_feedback", None)):
             self._sound.on_click(target)
         cfg = self._sprite_config(target)
-        if bool(cfg.get("click_show_balance", False)):
-            handler = getattr(getattr(self._instance, "shell", None),
-                              "show_balance", None)
-            if callable(handler):
-                # 余额气泡锚在**被点那一只**的宿主上（主宠 = 壳本身，行为不变）
-                handler(self._sprite_host(target))
-        elif bool(cfg.get("click_show_self_talk", False)):
+        if bool(cfg.get("click_show_self_talk", False)):
             if self._show_click_self_talk(click_name, target):
                 self._schedule_self_talk_for(target, after_display=True)
 
@@ -2903,7 +2896,7 @@ class OverlayShell(QObject):
             lambda reason: self._toggle_pet_visible()
             if reason == QSystemTrayIcon.ActivationReason.DoubleClick
             else None)
-        tray.setToolTip("dsh-pet (overlay)")
+        tray.setToolTip("大肥鱼")
         # 菜单本体强引用保活（app.py F5 教训：PySide6 wrapper 回收后
         # contextMenu 会命中失效 wrapper）
         self.tray = tray
@@ -4943,7 +4936,7 @@ class OverlayShell(QObject):
         # 4.1c 弹弓：controller 由 OverlayWindow 自持，这里只接 config
         # （slingshot_enabled 热读，设置页即改即生效）
         self.overlay.slingshot.config = self._config
-        # 点击气泡族（余额/点击自言自语）：新 overlay 上必须重挂，否则屏迁移后
+        # 点击气泡（自言自语）：新 overlay 上必须重挂，否则屏迁移后
         # 点击静默丢失（与 click_feedback 同位置）
         self.overlay._on_sprite_click = self._on_sprite_click
         self.overlay._click_route_spin = self._route_click_golden_spin

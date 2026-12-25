@@ -27,7 +27,7 @@ from pet.panorama import settings_api as api
 
 app = QApplication.instance() or QApplication([])
 
-KEYS = ["enabled", "show_icon", "icon", "show_name", "display_name", "show_info", "info_mode", "show_status", "card_source",
+KEYS = ["enabled", "show_icon", "icon", "show_name", "display_name", "show_info", "info_mode", "show_status",
         "click_action", "style", "opacity", "accent", "event_effects", "edge_dock", "collision_enabled", "hidden_chat"]
 
 
@@ -64,7 +64,6 @@ def test_the_group_declares_everything_the_settings_window_had():
     assert set(group.not_editable) == {"x", "y", "dock_edge"}
     by_id = {s.id: s for s in group.settings}
     assert by_id["info_mode"].choices == ("time", "usage_today") and by_id["style"].choices == ("dark", "light", "glass", "metro")
-    assert by_id["card_source"].choices == ("auto", "claude"), "余额那一项 2026-10-14 下线，不再给选"
     assert by_id["opacity"].bounds == (0.4, 1.0)
     assert {by_id[key].depends_on for key in KEYS[1:]} == {"enabled", "show_icon", "show_name", "show_info"}
     assert (by_id["icon"].depends_on, by_id["display_name"].depends_on, by_id["info_mode"].depends_on) == \
@@ -92,7 +91,7 @@ def test_the_alert_while_hidden_is_not_offered_without_the_chat_module(tmp_path,
 
 def test_a_page_write_round_trips_and_leaves_the_position_alone(tmp_path):
     config = _config(tmp_path, x=2187, y=310, dock_edge="top")
-    changes = {"style": "metro", "opacity": 0.55, "accent": "pink", "info_mode": "usage_today", "card_source": "claude",
+    changes = {"style": "metro", "opacity": 0.55, "accent": "pink", "info_mode": "usage_today",
                "click_action": "toggle_pet", "collision_enabled": False, "hidden_chat": False}
     assert set(_write(config, tmp_path, changes)["changed"]) == set(changes)
     on_disk = json.loads(config.path.read_text(encoding="utf-8"))["dynamic_island"]
@@ -121,16 +120,6 @@ def test_at_least_one_part_stays_on_the_capsule(tmp_path):
         _write(config, tmp_path, {"show_info": False})
     assert refused.value.detail["errors"] == [{"id": "show_info", "code": "rejected"}]
     assert "至少" in _row(out, "show_info")["hint"], "说明里先讲清楚"
-
-
-def test_an_old_balance_card_stays_until_the_user_changes_it(tmp_path):
-    config = _config(tmp_path, card_source="balance")
-    row = _row(api.read(config, "island"), "card_source")
-    assert row["value"] == "balance" and row["choices"] == ["auto", "claude", "balance"] and "旧设置" in row["labels"][-1]
-    _write(config, tmp_path, {"style": "light"})
-    assert config.get("dynamic_island")["card_source"] == "balance"
-    out = _write(config, tmp_path, {"card_source": "auto"})
-    assert _row(out, "card_source")["choices"] == ["auto", "claude"]
 
 
 # ───────────────────────── 名字：存在别的键里 ─────────────────────────

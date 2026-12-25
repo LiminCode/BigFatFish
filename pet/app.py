@@ -10,7 +10,7 @@
 批5.1（纯重构）把原 PetApp 按「进程级 / 每窗」拆成两块，行为逐位不变；
 批5.2 spike 扩成多窗集合（AppShell 持有 ``_instances`` 列表，``self.instance``
 指主窗 = 列表头，兼容既有调用面）：
-- ``AppShell``：进程级服务（托盘、灵动岛、dock 菜单、更新、余额、系统通知、
+- ``AppShell``：进程级服务（托盘、灵动岛、dock 菜单、更新、系统通知、
   broker、aboutToQuit 收口），持有 ``PetInstance`` 集合。
 - ``PetInstance``：每窗容器（config/lib/win/聊天窗/设置窗/气泡），持 backref
   到 ``AppShell``，窗口级操作都从这里路由，``self.win`` 主窗单窗假设据此收敛。
@@ -19,7 +19,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import queue
@@ -31,7 +30,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 import shiboken6
-from PySide6.QtCore import QObject, QPoint, QRect, QTimer, Qt, Signal
+from PySide6.QtCore import QPoint, QRect, QTimer, Qt
 from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, QWidget
 
@@ -56,10 +55,7 @@ from .session_watcher import install_session_watcher
 from .decode_fanout import DecodeFanoutHub
 from .todo_reminder import TodoReminderService
 from .voice_chime_service import VoiceChimeService
-from .persona_phrases import PhrasePicker
 
-
-_persona_pickers = weakref.WeakKeyDictionary()
 
 # 存活 AppShell 注册表（测试收口用，与 agent_link._LIVE_AGENT_LINK_MANAGERS
 # 同一纪律）。多窗共享子系统与待办服务
@@ -69,131 +65,6 @@ _persona_pickers = weakref.WeakKeyDictionary()
 # "Garbage-collecting / <no Python frame>"）。WeakSet 只弱引用 shell 本身，
 # 测试收口时逐对象停表并释放反向引用。
 _LIVE_SHELLS: "weakref.WeakSet" = weakref.WeakSet()
-
-
-class _BackgroundResult(QObject):
-    done = Signal(bool, object)
-
-
-class _BalanceBridge(_BackgroundResult):
-    def __init__(self, win, owner=None):
-        super().__init__()
-        self.win = win
-        self.owner = owner
-        self.done.connect(self._show)
-
-    def _show(self, ok: bool, payload) -> None:
-        # 异步回调可能晚于窗口销毁（切角色/退出），先探活再触碰 Qt 对象
-        if self.win is None or not shiboken6.isValid(self.win):
-            return
-        if not ok:
-            self.win.show_bubble(str(payload), duration_ms=6000)
-            return
-        _show_balance_payload(self.win, payload)
-        if self.owner is not None and hasattr(self.owner, "_update_island_balance"):
-            self.owner._update_island_balance(payload)
-
-
-class _QuietBalanceBridge(_BackgroundResult):
-    """灵动岛卡片展开时的静默余额查询：只更新岛卡片，不冒泡、不播余额动画。"""
-
-    def __init__(self, owner):
-        super().__init__()
-        self.owner = owner
-        self.done.connect(self._apply)
-
-    def _apply(self, ok: bool, payload) -> None:
-        owner = self.owner
-        island = getattr(owner, "island", None) if owner is not None else None
-        if island is None or not shiboken6.isValid(island):
-            return
-        if ok:
-            owner._update_island_balance(payload, animate=False)
-        else:
-            island.set_balance_info(owner._island_tier_hint(), t("balance.failed"))
-
-
-def _persona_picker(win):
-    """Return an application-owned picker without extending PetWindow state."""
-    try:
-        picker = _persona_pickers.get(win)
-    except (TypeError, RuntimeError):
-        picker = None
-    if picker is None:
-        picker = PhrasePicker()
-        try:
-            _persona_pickers[win] = picker
-        except (TypeError, RuntimeError):
-            pass
-    return picker
-
-
-def _persona_text(win, key: str, fallback: str, **values) -> str:
-    """Render a configured persona phrase for application-level messages."""
-    cfg = getattr(win, "cfg", None)
-    if cfg is None:
-        return fallback.format(**values)
-    mode = str(cfg.get("dialogue_mode", "legacy") or "legacy")
-    picker = _persona_picker(win)
-    if mode == "custom":
-        text = picker.custom(cfg.get("dialogue_phrases", {}), key, fallback, **values)
-        # 与内置模式同语义：未命中自定义文案时回退并填充占位符（含 {text} 等）。
-        # 此前直接 return 会把未格式化的 fallback 露出字面量 {…}。
-        return fallback.format(**values) if text is fallback else text
-    # legacy / whale_maid：命中内置 JSON 预设即渲染，未命中回退调用方原文案
-    text = picker.get(mode, key, fallback, **values)
-    return fallback.format(**values) if text is fallback else text
-
-
-def _show_balance_payload(win, payload) -> None:
-    """展示余额气泡（含峰谷副标题）并按余额档位触发余额动画。
-
-    网络查询、内存缓存、文件缓存三条路径统一走这里，避免缓存命中时
-    没有副标题/不播动画导致的行为不一致。
-
-    pet.balance 按需导入（内存瘦身第二刀）：该模块自带整套档位文案/价格提示
-    表，实测独占 4.75MB Python 堆（tools/import_cost.py），而余额查询在
-    默认配置下从不发生（balance_refresh_minutes=0 且用户没点"看余额"）——
-    启动就不该为它付这份常驻。函数内 import 只在真正要显示余额时才付。
-    """
-    from . import balance as balance_mod
-
-    if win is None or not shiboken6.isValid(win):
-        return
-    if isinstance(payload, dict):
-        text = str(payload.get("text") or "余额信息为空")
-        info = payload.get("info") or {}
-    else:
-        text = str(payload)
-        info = {}
-    cfg = getattr(win, "cfg", None)
-    if cfg is not None:
-        text = _persona_text(win, "balance.result", "余额情况：{text}", text=text)
-    cfg = getattr(win, "cfg", None)
-    mode = str(cfg.get("balance_tier_labels_mode", "default") or "default") if cfg is not None else "default"
-    custom_peak = str(cfg.get("balance_tier_label_peak", "") or "") if cfg is not None else ""
-    custom_idle = str(cfg.get("balance_tier_label_idle", "") or "") if cfg is not None else ""
-    peak_label, idle_label = balance_mod.resolve_tier_labels(mode, custom_peak, custom_idle)
-    color_enabled = bool(cfg.get("balance_tier_color_enabled", True)) if cfg is not None else True
-    if color_enabled:
-        subtitle = balance_mod.deepseek_pricing_hint_html(
-            peak_label=peak_label, idle_label=idle_label,
-        )
-    else:
-        subtitle = balance_mod.deepseek_pricing_hint(
-            peak_label=peak_label, idle_label=idle_label,
-        )
-    win.show_bubble(
-        text, duration_ms=6000,
-        subtitle=subtitle,
-    )
-    # 按余额档位播放上游余额动画（仅当素材存在时静默跳过）
-    p = balance_mod.balance_percent(info.get("total"))
-    if p is not None:
-        idx = balance_mod.balance_event_index(p)
-        name = balance_mod.BALANCE_EVENT_NAMES[idx]
-        if name and hasattr(win, "request_link_anim"):
-            win.request_link_anim(name)
 
 
 def _instance_config_identity(instance) -> str:
@@ -448,17 +319,16 @@ class PetInstance:
 
         两段原始代码逐行一致（并集 = 该段本身，未发现任一方多设回调），
         后续新增回调只改这一处即可保证两个入口同步。
-        进程级操作（余额/更新/生小肥鱼/系统通知）经 ``self.shell`` 路由，
+        进程级操作（生小肥鱼/系统通知）经 ``self.shell`` 路由，
         其余均为本窗操作。批5.2 用 ``_slot_wrap`` 给每窗回调加日志槽位。
         """
         win.on_switch_character = self._slot_wrap(self.switch_character)
         win.on_open_chat = self._slot_wrap(self.open_chat) if self.enable_chat else None
         win.on_open_quick_chat = self._slot_wrap(self.open_quick_chat) if self.enable_chat else None
         win.on_open_chat_settings = self._slot_wrap(self.open_chat_settings) if self.enable_chat else None
-        win.on_show_balance = self._slot_wrap(self.shell.show_balance) if self.enable_chat else None
         win.on_open_legacy_settings = None
         win.on_open_modern_settings = self._slot_wrap(self.open_modern_settings)
-        # 肥鱼隐藏时的气泡改道面（DSH 联动等非交互反馈气泡 → 灵动岛，见
+        # 肥鱼隐藏时的气泡改道面（联动等非交互反馈气泡 → 灵动岛，见
         # window_alerts.redirect_hidden_bubble）；岛对话不可用时注入方返回 False。
         win.hidden_bubble_redirect = self.shell._island_feedback_bubble
         # 反馈面可用性探针：隐藏期联动监视器是否跳过低功耗暂停（mixin 消费）。
@@ -892,7 +762,6 @@ class PetInstance:
             if self.win is not None:
                 self.win.refresh_pet_settings()
             shell._sync_dynamic_island()
-            shell._apply_balance_timer()
             # Phase 1/2：设置保存后按配置同步可选服务（todo 懒启停）与动画预热
             shell._sync_todo_service()
             shell._sync_chime_service()
@@ -1005,7 +874,7 @@ class PetInstance:
 
 
 class AppShell:
-    """进程级外壳 —— 托盘、灵动岛、dock 菜单、更新、余额、系统通知、碰撞会话、broker。
+    """进程级外壳 —— 托盘、灵动岛、dock 菜单、更新、系统通知、碰撞会话、broker。
 
     批5.1（纯重构）拆自原 PetApp 的「进程级」半边，行为逐位不变；批5.2
     spike 扩成多窗集合（``self.instances``），``self.instance`` 仍是主窗
@@ -1041,23 +910,12 @@ class AppShell:
         self.island_collision = None  # 果冻墙：岛的静态碰撞体（island_collision.py）
         self.island_chat = None  # 岛对话气泡：肥鱼隐藏时的交互面（island_chat.py）
         self._spawned_pet_count = 0
-        self._balance_busy = False
-        # 静默余额查询（岛卡片展开）独立忙标志与节流时间戳；
-        # None = 从未查询过（不用 monotonic 绝对值做回拨算术）
-        self._quiet_balance_busy = False
-        self._quiet_balance_last: float | None = None
-        self._balance_cache = None
-        self._balance_bridge = None
         self._on_about_to_quit_connected = False
         # overlay 拓扑产品壳（4.1a）：仅 PET_RENDER_TOPOLOGY=overlay 时构造
         self._overlay_shell = None
         # D4：overlay 拓扑单实例进程门（由 main() 抢到后传入；legacy 拓扑恒为
         # None）。释放挂在会话结束路径（_on_session_end）与 main() 的 finally。
         self._overlay_gate = overlay_gate
-        self._balance_timer = QTimer()
-        self._balance_timer.timeout.connect(self.show_balance)
-        self._update_bridge = None
-        self._balance_cache_path = config.dir / 'balance_cache.json'  # 跨实例共享余额缓存（按 provider 绑定）
         # 待办提醒：进程级单例（多窗共用一个调度器，避免每窗一个定时器重复通知），
         # Phase 1 门控：默认懒创建——配置关闭时不构造、不跑 30s 定时器；关闭且
         # 无面板打开时释放。win 引用在服务 tick 时经本类 win 属性动态读主窗，
@@ -1116,11 +974,6 @@ class AppShell:
         from .multi_window_shared import SharedSubsystems
 
         self._shared = SharedSubsystems(self)  # 4.4b：常开化（T6）
-        # 订阅 DSH 统一状态（单读方合并后由共享 Agent 联动管理器转发；收敛逻辑
-        # 是 pet/dsh_state.py 的纯函数，读方是 DshMonitor 自己）：
-        # thinking/attention 注入与 offline 交互收口在管理器内部完成，这里只
-        # 驱动灵动岛的 agent 活跃指示。
-        self._shared.agent_link.dsh_state_changed.connect(self._on_dsh_state_changed)
         _LIVE_SHELLS.add(self)
 
     @property
@@ -1534,18 +1387,6 @@ class AppShell:
         service.apply_config()
         return bool(service.speak(t("panorama.voice.preview_text"), log_tag="语音试听"))
 
-    # ------------------------------------------------------------ DSH 联动门
-    def _dsh_tracker_wanted(self) -> bool:
-        """DSH 联动的功能门：``agent_link.dsh``（默认关）。
-
-        联动开启时桥接插件才安装（``DshMonitor.install_bridge``，关联动即卸载）、
-        DshMonitor（桥目录唯一读方：信号分派 + dsh_state 收敛器共用一份解析）
-        才由 ``AgentLinkManager.apply_config`` 拉起；联动没开时它 3s 探端口、
-        1.5s 读桥目录全是空转。本方法是该门的单一口径，harness 自启/收口也复用它。
-        """
-        agent_cfg = self.config.get("agent_link", {})
-        return bool(agent_cfg.get("dsh", False)) if isinstance(agent_cfg, dict) else False
-
     # ------------------------------------------------------------ 设置进程隔离
     def _apply_external_config_change(self) -> None:
         """把「配置已在别处落盘」同步到运行期（独立设置进程 / watcher 路径）。
@@ -1565,7 +1406,6 @@ class AppShell:
                 refresh()  # overlay 拓扑的窗口能力重应用（4.1b）
         self._sync_dynamic_island()
         self._repush_island_texts()
-        self._apply_balance_timer()
         # Phase 1/2：设置保存后按配置同步可选服务（todo 懒启停）与动画预热
         self._sync_todo_service()
         self._sync_chime_service()
@@ -1573,7 +1413,7 @@ class AppShell:
         # 外部配置变更也可能改了 agent_link（页面上的联动开关、自定义联动 Agent、右键菜单开关落盘后同样收敛到
         # 这里）。legacy 拓扑里各窗 refresh_pet_settings 链会调 manager.apply_config；overlay 拓扑没有 PetWindow
         #（instance.win 是 None），那条链走不到——2026-11-20 起在这里直接应用共享的联动管理器一次
-        #（apply_config 幂等，legacy 拓扑里多调一次无妨）。它按同一功能门启停各监视器（含 DshMonitor，桥目录唯一读方）。
+        #（apply_config 幂等，legacy 拓扑里多调一次无妨）。它按同一功能门启停各监视器。
         shared = getattr(self, "_shared", None)
         manager = getattr(shared, "agent_link", None) if shared is not None else None
         if manager is not None:
@@ -1581,16 +1421,6 @@ class AppShell:
                 manager.apply_config()
             except Exception:  # noqa: BLE001 - 联动应用失败不能把别的设置同步也拦下
                 logging.exception("外部配置变更：联动管理器应用失败")
-        # 联动被关掉 → 肥鱼自拉起的 dsh web 立即收口：它唯一的消费者就是这条
-        # 联动管线，关掉后留着只是常驻内存。顺序放在跟踪器停表之后（先停探测再
-        # 停服务，免得跟踪器在服务消失的那一刻又报一轮 offline）；只动自拉起
-        # 登记表里的 pid，用户手动起的实例不受影响。
-        # 进程反查（PowerShell ~10s 超时）与 taskkill（~15s 超时）是秒级阻塞：
-        # 本方法跑在配置去抖回调（GUI 线程）上，收口与后续设置同步没有依赖，
-        # 放 daemon 线程做，不许卡死所有肥鱼共用的 GUI 线程（审查缺口 G2）。
-        if not self._dsh_tracker_wanted():
-            threading.Thread(target=self._stop_harness_if_still_unwanted,
-                             daemon=True, name="pet-harness-stop").start()
         for inst in getattr(self, "_instances", []):
             prewarm = getattr(inst, "_sync_animation_prewarm", None)
             if callable(prewarm):
@@ -2019,7 +1849,6 @@ class AppShell:
         self._start_activity_tracker()
         self._sync_dynamic_island()
         self.instance._apply_spawn_offset()
-        self._apply_balance_timer()
         self._drop_old_knowledge_copy()
         self._start_config_backup()
         self._resume_panorama_later()
@@ -2030,7 +1859,6 @@ class AppShell:
         self._install_config_watcher()
         QTimer.singleShot(2500, self._warn_settings_window_from_before)
         QTimer.singleShot(3500, self.instance._check_autostart_wanted)
-        QTimer.singleShot(4000, self._maybe_autostart_harness)
         # 启动时补一次：点击动画绑定对话框不走设置页保存信号，改动要等下次启动才被
         # 发现（合成一句约 20 秒，放晚一点，别和首帧/动画预热抢资源）。
         QTimer.singleShot(9000, self._precache_self_talk_voice_on_start)
@@ -2152,126 +1980,6 @@ class AppShell:
             self.config.set('character', character_id)
             self.instance._create_ui(character_id)
 
-    def _maybe_autostart_harness(self) -> None:
-        """「随肥鱼启动 dsh 服务」：主窗就绪后按 ``harness_launch_target`` 拉起。
-
-        目标是 dsh web 时全程静默（CREATE_NO_WINDOW 隐藏控制台 +
-        open_browser=False，不开浏览器、无弹窗）；目标是桌面端界面时直接打开
-        桌面端应用（用户的主力应用，肥鱼退出**不会**关它）。
-
-        「本机已有实例」的判定交给 ``launch_harness`` 自己做：它同时会看 web
-        端口候选与桌面端单实例；在这里按 web 端口提前 return，会把用户选的
-        桌面端/auto 目标一起挡掉（桌面端根本不上那个端口）。
-
-        机器级语义：仅主窗就绪时调度一次（进程内新窗不重复触发）。
-
-        门控见 ``_harness_autostart_wanted``（本批收紧：DSH 联动没开不拉）。
-        注：``launch_harness`` 本身不带门——菜单「启动 dsh web 界面 / 启动桌面端
-        界面」是用户明示动作，必须照常可用。
-        """
-        if not self._harness_autostart_wanted():
-            return
-
-        def _run() -> None:
-            try:
-                from . import harness_launcher as harness_mod
-                # 拉起窗口期竞态（审查缺口 G4）：慢探测期间联动可能已被关掉，
-                # 门必须在每个耗时步骤后重核，而不是只在调度时查一次。
-                # 正常退出同理（R2 第五缺口）：退出标记置位后绝不再拉起。
-                if getattr(self, "_quitting", False):
-                    return
-                if not self._harness_autostart_wanted():
-                    return
-                harness_mod.launch_harness(
-                    open_browser=False,
-                    target=str(self.config.get("harness_launch_target", "auto")),
-                    # 探测期间一切「用户已经不想要了」的状态都要能中止拉起：
-                    # 退出/会话结束之外，还要算上开关或联动被关——desktop 目标下
-                    # 这一步的代价是弹出一个用户刚说不想要的 GUI 窗口。
-                    cancel_check=lambda: (
-                        getattr(self, "_quitting", False)
-                        or getattr(self, "_session_end_done", False)
-                        or not self._harness_autostart_wanted()
-                    ),
-                )
-                if getattr(self, "_session_end_done", False):
-                    # 关机/注销窗口：只标记不补偿——补偿收口会派生 PowerShell/
-                    # taskkill，撞 issue #111「静默、快速、不再派生」纪律（ds/sol R3）
-                    return
-                if not self._harness_autostart_wanted() or getattr(self, "_quitting", False):
-                    # 拉起刚完成联动就被关/进程在退出：立刻收口，不留「关了还在跑」
-                    harness_mod.stop_self_launched_harness()
-            except Exception:
-                logging.exception("随肥鱼自动拉起 dsh 服务失败")
-
-        threading.Thread(target=_run, daemon=True, name="pet-harness-autostart").start()
-
-    def _harness_autostart_wanted(self) -> bool:
-        """「随肥鱼启动 dsh 服务」的功能门：三个条件同时成立才自动拉起。
-
-        1. ``enable_chat``——旧口径；无 Chat 的变体连 Harness 菜单都不显示；
-        2. 用户显式开了 ``harness_autostart``；
-        3. **DSH 联动确实启用**（``agent_link.dsh``，复用 ``_dsh_tracker_wanted``
-           这个单一口径）。
-
-        第 3 条是本批的收紧。dsh web 的真实消费者只有 DSH 联动这一条管线：
-        桥接插件只在开启联动时安装（关闭时卸载）、``DshMonitor``（桥目录唯一
-        读方，状态收敛也并入了它）只在联动开启时运行——联动没开时它没有任何
-        消费者，只是一个常驻的 node.exe（实机 41.9MB）。旧口径只看前两条，
-        于是"联动全关 + 开了自启"的用户白烧一份内存。
-
-        复用 ``_dsh_tracker_wanted`` 而不是就地再读一遍 config：同一个功能门在两处
-        各自实现，早晚会漂移（监视器跟联动走、服务不跟）。
-        """
-        if not self.enable_chat:
-            return False
-        if not bool(self.config.get("harness_autostart", False)):
-            return False
-        return self._dsh_tracker_wanted()
-
-    def _stop_harness_if_still_unwanted(self) -> None:
-        """G2 异步收口的门复核：窗口期内联动又被打开，则作废本次收口。
-
-        联动关闭触发的收口是 daemon 线程：PowerShell 反查 + taskkill 有秒级
-        延迟，期间用户可能已把联动重新打开——裸调 ``_stop_self_launched_harness``
-        会把用户刚恢复的服务杀掉（ds/sol R2 发现的反向竞态）。线程入口先复核。
-
-        **诚实残余（ds/sol R3）**：本复核只覆盖「派发 → 线程入口」一段；
-        复核通过后收口慢操作（命令行反查 ~0.7s 上限 10s、taskkill 上限 15s）
-        期间重开联动不在防护内——服务会被停一次，且不会自动重拉（自启只在
-        主窗就绪时调度一次），用户可从菜单手动启动。把复核嵌进逐 pid 的
-        收口循环属于另一次设计变更，本批不夹带。
-        """
-        if getattr(self, "_session_end_done", False):
-            # 关机/注销窗口：纪律是静默、快速、不再派生任何进程操作
-            # （与主退出收口的跳过语义一致，ds/sol R3）
-            return
-        if self._dsh_tracker_wanted():
-            return
-        self._stop_self_launched_harness()
-
-    def _stop_self_launched_harness(self) -> list[int]:
-        """收掉本进程自拉起的 dsh web，返回被终止的 pid（见 harness_launcher 归属收口）。
-
-        只认自拉起登记表 + 终止前命令行复核：用户自己在终端跑着的实例不在表中，
-        永远不受影响。这是**无确认**的收口路径（退出 / 联动关闭），宁可漏杀。
-        """
-        try:
-            from . import harness_launcher as harness_mod
-            return harness_mod.stop_self_launched_harness()
-        except Exception:
-            logging.exception("停止自拉起的 dsh 服务失败")
-            return []
-
-    def _on_dsh_state_changed(self, from_state: str, to_state: str) -> None:
-        """订阅 DSH 统一状态变化（共享 Agent 联动管理器转发；收敛器是纯逻辑，
-        读方是 DshMonitor 自身）。AppShell 侧只剩灵动岛的 agent 活跃指示——
-        thinking/attention 注入联动管线与 offline 收口常驻气泡都在管理器内部完成。
-        """
-        island = getattr(self, "island", None)
-        if island is not None and shiboken6.isValid(island):
-            island.set_agent_active(to_state in ("working", "thinking"))
-
     # ------------------------------------------------------------ 退出收口
     def _on_about_to_quit(self) -> None:
         """退出前保存各窗位置并释放资源（全进程「全部退出」语义，R5 切分）。
@@ -2384,15 +2092,6 @@ class AppShell:
         # 飞行中的合成线程会经信号桥回 GUI 线程回放、触碰正在析构的窗口。
         if self.voice_chime_service is not None:
             self.voice_chime_service.stop()
-        # 退出收口：停掉本进程自拉起的 dsh web（父进程退出不带走 CREATE_NO_WINDOW
-        # 的子进程，实机确认肥鱼退出后 node 仍活着——只能由宿主自己收）。
-        # 只杀自拉起登记表里且命令行复核通过的那个：用户手动起的实例不受影响。
-        #
-        # 会话结束（关机/注销）路径整段跳过：那条路径的纪律是「静默、快速、不再
-        # 派生任何进程」（issue #111 的 0xc0000142 就是关机窗口里派生进程引起的），
-        # taskkill 与 Get-CimInstance 同样属于派生，且机器马上断电、收口无收益。
-        if not getattr(self, "_session_end_done", False):
-            self._stop_self_launched_harness()
         try:
             if not _session_store.close_all_writers(permanent=True):
                 logging.warning("退出时会话写盘 worker 未干净关闭")
@@ -2571,9 +2270,9 @@ class AppShell:
             self.island.toggle_pet_requested.connect(self._toggle_pet_from_island)
             self.island.open_chat_requested.connect(self._open_chat_from_island)
             self.island.open_settings_requested.connect(self._open_settings_from_island)
-            # 卡片展开 → 按卡片内容来源刷新：Claude Code 会话汇总，或静默刷新余额
+            # 卡片展开 → 刷新 Claude Code 会话汇总
             # （不冒泡、不播动画，只更新岛卡片）
-            self.island.card_expanded.connect(self._refresh_island_card)
+            self.island.card_expanded.connect(self._show_island_claude_sessions)
             # 胶囊最右边的「工作简报」按钮（有没有这个按钮由 _push_island_briefing_state 定）
             self.island.briefing_requested.connect(self._open_work_briefing_from_island)
             # 「个人助理」小人形（有没有由 _push_island_personal_state 定）
@@ -2763,7 +2462,7 @@ class AppShell:
     def _island_feedback_available(self) -> bool:
         """肥鱼隐藏期间灵动岛反馈面是否可用（window 的联动暂停决策探针）。
 
-        可用时隐藏不暂停联动监视器：DSH 事件继续驱动岛反馈气泡；
+        可用时隐藏不暂停联动监视器：联动事件继续驱动岛反馈气泡；
         不可用（无聊天模块 / 岛未启用 / hidden_chat 关）时照旧暂停省电。"""
         return self._island_chat_available()
 
@@ -2771,7 +2470,7 @@ class AppShell:
                                 duration_ms: int = 3200, origin: dict | None = None) -> bool:
         """肥鱼隐藏时的反馈气泡改道面（window_alerts.redirect_hidden_bubble 注入调用）。
 
-        DSH 联动状态/提醒等非交互气泡在肥鱼隐藏期间改弹到岛对话气泡
+        联动状态/提醒等非交互气泡在肥鱼隐藏期间改弹到岛对话气泡
         （预览式，不抢焦点，超时自动收回，后到覆盖）。岛对话不可用
         （无聊天模块 / 岛未启用 / hidden_chat 关 / 肥鱼其实可见）时返回
         False，调用方维持原丢弃行为。不管弹不弹，这条先进消息记录（``origin`` 说明来源会话）。"""
@@ -2872,12 +2571,6 @@ class AppShell:
         if getattr(self, "island", None) is not None:
             self.island.set_pet_visible(not any_visible)
 
-    def _apply_balance_timer(self) -> None:
-        self._balance_timer.stop()
-        minutes = max(0, int(self.config.get("balance_refresh_minutes", 0) or 0))
-        if minutes:
-            self._balance_timer.start(minutes * 60000)
-
     def _island_icon_pixmap(self):
         """灵动岛"鱼本体头像"：取首个肥鱼窗的当前帧图标；无窗/无帧返回 None（岛侧会重试）。
 
@@ -2899,53 +2592,13 @@ class AppShell:
                 return pm
         return None
 
-    def _island_tier_hint(self) -> str:
-        """灵动岛余额峰谷提示文案（与 _update_island_balance / 静默查询共用）。
-
-        pet.balance 按需导入：本函数只在"岛卡片展开 / 余额查询返回"时才被调用，
-        启动路径（_sync_dynamic_island）不碰它（见 _show_balance_payload）。
-        """
-        from . import balance as balance_mod
-
-        peak_label, idle_label = balance_mod.resolve_tier_labels(
-            str(self.config.get("balance_tier_labels_mode", "default") or "default"),
-            str(self.config.get("balance_tier_label_peak", "") or ""),
-            str(self.config.get("balance_tier_label_idle", "") or ""),
-        )
-        return balance_mod.deepseek_pricing_hint(
-            peak_label=peak_label, idle_label=idle_label,
-        )
-
     # ------------------------------------------------------------ 岛卡片内容来源
     def _claude_session_registry(self):
         """在用的 Claude Code 会话登记表（overlay 拓扑才有；旧 PetWindow 为 None）。"""
         return getattr(getattr(self, "_overlay_shell", None), "session_pets", None)
 
-    def _island_card_source(self) -> str:
-        """展开卡片显示什么：``claude``（会话汇总）或 ``balance``（DeepSeek 余额）。
-
-        ``dynamic_island.card_source``：auto = 开着 Claude Code 联动（本机或 WSL
-        任一通道）就显示会话，否则余额；也可钉死成其中一种。没有会话登记表的
-        拓扑一律退回余额。
-        """
-        if self._claude_session_registry() is None:
-            return "balance"
-        island_cfg = self.config.get("dynamic_island", {})
-        source = str(island_cfg.get("card_source") or "auto") if isinstance(island_cfg, dict) else "auto"
-        if source in ("balance", "claude"):
-            return source
-        agent_cfg = self.config.get("agent_link", {})
-        linked = isinstance(agent_cfg, dict) and (agent_cfg.get("claude") or agent_cfg.get("claude_wsl"))
-        return "claude" if linked else "balance"
-
-    def _refresh_island_card(self) -> None:
-        if self._island_card_source() == "claude":
-            self._show_island_claude_sessions()
-        else:
-            self._quiet_balance_refresh()
-
     def _show_island_claude_sessions(self) -> None:
-        """卡片两行换成 Claude Code 会话汇总。纯本地数据：不查余额，不碰 API Key。"""
+        """卡片两行显示 Claude Code 会话汇总。纯本地数据，不碰 API Key。"""
         island = getattr(self, "island", None)
         registry = self._claude_session_registry()
         if island is None or registry is None:
@@ -2953,12 +2606,11 @@ class AppShell:
         from . import claude_hooks
 
         headline, detail = claude_hooks.summarize_sessions(registry.sessions())
-        island.set_balance_info(detail, headline)
+        island.set_card_text(headline, detail)
 
     def _on_claude_sessions_changed(self) -> None:
         self._push_island_session_counts()
-        if self._island_card_source() == "claude":
-            self._show_island_claude_sessions()
+        self._show_island_claude_sessions()
 
     def _push_island_session_counts(self) -> None:
         """胶囊上的会话计数（「2 工作中 1 休息中 2 等待中」）。与卡片显示什么无关。"""
@@ -3079,7 +2731,7 @@ class AppShell:
         self._push_island_session_counts()
         self._push_island_messages()
         if island.mode == "expanded":
-            self._refresh_island_card()
+            self._show_island_claude_sessions()
 
     def _history_actions(self):
         actions = getattr(self, "_session_history_actions", None)
@@ -3598,7 +3250,7 @@ class AppShell:
         except Exception:  # noqa: BLE001 - 可选服务，缺失不阻断启动
             logging.exception("消息记录接线失败")
 
-    #: 会话小鱼的两个通道：来自它们的气泡按会话归档，别的通道（DSH）记成大肥鱼自己的消息
+    #: 会话小鱼的两个通道：来自它们的气泡按会话归档，别的通道记成大肥鱼自己的消息
     MESSAGE_SESSION_AGENTS = ("claude", "claude_wsl")
     #: 岛上最多铺多少条（记录文件留 200 条）：200 行卡片首次建控件实测 226 ms，50 行只要四分之一
     MESSAGE_ROWS_ON_ISLAND = 50
@@ -3962,201 +3614,6 @@ class AppShell:
         """API 体检器；没建过或已随岛销毁返回 None。"""
         monitor = getattr(self, "_api_key_monitor", None)
         return monitor if monitor is not None and shiboken6.isValid(monitor) else None
-
-    def _update_island_balance(self, payload, *, animate: bool = True) -> None:
-        """把余额文本/峰谷提示同步给灵动岛（若有）。
-
-        animate=False 用于静默刷新路径（卡片展开后的缓存命中/后台查询）：
-        只更新文本不播余额弹跳动画——弹跳会把展开卡片顶出窗口截边。
-        """
-        if getattr(self, "island", None) is None:
-            return
-        if self._island_card_source() == "claude":
-            return  # 卡片正在显示 Claude 会话：余额自动刷新的结果不许把它顶掉
-        text = t("island.balance.placeholder")
-        if isinstance(payload, dict):
-            text = str(payload.get("text") or t("island.balance.placeholder"))
-        self.island.set_balance_info(self._island_tier_hint(), text)
-        if animate:
-            self.island.notify_event("balance")
-
-    def _quiet_balance_refresh(self, *, force: bool = False) -> None:
-        """灵动岛卡片展开时的静默余额刷新：不冒泡、不播动画，只更新岛卡片。
-
-        30s 内存/文件缓存命中直接用；否则后台查询（60s 节流，查询忙时跳过）。
-        未配置 API Key 时明确提示，不再停留 t("island.balance.placeholder")。
-        """
-        island = getattr(self, "island", None)
-        if island is None or getattr(self, "_quiet_balance_busy", False):
-            return
-        if not getattr(self, "enable_chat", True):
-            island.set_balance_info(self._island_tier_hint(), t("balance.unsupported"))
-            return
-        now = time.monotonic()
-        import hashlib
-        settings = self.config.chat_settings()
-        provider = settings.active_config
-        from .chat import anthropic_provider
-        if anthropic_provider.uses_anthropic(provider):
-            # Claude API 没有余额查询接口，DeepSeek 的峰谷提示对它也不适用
-            island.set_balance_info(t("balance.claude_console"), "Claude API")
-            return
-        provider.api_key = self.config.resolve_api_key(provider)
-        if not provider.api_key:
-            island.set_balance_info(
-                self._island_tier_hint(), t("balance.no_key"))
-            return
-        key_digest = hashlib.sha256(str(provider.api_key or '').encode()).hexdigest()[:12]
-        provider_key = '|'.join([
-            str(getattr(provider, 'id', '') or ''),
-            str(provider.base_url or ''),
-            key_digest,
-        ])
-        if self._balance_cache is not None and now - self._balance_cache[0] < 30.0 \
-                and self._balance_cache[2] == provider_key:
-            self._update_island_balance(self._balance_cache[1], animate=False)
-            return
-        file_payload = self._read_balance_file_cache(provider_key)
-        if file_payload is not None:
-            self._balance_cache = (now, file_payload, provider_key)
-            self._update_island_balance(file_payload, animate=False)
-            return
-        last = getattr(self, "_quiet_balance_last", None)
-        if not force and last is not None and now - last < 60.0:
-            # 节流命中且缓存已过期：明示状态，不停留在旧值上装死
-            island.set_balance_info(self._island_tier_hint(), t("balance.just_checked"))
-            return
-        self._quiet_balance_last = now
-        island.set_balance_info(self._island_tier_hint(), t("balance.checking"))
-        bridge = _QuietBalanceBridge(owner=self)
-        self._quiet_balance_bridge = bridge
-        self._quiet_balance_busy = True  # 独立忙标志：不占显式查询的闸门
-        try:
-            threading.Thread(
-                target=self._balance_worker,
-                args=(bridge, provider.base_url, provider.api_key, provider.verify_ssl, provider_key),
-                kwargs={"quiet": True},
-                daemon=True, name='pet-balance-quiet',
-            ).start()
-        except Exception as exc:  # noqa: BLE001 - 启动失败也必须释放忙状态
-            self._quiet_balance_busy = False
-            QTimer.singleShot(0, lambda message=str(exc): bridge.done.emit(False, message))
-
-    # ------------------------------------------------------------ 余额
-    def show_balance(self, parent=None) -> None:
-        # 宿主判定：必须是能冒泡的 pet 形宿主。overlay 菜单把合成窗
-        # （OverlayWindow，无 show_bubble）当 parent 传下来，直接用它会在
-        # _show_balance_payload 里 AttributeError；overlay 拓扑下 ``instance.win``
-        # 又恒为 None——两条都收敛到 ``self.win``（原生 Win 或 sprite 壳）。
-        win = parent
-        if win is None or not callable(getattr(win, "show_bubble", None)):
-            win = self.win
-        if win is None or self._balance_busy or not win.isVisible():
-            return
-        now = time.monotonic()
-        # 余额缓存绑定 provider 身份（id + base_url + key 摘要）：同地址不同账号也不串号；
-        # 摘要不可逆推原 key，不落敏感信息。
-        import hashlib
-        settings = self.config.chat_settings()
-        provider = settings.active_config
-        provider.api_key = self.config.resolve_api_key(provider)
-        key_digest = hashlib.sha256(str(provider.api_key or '').encode()).hexdigest()[:12]
-        provider_key = '|'.join([
-            str(getattr(provider, 'id', '') or ''),
-            str(provider.base_url or ''),
-            key_digest,
-        ])
-        if self._balance_cache is not None and now - self._balance_cache[0] < 30.0 \
-                and self._balance_cache[2] == provider_key:
-            self._update_island_balance(self._balance_cache[1])
-            _show_balance_payload(win, self._balance_cache[1])
-            return
-        file_payload = self._read_balance_file_cache(provider_key)
-        if file_payload is not None:
-            self._balance_cache = (now, file_payload, provider_key)
-            self._update_island_balance(file_payload)
-            _show_balance_payload(win, file_payload)
-            return
-        self._balance_busy = True
-        # 延迟到事件循环空闲再冒泡：macOS 菜单跟踪会话内新建/显示窗口会被
-        # AppKit 抑制（与设置对话框首次点击无反应同源），singleShot 在 macOS
-        # 上要等菜单关闭后才派发，Windows 上立即派发也无害。
-        QTimer.singleShot(0, lambda: win.show_bubble('让我看看余额…', duration_ms=6000))
-        bridge = _BalanceBridge(win, owner=self)
-        self._balance_bridge = bridge
-        try:
-            threading.Thread(
-                target=self._balance_worker,
-                args=(bridge, provider.base_url, provider.api_key, provider.verify_ssl, provider_key),
-                daemon=True, name='pet-balance',
-            ).start()
-        except Exception as exc:  # noqa: BLE001 - 启动失败也必须释放忙状态
-            self._balance_busy = False
-            error_message = f'余额查询失败：{exc}'
-            QTimer.singleShot(0, lambda message=error_message: bridge.done.emit(False, message))
-
-    def _balance_worker(self, bridge, base_url: str, api_key: str, verify_ssl: bool, provider_key: str = '', *, quiet: bool = False) -> None:
-        from . import balance as balance_mod  # 按需导入（见 _show_balance_payload）
-        try:
-            info = balance_mod.fetch_balance(base_url, api_key, verify_ssl=verify_ssl)
-            text = balance_mod.format_balance(info)
-            payload = {"text": text, "info": info}
-            self._balance_cache = (time.monotonic(), payload, provider_key)
-            self._write_balance_file_cache(payload, provider_key)
-            bridge.done.emit(True, payload)
-        except Exception as exc:  # noqa: BLE001 - 任何失败走气泡提示
-            bridge.done.emit(False, f'余额查询失败：{exc}')
-        finally:
-            if quiet:
-                self._quiet_balance_busy = False
-            else:
-                self._balance_busy = False
-
-    def _read_balance_file_cache(self, provider_key: str = '') -> dict | None:
-        """读取跨实例共享的余额缓存（30s 内有效，且必须是同一 provider 的缓存）。
-
-        返回 {"text": ..., "info": {...}}；兼容旧版只存 text 字符串的缓存。
-        """
-        try:
-            data = json.loads(self._balance_cache_path.read_text(encoding='utf-8'))
-            if not isinstance(data, dict):
-                return None
-            if str(data.get('provider', '') or '') != provider_key:
-                return None
-            if time.time() - float(data.get('ts', 0) or 0) >= 30.0:
-                return None
-            text = str(data.get('text', '') or '')
-            if not text:
-                return None
-            info = data.get('info')
-            return {
-                'text': text,
-                'info': info if isinstance(info, dict) else {},
-            }
-        except (OSError, ValueError, TypeError):
-            pass
-        return None
-
-    def _write_balance_file_cache(self, payload: dict, provider_key: str = '') -> None:
-        """写入跨实例共享的余额缓存（原子替换，绑定 provider）。
-
-        同时保存 text 和 info，使缓存命中时也能显示峰谷副标题并播放余额动画。
-        """
-        try:
-            self._balance_cache_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._balance_cache_path.with_suffix(f'.{os.getpid()}.tmp')
-            tmp.write_text(
-                json.dumps({
-                    'ts': time.time(),
-                    'text': str(payload.get('text') or ''),
-                    'info': payload.get('info') or {},
-                    'provider': provider_key,
-                }, ensure_ascii=False),
-                encoding='utf-8',
-            )
-            tmp.replace(self._balance_cache_path)
-        except OSError:
-            pass
 
     # ------------------------------------------------------------ 生小肥鱼 / 多窗
     def spawn_pet(self) -> None:
@@ -4682,7 +4139,6 @@ class AppShell:
 
         menu.aboutToShow.connect(sync_tray_checks)
 
-        # 托盘里的「DeepSeek 余额 / 启动 dsh / 网页版 DeepSeek」2026-10-14 下线
 
         # 批5.2a §③.3：多窗时单托盘 + 每窗一个子菜单（显示/隐藏、切换角色、退出这只），
         # 替代 spike 的平铺菜单项；图标仍单托盘，逐窗动作经子菜单路由。
@@ -4721,7 +4177,7 @@ class AppShell:
         menu.addAction('退出', self.app.quit)
 
         tray.setContextMenu(menu)
-        tray.setToolTip('dsh-pet 独立肥鱼')
+        tray.setToolTip('大肥鱼')
         tray.show()
         # F5：菜单已由新菜单接管后，显式记录所有权并释放被替换的旧菜单
         #（owner 生命周期：强引用保活到替换，旧菜单延迟销毁防泄漏）。

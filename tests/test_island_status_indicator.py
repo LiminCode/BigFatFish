@@ -102,21 +102,6 @@ def test_connected_and_broken_icons_differ_in_shape_not_only_colour(tmp_path):
         island.deleteLater()
 
 
-def test_agent_activity_and_pet_visibility_no_longer_recolour_the_icon(tmp_path):
-    island = _island(tmp_path)
-    try:
-        island.set_api_status("ok")
-        before = island._content_cache()
-
-        island.set_agent_active(True)
-        island.set_pet_visible(False)
-
-        assert island._content_cache() is before, "图标只表达 API 状态"
-        assert _tints(island)["green"] > 0
-    finally:
-        island.deleteLater()
-
-
 def test_session_counts_are_drawn_on_the_capsule(tmp_path):
     island = _island(tmp_path)
     try:

@@ -5,7 +5,7 @@
 - 用单调时钟记录最近一次交互；闲置超过阈值（默认 30s，可配置）且窗口可见
   时，动画按时间线隔帧呈现（24fps 素材 → 12fps 效果），动画时长不变；
 - 任何交互（鼠标命中/点击/拖拽/菜单/键盘消费/联动事件）立刻回满帧率；
-- Agent 联动忙碌（dsh 在干活）视为活跃，不降帧；
+- Agent 联动忙碌（oc 在干活）视为活跃，不降帧；
 - 隐藏/不可见维持现有全停语义，不降帧也不额外行为；
 - 降帧必须按源时间线跳帧（elapsed time 算目标帧），不允许改播放速率让
   动画时间变慢/变快；帧号契约：frameChanged/currentFrameNumber 携带
@@ -639,18 +639,18 @@ class TestAgentBusy:
         mgr = AgentLinkManager(None, cfg)
         assert mgr.any_busy() is False
 
-        mon = mgr.monitors["dsh"]
+        mon = mgr.monitors["opencode"]
         mon._running = True
-        mgr._last_raw = {"dsh": "working"}
+        mgr._last_raw = {"opencode": "working"}
         assert mgr.any_busy() is True
-        mgr._last_raw = {"dsh": "thinking"}
+        mgr._last_raw = {"opencode": "thinking"}
         assert mgr.any_busy() is True
-        mgr._last_raw = {"dsh": "idle"}
+        mgr._last_raw = {"opencode": "idle"}
         assert mgr.any_busy() is False
 
         # 已停用监视器的残留 busy 不计入（关掉联动 = 不再视为活跃）
         mon._running = False
-        mgr._last_raw = {"dsh": "working"}
+        mgr._last_raw = {"opencode": "working"}
         assert mgr.any_busy() is False
 
     def test_window_gate_respects_agent_busy(self, app, tmp_path):
@@ -664,11 +664,11 @@ class TestAgentBusy:
             assert win._idle_reduction_active() is True
             # Phase 1：Agent 联动默认不装配，测试显式创建管理器。
             mgr = win._ensure_agent_link_manager()
-            mon = mgr.monitors["dsh"]
+            mon = mgr.monitors["opencode"]
             mon._running = True
-            mgr._last_raw = {"dsh": "working"}
-            assert win._idle_reduction_active() is False  # dsh 在干活 = 活跃
-            mgr._last_raw = {"dsh": "idle"}
+            mgr._last_raw = {"opencode": "working"}
+            assert win._idle_reduction_active() is False  # oc 在干活 = 活跃
+            mgr._last_raw = {"opencode": "idle"}
             assert win._idle_reduction_active() is True
         finally:
             win.close()

@@ -49,40 +49,10 @@
     "请确认是否允许当前会话 {sessionName} 中的 {name} 执行 {label}。",
     "{name} 正在当前会话 {sessionName} 中等待工具 {toolName} 的使用批准。"
   ],
-  "balance.loading": [
-    "正在查询余额，请稍等。",
-    "正在获取当前余额信息。",
-    "余额查询中。"
-  ],
-  "balance.result": [
-    "当前余额：{text}",
-    "余额查询完成：{text}",
-    "已获取余额信息：{text}"
-  ],
-  "bridge.install.failed": [
-    "{name} 的通信桥安装失败：{detail}",
-    "连接 {name} 时出现问题：{detail}",
-    "{name} 的桥接组件未能成功安装，请检查：{detail}"
-  ],
-  "bridge.install.pending": [
-    "正在为 {name} 安装通信桥。",
-    "正在连接 {name}，请稍等。",
-    "{name} 的桥接组件正在安装。"
-  ],
-  "bridge.install.success": [
-    "{name} 的通信桥已安装完成。",
-    "{name} 已成功完成桥接。",
-    "{name} 的桥接组件已准备就绪。"
-  ],
   "bridge.uninstall.failed": [
     "{name} 的通信桥未能完全卸载。",
     "{name} 的桥接组件仍有残留，请检查一下。",
     "{name} 的卸载过程未完全完成。"
-  ],
-  "bridge.unknown": [
-    "检测到未知的桥接事件（{event}），bridge 可能需要更新或重装。",
-    "桥接发来一个我不认识的事件（{event}），请更新或重装 bridge 插件。",
-    "bridge 写出的事件「{event}」超出当前版本认知，建议更新或重装 bridge。"
   ],
   "done.attention": [
     "{name} 已停止，请确认当前结果。",
@@ -108,21 +78,6 @@
     "当前会话 {sessionName} 中，{name} 的工具执行失败。",
     "{name} 在当前会话 {sessionName} 中调用工具时出现错误：{errorMessage}",
     "当前会话 {sessionName} 中的 {name} 工具执行异常，失败类型：{failureType}，错误码：{errorCode}。"
-  ],
-  "llm_error.api": [
-    "AI 服务暂时出现异常。",
-    "模型服务请求失败，请稍后再试。",
-    "AI 服务当前无法正常响应，请检查网络或服务状态。"
-  ],
-  "model_access.many": [
-    "当前会话 {sessionName} 的模型访问已连续失败 {count} 次，请稍后再试。",
-    "当前会话 {sessionName} 的连续模型访问失败次数为 {consecutiveRetryCount}，错误码：{errorCode}。",
-    "当前会话 {sessionName} 的第 {retry} 次模型访问仍未成功：{errorMessage}"
-  ],
-  "model_access.one": [
-    "当前会话 {sessionName} 的本次模型访问失败，请稍后再试。",
-    "当前会话 {sessionName} 的模型访问暂时未成功，错误码：{errorCode}。",
-    "当前会话 {sessionName} 的第 {retry} 次模型访问未成功：{errorMessage}"
   ],
   "question.empty": [
     "当前会话 {sessionName} 中，{name} 正在等待你的选择。",

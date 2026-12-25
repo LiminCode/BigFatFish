@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from .i18n import t
 
 CONFIG_KEY = "dynamic_island"
 #: 名字在这一组里叫什么（它不在 ``dynamic_island`` 里，不能和那里的键重名）
@@ -17,8 +16,6 @@ NAME = "display_name"
 #: 和 ``Config.set_character_alias`` 的截断长度一致
 NAME_MAX = 24
 INFO_MODES = ("time", "usage_today")
-#: ``balance`` 仍认、但 2026-10-14 起不再给选，见 ``old_card``
-CARD_SOURCES = ("auto", "claude")
 STYLES = ("dark", "light", "glass", "metro")
 ACCENTS = ("blue", "green", "purple", "pink", "orange")
 CLICK_ACTIONS = ("expand", "toggle_pet")
@@ -54,11 +51,6 @@ def write_name(config, name: str) -> None:
     else:
         aliases.pop(character, None)
     config.set("character_aliases", aliases)
-
-
-def old_card(current: Any) -> tuple:
-    """「卡片内容」里只有存着它的人才看得见的那一项：服务商余额。"""
-    return (("balance", t("settings.island.card_balance")),) if current == "balance" else ()
 
 
 def chat_available() -> bool:

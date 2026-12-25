@@ -316,33 +316,6 @@ def test_click_self_talk_bubble_lands_on_clicked_child(tmp_path, monkeypatch):
         toggle._teardown(shell)
 
 
-def test_balance_bubble_uses_clicked_sprite_host(tmp_path, monkeypatch):
-    """余额气泡（``AppShell.show_balance``）拿到的是**被点那一只**的宿主。"""
-    _silence_sound(monkeypatch)
-    shell, cfg = toggle._make_slot_shell(tmp_path)
-    hosts: list = []
-    shell._instance.shell = type(
-        "_Shell", (), {"show_balance": lambda self, parent=None: hosts.append(parent)})()
-    try:
-        shell.spawn_pet()
-        main, child = list(shell.overlay.sprites)
-        _write_slot(cfg, 1, click_show_balance=True)
-        _notify(shell)
-
-        shell._on_sprite_click(child, "")
-        assert len(hosts) == 1 and hosts[0] is not shell
-        assert hosts[0].show_bubble("余额：¥1", duration_ms=1000) is True
-        assert shell._bubble_followers[child].bubble._raw_text == "余额：¥1"
-
-        # 主宠开同一开关后点击 → 仍传壳本身（主宠行为不变）
-        cfg.set("click_show_balance", True)
-        shell.refresh_settings()
-        shell._on_sprite_click(main, "")
-        assert hosts[1] is shell
-    finally:
-        toggle._teardown(shell)
-
-
 # ---------------------------------------------------------------- 4. 逐只自言自语
 def test_child_self_talk_uses_own_timer_and_config(tmp_path):
     """子宠自言自语：自己的单发定时器 + 自己的间隔/文本池，到点落自己气泡。"""

@@ -28,11 +28,9 @@ from pet.agent_link import (
     AgentEvent,
     BaseAgentMonitor,
     ByteOffsetTailer,
-    DirGlobTailer,
     ClaudeCodeMonitor,
     CursorMonitor,
     CustomAgentMonitor,
-    DshMonitor,
     normalize_event_state,
     opencode_event_state,
 )
@@ -128,10 +126,10 @@ class TestMainlineAgentLinkHardening:
 
         cfg = Config(base=tmp_path)
         mgr = AgentLinkManager(Win(), cfg)
-        mgr._install_pending["dsh"] = 11
-        mgr._on_install_finished("dsh", True, "ok", 10)
-        assert cfg.data["agent_link"]["dsh"] is False
-        assert mgr._install_pending["dsh"] == 11
+        mgr._install_pending["opencode"] = 11
+        mgr._on_install_finished("opencode", True, "ok", 10)
+        assert cfg.data["agent_link"]["opencode"] is False
+        assert mgr._install_pending["opencode"] == 11
         assert bubbles == []
         mgr.shutdown()
 
@@ -148,8 +146,8 @@ class TestMainlineAgentLinkHardening:
 
         win = Win()
         mgr = AgentLinkManager(win, Config(base=tmp_path), min_interval=0.0)
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_agent_activity("dsh", "read")
+        mgr._on_agent_state("opencode", "working")
+        mgr._on_agent_activity("opencode", "read")
         assert win.activity_count == 2
         mgr.shutdown()
 
@@ -208,7 +206,7 @@ class TestByteOffsetTailer:
 
     def test_stats_file_once_per_read(self, tmp_path, monkeypatch):
         """``read_new_lines`` 每拍每文件只 stat 一次（is_file 与 stat 合并）。"""
-        path = tmp_path / "dsh.jsonl"
+        path = tmp_path / "agent.jsonl"
         path.write_text('{"event":"one"}\n', encoding="utf-8")
         tailer = ByteOffsetTailer(path)
         assert tailer.read_new_lines() == []       # backfill 防护
@@ -234,252 +232,11 @@ class TestByteOffsetTailer:
 
     def test_directory_path_is_not_read(self, tmp_path):
         """同名目录不是普通文件：按「文件不存在」处理（不尝试打开、不抛）。"""
-        target = tmp_path / "dsh.jsonl"
+        target = tmp_path / "agent.jsonl"
         target.mkdir()
         tailer = ByteOffsetTailer(target)
         tailer._initial_backfill_done = True
         assert tailer.read_new_lines() == []
-
-
-class TestDirGlobTailer:
-    def test_discovers_new_files_during_scan_throttle_and_keeps_offsets(self, tmp_path):
-        tailer = DirGlobTailer(tmp_path, scan_interval=60)
-        first = tmp_path / "dsh.jsonl"
-        first.write_text('{"event":"old"}\n', encoding="utf-8")
-        assert tailer.read_new_lines() == []
-        with first.open("a", encoding="utf-8") as f:
-            f.write('{"event":"one"}\n')
-        assert [json.loads(x)["event"] for x in tailer.read_new_lines()] == ["one"]
-        second = tmp_path / "dsh-session-2.jsonl"
-        second.write_text('{"event":"new-session"}\n', encoding="utf-8")
-        # Windows 目录时间戳惰性更新（本机 _probe_dir_mtime.py 实测 25/50 次不变），
-        # 「建文件 → 目录 mtime 变」不是确定前提；显式推新目录时间戳，确定性制造
-        # 目录变化信号（与 test_directory_change_within_interval_is_discovered 同款）。
-        stat = tmp_path.stat()
-        os.utime(tmp_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
-        # Directory change bypasses the long periodic interval; startup
-        # backfill still skips content written before this file was discovered.
-        assert tailer.read_new_lines() == []
-        with second.open("a", encoding="utf-8") as f:
-            f.write('{"event":"after-discovery"}\n')
-        assert [json.loads(x)["event"] for x in tailer.read_new_lines()] == ["after-discovery"]
-
-    def test_reads_multiple_sessions_and_rotation(self, tmp_path):
-        tailer = DirGlobTailer(tmp_path, scan_interval=60)
-        one = tmp_path / "dsh-1.jsonl"
-        two = tmp_path / "dsh-2.jsonl"
-        one.touch(); two.touch()
-        tailer._initial_backfill_done = True
-        assert tailer.read_new_lines() == []
-        one.write_text('{"event":"rotated"}\n', encoding="utf-8")
-        two.write_text('{"event":"session-2"}\n', encoding="utf-8")
-        events = [json.loads(x)["event"] for x in tailer.read_new_lines()]
-        assert set(events) == {"rotated", "session-2"}
-
-    def test_reset_forces_rescan(self, tmp_path):
-        tailer = DirGlobTailer(tmp_path, scan_interval=60)
-        tailer.read_new_lines()
-        path = tmp_path / "dsh-reset.jsonl"
-        path.write_text('{"event":"before-reset"}\n', encoding="utf-8")
-        tailer.reset()
-        tailer._initial_backfill_done = True
-        assert json.loads(tailer.read_new_lines()[0])["event"] == "before-reset"
-
-    def test_scan_interval_skips_repeated_glob_and_stats(self, tmp_path, monkeypatch):
-        """scan_interval 内重复读：不再枚举目录、每个 tail 文件只 stat 一次。
-
-        实机 py-spy：GUI 侧 15.6% 时间耗在这条轮询的 stat 上（本机 stat 病态
-        昂贵）。``scan_interval`` 此前只存不用——每拍全量枚举（最多 64 文件）
-        + 每文件 ``is_file()`` 紧接 ``stat()`` 两次调用。
-        """
-        path = tmp_path / "dsh.jsonl"
-        path.write_text('{"event":"boot"}\n', encoding="utf-8")
-        tailer = DirGlobTailer(tmp_path, scan_interval=60)
-        assert tailer.read_new_lines() == []      # 首次：扫描 + backfill 防护
-
-        scans: list[str] = []
-        real_scandir = os.scandir
-
-        def counting_scandir(target):
-            scans.append(str(target))
-            return real_scandir(target)
-
-        stats: list[str] = []
-        real_stat = Path.stat
-
-        def counting_stat(self, *args, **kwargs):
-            stats.append(str(self))
-            return real_stat(self, *args, **kwargs)
-
-        monkeypatch.setattr(os, "scandir", counting_scandir)
-        monkeypatch.setattr(Path, "stat", counting_stat)
-
-        for _ in range(3):
-            assert tailer.read_new_lines() == []
-
-        assert scans == [], f"scan_interval 内目录未变不得重复枚举，实际 {scans}"
-        assert stats.count(str(path)) == 3, (
-            f"每个 tail 文件每拍只允许一次 stat（is_file+stat 已合并），实际 {stats.count(str(path))}"
-        )
-
-    def test_directory_change_within_interval_is_discovered(self, tmp_path):
-        """扫描间隔未到但目录变了（新文件）：当拍即发现，不吃延迟。
-
-        产品契约是「目录 mtime_ns 变了 → 当拍全量扫，不等 scan_interval」。本机
-        实测（``_probe_dir_mtime.py``）：Windows 的目录时间戳**惰性**更新，
-        「建文件 → 读目录 mtime → 再建文件」两步之间 mtime 有 25/50 次没变——
-        原用例把「当拍即发现」压在这条 OS 时序上，在负载高的机器上会随机变红。
-        这里显式把目录时间戳推到新值，确定性地制造契约前提（断言本身不放宽：
-        夹在 scan_interval=60 中间，只有真·当拍扫才能读到新文件）。
-        """
-        first = tmp_path / "dsh-1.jsonl"
-        first.write_text('{"event":"old"}\n', encoding="utf-8")
-        tailer = DirGlobTailer(tmp_path, scan_interval=60)
-        tailer.read_new_lines()
-        tailer._initial_backfill_done = True      # 关掉新文件回填，直接读内容
-
-        second = tmp_path / "dsh-2.jsonl"
-        second.write_text('{"event":"fresh"}\n', encoding="utf-8")
-        stat = tmp_path.stat()
-        os.utime(tmp_path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
-
-        assert tailer._directory_changed() is True
-        assert [json.loads(x)["event"] for x in tailer.read_new_lines()] == ["fresh"]
-
-    def test_scan_interval_elapsed_rescans_without_directory_change(self, tmp_path):
-        """间隔到点必须兜底全量扫描（目录 mtime 分辨率粗的 FS 上仍能发现新文件）。"""
-        tailer = DirGlobTailer(tmp_path, scan_interval=0.0)
-        (tmp_path / "dsh-1.jsonl").write_text("{}\n", encoding="utf-8")
-        tailer.read_new_lines()
-        second = tmp_path / "dsh-2.jsonl"
-        second.write_text('{"event":"late"}\n', encoding="utf-8")
-        tailer._initial_backfill_done = True
-
-        assert [json.loads(x)["event"] for x in tailer.read_new_lines()] == ["late"]
-
-    def test_scan_keeps_active_file_when_stale_names_fill_the_budget(self, tmp_path):
-        """候选集按 **mtime 倒序** 取前 max_files：活会话不得被陈旧文件挤出。
-
-        实机（2026-09-27）：%APPDATA%/dsh-pet-bridge 积了 172 个 09-09 起的陈旧
-        ``dsh-*.jsonl``，旧实现按文件名字典序取前 64 名——活会话文件
-        ``dsh-<大 pid>.jsonl`` 排在 64 名外，每拍白刷 64 个死文件，活的反而读不到。
-        本用例的陈旧文件名（零填充小 pid）名字序全部靠前，只有 mtime 序能把活文件
-        拉进集合。
-        """
-        now = time.time()
-        tailer = DirGlobTailer(tmp_path, scan_interval=0.0, max_files=64)
-        stale = []
-        for i in range(68):
-            path = tmp_path / f"dsh-{i:08d}.jsonl"
-            path.write_text("{}\n", encoding="utf-8")
-            # 2 小时前起、每个错开 1s：都属于「未超龄」的活跃区间（< 24h）
-            stamp = now - 2 * 3600 + i
-            os.utime(path, (stamp, stamp))
-            stale.append(path)
-        live = tmp_path / "dsh-99999999.jsonl"
-        live.write_text('{"event":"live"}\n', encoding="utf-8")
-        os.utime(live, (now, now))
-
-        tailer.read_new_lines()
-
-        assert str(live) in tailer._tailers, "最新写入的活会话文件必须在扫描集合内"
-        assert len(tailer._tailers) == 64
-        assert str(stale[67]) in tailer._tailers, "次新文件保留"
-        assert str(stale[0]) not in tailer._tailers, "最旧的 5 个被挤出预算"
-        assert str(stale[4]) not in tailer._tailers
-
-    def test_scan_drops_only_stale_files_of_dead_writers(self, tmp_path):
-        """超龄（>24h）且写者 pid 已死 → 逐出并清理；其余一律保守保留。
-
-        保守面（都不许被清）：写者仍活着的超龄文件、无 pid 线索的旧版
-        ``dsh.jsonl``、未超龄的死写者文件、判定不了存活性的 pid。
-        """
-        old = time.time() - 3 * 24 * 3600
-        # 2**32-8 超出任何平台的 pid 上限（Linux pid_max ≤ 2**22、Windows pid 按 4 递增），
-        # 保证「写者已死」这一前提是确定的——不赌子进程 pid 复用。
-        dead_pid, alive_but_idle_pid, fresh_pid = 4294967288, 4294967280, 4294967272
-        assert agent_link._bridge_writer_alive(dead_pid) is False, "前提：探活必须判定为已死"
-
-        dead = tmp_path / f"dsh-{dead_pid}.jsonl"
-        dead.write_text("{}\n", encoding="utf-8")
-        os.utime(dead, (old, old))
-
-        idle_writer = tmp_path / f"dsh-{os.getpid()}.jsonl"   # 写者=本进程：活着
-        idle_writer.write_text("{}\n", encoding="utf-8")
-        os.utime(idle_writer, (old, old))
-
-        legacy = tmp_path / "dsh.jsonl"                        # 旧版单实例名：无 pid 线索
-        legacy.write_text("{}\n", encoding="utf-8")
-        os.utime(legacy, (old, old))
-
-        fresh_dead = tmp_path / f"dsh-{fresh_pid}.jsonl"       # 死写者但刚写过
-        fresh_dead.write_text("{}\n", encoding="utf-8")
-
-        tailer = DirGlobTailer(tmp_path, scan_interval=0.0)
-        tailer.read_new_lines()
-
-        assert str(dead) not in tailer._tailers
-        assert not dead.exists(), "陈旧死写者的桥文件应被清理"
-        assert str(idle_writer) in tailer._tailers, "写者还活着：哪怕 24h 无写入也不许清"
-        assert str(legacy) in tailer._tailers, "无 pid 线索的旧版文件保守保留"
-        assert str(fresh_dead) in tailer._tailers, "未超龄的死写者文件保守保留"
-
-    def test_bridge_writer_alive_treats_out_of_range_pid_as_dead(self, monkeypatch):
-        """超出 pid_t 表示范围的 pid：posix ``os.kill`` 抛 OverflowError，判定为已死。
-
-        复现 CI（ubuntu/macos）：``_bridge_writer_alive(2**32-8)`` 返回 None
-        而非 False——OverflowError 非 OSError，穿透 ``pid_alive`` 的捕获后被
-        上层兜底成「判定失败」。本用例在 Windows 上也能钉死这条分支。
-        """
-        def raise_overflow(pid):
-            raise OverflowError("pid is out of range")
-
-        monkeypatch.setattr("pet.slot_manager.pid_alive", raise_overflow)
-        assert agent_link._bridge_writer_alive(4294967288) is False
-
-    def test_scan_keeps_stale_file_when_liveness_cannot_be_decided(self, tmp_path, monkeypatch):
-        """探活判定失败（返回 None）时按保守处理：不清理、仍参与轮询。"""
-        old = time.time() - 3 * 24 * 3600
-        path = tmp_path / "dsh-424242.jsonl"
-        path.write_text("{}\n", encoding="utf-8")
-        os.utime(path, (old, old))
-        monkeypatch.setattr(agent_link, "_bridge_writer_alive", lambda pid: None)
-
-        tailer = DirGlobTailer(tmp_path, scan_interval=0.0)
-        tailer.read_new_lines()
-
-        assert str(path) in tailer._tailers
-        assert path.exists()
-
-    def test_scan_cleans_stale_dead_writers_within_per_scan_budget(self, tmp_path):
-        """单拍体检/清理有上限（8 个），但每拍都有进展，几拍内清空。
-
-        上限存在的理由：升级后首拍面对上百个历史死文件时不砸盘，也不为全部
-        历史文件每拍各做一次进程探活（一次判定 = 3 次系统调用）。
-        """
-        old = time.time() - 3 * 24 * 3600
-        stale = []
-        for i in range(20):
-            path = tmp_path / f"dsh-{500000 + i:08d}.jsonl"   # pid 远超平台上限 = 已死
-            path.write_text("{}\n", encoding="utf-8")
-            os.utime(path, (old + i, old + i))
-            stale.append(path)
-        fresh = tmp_path / "dsh-60000000.jsonl"
-        fresh.write_text('{"event":"live"}\n', encoding="utf-8")
-
-        tailer = DirGlobTailer(tmp_path, scan_interval=0.0)
-        tailer.read_new_lines()
-        remaining = [p for p in stale if p.exists()]
-        assert len(remaining) == 20 - agent_link._BRIDGE_STALE_CLEANUP_LIMIT, (
-            f"单拍清理不得超过 {agent_link._BRIDGE_STALE_CLEANUP_LIMIT} 个，"
-            f"实际剩 {len(remaining)}"
-        )
-        assert str(fresh) in tailer._tailers, "活会话文件任何一拍都不得被挤掉"
-
-        for _ in range(3):                     # 每拍 8 个 → 3 拍内清空
-            tailer.read_new_lines()
-        assert [p for p in stale if p.exists()] == []
-        assert str(fresh) in tailer._tailers
 
 
 class TestEventStateNormalization:
@@ -508,7 +265,6 @@ class TestAgentLinkManager:
         其余全关 + 音效配置（减法后无概率门/检测器键）。"""
         cfg = Config(base=tmp_path)
         assert cfg.data["agent_link"] == {
-            "dsh": False,
             "claude": True,
             "claude_wsl": sys.platform == "win32",
             "antigravity": True,
@@ -547,29 +303,6 @@ class TestAgentLinkManager:
                 assert mon.is_running() is bool(cfg.data["agent_link"].get(key)), key
         finally:
             mgr.shutdown()
-
-    def test_removed_agent_link_keys_dropped_on_clean(self, tmp_path):
-        """减法退役键（概率门/卡住/行为模式/探索看门狗及旧前身）读入即丢弃，不写回。"""
-        cfg = Config(base=tmp_path)
-        cfg.data["agent_link"] = {
-            "dsh": True,
-            "report_gates": {"state": 0.0},
-            "notify_done": False,
-            "report_probability": 30,
-            "stuck_detect": True,
-            "stuck_worried_threshold": 9,
-            "pattern_detect": True,
-            "pattern_w6_control": 9,
-            "exploration_watchdog_enabled": True,
-            "exploration_watchdog_warning_threshold": 9,
-        }
-        cleaned = _clean_agent_link_data(cfg.data["agent_link"])
-        for dead in ("report_gates", "notify_done", "report_probability",
-                     "stuck_detect", "stuck_worried_threshold",
-                     "pattern_detect", "pattern_w6_control",
-                     "exploration_watchdog_enabled", "exploration_watchdog_warning_threshold"):
-            assert dead not in cleaned, f"退役键 {dead} 不得存活"
-        assert cleaned["dsh"] is True
 
     def test_enable_disable_and_pause_resume(self, tmp_path):
         cfg = Config(base=tmp_path)
@@ -621,7 +354,7 @@ class TestRealFileTailEndToEnd:
         transcript_file = cursor_dir / "session1.jsonl"
         transcript_file.touch()
 
-        cfg_dir = tmp_path / "dsh-config"
+        cfg_dir = tmp_path / "config"
         cfg_dir.mkdir(parents=True, exist_ok=True)
 
         received_states = []
@@ -694,7 +427,7 @@ class TestRealFileTailEndToEnd:
         assert any("已停止" in b for b in bubbles)
 
         # 非 busy 后独立出现的 attention 仍立即提醒
-        mgr._on_agent_state("dsh", "attention")
+        mgr._on_agent_state("opencode", "attention")
         assert any("需要你确认" in b for b in bubbles)
 
 
@@ -984,7 +717,6 @@ class TestOpenCodeSqliteTail:
 
     def test_database_replacement_restarts_backfill(self, tmp_path):
         """OpenCode 重建数据库后不沿用旧 rowid，也不重放新库历史行。"""
-        import os
         import sqlite3
         from pet.agent_link import OpenCodeMonitor
 
@@ -1080,27 +812,6 @@ class TestMultiInstanceGlobalState:
 
 
 # ============================================================================
-# 12. DSH profile 枚举（桥接插件安装/卸载目标）
-# ============================================================================
-class TestDshProfileEnumeration:
-    """_real_profiles 只认含 package.json 的目录，过滤 node_modules 等杂项残留。"""
-
-    def test_real_profiles_filters_node_modules_and_empty_dirs(self, tmp_path, monkeypatch):
-        # issue #23：~/.dsh/profiles 下可能有 pnpm 产生的 node_modules 等杂项目录，
-        # 安装/卸载桥接插件时只能枚举真实 profile（含 package.json 的目录）。
-        dsh_home = tmp_path / "dsh-home"
-        profiles = dsh_home / "profiles"
-        for name in ("web", "headless"):
-            profile = profiles / name
-            profile.mkdir(parents=True)
-            (profile / "package.json").write_text("{}", encoding="utf-8")
-        (profiles / "node_modules").mkdir()
-        (profiles / "empty-dir").mkdir()
-        monkeypatch.setattr(agent_link, "DSH_PROFILE_HOME", dsh_home)
-        assert [p.name for p in agent_link._real_profiles()] == ["headless", "web"]
-
-
-# ============================================================================
 # 13. Agent 联动气泡测试（开始干活 / 完成通知 / 冷却 / 抖动 / 占用延后）
 # ============================================================================
 class TestAgentLinkBubbles:
@@ -1145,37 +856,37 @@ class TestAgentLinkBubbles:
         return mgr, win, bubbles, clock
 
     def test_working_to_idle_done_bubble(self, tmp_path):
-        """1. working→idle 后，mgr._done_pending 里出现 'dsh' 的定时器；
-        手动调 mgr._fire_done('dsh') 后 fake win 的 show_bubble 收到含「干完活啦」的文本。"""
+        """1. working→idle 后，mgr._done_pending 里出现 'opencode' 的定时器；
+        手动调 mgr._fire_done('opencode') 后 fake win 的 show_bubble 收到含「干完活啦」的文本。"""
         mgr, win, bubbles, clock = self._make_mgr(tmp_path)
-        mgr._on_agent_state("dsh", "working")
-        assert "dsh" not in mgr._done_pending
+        mgr._on_agent_state("opencode", "working")
+        assert "opencode" not in mgr._done_pending
 
-        mgr._on_agent_state("dsh", "idle")
-        assert "dsh" in mgr._done_pending
+        mgr._on_agent_state("opencode", "idle")
+        assert "opencode" in mgr._done_pending
 
-        mgr._fire_done("dsh")
+        mgr._fire_done("opencode")
         assert any("已完成本轮任务" in b for b in bubbles)
 
     def test_start_bubble_once_per_busy_run(self, tmp_path):
         """thinking→working 连续两个 busy 状态只弹一次开始气泡
         （第二次 prev_raw 已是 busy 不弹）；idle 后再 working 重新弹。"""
         mgr_on, win_on, bubbles_on, clock_on = self._make_mgr(tmp_path)
-        mgr_on._on_agent_state("dsh", "thinking")
+        mgr_on._on_agent_state("opencode", "thinking")
         assert len(bubbles_on) == 1
-        # legacy 内置预设 thinking 首句（此前为 DSH 专属原文案「大肥鱼正在深度思考」）
-        assert "DSH 正在思考" in bubbles_on[0]
+        # legacy 内置预设 thinking 首句
+        assert "OpenCode 正在思考" in bubbles_on[0]
 
         clock_on[0] += 3.0
-        mgr_on._on_agent_state("dsh", "working")
+        mgr_on._on_agent_state("opencode", "working")
         # 连续 busy 状态，thinking→working 互跳不重复弹
         assert len(bubbles_on) == 1
 
         # idle 后再 working → 弹「开始干活」气泡（legacy 预设 start 首句）
         clock_on[0] += 3.0
-        mgr_on._on_agent_state("dsh", "idle")
+        mgr_on._on_agent_state("opencode", "idle")
         clock_on[0] += 3.0
-        mgr_on._on_agent_state("dsh", "working")
+        mgr_on._on_agent_state("opencode", "working")
         assert len(bubbles_on) == 2
         assert "已开始执行任务" in bubbles_on[1]
 
@@ -1185,20 +896,20 @@ class TestAgentLinkBubbles:
             tmp_path,
             agent_link_cfg={"thinking_text": "{name} 大脑飞速运转中……"},
         )
-        mgr._on_agent_state("dsh", "thinking")
+        mgr._on_agent_state("opencode", "thinking")
         assert len(bubbles) == 1
-        assert "DSH 大脑飞速运转中……" == bubbles[0]
+        assert "OpenCode 大脑飞速运转中……" == bubbles[0]
         assert "深度思考" not in bubbles[0]
 
         # 空字符串 → 回退默认（legacy 内置预设 thinking 首句）
         mgr2, win2, bubbles2, _ = self._make_mgr(
             tmp_path / "b", agent_link_cfg={"thinking_text": ""}
         )
-        mgr2._on_agent_state("dsh", "thinking")
-        assert "DSH 正在思考" in bubbles2[0]
+        mgr2._on_agent_state("opencode", "thinking")
+        assert "OpenCode 正在思考" in bubbles2[0]
 
     def test_thinking_uses_agent_delta_preset(self, tmp_path):
-        """thinking 文案走统一预设 agents delta：dsh 有覆盖时命中，其它 Agent 回退 global。
+        """thinking 文案走统一预设 agents delta：该 Agent 有覆盖时命中，其它 Agent 回退 global。
 
         ticket 02/05：dialogue_mode=custom + {global, agents} 双层。
         """
@@ -1210,19 +921,19 @@ class TestAgentLinkBubbles:
         cfg.data["dialogue_phrases"] = {
             "global": {"thinking": ["{name} 全局思考……"]},
             "agents": {
-                "dsh": {"thinking": ["{name} 大肥鱼深度思考中……"]},
+                "opencode": {"thinking": ["{name} 大肥鱼深度思考中……"]},
                 "claude": {},
             },
         }
         cfg.save()
 
-        mgr._on_agent_state("dsh", "thinking")
+        mgr._on_agent_state("opencode", "thinking")
         assert len(bubbles) == 1
         assert "大肥鱼深度思考中" in bubbles[0]
         assert "全局思考" not in bubbles[0]
 
         # claude 无 agents 覆盖 → 回退 global
-        mgr._on_agent_state("dsh", "idle")
+        mgr._on_agent_state("opencode", "idle")
         clock[0] += 3.0
         mgr._on_agent_state("claude", "thinking")
         assert any("Claude Code 全局思考" in b for b in bubbles)
@@ -1231,133 +942,57 @@ class TestAgentLinkBubbles:
         """4. working→idle→working 抖动：idle 后 pending 存在，
         再来 working 后 pending 被清空（_cancel_done_check 生效），此后 _fire_done 不弹气泡。"""
         mgr, win, bubbles, clock = self._make_mgr(tmp_path)
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_agent_state("dsh", "idle")
-        assert "dsh" in mgr._done_pending
+        mgr._on_agent_state("opencode", "working")
+        mgr._on_agent_state("opencode", "idle")
+        assert "opencode" in mgr._done_pending
 
         clock[0] += 3.0
-        mgr._on_agent_state("dsh", "working")
-        assert "dsh" not in mgr._done_pending
+        mgr._on_agent_state("opencode", "working")
+        assert "opencode" not in mgr._done_pending
 
         # 此时尝试调用 _fire_done，因为当前 last_raw 是 working（busy 状态），不弹完成气泡
         count = len(bubbles)
-        mgr._fire_done("dsh")
+        mgr._fire_done("opencode")
         assert len(bubbles) == count, "busy 中 _fire_done 不得追加气泡"
 
     def test_done_cooldown(self, tmp_path):
         """5. 冷却：clock 前进不足 5 秒时第二次 _fire_done 被 _done_cooldown 抑制；
         前进超过 5 秒后正常弹。气泡计数含开头一条「开始干活」（start 分支）。"""
         mgr, win, bubbles, clock = self._make_mgr(tmp_path)
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
+        mgr._on_agent_state("opencode", "working")
+        mgr._on_agent_state("opencode", "idle")
+        mgr._fire_done("opencode")
         assert len(bubbles) == 2
         assert "已开始执行任务" in bubbles[0]  # start 预设首句
         assert "已完成本轮任务" in bubbles[1]  # done.success 预设首句
 
         # 再次进入 busy -> idle
         clock[0] += 3.0  # 3s < 5s 冷却
-        mgr._on_agent_state("dsh", "working")
+        mgr._on_agent_state("opencode", "working")
         clock[0] += 1.0  # 累计 4s < 5s
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
+        mgr._on_agent_state("opencode", "idle")
+        mgr._fire_done("opencode")
         assert len(bubbles) == 3  # 新增一条 start；done 被冷却抑制
 
         # 前进超过 5 秒（从第一次 _fire_done 时刻 1000.0 起算，此时 1004.0 + 2.0 = 1006.0 > 1000.0 + 5.0）
         clock[0] += 2.0
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
+        mgr._on_agent_state("opencode", "working")
+        mgr._on_agent_state("opencode", "idle")
+        mgr._fire_done("opencode")
         # 第三轮的 working 被 2s 换帧节流（距上轮 idle 仅 1s）吞掉 start 气泡，
         # 故总数 4 = start + done + start + done
         assert len(bubbles) == 4
         assert "执行完成" in bubbles[-1]  # 第二次 done.success 轮换到第二句
 
-    def test_done_swallowed_by_cooldown_releases_cost_tracking(self, tmp_path, monkeypatch):
-        """P1：完成气泡被冷却掐掉时必须丢弃消费统计状态。
-
-        回归背景：``_fire_done`` 的四条早退里只有"窗口隐藏"那条调了
-        ``_cost.abort``；冷却/概率门这两条会把 agent 永久留在 ``_busy`` 里，
-        此后它每次 ``begin`` 都被判成"有别的会话在跑"——金额气泡永远挂
-        「（含其他会话）」，自己本轮的金额也不再显示。
-
-        余额结果由真实槽 ``_on_cost_balance``（后台查询回主线程的信号处理）
-        注入，只有网络边界不真跑；其余全程走 ``_on_agent_state``/``_fire_done``
-        的真实入口。
-        """
-        # 钥匙串边界：不让测试进程真去读 keyring（有 key 会起线程打真接口）。
-        monkeypatch.setattr(Config, "resolve_api_key", lambda self, provider: "")
-        mgr, win, bubbles, clock = self._make_mgr(tmp_path)
-        mgr.cfg.set("agent_cost_enabled", True)
-
-        # 第一轮：正常完成，把基线/结算链路走完整
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_cost_balance("dsh", "baseline", 10.00)
-        clock[0] += 3.0
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
-        mgr._on_cost_balance("dsh", "done", 9.90)
-        assert bubbles[-1] == "本轮消费 ¥0.10"
-
-        # 第二轮：距上次完成不足 _DONE_COOLDOWN_S 又结束 → 冷却早退
-        clock[0] += 1.0
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_cost_balance("dsh", "baseline", 10.00)
-        assert mgr._cost.is_tracking("dsh") is True
-        clock[0] += 2.0
-        mgr._on_agent_state("dsh", "idle")
-        count = len(bubbles)
-        mgr._fire_done("dsh")
-        assert len(bubbles) == count, "冷却期内不得弹完成气泡"
-        assert mgr._cost.is_tracking("dsh") is False, (
-            "完成被冷却掐掉后必须一并丢弃消费统计状态，否则该 agent 永久滞留 _busy"
-        )
-
-        # 第三轮：同一 agent 再次 begin → 不得被误判成"有别的会话在跑"
-        clock[0] += 10.0
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_cost_balance("dsh", "baseline", 10.00)
-        clock[0] += 1.0
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
-        mgr._on_cost_balance("dsh", "done", 9.90)
-        assert bubbles[-1] == "本轮消费 ¥0.10", f"不得误挂并发标注: {bubbles[-1]}"
-
-    def test_reentry_within_confirm_window_not_marked_concurrent(self, tmp_path, monkeypatch):
-        """P1：「idle → 800ms 确认窗口内回忙」的重入不经过任何结束路径
-        （_cancel_done_check 直接停掉确认定时器，_fire_done 根本不执行），
-        begin() 必须把还留在 _busy 里的自己排除出并发判定——否则同一 Agent
-        单人会话也会被误标「（含其他会话）」。"""
-        monkeypatch.setattr(Config, "resolve_api_key", lambda self, provider: "")
-        mgr, win, bubbles, clock = self._make_mgr(tmp_path)
-        mgr.cfg.set("agent_cost_enabled", True)
-
-        # 第一轮干活 → idle（确认定时器挂着，但不手动 _fire_done——模拟 800ms
-        # 窗口内就被下一段 working 打断，定时器被 _cancel_done_check 停掉）
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_cost_balance("dsh", "baseline", 10.00)
-        clock[0] += 2.0
-        mgr._on_agent_state("dsh", "idle")
-        clock[0] += 0.3  # < 800ms 确认窗口
-        mgr._on_agent_state("dsh", "working")  # 重入：begin() 时 _busy 还留着自己
-        mgr._on_cost_balance("dsh", "baseline", 10.00)
-        assert mgr._cost._saw_concurrent is False, "同一 Agent 重入不得算并发"
-
-        clock[0] += 3.0
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
-        mgr._on_cost_balance("dsh", "done", 9.90)
-        assert bubbles[-1] == "本轮消费 ¥0.10", f"不得误挂并发标注: {bubbles[-1]}"
-
     def test_error_during_busy_done_bubble_text(self, tmp_path):
         """6. busy 期间出现 error 再 idle：完成气泡文案含「自己看一眼」而不是「干完活啦」。"""
         mgr, win, bubbles, clock = self._make_mgr(tmp_path)
-        mgr._on_agent_state("dsh", "working")
+        mgr._on_agent_state("opencode", "working")
         clock[0] += 3.0
-        mgr._on_agent_state("dsh", "error")
+        mgr._on_agent_state("opencode", "error")
         clock[0] += 3.0
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
+        mgr._on_agent_state("opencode", "idle")
+        mgr._fire_done("opencode")
 
         # error 状态本身不立即弹气泡（由完成流程接管，防双气泡）；
         # 完成气泡应走 done.attention 预设（中性收尾），不误说成功完成
@@ -1455,7 +1090,7 @@ class TestAgentLinkBubbles:
         mgr2, win2, bubbles2, clock2 = self._make_mgr(tmp_path)
         mgr2._on_agent_state("claude", "working")
         clock2[0] += 3.0
-        mgr2._on_agent_state("dsh", "working")
+        mgr2._on_agent_state("opencode", "working")
         clock2[0] += 3.0
         mgr2._on_agent_state("claude", "idle")
         switched_before = len(win2.switched)
@@ -1471,25 +1106,25 @@ class TestAgentLinkBubbles:
         import json as j
 
         mgr, win, bubbles, clock = self._make_mgr(tmp_path)
-        mgr._on_agent_state("dsh", "working")
+        mgr._on_agent_state("opencode", "working")
 
         # 子代理长跑期间：tool-calls 维持现状，确认窗口不排程
         state = opencode_event_state("message.part.updated.1",
                                      j.dumps({"part": {"type": "step-finish", "reason": "tool-calls"}}))
         assert state == ""
         if state:  # 与 agent_link._poll 的空状态跳过逻辑一致
-            mgr._on_agent_state("dsh", state)
+            mgr._on_agent_state("opencode", state)
         clock[0] += 3.0
-        assert "dsh" not in mgr._done_pending
+        assert "opencode" not in mgr._done_pending
         assert not any("已完成" in b or "执行完成" in b for b in bubbles), "不得弹完成气泡"
 
         # 子代理回注、整轮真结束：stop → idle → 排程 → 完成气泡恰一次
         state = opencode_event_state("message.part.updated.1",
                                      j.dumps({"part": {"type": "step-finish", "reason": "stop"}}))
         assert state == "idle"
-        mgr._on_agent_state("dsh", state)
-        assert "dsh" in mgr._done_pending
-        mgr._fire_done("dsh")
+        mgr._on_agent_state("opencode", state)
+        assert "opencode" in mgr._done_pending
+        mgr._fire_done("opencode")
         assert any("已完成" in b for b in bubbles), f"应弹完成气泡: {bubbles}"
 
 
@@ -1505,13 +1140,13 @@ class TestAgentLinkBubbles:
         win.isVisible = lambda: False
         win.hidden_bubble_redirect = fake_redirect
 
-        mgr._show_link_bubble("DSH 开始干活啦～", important=True, duration_ms=4500)
+        mgr._show_link_bubble("OpenCode 开始干活啦～", important=True, duration_ms=4500)
 
-        assert redirected == [("DSH 开始干活啦～", 4500)]
+        assert redirected == [("OpenCode 开始干活啦～", 4500)]
         assert bubbles == []
 
-    def test_hidden_dsh_full_scenario_start_and_done_redirect(self, tmp_path):
-        """场景回归：肥鱼全程隐藏，DSH 两轮状态轮转——start/thinking/done
+    def test_hidden_full_scenario_start_and_done_redirect(self, tmp_path):
+        """场景回归：肥鱼全程隐藏，两轮状态轮转——start/thinking/done
         都必须到达改道面（island 反馈气泡），不得静默丢弃。"""
         mgr, win, bubbles, clock = self._make_mgr(
             tmp_path)
@@ -1521,22 +1156,22 @@ class TestAgentLinkBubbles:
             redirected.append((text, duration_ms)) or True)
 
         # 上一轮收尾：idle（挂起 done 检查并触发）
-        mgr._on_agent_state("dsh", "idle")
+        mgr._on_agent_state("opencode", "idle")
         clock[0] += 3.0
         for timer in list(mgr._done_pending.values()):
             timer.timeout.emit()
         # 开新对话：thinking → working → 本轮结束 idle
-        mgr._on_agent_state("dsh", "thinking")
+        mgr._on_agent_state("opencode", "thinking")
         clock[0] += 3.0
-        mgr._on_agent_state("dsh", "working")
+        mgr._on_agent_state("opencode", "working")
         clock[0] += 3.0
-        mgr._on_agent_state("dsh", "idle")
+        mgr._on_agent_state("opencode", "idle")
         clock[0] += 3.0
         for timer in list(mgr._done_pending.values()):
             timer.timeout.emit()
 
         texts = [t for t, _ in redirected]
-        # thinking 文案（内置预设「DSH 正在思考。」）或 start 文案任一出现即算开始反馈
+        # thinking 文案（内置预设「OpenCode 正在思考。」）或 start 文案任一出现即算开始反馈
         assert any("正在思考" in t or "开始干活" in t for t in texts), f"start/thinking 未改道：{texts}"
         assert any("干完活" in t or "已完成本轮任务" in t or "看一眼" in t for t in texts), f"done 未改道：{texts}"
         assert bubbles == []
@@ -1599,19 +1234,19 @@ class TestAgentLinkSounds:
 
     def test_start_done_error_events_play_at_confirmed_points(self, tmp_path, monkeypatch):
         mgr, clock, calls = self._make(tmp_path, monkeypatch, sound_cooldown_seconds=0.0)
-        mgr._on_agent_state("dsh", "working")
+        mgr._on_agent_state("opencode", "working")
         assert len(calls) == 1
         clock[0] += 1
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
+        mgr._on_agent_state("opencode", "idle")
+        mgr._fire_done("opencode")
         assert len(calls) == 2
         clock[0] += 1
-        mgr._on_agent_state("dsh", "working")
+        mgr._on_agent_state("opencode", "working")
         clock[0] += 1
-        mgr._on_agent_state("dsh", "error")
+        mgr._on_agent_state("opencode", "error")
         assert len(calls) == 4, "新忙碌周期应有 start + error 两个事件音效"
-        mgr._on_agent_state("dsh", "idle")
-        mgr._fire_done("dsh")
+        mgr._on_agent_state("opencode", "idle")
+        mgr._fire_done("opencode")
         assert len(calls) == 4, "error 周期不能追加 done 音效"
 
         clock[0] += 1
@@ -1626,7 +1261,7 @@ class TestAgentLinkSounds:
 
     def test_cooldown_is_global_and_disabled_is_silent(self, tmp_path, monkeypatch):
         mgr, clock, calls = self._make(tmp_path, monkeypatch, sound_cooldown_seconds=2.0)
-        mgr._on_agent_state("dsh", "working")
+        mgr._on_agent_state("opencode", "working")
         mgr._on_agent_state("claude", "working")
         assert len(calls) == 1
         clock[0] += 2.01
@@ -1653,221 +1288,13 @@ class TestAgentLinkSounds:
         mgr.cfg.data["agent_link"]["sound_attention_enabled"] = True
         mgr.cfg.data["agent_link"]["sound_cooldown_seconds"] = 5.0
         clock[0] += 10
-        mgr._on_agent_state("dsh", "working")                        # start 占住冷却
+        mgr._on_agent_state("opencode", "working")                        # start 占住冷却
         mgr._on_approval_request("claude", {"approvalId": "claude-permission:s3", "sessionId": "s3"})
         assert len(calls) == 2, "冷却期内的等批准不响：和别的时刻共用一个冷却"
         mgr.cfg.data["agent_link"]["sound_enabled"] = False
         clock[0] += 10
         mgr._on_approval_request("claude", {"approvalId": "claude-permission:s4", "sessionId": "s4"})
         assert len(calls) == 2
-
-
-class TestInstallErrorSummary:
-    def test_install_bridge_auto_installs_pnpm(self, tmp_path, monkeypatch):
-        plugin = tmp_path / "dsh-pet-bridge"
-        plugin.mkdir()
-        profile = tmp_path / "profiles" / "default"
-        profile.mkdir(parents=True)
-        manifest = profile / "package.json"
-        manifest.write_text("{}", encoding="utf-8")
-
-        pnpm_cli = str(tmp_path / "pnpm.mjs")
-        located = iter([None, pnpm_cli, pnpm_cli])
-        monkeypatch.setattr(agent_link, "_find_pnpm_cli", lambda: next(located))
-        monkeypatch.setattr(agent_link, "_npm_cli", lambda: "C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js")
-        monkeypatch.setattr(agent_link, "DSH_PROFILE_HOME", tmp_path)
-        monkeypatch.setattr(DshMonitor, "bundled_plugin_dir", classmethod(lambda cls: plugin))
-        monkeypatch.setattr(
-            agent_link.shutil, "which",
-            lambda name: "C:/Program Files/nodejs/node.exe" if name == "node" else None,
-        )
-
-        calls = []
-
-        def fake_run(cmd, **kwargs):
-            calls.append((cmd, kwargs))
-            if cmd[1] == pnpm_cli:
-                manifest.write_text(
-                    json.dumps({"dependencies": {agent_link.DSH_PLUGIN_NAME: "file:bridge"}}),
-                    encoding="utf-8",
-                )
-            return type("Result", (), {"returncode": 0, "stdout": "", "stderr": ""})()
-
-        monkeypatch.setattr(agent_link.subprocess, "run", fake_run)
-
-        ok, message = DshMonitor.install_bridge()
-
-        assert ok is True
-        assert "1 个 dsh 实例" in message
-        assert calls[0][0] == [
-            "C:/Program Files/nodejs/node.exe",
-            "C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js",
-            "install", "-g", "pnpm",
-        ]
-        assert calls[1][0] == [
-            "C:/Program Files/nodejs/node.exe", pnpm_cli, "add", str(plugin),
-        ]
-        assert json.loads(manifest.read_text(encoding="utf-8"))["dsh"]["profile"]["bundles"] == [
-            agent_link.DSH_PLUGIN_NAME
-        ]
-
-    def test_find_pnpm_cli_accepts_homebrew_javascript_symlink(self, tmp_path, monkeypatch):
-        """回归（PR57 合并时丢失的 main 侧用例）：homebrew 的 pnpm 是
-        bin/pnpm → lib/node_modules/pnpm/bin/pnpm.cjs 的符号链接，
-        _find_pnpm_cli 必须经 resolve() 落到真实 JS CLI。
-        注：Windows 无管理员权限创建 symlink 会失败（WinError 1314），
-        该用例在 Linux/macOS CI 执行；本地 Windows 跳过。"""
-        try:
-            cli = tmp_path / "lib" / "node_modules" / "pnpm" / "bin" / "pnpm.cjs"
-            cli.parent.mkdir(parents=True)
-            cli.write_text("", encoding="utf-8")
-            shim = tmp_path / "bin" / "pnpm"
-            shim.parent.mkdir()
-            shim.symlink_to(cli)
-        except OSError:
-            pytest.skip("symlink 权限不可用（Windows 无管理员）")
-        monkeypatch.delenv("DSH_PNPM_BIN", raising=False)
-        monkeypatch.setattr(agent_link, "_which", lambda name: str(shim) if name == "pnpm" else None)
-        assert agent_link._find_pnpm_cli() == str(cli)
-
-    def test_extract_err_pnpm_line(self):
-        output = """
-        [1/4] Resolving packages...
-        node_modules/some-pkg/index.js
-        at Object.<anonymous> (file:///C:/Users/test/AppData/Roaming/npm/node_modules/dsh/dist/index.js:2:14)
-        ERR_PNPM_FETCH_404 GET https://registry.npmjs.org/not-found: Not Found - 404
-        at async install (file:///C:/Users/test/AppData/Roaming/npm/node_modules/dsh/dist/install.js:10:5)
-        """
-        summary = DshMonitor._summarize_install_error(output)
-        assert "ERR_PNPM_FETCH_404" in summary
-        assert "at " not in summary
-        assert "node_modules" not in summary
-
-    def test_pure_stack_returns_unknown_error(self):
-        output = """
-        at Object.<anonymous> (file:///C:/Users/test/index.js:1:1)
-        at Module._compile (node:internal/modules/cjs/loader:1100:14)
-        node_modules/foo/bar.js
-        """
-        summary = DshMonitor._summarize_install_error(output)
-        assert summary == "未知错误"
-
-    def test_long_line_truncated_within_60_chars(self):
-        output = (
-            "Error: "
-            + "A" * 100
-            + " something happened at C:\\very\\long\\directory\\path\\to\\file.js"
-        )
-        summary = DshMonitor._summarize_install_error(output)
-        assert len(summary) <= 60
-        assert summary.startswith("Error:")
-
-
-class TestUninstallBridgeWithoutPnpm:
-    """没有 pnpm 时关闭联动不能假成功：manifest 里的 link: 残留会指向被删目录。
-
-    2026-09 dsh 事故同型——profile 的 package.json 还挂着 link:<即将删除的程序
-    目录>，dsh 启动时解析失败拖垮整个插件树。旧实现 _pnpm_command() is None
-    直接 return True，什么都不改。
-    """
-
-    def _profile(self, tmp_path, deps, bundles=None):
-        profile = tmp_path / "profiles" / "web"
-        profile.mkdir(parents=True)
-        data = {"dependencies": dict(deps)}
-        if bundles is not None:
-            data["dsh"] = {"profile": {"bundles": list(bundles)}}
-        (profile / "package.json").write_text(
-            json.dumps(data, ensure_ascii=False), encoding="utf-8"
-        )
-        return profile
-
-    def test_no_pnpm_removes_manifest_entries_with_backup(self, tmp_path, monkeypatch):
-        """无 pnpm：备份 → 删依赖条目 → 清 bundles → 删链接 → 返回 True。"""
-        plugin = tmp_path / "old-build" / "dsh-pet-bridge"
-        plugin.mkdir(parents=True)
-        profile = self._profile(
-            tmp_path,
-            deps={agent_link.DSH_PLUGIN_NAME: f"link:{plugin}", "keep-me": "^1.0.0"},
-            bundles=[agent_link.DSH_PLUGIN_NAME, "other-bundle"],
-        )
-        linked = profile / "node_modules" / "@dsh-pet" / "bridge"
-        linked.mkdir(parents=True)
-        monkeypatch.setattr(agent_link, "DSH_PROFILE_HOME", tmp_path)
-        monkeypatch.setattr(agent_link, "_pnpm_command", lambda: None)
-
-        assert DshMonitor.uninstall_bridge() is True
-
-        manifest = json.loads((profile / "package.json").read_text(encoding="utf-8"))
-        assert agent_link.DSH_PLUGIN_NAME not in manifest["dependencies"], \
-            "link: 残留必须删掉（否则指向即将删除的程序目录）"
-        assert manifest["dependencies"]["keep-me"] == "^1.0.0", "无关依赖不许动"
-        assert agent_link.DSH_PLUGIN_NAME not in manifest["dsh"]["profile"]["bundles"]
-        assert "other-bundle" in manifest["dsh"]["profile"]["bundles"]
-        assert list(profile.glob("package.json.bak-*")), "手改前必须备份"
-        assert not linked.exists(), "profile 内的插件链接应尽力清理"
-
-    def test_no_pnpm_profile_without_plugin_is_noop(self, tmp_path, monkeypatch):
-        """未安装的 profile 幂等成功，且不该产生备份。"""
-        profile = self._profile(tmp_path, deps={"keep-me": "^1.0.0"})
-        monkeypatch.setattr(agent_link, "DSH_PROFILE_HOME", tmp_path)
-        monkeypatch.setattr(agent_link, "_pnpm_command", lambda: None)
-
-        assert DshMonitor.uninstall_bridge() is True
-        assert not list(profile.glob("package.json.bak-*"))
-
-    def test_backups_pruned_to_recent_five(self, tmp_path, monkeypatch):
-        """manifest 备份只保留最近 5 份：卸载/修复都会持续产 bak，需有清理。"""
-        profile = self._profile(
-            tmp_path,
-            deps={agent_link.DSH_PLUGIN_NAME: "link:W:/gone/bridge"},
-            bundles=[agent_link.DSH_PLUGIN_NAME],
-        )
-        fakes = {profile / f"package.json.bak-2026090{i}-12000{i}" for i in range(7)}
-        for fake in fakes:
-            fake.write_text("{}", encoding="utf-8")
-        monkeypatch.setattr(agent_link, "DSH_PROFILE_HOME", tmp_path)
-        monkeypatch.setattr(agent_link, "_pnpm_command", lambda: None)
-
-        assert DshMonitor.uninstall_bridge() is True
-
-        backups = sorted(profile.glob("package.json.bak-*"))
-        assert len(backups) == 5, f"备份应清理到最近 5 份，现有 {len(backups)}"
-        kept = {b.name for b in backups}
-        fake_names = {fake.name for fake in fakes}
-        assert kept & fake_names, "应保留 7 份旧备份中最新的 4 份"
-        assert len(kept - fake_names) == 1, "本次卸载新建的备份必须在其中"
-        assert not any(n < "package.json.bak-20260903" for n in kept), "最旧的 3 份必须被清掉"
-
-    def test_with_pnpm_still_uses_pnpm_remove(self, tmp_path, monkeypatch):
-        """有 pnpm 时保持现状：走 pnpm remove，再清 bundles，不做 JSON 手改备份。"""
-        plugin = tmp_path / "current-build" / "dsh-pet-bridge"
-        plugin.mkdir(parents=True)
-        profile = self._profile(
-            tmp_path,
-            deps={agent_link.DSH_PLUGIN_NAME: f"link:{plugin}"},
-            bundles=[agent_link.DSH_PLUGIN_NAME],
-        )
-        monkeypatch.setattr(agent_link, "DSH_PROFILE_HOME", tmp_path)
-        monkeypatch.setattr(agent_link, "_pnpm_command", lambda: ["pnpm"])
-        calls = []
-
-        def fake_run(profile_dir, *args):
-            calls.append(args)
-            data = json.loads((profile_dir / "package.json").read_text(encoding="utf-8"))
-            data["dependencies"].pop(agent_link.DSH_PLUGIN_NAME, None)
-            (profile_dir / "package.json").write_text(
-                json.dumps(data, ensure_ascii=False), encoding="utf-8"
-            )
-            return 0, ""
-
-        monkeypatch.setattr(agent_link, "_run_pnpm", fake_run)
-
-        assert DshMonitor.uninstall_bridge() is True
-        assert calls == [("remove", agent_link.DSH_PLUGIN_NAME)]
-        manifest = json.loads((profile / "package.json").read_text(encoding="utf-8"))
-        assert agent_link.DSH_PLUGIN_NAME not in manifest["dsh"]["profile"]["bundles"]
-        assert not list(profile.glob("package.json.bak-*")), "pnpm 路径不做手改备份"
 
 
 # ============================================================================
@@ -1943,31 +1370,31 @@ class TestAgentLinkChainingAndActivity:
         mgr, win, bubbles, clock = self._make_mgr(tmp_path, acts=[])
         assert mgr._next_link_anim_rotation() is None
         # 触发状态变更也不抛异常
-        mgr._on_agent_state("dsh", "working")
+        mgr._on_agent_state("opencode", "working")
         assert win.switched == []
 
     def test_activity_reporting(self, tmp_path):
-        """3. 过程汇报：mgr._on_agent_activity('dsh','bash') → 气泡含「正在跑命令」；
+        """3. 过程汇报：mgr._on_agent_activity('opencode','bash') → 气泡含「正在跑命令」；
         10 秒内第二次任何工具不弹；同工具 60 秒内不重复（clock 前进 15s 再发 bash 仍不弹；换成 read 则弹「正在读文件」）；
         全局限流 8s（另一 agent 在 8s 内也不弹）。
         未知工具（如 'frobnicate'）弹安全兜底文案。"""
         mgr, win, bubbles, clock = self._make_mgr(tmp_path)
 
         # 未知工具弹安全兜底文案，不泄露原始参数
-        mgr._on_agent_activity("dsh", "frobnicate")
+        mgr._on_agent_activity("opencode", "frobnicate")
         assert len(bubbles) == 1
         assert "正在调用工具" in bubbles[-1]
         assert "frobnicate" not in bubbles[-1]
 
-        # dsh bash → 弹「正在跑命令」
+        # bash → 弹「正在跑命令」
         clock[0] += 10.0
-        mgr._on_agent_activity("dsh", "bash")
+        mgr._on_agent_activity("opencode", "bash")
         assert len(bubbles) == 2
         assert "正在跑命令" in bubbles[-1]
 
         # 10 秒内第二次任何工具不弹
         clock[0] += 5.0
-        mgr._on_agent_activity("dsh", "read")
+        mgr._on_agent_activity("opencode", "read")
         assert len(bubbles) == 2
 
         # 全局限流 8s（另一 agent 在 8s 内也不弹，从 1000.0 起算此时 1005.0 < 1008.0）
@@ -1976,20 +1403,20 @@ class TestAgentLinkChainingAndActivity:
 
         # 同工具 60 秒内不重复：前进 15s（总共 +20s > 10s，但 < 60s），再发 bash 仍不弹
         clock[0] += 15.0
-        mgr._on_agent_activity("dsh", "bash")
+        mgr._on_agent_activity("opencode", "bash")
         assert len(bubbles) == 2
 
         # 换成 read 则弹「正在读文件」
-        mgr._on_agent_activity("dsh", "read")
+        mgr._on_agent_activity("opencode", "read")
         assert len(bubbles) == 3
         assert "正在读文件" in bubbles[-1]
 
         clock[0] += 10.0
-        mgr._on_agent_activity("dsh", "pwsh")
+        mgr._on_agent_activity("opencode", "pwsh")
         assert len(bubbles) == 4
         assert "pwsh" in bubbles[-1]  # activity.run 轮换到含工具名的变体
         clock[0] += 10.0
-        mgr._on_agent_activity("dsh", "memory_search")
+        mgr._on_agent_activity("opencode", "memory_search")
         assert len(bubbles) == 5
         assert bubbles[-1].strip()  # activity.default 轮换文案，仅断言有气泡
 
@@ -2002,7 +1429,7 @@ class TestAgentLinkChainingAndActivity:
         mgr, win, bubbles, clock = self._make_mgr(tmp_path)
         # 模拟监视器 _poll 的同轮顺序：先 raw_record（工具记录），再 activity 信号
         # 字段以桥接真实写出的 tool/call 为准（tool/callId/step）。
-        mgr._remember_dialogue_record("dsh", {
+        mgr._remember_dialogue_record("opencode", {
             "ts": 1, "event": "tool/call", "tool": "read",
             "callId": "call-1", "step": 2,
             "sessionId": "sess-1",
@@ -2014,15 +1441,15 @@ class TestAgentLinkChainingAndActivity:
             "activity.search": ["搜索（{tool}）callId={callId}，第 {step} 步"],
         }
         cfg.save()
-        mgr._on_agent_activity("dsh", "read")
+        mgr._on_agent_activity("opencode", "read")
         assert bubbles, "气泡未弹出"
         assert "第 2 步" in bubbles[-1]
         assert "call-1" in bubbles[-1]
 
         # 字段缺失的最小记录：条件占位符自动隐藏，不原样保留 {callId}/{step}
         clock[0] += 15.0
-        mgr._remember_dialogue_record("dsh", {"ts": 2, "event": "tool/call", "tool": "grep"})
-        mgr._on_agent_activity("dsh", "grep")
+        mgr._remember_dialogue_record("opencode", {"ts": 2, "event": "tool/call", "tool": "grep"})
+        mgr._on_agent_activity("opencode", "grep")
         assert "call-1" not in bubbles[-1]
         assert "{callId}" not in bubbles[-1]
         assert "{step}" not in bubbles[-1]
@@ -2035,7 +1462,7 @@ class TestAgentLinkChainingAndActivity:
         """
         mgr, win, bubbles, clock = self._make_mgr(tmp_path)
         # 先缓存 tool/call 记录（监视器 _poll 的同轮顺序），命令长到必定超上限
-        mgr._remember_dialogue_record("dsh", {
+        mgr._remember_dialogue_record("opencode", {
             "ts": 1, "event": "tool/call", "tool": "bash",
             "command": "x" * 200, "step": 3,
         })
@@ -2044,7 +1471,7 @@ class TestAgentLinkChainingAndActivity:
         cfg.data["dialogue_phrases"] = {"activity.run": ["正在跑命令（{command}）"]}
         cfg.save()
 
-        mgr._on_agent_activity("dsh", "bash")
+        mgr._on_agent_activity("opencode", "bash")
         assert bubbles, "气泡未弹出"
         text = bubbles[-1]
         assert text.startswith("正在跑命令（")
@@ -2053,12 +1480,12 @@ class TestAgentLinkChainingAndActivity:
 
         # 上限内的文案原样展示（不追加省略号）
         clock[0] += 15.0
-        mgr._remember_dialogue_record("dsh", {
+        mgr._remember_dialogue_record("opencode", {
             "ts": 2, "event": "tool/call", "tool": "read", "command": "cat a.py",
         })
         cfg.data["dialogue_phrases"] = {"activity.read": ["正在读取 {command}"]}
         cfg.save()
-        mgr._on_agent_activity("dsh", "read")
+        mgr._on_agent_activity("opencode", "read")
         assert bubbles[-1] == "正在读取 cat a.py"
 
     def test_window_smooth_chaining(self, tmp_path):
@@ -2150,7 +1577,7 @@ class TestActivitySignal:
         """jsonl 事件带 tool 字段时发 activity 信号，且不产生状态变化。"""
         app = QApplication.instance() or QApplication([])
         cfg = Config(base=tmp_path)
-        mon = BaseAgentMonitor("dsh", cfg.dir)
+        mon = BaseAgentMonitor("opencode", cfg.dir)
         got, states = [], []
         mon.activity.connect(lambda a, t: got.append((a, t)))
         mon.state_changed.connect(lambda a, s: states.append(s))
@@ -2158,23 +1585,23 @@ class TestActivitySignal:
         mon.events_file.touch()  # 先建空文件，backfill 才能落到末尾
         mon._tailer.read_new_lines()  # backfill 初始化
         with mon.events_file.open("a", encoding="utf-8") as fh:
-            fh.write('{"ts":1,"agent":"dsh","event":"tool/call","tool":"bash"}\n')
+            fh.write('{"ts":1,"agent":"opencode","event":"tool/call","tool":"bash"}\n')
         mon._poll()
-        assert got == [("dsh", "bash")]
+        assert got == [("opencode", "bash")]
         assert states == []
 
     def test_no_tool_no_activity(self, tmp_path):
         """普通状态事件不发 activity。"""
         app = QApplication.instance() or QApplication([])
         cfg = Config(base=tmp_path)
-        mon = BaseAgentMonitor("dsh", cfg.dir)
+        mon = BaseAgentMonitor("opencode", cfg.dir)
         got = []
         mon.activity.connect(lambda a, t: got.append(t))
         mon.events_dir.mkdir(parents=True, exist_ok=True)
         mon.events_file.touch()
         mon._tailer.read_new_lines()
         with mon.events_file.open("a", encoding="utf-8") as fh:
-            fh.write('{"ts":1,"agent":"dsh","event":"AgentStatus","state":"working"}\n')
+            fh.write('{"ts":1,"agent":"opencode","event":"AgentStatus","state":"working"}\n')
         mon._poll()
         assert got == []
 
@@ -2207,8 +1634,8 @@ class TestActivitySignal:
         win = TestActivitySignal._HiddenWin()
         cfg = Config(base=tmp_path)
         mgr = AgentLinkManager(win, cfg)
-        mgr._last_raw["dsh"] = "idle"
-        mgr._fire_done("dsh")
+        mgr._last_raw["opencode"] = "idle"
+        mgr._fire_done("opencode")
         assert win.switched == []
         assert win.bubbles == []
 
@@ -2239,9 +1666,9 @@ class TestActivitySignal:
                 return lst[0]
 
         mgr = AgentLinkManager(Win(), cfg)
-        mgr._on_agent_state("dsh", "working")
-        mgr._on_agent_state("dsh", "idle")
-        assert "dsh" in mgr._done_pending
+        mgr._on_agent_state("opencode", "working")
+        mgr._on_agent_state("opencode", "idle")
+        assert "opencode" in mgr._done_pending
         mgr.pause()
         assert mgr._done_pending == {}
 
@@ -2327,37 +1754,6 @@ class TestOpenCodeSubagentFilter:
         mon._poll()
         assert received == ["working"]
         mon.stop()
-
-    def test_busy_agent_owns_process(self, tmp_path):
-        """联动去重：联动开启+忙碌+进程匹配 → True；其余组合 → False。"""
-        app = QApplication.instance() or QApplication([])
-        cfg = Config(base=tmp_path)
-        cfg.data["agent_link"]["opencode"] = True
-
-        class W:
-            cats = {"acts": []}
-            idles = []
-            _bubble_busy_until = 0.0
-            def isVisible(self): return True
-            def show_bubble(self, *a, **k): pass
-
-        mgr = AgentLinkManager(W(), cfg)
-        mgr._last_raw["opencode"] = "working"
-        assert mgr.busy_agent_owns_process("OpenCode.exe") is True
-        assert mgr.busy_agent_owns_process("msedge.exe") is False
-        mgr._last_raw["opencode"] = "idle"
-        assert mgr.busy_agent_owns_process("OpenCode.exe") is False
-        mgr._last_raw["opencode"] = "working"
-        cfg.data["agent_link"]["opencode"] = False  # 联动关闭时不抑制识屏
-        assert mgr.busy_agent_owns_process("OpenCode.exe") is False
-        # dsh 无独立进程：靠窗口标题识别
-        cfg.data["agent_link"]["dsh"] = True
-        mgr._last_raw["dsh"] = "working"
-        assert mgr.busy_agent_owns_process("msedge.exe", "审查结果 — DeepSeek Harness") is True
-        assert mgr.busy_agent_owns_process("msedge.exe", "哔哩哔哩") is False
-        mgr._last_raw["dsh"] = "idle"
-        assert mgr.busy_agent_owns_process("msedge.exe", "审查结果 — DeepSeek Harness") is False
-
 
 # ============================================================================
 # 自定义联动 Agent（agent_link.custom_agents 配置驱动）
@@ -2498,7 +1894,7 @@ class TestCustomAgentManager:
         assert mgr.agent_names["gemini"] == "Gemini CLI"
         # 类级 AGENT_NAMES 保持仅内置：设置页按内置枚举的遍历不受自定义影响
         assert "gemini" not in AgentLinkManager.AGENT_NAMES
-        assert mgr.agent_names["dsh"] == "DSH"
+        assert mgr.agent_names["opencode"] == "OpenCode"
 
         # 通用开关：开启持久化并启动监视器
         assert mgr.set_enabled("gemini", True) is True
@@ -2568,7 +1964,6 @@ class TestCustomAgentMenu:
             # 内置 4 项仍在顶层，自定义项收进三级子菜单「自定义联动 Agent」
             for label in ("Claude Code", "Cursor", "OpenCode"):
                 assert label in texts
-            assert "DeepSeek Harness (DSH)" not in texts, "DSH 的联动开关 2026-10-14 从菜单下线"
             assert "Gemini CLI" not in texts
             custom_sub = next(a.menu() for a in sub.actions() if a.text() == "自定义联动 Agent")
             custom_texts = [a.text() for a in custom_sub.actions()]
@@ -2651,9 +2046,9 @@ class TestApprovalStickyBubble:
 
     def test_approval_request_shows_sticky(self, tmp_path):
         mgr = self._make_mgr(tmp_path)
-        mgr._on_approval_request("dsh", {"tool": "bash", "approvalId": "ap-hint", "sessionId": "s-1"})
-        assert self._agent_keys(mgr) == {"dsh"}
-        pending = self._single_pending(mgr, "dsh")
+        mgr._on_approval_request("opencode", {"tool": "bash", "approvalId": "ap-hint", "sessionId": "s-1"})
+        assert self._agent_keys(mgr) == {"opencode"}
+        pending = self._single_pending(mgr, "opencode")
         assert pending["kind"] == "approval"
         assert mgr.win._sticky_bubble_active is True
         text, sticky = mgr.win.sticky_shown[-1]
@@ -2667,15 +2062,15 @@ class TestApprovalStickyBubble:
         command 字段，气泡也不得展示命令内容（只说「有审批等你决定」）。"""
         mgr = self._make_mgr(tmp_path)
         cmd = "pip install pytest --index-url http://mirrors.aliyun.com/pypi/simple/"
-        mgr._on_approval_request("dsh", {"tool": "bash", "command": cmd, "approvalId": "ap-cmd", "sessionId": "s-1"})
+        mgr._on_approval_request("opencode", {"tool": "bash", "command": cmd, "approvalId": "ap-cmd", "sessionId": "s-1"})
         text, _sticky = mgr.win.sticky_shown[-1]
         assert cmd not in text and "pip install" not in text, "气泡文案不得包含命令明文"
         assert "请求使用工具" in text and "bash" in text
 
     def test_approval_resolved_dismisses(self, tmp_path):
         mgr = self._make_mgr(tmp_path)
-        mgr._on_approval_request("dsh", {"tool": "bash", "approvalId": "ap-r", "sessionId": "s-1"})
-        mgr._on_approval_resolved("dsh", {"approvalId": "ap-r"})
+        mgr._on_approval_request("opencode", {"tool": "bash", "approvalId": "ap-r", "sessionId": "s-1"})
+        mgr._on_approval_resolved("opencode", {"approvalId": "ap-r"})
         assert mgr._pending_interactions == {}
         assert mgr.win.hidden_calls == 1
         assert mgr.win._sticky_bubble_active is False
@@ -2683,12 +2078,12 @@ class TestApprovalStickyBubble:
     def test_concurrent_approvals_resolved_last(self, tmp_path):
         """两个 agent 并发审批：各自 pending；队列模型下逐条关闭并推进下一条。"""
         mgr = self._make_mgr(tmp_path)
-        mgr._on_approval_request("dsh", {"tool": "bash", "approvalId": "ap-d", "sessionId": "s-1"})
+        mgr._on_approval_request("opencode", {"tool": "bash", "approvalId": "ap-d", "sessionId": "s-1"})
         mgr._on_approval_request("claude", {"tool": "write", "approvalId": "ap-c", "sessionId": "s-2"})
-        assert self._agent_keys(mgr) == {"dsh", "claude"}
-        mgr._on_approval_resolved("dsh", {"approvalId": "ap-d"})
+        assert self._agent_keys(mgr) == {"opencode", "claude"}
+        mgr._on_approval_resolved("opencode", {"approvalId": "ap-d"})
         assert self._agent_keys(mgr) == {"claude"}
-        assert mgr.win._sticky_bubble_active is True, "dsh 审批关闭后 claude 审批顶上，气泡仍挂着"
+        assert mgr.win._sticky_bubble_active is True, "opencode 审批关闭后 claude 审批顶上，气泡仍挂着"
         mgr._on_approval_resolved("claude", {"approvalId": "ap-c"})
         assert mgr._pending_interactions == {}
         assert mgr.win.hidden_calls == 2
@@ -2697,29 +2092,21 @@ class TestApprovalStickyBubble:
     def test_idle_dismisses_approval(self, tmp_path):
         """agent 回待机但没收到 decided：交互必然失效，兜底清掉（含窗口隐藏时）。"""
         mgr = self._make_mgr(tmp_path)
-        mgr._on_approval_request("dsh", {"tool": "bash", "approvalId": "ap-i", "sessionId": "s-1"})
-        mgr._on_agent_state("dsh", "idle")
+        mgr._on_approval_request("opencode", {"tool": "bash", "approvalId": "ap-i", "sessionId": "s-1"})
+        mgr._on_agent_state("opencode", "idle")
         assert mgr._pending_interactions == {}
         assert mgr.win.hidden_calls == 1
-
-    def test_dismiss_all_approvals(self, tmp_path):
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_approval_request("dsh", {"tool": "bash", "approvalId": "ap-all", "sessionId": "s-1"})
-        mgr.dismiss_all_approvals()
-        assert mgr._pending_interactions == {}
-        assert mgr.win.hidden_calls == 1
-        assert mgr.win._sticky_bubble_active is False
 
     def test_approval_records_saw_alert(self, tmp_path):
         """审批打断算"需要主人看一眼"：完成后不误说"干完活啦"。"""
         mgr = self._make_mgr(tmp_path)
-        mgr._on_approval_request("dsh", {"tool": "bash", "approvalId": "ap-saw", "sessionId": "s-1"})
-        assert "dsh" in mgr._saw_alert
+        mgr._on_approval_request("opencode", {"tool": "bash", "approvalId": "ap-saw", "sessionId": "s-1"})
+        assert "opencode" in mgr._saw_alert
 
     def test_resolved_unknown_agent_noop(self, tmp_path):
         """没有对应 pending 的 resolved 事件是空操作，不误关气泡。"""
         mgr = self._make_mgr(tmp_path)
-        mgr._on_approval_resolved("dsh")
+        mgr._on_approval_resolved("opencode")
         assert mgr._pending_interactions == {}
         assert mgr.win.hidden_calls == 0
 
@@ -2733,12 +2120,12 @@ class TestApprovalStickyBubble:
         """
         mgr = self._make_mgr(tmp_path)
         mgr._on_question_request(
-            "dsh", {"questions": self.QUESTIONS, "callId": "call-shared"}
+            "opencode", {"questions": self.QUESTIONS, "callId": "call-shared"}
         )
 
-        mgr._on_approval_resolved("dsh", {"callId": "call-shared"})
+        mgr._on_approval_resolved("opencode", {"callId": "call-shared"})
 
-        pending = mgr.pending_interactions_for("dsh")
+        pending = mgr.pending_interactions_for("opencode")
         assert len(pending) == 1, "审批 resolved 不得误关同名 callId 的问题气泡"
         assert next(iter(pending.values()))["kind"] == "question"
         assert mgr.win.hidden_calls == 0
@@ -2750,13 +2137,13 @@ class TestApprovalStickyBubble:
         """
         mgr = self._make_mgr(tmp_path)
         mgr._on_approval_request(
-            "dsh", {"tool": "bash", "callId": "call-ap", "sessionId": "s-1"}
+            "opencode", {"tool": "bash", "callId": "call-ap", "sessionId": "s-1"}
         )
-        assert mgr.pending_interactions_for("dsh") != {}
+        assert mgr.pending_interactions_for("opencode") != {}
 
-        mgr._on_approval_resolved("dsh", {"callId": "call-ap"})
+        mgr._on_approval_resolved("opencode", {"callId": "call-ap"})
 
-        assert mgr.pending_interactions_for("dsh") == {}
+        assert mgr.pending_interactions_for("opencode") == {}
         assert mgr.win.hidden_calls == 1
 
     # ---- 用户问题（ask_user_question）与审批同待遇 ----
@@ -2769,8 +2156,8 @@ class TestApprovalStickyBubble:
     def test_question_request_shows_sticky_with_options(self, tmp_path):
         """question/requested 带 options：常驻气泡列出选项，让用户选一个才能继续。"""
         mgr = self._make_mgr(tmp_path)
-        mgr._on_question_request("dsh", {"questions": self.QUESTIONS, "callId": "call-q1"})
-        pending = mgr.pending_interactions_for("dsh")
+        mgr._on_question_request("opencode", {"questions": self.QUESTIONS, "callId": "call-q1"})
+        pending = mgr.pending_interactions_for("opencode")
         assert pending, "应有至少一条 pending 交互"
         item = next(iter(pending.values()))
         assert item["kind"] == "question"
@@ -2779,14 +2166,14 @@ class TestApprovalStickyBubble:
         assert sticky is True
         assert "要执行哪个方案" in text
         assert "方案 A" in text and "方案 B" in text and "方案 C" in text
-        assert "请到 DSH 界面选择" in text
+        assert "去它那边选一下" in text
         assert mgr.win.shown_buttons == [], "减法后问题气泡永不出按钮（纯提示）"
 
     def test_question_resolved_dismisses(self, tmp_path):
         """question/resolved → 气泡收尾。"""
         mgr = self._make_mgr(tmp_path)
-        mgr._on_question_request("dsh", {"questions": self.QUESTIONS, "callId": "call-qr"})
-        mgr._on_question_resolved("dsh", {"callId": "call-qr"})
+        mgr._on_question_request("opencode", {"questions": self.QUESTIONS, "callId": "call-qr"})
+        mgr._on_question_resolved("opencode", {"callId": "call-qr"})
         assert mgr._pending_interactions == {}
         assert mgr.win.hidden_calls == 1
         assert mgr.win._sticky_bubble_active is False
@@ -2794,32 +2181,32 @@ class TestApprovalStickyBubble:
     def test_question_resolved_matches_call_id_with_multiple_pending(self, tmp_path):
         """并发问题必须按 callId 关闭，不能因无 rpcId 而让整个提醒队列卡住。"""
         mgr = self._make_mgr(tmp_path)
-        mgr._on_question_request("dsh", {
+        mgr._on_question_request("opencode", {
             "questions": self.QUESTIONS, "callId": "call-a", "sessionId": "session-a",
         })
-        mgr._on_question_request("dsh", {
+        mgr._on_question_request("opencode", {
             "questions": self.QUESTIONS, "callId": "call-b", "sessionId": "session-a",
         })
 
-        assert len(mgr.pending_interactions_for("dsh")) == 2
-        mgr._on_question_resolved("dsh", {"callId": "call-b", "sessionId": "session-a"})
+        assert len(mgr.pending_interactions_for("opencode")) == 2
+        mgr._on_question_resolved("opencode", {"callId": "call-b", "sessionId": "session-a"})
 
-        assert len(mgr.pending_interactions_for("dsh")) == 1
-        remaining = next(iter(mgr.pending_interactions_for("dsh").values()))
+        assert len(mgr.pending_interactions_for("opencode")) == 1
+        remaining = next(iter(mgr.pending_interactions_for("opencode").values()))
         assert remaining["call_id"] == "call-a"
 
     def test_pending_interaction_uses_interaction_id_not_agent_key(self, tmp_path):
         """pending_interactions 的键是 interaction_id 而非 agent_key。"""
         mgr = self._make_mgr(tmp_path)
-        mgr._on_question_request("dsh", {"questions": self.QUESTIONS, "rpcId": "rpc-x"})
+        mgr._on_question_request("opencode", {"questions": self.QUESTIONS, "rpcId": "rpc-x"})
         keys = list(mgr._pending_interactions.keys())
         assert keys, "应有至少一条 pending 交互"
-        assert "dsh" not in keys, "键应为 interaction_id，不是 agent_key"
+        assert "opencode" not in keys, "键应为 interaction_id，不是 agent_key"
         assert "rpc-x" in keys[0], f"键应包含 rpcId（如 approval:rpc-x），实际为 {keys[0]}"
-        pending = mgr.pending_interactions_for("dsh")
+        pending = mgr.pending_interactions_for("opencode")
         assert len(pending) == 1
         item = next(iter(pending.values()))
-        assert item["agent_key"] == "dsh"
+        assert item["agent_key"] == "opencode"
         assert item["kind"] == "question"
 
     def test_concurrent_pending_resolved_independently(self, tmp_path):
@@ -2828,19 +2215,19 @@ class TestApprovalStickyBubble:
         并发两个审批后分别解决一个，验证未解决的审批不会因另一个解决而关闭。"""
         mgr = self._make_mgr(tmp_path)
         mgr._on_approval_request(
-            "dsh", {"tool": "bash", "rpcId": "rpc-a", "approvalId": "ap-a", "sessionId": "s-1"}
+            "opencode", {"tool": "bash", "rpcId": "rpc-a", "approvalId": "ap-a", "sessionId": "s-1"}
         )
         mgr._on_approval_request(
-            "dsh", {"tool": "pwsh", "rpcId": "rpc-b", "approvalId": "ap-b", "sessionId": "s-1"}
+            "opencode", {"tool": "pwsh", "rpcId": "rpc-b", "approvalId": "ap-b", "sessionId": "s-1"}
         )
-        pending_before = mgr.pending_interactions_for("dsh")
+        pending_before = mgr.pending_interactions_for("opencode")
         assert len(pending_before) == 2, f"应有 2 条 pending 交互，实际 {len(pending_before)}"
         pending_keys = set(pending_before)
         assert "approval:rpc-a" in pending_keys and "approval:rpc-b" in pending_keys
 
-        # 解决 A（DSH 侧完成审批 → resolved 帧到达）
-        mgr._on_approval_resolved("dsh", {"rpcId": "rpc-a", "approvalId": "ap-a"})
-        remaining = mgr.pending_interactions_for("dsh")
+        # 解决 A（那边完成审批 → resolved 帧到达）
+        mgr._on_approval_resolved("opencode", {"rpcId": "rpc-a", "approvalId": "ap-a"})
+        remaining = mgr.pending_interactions_for("opencode")
         assert len(remaining) == 1, "解决 A 后应只剩 B"
         assert "approval:rpc-b" in remaining, "B 仍应处于 pending 状态"
         item_b = remaining["approval:rpc-b"]
@@ -2848,28 +2235,28 @@ class TestApprovalStickyBubble:
         assert item_b["approval_id"] == "ap-b"
 
         # 解决 B 后全部清空
-        mgr._on_approval_resolved("dsh", {"rpcId": "rpc-b", "approvalId": "ap-b"})
-        assert mgr.pending_interactions_for("dsh") == {}, "解决 B 后应全部清空"
+        mgr._on_approval_resolved("opencode", {"rpcId": "rpc-b", "approvalId": "ap-b"})
+        assert mgr.pending_interactions_for("opencode") == {}, "解决 B 后应全部清空"
 
     def test_question_no_options_needs_input(self, tmp_path):
         """无 options 的问题（自由输入/确认）：提示需要输入，不出交互按钮。"""
         mgr = self._make_mgr(tmp_path)
         mgr._on_question_request(
-            "dsh", {"questions": [{"id": "q2", "question": "请补充上下文"}], "rpcId": "rpc-free"}
+            "opencode", {"questions": [{"id": "q2", "question": "请补充上下文"}], "rpcId": "rpc-free"}
         )
         text, sticky = mgr.win.sticky_shown[-1]
         assert sticky is True
         assert "请补充上下文" in text
         assert "正在询问" in text
         # 无选项=自由输入：即使 preset 文案被覆盖，结构引导也必须保留
-        assert "请到 DSH 界面输入文本回答" in text
+        assert "请补充上下文" in text
         assert mgr.win.shown_buttons == [], "自由输入问题不出可点按钮"
 
     def test_question_multi_question(self, tmp_path):
         """一次多个问题：提示有几个问题等你回答。"""
         mgr = self._make_mgr(tmp_path)
         mgr._on_question_request(
-            "dsh", {"questions": [{"id": "a", "question": "Q1"}, {"id": "b", "question": "Q2"}], "callId": "call-multi"}
+            "opencode", {"questions": [{"id": "a", "question": "Q1"}, {"id": "b", "question": "Q2"}], "callId": "call-multi"}
         )
         text, sticky = mgr.win.sticky_shown[-1]
         assert sticky is True
@@ -2878,94 +2265,68 @@ class TestApprovalStickyBubble:
     def test_question_and_approval_independent(self, tmp_path):
         """并发一个审批 + 一个问题：各自独立 pending，不再互相覆盖；分别 resolved 后全部关闭。"""
         mgr = self._make_mgr(tmp_path)
-        mgr._on_approval_request("dsh", {"tool": "bash", "approvalId": "ap-ind", "sessionId": "s-1"})
-        mgr._on_question_request("dsh", {"questions": self.QUESTIONS, "callId": "call-ind"})
+        mgr._on_approval_request("opencode", {"tool": "bash", "approvalId": "ap-ind", "sessionId": "s-1"})
+        mgr._on_question_request("opencode", {"questions": self.QUESTIONS, "callId": "call-ind"})
         # 同一 agent 的多个交互各自独立存储（不再互相覆盖）
-        assert self._agent_keys(mgr) == {"dsh"}
-        pending = mgr.pending_interactions_for("dsh")
+        assert self._agent_keys(mgr) == {"opencode"}
+        pending = mgr.pending_interactions_for("opencode")
         assert len(pending) == 2, "审批和问题应共存，各自一条 pending"
         # 审批和问题各自有 kind
         kinds = {item["kind"] for item in pending.values()}
         assert kinds == {"approval", "question"}
         # 分别 resolved：先关闭问题
-        mgr._on_question_resolved("dsh", {"callId": "call-ind"})
-        assert len(mgr.pending_interactions_for("dsh")) == 1, "问题关闭后审批还在"
-        assert self._single_pending(mgr, "dsh")["kind"] == "approval"
+        mgr._on_question_resolved("opencode", {"callId": "call-ind"})
+        assert len(mgr.pending_interactions_for("opencode")) == 1, "问题关闭后审批还在"
+        assert self._single_pending(mgr, "opencode")["kind"] == "approval"
         # 再关闭审批
-        mgr._on_approval_resolved("dsh", {"approvalId": "ap-ind"})
-        assert mgr.pending_interactions_for("dsh") == {}
+        mgr._on_approval_resolved("opencode", {"approvalId": "ap-ind"})
+        assert mgr.pending_interactions_for("opencode") == {}
 
     # ---- 减法后：气泡为纯提示（无点选按钮），resolved 精确关闭保留 ----
 
-    def test_question_multi_branch_with_free_text_is_hint(self, tmp_path):
-        """多分支事件里任一分支是自由文本（无 options）：文案引导回 DSH 界面输入。"""
-        mgr = self._make_mgr(tmp_path)
-        questions = [
-            {"id": "dA", "question": "分支 A 选择", "options": [{"label": "ok"}]},
-            {"id": "dB", "question": "分支 B 需要文本", "options": []},
-        ]
-        mgr._on_question_request("dsh", {"questions": questions, "rpcId": "rpc-mixed", "sessionId": "s-1"})
-        assert mgr.win.shown_buttons == [], "减法后不得出提交/选项按钮"
-        text, sticky = mgr.win.sticky_shown[-1]
-        assert "2 个问题" in text
-        assert "DSH 界面输入文本回答" in text, f"应有回到 DSH 界面输入的提示，实际 {text!r}"
-
-    def test_question_no_options_needs_input_text_mentions_dsh(self, tmp_path):
-        """单个自由文本问题：纯提示气泡，文案明确引导回 DSH 界面输入文本。"""
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_question_request(
-            "dsh", {"questions": [{"id": "q2", "question": "请补充上下文"}], "rpcId": "rpc-free2"}
-        )
-        text, sticky = mgr.win.sticky_shown[-1]
-        assert sticky is True
-        assert "请补充上下文" in text
-        assert "正在询问" in text
-        assert "请到 DSH 界面输入文本回答" in text
-        assert mgr.win.shown_buttons == []
-
     def test_stale_resolved_does_not_close_next_approval(self, tmp_path):
-        """DSH 延迟回发的陈旧 resolved/decided 不得误关仍在等待的 B。
+        """延迟回发的陈旧 resolved/decided 不得误关仍在等待的 B。
 
-        时序：A 在 DSH 界面被批准 → A 的 resolved（带 rpcId）关闭 A → 若再到来
+        时序：A 在它自己那边被批准 → A 的 resolved（带 rpcId）关闭 A → 若再到来
         同 id 的重复 resolved 或无 id 的 decided，不得按「仅剩一条 pending」兜底
         关闭 B。带 id 的帧未匹配到 pending 即陈旧已解决帧，不兜底；无 id 的旧
         路径 decided 只对无 rpc_id 的纯提示兜底，不碰带 rpc_id 的审批。"""
         mgr = self._make_mgr(tmp_path)
         mgr._on_approval_request(
-            "dsh", {"tool": "bash", "rpcId": "rpc-A", "approvalId": "ap-A", "sessionId": "s-1"}
+            "opencode", {"tool": "bash", "rpcId": "rpc-A", "approvalId": "ap-A", "sessionId": "s-1"}
         )
         mgr._on_approval_request(
-            "dsh", {"tool": "bash", "rpcId": "rpc-B", "approvalId": "ap-B", "sessionId": "s-1"}
+            "opencode", {"tool": "bash", "rpcId": "rpc-B", "approvalId": "ap-B", "sessionId": "s-1"}
         )
-        assert set(mgr.pending_interactions_for("dsh")) == {"approval:rpc-A", "approval:rpc-B"}
+        assert set(mgr.pending_interactions_for("opencode")) == {"approval:rpc-A", "approval:rpc-B"}
 
         # A 的 resolved 到达：只关 A
-        mgr._on_approval_resolved("dsh", {"rpcId": "rpc-A", "approvalId": "ap-A", "outcome": "allowed-once"})
-        assert set(mgr.pending_interactions_for("dsh")) == {"approval:rpc-B"}
+        mgr._on_approval_resolved("opencode", {"rpcId": "rpc-A", "approvalId": "ap-A", "outcome": "allowed-once"})
+        assert set(mgr.pending_interactions_for("opencode")) == {"approval:rpc-B"}
 
         # 陈旧的 A resolved 重发 + 无 id 的 decided：都不得误关 B
-        mgr._on_approval_resolved("dsh", {"rpcId": "rpc-A", "approvalId": "ap-A", "outcome": "allowed-once"})
-        mgr._on_approval_resolved("dsh", {})
-        assert set(mgr.pending_interactions_for("dsh")) == {"approval:rpc-B"},             "A 的陈旧 resolved/decided 不得误关 B"
+        mgr._on_approval_resolved("opencode", {"rpcId": "rpc-A", "approvalId": "ap-A", "outcome": "allowed-once"})
+        mgr._on_approval_resolved("opencode", {})
+        assert set(mgr.pending_interactions_for("opencode")) == {"approval:rpc-B"},             "A 的陈旧 resolved/decided 不得误关 B"
 
         # B 的 resolved 正常收尾
-        mgr._on_approval_resolved("dsh", {"rpcId": "rpc-B", "approvalId": "ap-B"})
-        assert mgr.pending_interactions_for("dsh") == {}
+        mgr._on_approval_resolved("opencode", {"rpcId": "rpc-B", "approvalId": "ap-B"})
+        assert mgr.pending_interactions_for("opencode") == {}
 
     def test_question_payload_keeps_custom_and_intent_per_question(self, tmp_path):
         """questions 载荷原样登记（含 intent 等扩展字段），供气泡文案使用。"""
         mgr = self._make_mgr(tmp_path)
         questions = [{"id": "q1", "question": "评审", "intent": {"kind": "plan-review"}}, {"id": "q2", "question": "补充", "options": []}]
-        mgr._on_question_request("dsh", {"questions": questions, "rpcId": "rpc-custom", "sessionId": "s-custom"})
-        item = next(iter(mgr.pending_interactions_for("dsh").values()))
+        mgr._on_question_request("opencode", {"questions": questions, "rpcId": "rpc-custom", "sessionId": "s-custom"})
+        item = next(iter(mgr.pending_interactions_for("opencode").values()))
         assert item["questions"] == questions
 
     def test_question_resolved_matches_session_and_question_rpc_id(self, tmp_path):
         mgr = self._make_mgr(tmp_path)
         for session, rpc in (("s1", "r1"), ("s2", "r2")):
-            mgr._on_question_request("dsh", {"questions": self.QUESTIONS, "rpcId": rpc, "sessionId": session})
-        mgr._on_question_resolved("dsh", {"rpcId": "r1", "sessionId": "s1"})
-        assert set(mgr.pending_interactions_for("dsh")) == {"question:r2"}
+            mgr._on_question_request("opencode", {"questions": self.QUESTIONS, "rpcId": rpc, "sessionId": session})
+        mgr._on_question_resolved("opencode", {"rpcId": "r1", "sessionId": "s1"})
+        assert set(mgr.pending_interactions_for("opencode")) == {"question:r2"}
 
 
 # ============================================================================
@@ -3027,7 +2388,7 @@ class TestInteractionIdentityGate:
     def _make_mon(self, tmp_path):
         app = QApplication.instance() or QApplication([])
         cfg = Config(base=tmp_path)
-        mon = BaseAgentMonitor("dsh", cfg.dir)
+        mon = BaseAgentMonitor("opencode", cfg.dir)
         mon.events_dir.mkdir(parents=True, exist_ok=True)
         mon.events_file.touch()
         mon._tailer.read_new_lines()  # backfill 初始化
@@ -3046,22 +2407,22 @@ class TestInteractionIdentityGate:
     def test_approval_without_identity_ignored(self, tmp_path, command):
         """无任何可关联身份的审批记录（普通工具调用被误标 approval/asked 后的残留）不弹窗。"""
         mgr = self._make_mgr(tmp_path)
-        mgr._on_approval_request("dsh", {"tool": "pwsh", "command": command})
-        assert mgr.pending_interactions_for("dsh") == {}
+        mgr._on_approval_request("opencode", {"tool": "pwsh", "command": command})
+        assert mgr.pending_interactions_for("opencode") == {}
         assert mgr.win.sticky_shown == []
         assert mgr.win._sticky_bubble_active is False
 
     def test_approval_with_only_approval_id_is_hint_and_closable(self, tmp_path):
         """仅带 approvalId（无 rpcId）的真实兼容路径：显示纯提示，且可被身份 resolved 精确关闭。"""
         mgr = self._make_mgr(tmp_path)
-        mgr._on_approval_request("dsh", {"tool": "bash", "approvalId": "ap-x", "sessionId": "s-1"})
-        pending = mgr.pending_interactions_for("dsh")
+        mgr._on_approval_request("opencode", {"tool": "bash", "approvalId": "ap-x", "sessionId": "s-1"})
+        pending = mgr.pending_interactions_for("opencode")
         item = next(iter(pending.values()))
         assert item["kind"] == "approval"
         assert item["approval_id"] == "ap-x"
         assert mgr.win.shown_buttons == [], "减法后不出按钮（纯提示）"
-        mgr._on_approval_resolved("dsh", {"approvalId": "ap-x"})
-        assert mgr.pending_interactions_for("dsh") == {}
+        mgr._on_approval_resolved("opencode", {"approvalId": "ap-x"})
+        assert mgr.pending_interactions_for("opencode") == {}
 
     def test_approval_asked_never_emits_request_signal(self, tmp_path):
         """monitor 层：裸 approval/asked 无论带不带身份，都绝不触发审批弹窗信号。"""
@@ -3069,9 +2430,9 @@ class TestInteractionIdentityGate:
         got = []
         mon.approval_requested.connect(lambda a, p: got.append((a, p.get("event"))))
         self._write_events(mon, [
-            {"ts": 1, "agent": "dsh", "event": "approval/asked", "tool": "pwsh", "command": "Get-Location"},
-            {"ts": 2, "agent": "dsh", "event": "approval/asked", "approvalId": "ap-a", "sessionId": "s-1"},
-            {"ts": 3, "agent": "dsh", "event": "approval/asked", "rpcId": "rpc-a", "sessionId": "s-1"},
+            {"ts": 1, "agent": "opencode", "event": "approval/asked", "tool": "pwsh", "command": "Get-Location"},
+            {"ts": 2, "agent": "opencode", "event": "approval/asked", "approvalId": "ap-a", "sessionId": "s-1"},
+            {"ts": 3, "agent": "opencode", "event": "approval/asked", "rpcId": "rpc-a", "sessionId": "s-1"},
         ])
         assert got == [], "approval/asked 不应驱动审批弹窗信号"
 
@@ -3081,10 +2442,10 @@ class TestInteractionIdentityGate:
         got = []
         mon.approval_requested.connect(lambda a, p: got.append((a, p.get("event"))))
         self._write_events(mon, [
-            {"ts": 1, "agent": "dsh", "event": "approval/request", "rpcId": "r1", "sessionId": "s1"},
-            {"ts": 2, "agent": "dsh", "event": "approval/requested", "rpcId": "r2", "sessionId": "s1"},
+            {"ts": 1, "agent": "opencode", "event": "approval/request", "rpcId": "r1", "sessionId": "s1"},
+            {"ts": 2, "agent": "opencode", "event": "approval/requested", "rpcId": "r2", "sessionId": "s1"},
         ])
-        assert got == [("dsh", "approval/request"), ("dsh", "approval/requested")]
+        assert got == [("opencode", "approval/request"), ("opencode", "approval/requested")]
 
     def test_tool_call_never_becomes_approval(self, tmp_path):
         """monitor 层：普通 tool/call（pwsh Get-Location）只发 activity，绝不发审批信号。"""
@@ -3093,130 +2454,36 @@ class TestInteractionIdentityGate:
         mon.approval_requested.connect(lambda a, p: approvals.append((a, p)))
         mon.activity.connect(lambda a, t: activities.append((a, t)))
         self._write_events(mon, [
-            {"ts": 1, "agent": "dsh", "event": "tool/call", "tool": "pwsh", "command": "Get-Location"},
+            {"ts": 1, "agent": "opencode", "event": "tool/call", "tool": "pwsh", "command": "Get-Location"},
         ])
         assert approvals == [], "普通工具调用不得触发审批"
-        assert ("dsh", "pwsh") in activities
+        assert ("opencode", "pwsh") in activities
 
     def test_question_without_identity_ignored(self, tmp_path):
         """question/requested 无 rpcId 也无 callId：不弹窗（无法可靠关闭）。"""
         mgr = self._make_mgr(tmp_path)
-        mgr._on_question_request("dsh", {
+        mgr._on_question_request("opencode", {
             "questions": [{"id": "q1", "question": "选择？", "options": [{"label": "A"}]}],
         })
-        assert mgr.pending_interactions_for("dsh") == {}
+        assert mgr.pending_interactions_for("opencode") == {}
         assert mgr.win.sticky_shown == []
 
     def test_question_with_call_id_is_hint_and_closable(self, tmp_path):
         """question/requested 带 callId（tool/call 兜底路径）：显示纯提示且可被关闭。"""
         mgr = self._make_mgr(tmp_path)
-        mgr._on_question_request("dsh", {
+        mgr._on_question_request("opencode", {
             "questions": [{"id": "q1", "question": "选择？", "options": [{"label": "A"}]}],
             "callId": "call-q", "sessionId": "s-1",
         })
-        pending = mgr.pending_interactions_for("dsh")
+        pending = mgr.pending_interactions_for("opencode")
         item = next(iter(pending.values()))
         assert item["kind"] == "question"
         assert mgr.win.shown_buttons == []
-        mgr._on_question_resolved("dsh", {"callId": "call-q", "sessionId": "s-1"})
-        assert mgr.pending_interactions_for("dsh") == {}
-
-    def test_cordis_requires_strict_true_and_request_id(self, tmp_path):
-        """monitor 层：cordis/request-run 只有 requiresApproval 严格布尔 True 且带 requestId 才触发。
-
-        记录形状以桥接真实写盘为准（index.js 的 cordis/request-run 分支：
-        `writeRecord({event, agentId, sessionId, kind, payload: request, requestId})`
-        ——原始 request 整体嵌在 payload 下，requiresApproval 只在 payload 内，
-        顶层只有 requestId/agentId/sessionId 等身份字段）；旧版/手写桩把字段
-        平铺在顶层的形状仍须兼容。
-        """
-        mon = self._make_mon(tmp_path)
-        got = []
-        mon.cordis_requested.connect(lambda a, p: got.append((a, p.get("requestId"))))
-        self._write_events(mon, [
-            {"ts": 1, "agent": "dsh", "event": "cordis/request-run", "requestId": "r-ok",
-             "payload": {"requiresApproval": True, "requestId": "r-ok", "name": "插件", "purpose": "运行"}},
-            {"ts": 2, "agent": "dsh", "event": "cordis/request-run", "requestId": "r-no",
-             "payload": {"requiresApproval": False, "requestId": "r-no"}},
-            {"ts": 3, "agent": "dsh", "event": "cordis/request-run", "requestId": "r-miss",
-             "payload": {"requestId": "r-miss"}},
-            {"ts": 4, "agent": "dsh", "event": "cordis/request-run", "requestId": "r-str",
-             "payload": {"requiresApproval": "true", "requestId": "r-str"}},
-            {"ts": 5, "agent": "dsh", "event": "cordis/request-run", "requestId": "r-legacy",
-             "requiresApproval": True},
-            # 嵌套与顶层同时存在时以嵌套为准：嵌套 False 不得被顶层残留 True 顶掉。
-            {"ts": 6, "agent": "dsh", "event": "cordis/request-run", "requestId": "r-nested-wins",
-             "requiresApproval": True,
-             "payload": {"requiresApproval": False, "requestId": "r-nested-wins"}},
-        ])
-        assert got == [("dsh", "r-ok"), ("dsh", "r-legacy")], \
-            "仅严格布尔 True 且带 requestId 才触发 cordis 交互（payload 内与顶层平铺两处都认，嵌套优先）"
-
-
-    def test_cordis_without_request_id_ignored(self, tmp_path):
-        """_on_cordis_request 无 requestId：不登记 pending 交互。"""
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_cordis_request("dsh", {"name": "插件", "purpose": "运行", "requiresApproval": True})
-        assert mgr.pending_interactions_for("dsh") == {}
-
-    def test_cordis_with_request_id_registers(self, tmp_path):
-        """_on_cordis_request 带 requestId：登记 pending 并可被 resolved 关闭。"""
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_cordis_request("dsh", {"name": "插件", "purpose": "运行", "requiresApproval": True, "requestId": "req-1"})
-        pending = mgr.pending_interactions_for("dsh")
-        item = next(iter(pending.values()))
-        assert item["kind"] == "cordis"
-        assert item["request_id"] == "req-1"
-        mgr._on_cordis_resolved("dsh", {"requestId": "req-1"})
-        assert mgr.pending_interactions_for("dsh") == {}
-
-    def test_cordis_request_reads_nested_payload_fields(self, tmp_path):
-        """_on_cordis_request 消费桥接写盘形状：名称/用途/会话从 payload 内取。
-
-        桥接顶层不带 name/purpose，只把原始 cordis request 放进 payload；只读
-        顶层会得到占位文案（"Cordis 插件 请求运行：需要你的确认"），用户看不出
-        是哪条请求。顶层平铺的旧版/手写桩形状仍须兼容（见上一用例）。
-        """
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_cordis_request("dsh", {
-            "requestId": "req-2", "agentId": "sess-9",
-            "payload": {"requestId": "req-2", "name": "构建插件", "purpose": "执行打包脚本"},
-        })
-        pending = mgr.pending_interactions_for("dsh")
-        item = next(iter(pending.values()))
-        assert item["kind"] == "cordis"
-        assert item["request_id"] == "req-2"
-        assert item["session_id"] == "sess-9"
-        assert "构建插件" in item["text"]
-        assert "执行打包脚本" in item["text"]
-
-    def test_turn_end_clears_stale_pending(self, tmp_path):
-        """turn 结束兜底清理：DSH 漏发 resolved 时，会话结束不再留永久弹窗。"""
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_approval_request("dsh", {"tool": "bash", "rpcId": "rpc-z", "approvalId": "ap-z", "sessionId": "s-1"})
-        assert mgr.pending_interactions_for("dsh")
-        mgr._on_interaction_lifecycle("dsh", {"event": "turn/end", "sessionId": "s-1"})
-        assert mgr.pending_interactions_for("dsh") == {}
-
-    def test_turn_end_keeps_other_session_interaction(self, tmp_path):
-        """turn 结束只清对应会话的交互，不影响其他会话并发的真实审批。"""
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_approval_request("dsh", {"tool": "bash", "rpcId": "rpc-a", "approvalId": "ap-a", "sessionId": "s-1"})
-        mgr._on_approval_request("dsh", {"tool": "pwsh", "rpcId": "rpc-b", "approvalId": "ap-b", "sessionId": "s-2"})
-        mgr._on_interaction_lifecycle("dsh", {"event": "turn/end", "sessionId": "s-1"})
-        remaining = mgr.pending_interactions_for("dsh")
-        assert set(remaining) == {"approval:rpc-b"}
-
-    def test_agent_idle_clears_pending_via_lifecycle(self, tmp_path):
-        """AgentStatus idle 兜底清理：同现有 _on_agent_state idle 语义。"""
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_approval_request("dsh", {"tool": "bash", "rpcId": "rpc-idle", "approvalId": "ap-idle", "sessionId": "s-1"})
-        mgr._on_interaction_lifecycle("dsh", {"event": "AgentStatus", "state": "idle"})
-        assert mgr.pending_interactions_for("dsh") == {}
-
+        mgr._on_question_resolved("opencode", {"callId": "call-q", "sessionId": "s-1"})
+        assert mgr.pending_interactions_for("opencode") == {}
 
 # ============================================================================
-# 硬失败（execution/failed）：DSH 已决定本轮不再继续，直接提醒
+# 硬失败（execution/failed）：Agent 已决定本轮不再继续，直接提醒
 # ============================================================================
 class TestExecutionFailed:
     """execution/failed 不经行为分析直接提醒：失败动画 + 气泡。"""
@@ -3250,20 +2517,20 @@ class TestExecutionFailed:
 
     def test_retry_exhausted_shows_reminder(self, tmp_path):
         mgr = self._make_mgr(tmp_path)
-        mgr._on_execution_failed("dsh", {"failureType": "model_retry_exhausted", "retryExhausted": True, "retries": 4})
+        mgr._on_execution_failed("opencode", {"failureType": "model_retry_exhausted", "retryExhausted": True, "retries": 4})
         assert mgr.win.alerts, "应入队失败提醒"
         assert "重试" in mgr.win.alerts[-1]["text"]  # failure.retry 预设（多次重试后仍未成功）
         assert mgr.win.alerts[-1]["sticky"] is False, "失败提醒是限时气泡（非 sticky）"
 
     def test_tool_failure_shows_reminder(self, tmp_path):
         mgr = self._make_mgr(tmp_path)
-        mgr._on_execution_failed("dsh", {"failureType": "tool_failed", "retryExhausted": False})
+        mgr._on_execution_failed("opencode", {"failureType": "tool_failed", "retryExhausted": False})
         assert mgr.win.alerts
         assert "工具执行失败" in mgr.win.alerts[-1]["text"]  # failure.tool 预设首句
 
     def test_generic_failure(self, tmp_path):
         mgr = self._make_mgr(tmp_path)
-        mgr._on_execution_failed("dsh", {})
+        mgr._on_execution_failed("opencode", {})
         assert mgr.win.alerts
         assert "执行失败" in mgr.win.alerts[-1]["text"]  # failure.generic 预设首句
 
@@ -3305,248 +2572,6 @@ class TestExecutionFailed:
         mgr = AgentLinkManager(FakeWin(), cfg)
         return mgr
 
-    def test_first_model_access_shows_reminder(self, tmp_path):
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_model_access("dsh", {"sessionId": "sess-1"})
-        assert mgr.win.alerts, "应弹出模型访问失败提醒"
-        alert = mgr.win.alerts[-1]
-        assert alert["alert_id"] == "model-access:sess-1", "alert_id 必须带 sessionId 隔离"
-        # 可见文案走 legacy model_access.one 预设（模型访问失败语义）；服务端限流码由 alert_id/alert_type 承载
-        assert "模型访问失败" in alert["text"]
-        assert alert["priority"] == mgr._MODEL_ACCESS_PRIORITY and alert["priority"] == 1
-
-    def test_consecutive_model_access_merged_same_session(self, tmp_path):
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_model_access("dsh", {"sessionId": "sess-2"})
-        mgr._on_model_access("dsh", {"sessionId": "sess-2"})  # 8s 冷却窗口内 → 合并
-        assert mgr._model_access_cache["sess-2"]["count"] == 2
-        # 合并后的可见文案走 legacy model_access.many 预设首句：
-        # 「当前会话 … 的模型访问已连续失败 {count} 次，请稍后再试。」
-        merged = mgr.win.alerts[-1]["text"]
-        assert "模型访问" in merged and "连续失败" in merged, merged
-        assert "2 次" in merged, merged
-        assert mgr.win.alerts[-2]["alert_id"] == mgr.win.alerts[-1]["alert_id"], "同 session 复用同一 alert_id"
-
-    def test_multi_session_isolated(self, tmp_path):
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_model_access("dsh", {"sessionId": "sess-A"})
-        mgr._on_model_access("dsh", {"sessionId": "sess-B"})
-        ids = [a["alert_id"] for a in mgr.win.alerts]
-        assert ids == ["model-access:sess-A", "model-access:sess-B"], "不同 session 不得互相顶替"
-        assert set(mgr._model_access_cache) == {"sess-A", "sess-B"}
-
-    def test_dismiss_clears_cache_and_alert(self, tmp_path):
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_model_access("dsh", {"sessionId": "sess-3"})
-        mgr._dismiss_model_access_alert("sess-3")
-        assert "sess-3" not in mgr._model_access_cache, "关闭后清理缓存"
-        assert "model-access:sess-3" in mgr.win.resolved, "关闭对应 alert"
-
-    def test_execution_failed_suppressed_while_model_access_active(self, tmp_path):
-        """存在活跃模型访问失败提醒时，仅真正的模型访问失败（errorCode 属限流类码）不再弹通用横幅；
-        模型重试耗尽（retryExhausted）是另一条语义，照常提醒。"""
-        mgr = self._make_mgr(tmp_path)
-        # 先触发模型访问失败提醒，冷却窗口内再出现真·模型访问失败（errorCode=RATE_LIMIT）→ 抑制
-        mgr._on_model_access("dsh", {"sessionId": "sess-4"})
-        before = len(mgr.win.alerts)
-        mgr._on_execution_failed("dsh", {"sessionId": "sess-4", "failureType": "model_retry_exhausted",
-                                         "retryExhausted": True, "errorCode": "RATE_LIMIT"})
-        assert len(mgr.win.alerts) == before, "活跃模型访问失败提醒 + 真模型访问失败 → 抑制通用失败横幅"
-
-    def test_retry_exhausted_not_suppressed_as_model_access(self, tmp_path):
-        """模型重试耗尽失败（无限流类 errorCode）不是模型访问失败：提醒活跃也不抑制，照常弹 failure.retry。"""
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_model_access("dsh", {"sessionId": "sess-5"})
-        before = len(mgr.win.alerts)
-        mgr._on_execution_failed("dsh", {"sessionId": "sess-5", "failureType": "model_retry_exhausted",
-                                         "retryExhausted": True})
-        assert len(mgr.win.alerts) == before + 1, "重试耗尽失败不应被当作模型访问失败抑制"
-        assert "重试" in mgr.win.alerts[-1]["text"]  # failure.retry 文案
-
-    def test_execution_failed_suppressed_beyond_cooldown_while_429_alive(self, tmp_path):
-        """F2 回归：模型访问失败提醒展示 15s > 合并冷却 8s，turn/end 的 execution/failed 常
-        在 8~15s 窗口到达——只要提醒仍未 dismiss，通用失败横幅必须继续抑制
-        （旧实现按 8s cooldown 判断会绕过抑制造成双弹）。dismiss 后新失败正常提醒。"""
-        mgr = self._make_mgr(tmp_path)
-        now = [1000.0]
-        mgr._clock = lambda: now[0]
-        mgr._on_model_access("dsh", {"sessionId": "sess-f2",
-                                     "errorCode": "RATE_LIMIT", "consecutiveRetryCount": 1})
-        assert len(mgr.win.alerts) == 1
-        now[0] += 10.0  # 超出 8s cooldown，仍在 15s 展示寿命内
-        mgr._on_execution_failed("dsh", {"sessionId": "sess-f2", "failureType": "model_retry_exhausted",
-                                         "retryExhausted": True, "retries": 5,
-                                         "errorCode": "RATE_LIMIT"})
-        assert len(mgr.win.alerts) == 1, "模型访问失败提醒存活期间不得二次弹通用失败横幅"
-        # 收起提醒后：新的（非限流）失败应正常提醒
-        mgr._dismiss_model_access_alert("sess-f2")
-        mgr._on_execution_failed("dsh", {"sessionId": "sess-f2", "failureType": "tool_failed",
-                                         "retryExhausted": False, "retries": 0,
-                                         "errorCode": ""})
-        assert len(mgr.win.alerts) == 2, "提醒已收起后工具失败应正常提醒"
-
-
-class TestModelAccessStreakCleanup:
-    """F13：清理模型访问提醒时必须同步清空 tracker 内部 streak。
-
-    只清外部镜像（``_model_access_cache`` / ``_model_access_retry_counts``）会
-    让 tracker 里按 (source, session) 留存的连续计数残留；重新开启联动后同一
-    会话的新一轮失败直接接着旧计数，提醒里出现「已连续 N 次」虚高。
-    """
-
-    class _Win:
-        def __init__(self):
-            self.alerts = []
-            self.resolved = []
-
-        def isVisible(self):
-            return True
-
-        def show_alert(self, text, **_kwargs):
-            self.alerts.append(str(text))
-
-        def resolve_alert(self, alert_id):
-            self.resolved.append(str(alert_id))
-
-        def show_bubble(self, *_args, **_kwargs):
-            pass
-
-    def _make_mgr(self, tmp_path):
-        return AgentLinkManager(self._Win(), Config(base=tmp_path))
-
-    @staticmethod
-    def _retry():
-        from pet.agent_event_normalizer import normalize_event
-        return normalize_event({"event": "llm/retry", "agent": "dsh", "sessionId": "s-1",
-                                "errorCode": "RATE_LIMIT", "errorMessage": "429 too many requests"})
-
-    def _feed_and_next_streak(self, mgr):
-        """喂一条限流重试，返回 tracker 记账后的连续计数（经 consume 观察）。"""
-        out = mgr._model_access_tracker.consume(self._retry())
-        assert out is not None, "限流重试必须产出 streak"
-        return int(out["consecutiveRetryCount"])
-
-    def test_clear_resets_tracker_streak(self, tmp_path):
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_normalized_event(self._retry())
-        mgr._on_normalized_event(self._retry())
-        assert self._feed_and_next_streak(mgr) == 3, "前置：tracker 已累计到 3"
-        mgr._clear_model_access_alerts()
-        assert self._feed_and_next_streak(mgr) == 1, "清理后 tracker streak 必须清零"
-
-    def test_disable_and_reenable_does_not_inherit_old_streak(self, tmp_path):
-        mgr = self._make_mgr(tmp_path)
-        mgr._on_normalized_event(self._retry())
-        mgr._on_normalized_event(self._retry())
-        # 关闭 DSH 联动：apply_config 走 _clear_model_access_alerts
-        cfg = dict(mgr.cfg.get("agent_link", {}))
-        cfg["dsh"] = False
-        mgr.cfg.set("agent_link", cfg)
-        mgr.apply_config()
-        # 重新开启后再来一次失败：计数必须从 1 开始（不继承旧 streak）
-        mgr._on_normalized_event(self._retry())
-        assert self._feed_and_next_streak(mgr) == 2, \
-            "重启用后不得继承旧 streak，否则提醒计数虚高"
-
-    def test_normalized_event_signal_reaches_consumer(self, tmp_path):
-        """守卫：normalized_event 信号必须直连 _on_normalized_event。
-
-        移除 AgentEventRuntime 分发层后这是该信号的唯一消费接线；其余用例
-        全部直调 handler，connect 丢失时它们照样全绿——信号级守卫不可省。
-        """
-        mgr = self._make_mgr(tmp_path)
-        mgr.monitors["dsh"].normalized_event.emit(self._retry())
-        assert self._feed_and_next_streak(mgr) == 2, "经信号发射的重试事件必须被消费记账"
-
-
-class TestSessionNameTruthfulness:
-    """{sessionName} 只注入真实会话显示名，绝不把 sessionId 截短占位冒充（字段真实性）。
-
-    会话元数据（session/meta）未到达时，get_session_display_name() 会回退成
-    "DSH · <id8>" 兜底占位——它不是「会话显示名」，不得注入台词模板（渲染端
-    对缺失的条件字段会自动隐藏 {sessionName} 占位符）。
-    """
-
-    class _Win:
-        cats = {"acts": ["写代码"]}
-        idles = ["待机呼吸"]
-
-        def isVisible(self):
-            return True
-
-        def show_bubble(self, *_args, **_kwargs):
-            pass
-
-    class _AlertWin:
-        def __init__(self):
-            self.alerts = []
-            self.resolved = []
-            # 有意不带 _bubble_busy_until：_schedule_model_access_dismiss 据此跳过 QTimer
-
-        def isVisible(self):
-            return True
-
-        def show_alert(self, text, **_kwargs):
-            self.alerts.append(str(text))
-
-        def resolve_alert(self, alert_id):
-            self.resolved.append(str(alert_id))
-
-        def show_bubble(self, *_args, **_kwargs):
-            pass
-
-    def _make(self, tmp_path, win=None):
-        cfg = Config(base=tmp_path)
-        return AgentLinkManager(win or self._Win(), cfg)
-
-    def test_id_fallback_is_not_injected_as_session_name(self, tmp_path):
-        mgr = self._make(tmp_path)
-        sid = "session-0123456789"
-        assert mgr.get_session_display_name(sid) == f"DSH · {sid[:8]}"
-        cond = mgr._session_conditional({"sessionId": sid})
-        assert "sessionName" not in cond, "无元数据时不得把 id 截短占位注入为会话名"
-        assert not any("session-" in str(v) for v in cond.values())
-
-    def test_real_session_name_from_meta_is_injected(self, tmp_path):
-        mgr = self._make(tmp_path)
-        sid = "session-0123456789"
-        mgr._on_session_meta("dsh", {"sessionId": sid, "projectName": "深海项目", "sessionName": "排障对话"})
-        cond = mgr._session_conditional({"sessionId": sid})
-        # sessionName 只取会话名自身，绝不拼 projectName（两字段语义独立）
-        assert cond["sessionName"] == "排障对话"
-        assert cond["projectName"] == "深海项目", "projectName 是独立字段"
-        assert mgr._session_name_or_empty(sid) == "排障对话"
-        # 组合展示串仍只属于展示 API（气泡前缀/探索气泡），不冒充会话名字段
-        assert mgr.get_session_display_name(sid) == "深海项目 · 排障对话"
-
-    def test_model_access_alert_does_not_inject_session_name_without_meta(self, tmp_path):
-        mgr = self._make(tmp_path, win=self._AlertWin())
-        captured = {}
-        mgr._dialogue = lambda key, fallback, **kw: (captured.update(kw), fallback)[1]
-        mgr._show_model_access_alert("session-abcdef12", 1)
-        assert "sessionName" not in captured, "模型访问失败提醒无会话元数据时不得注入 sessionName"
-
-    def test_session_meta_cache_is_bounded(self, tmp_path):
-        """缺陷 23：会话元数据缓存必须有界（FIFO 淘汰最老条目）。
-
-        key 是外部会话 ID，常驻数周按会话数单调增长（此前没有任何删除路径）；
-        同项目其它缓存都有界（webm_clip 首帧共享表 20000 / sound_winmm 池 8）。
-        """
-        mgr = self._make(tmp_path)
-        limit = type(mgr)._SESSION_CACHE_MAX
-        for i in range(limit + 8):
-            mgr._on_session_meta(
-                "dsh", {"sessionId": f"s-{i:04d}", "sessionName": f"会话{i}"})
-
-        cache = mgr._session_meta_cache
-        assert len(cache) == limit, "元数据缓存必须封顶"
-        assert "s-0000" not in cache and "s-0007" not in cache, "最老条目必须被淘汰"
-        newest = f"s-{limit + 7:04d}"
-        assert newest in cache, "近期条目必须保留"
-        # 读路径行为不变：命中的元数据照常解析
-        assert mgr.get_session_display_name(newest) == f"会话{limit + 7}"
-        assert mgr._session_name_or_empty(newest) == f"会话{limit + 7}"
-
 class TestInstallFinishedGuard:
     """安装后台线程完成回调不得越过 manager 生命周期：窗口关闭/角色切换
     （shutdown）或重新禁用后，迟到的 install_finished 不得写配置/启动
@@ -3568,7 +2593,7 @@ class TestInstallFinishedGuard:
             lambda *a, **kw: QMessageBox.StandardButton.Yes,
         )
         monkeypatch.setattr(
-            DshMonitor, "uninstall_bridge", classmethod(lambda cls: True),
+            ClaudeCodeMonitor, "uninstall_wsl_hooks", classmethod(lambda cls: True),
         )
 
         def fake_install():
@@ -3576,13 +2601,13 @@ class TestInstallFinishedGuard:
             return (True, "ok")
 
         monkeypatch.setattr(
-            DshMonitor, "install_bridge", classmethod(lambda cls: fake_install()),
+            ClaudeCodeMonitor, "install_wsl_hooks", classmethod(lambda cls, _events_file: fake_install()),
         )
         return cfg, mgr
 
     def _install_thread(self):
         return next(
-            t for t in threading.enumerate() if t.name == "dsh-bridge-install"
+            t for t in threading.enumerate() if t.name == "claude-wsl-hooks-install"
         )
 
     def test_late_completion_after_shutdown_is_dropped(self, tmp_path, monkeypatch):
@@ -3592,18 +2617,18 @@ class TestInstallFinishedGuard:
         bubbles = []
         release = threading.Event()
         cfg, mgr = self._make_manager(tmp_path, bubbles, monkeypatch, release)
-        mgr.set_enabled("dsh", True)
+        mgr.set_enabled("claude_wsl", True)
         install_thread = self._install_thread()
-        assert "dsh" in mgr._install_pending
-        assert bubbles == ["正在为 DSH 安装通信桥。"]  # persona legacy: bridge.install.pending
+        assert "claude_wsl" in mgr._install_pending
+        assert bubbles == ["正在配置 WSL 里的 Claude Code hooks…"]
         mgr.shutdown()   # 安装完成前 manager 被关闭（窗口 close / 角色切换）
         release.set()    # 安装此刻才完成
         install_thread.join(timeout=5.0)
         app.processEvents()
         app.processEvents()
-        assert cfg.data["agent_link"]["dsh"] is False
-        assert not mgr.monitors["dsh"]._running
-        assert bubbles == ["正在为 DSH 安装通信桥。"], "不得弹完成气泡"
+        assert cfg.data["agent_link"]["claude_wsl"] is False
+        assert not mgr.monitors["claude_wsl"]._running
+        assert bubbles == ["正在配置 WSL 里的 Claude Code hooks…"], "不得弹完成气泡"
 
     def test_queued_completion_dispatched_after_shutdown_is_dropped(self, tmp_path, monkeypatch):
         """emit→dispatch 竞态：信号在 shutdown 前已 emit 入队（worker 已
@@ -3613,7 +2638,7 @@ class TestInstallFinishedGuard:
         bubbles = []
         release = threading.Event()
         cfg, mgr = self._make_manager(tmp_path, bubbles, monkeypatch, release)
-        mgr.set_enabled("dsh", True)
+        mgr.set_enabled("claude_wsl", True)
         install_thread = self._install_thread()
         release.set()                 # 安装完成 → worker emit（queued 入队）
         install_thread.join(timeout=5.0)
@@ -3621,9 +2646,9 @@ class TestInstallFinishedGuard:
         mgr.shutdown()                # 关闭发生在回调派发之前
         app.processEvents()           # 迟到的 queued 回调此刻才派发 → 丢弃
         app.processEvents()
-        assert cfg.data["agent_link"]["dsh"] is False
-        assert not mgr.monitors["dsh"]._running
-        assert bubbles == ["正在为 DSH 安装通信桥。"], "不得弹完成气泡"
+        assert cfg.data["agent_link"]["claude_wsl"] is False
+        assert not mgr.monitors["claude_wsl"]._running
+        assert bubbles == ["正在配置 WSL 里的 Claude Code hooks…"], "不得弹完成气泡"
 
     def test_late_completion_after_redisable_is_dropped(self, tmp_path, monkeypatch):
         """用户重新关闭联动（安装进行中）→ 在途安装作废，完成回调被丢弃，
@@ -3632,18 +2657,18 @@ class TestInstallFinishedGuard:
         bubbles = []
         release = threading.Event()
         cfg, mgr = self._make_manager(tmp_path, bubbles, monkeypatch, release)
-        mgr.set_enabled("dsh", True)
+        mgr.set_enabled("claude_wsl", True)
         install_thread = self._install_thread()
-        assert "dsh" in mgr._install_pending
-        mgr.set_enabled("dsh", False)  # 用户重新关闭联动 → 在途安装作废
-        assert "dsh" not in mgr._install_pending
+        assert "claude_wsl" in mgr._install_pending
+        mgr.set_enabled("claude_wsl", False)  # 用户重新关闭联动 → 在途安装作废
+        assert "claude_wsl" not in mgr._install_pending
         release.set()
         install_thread.join(timeout=5.0)
         app.processEvents()
         app.processEvents()
-        assert cfg.data["agent_link"]["dsh"] is False
-        assert not mgr.monitors["dsh"]._running
-        assert bubbles == ["正在为 DSH 安装通信桥。"], "不得弹完成气泡"
+        assert cfg.data["agent_link"]["claude_wsl"] is False
+        assert not mgr.monitors["claude_wsl"]._running
+        assert bubbles == ["正在配置 WSL 里的 Claude Code hooks…"], "不得弹完成气泡"
 
     def test_stale_queued_completion_must_not_consume_reinstalled_pending(self, tmp_path, monkeypatch):
         """B9 复审 P1：disable→re-enable 两代安装交错。安装 A 完成信号已
@@ -3668,7 +2693,7 @@ class TestInstallFinishedGuard:
             lambda *a, **kw: QMessageBox.StandardButton.Yes,
         )
         monkeypatch.setattr(
-            DshMonitor, "uninstall_bridge", classmethod(lambda cls: True),
+            ClaudeCodeMonitor, "uninstall_wsl_hooks", classmethod(lambda cls: True),
         )
 
         release_a, release_b = threading.Event(), threading.Event()
@@ -3680,46 +2705,46 @@ class TestInstallFinishedGuard:
             return (True, "ok")
 
         monkeypatch.setattr(
-            DshMonitor, "install_bridge", classmethod(lambda cls: fake_install()),
+            ClaudeCodeMonitor, "install_wsl_hooks", classmethod(lambda cls, _events_file: fake_install()),
         )
 
         def install_thread():
             return next(
-                t for t in threading.enumerate() if t.name == "dsh-bridge-install"
+                t for t in threading.enumerate() if t.name == "claude-wsl-hooks-install"
             )
 
         # 第一代安装 A：等它完成并 emit（queued 入队），但先不派发
-        mgr.set_enabled("dsh", True)
+        mgr.set_enabled("claude_wsl", True)
         thread_a = install_thread()
         release_a.set()
         thread_a.join(timeout=5.0)
         assert not thread_a.is_alive()
-        assert "dsh" in mgr._install_pending   # A 的 pending 尚未被消费
+        assert "claude_wsl" in mgr._install_pending   # A 的 pending 尚未被消费
         # 未跑 processEvents：A 的 queued 回调仍躺在 GUI 事件队列里
-        mgr.set_enabled("dsh", False)          # 关闭联动：作废在途安装
-        assert "dsh" not in mgr._install_pending
-        mgr.set_enabled("dsh", True)           # 再次开启：登记安装 B（新代次）
-        assert "dsh" in mgr._install_pending
+        mgr.set_enabled("claude_wsl", False)          # 关闭联动：作废在途安装
+        assert "claude_wsl" not in mgr._install_pending
+        mgr.set_enabled("claude_wsl", True)           # 再次开启：登记安装 B（新代次）
+        assert "claude_wsl" in mgr._install_pending
         thread_b = install_thread()
         # 此刻派发 A 的旧 queued 回调：不得消费 B 的 pending
         app.processEvents()
         app.processEvents()
-        assert "dsh" in mgr._install_pending           # B 的 pending 必须仍在
-        assert cfg.data["agent_link"]["dsh"] is False  # 配置不得被 A 写回
-        assert not mgr.monitors["dsh"]._running        # 监视器不得被 A 启动
-        assert not any("安装完成" in b for b in bubbles), f"不得弹完成气泡: {bubbles}"
+        assert "claude_wsl" in mgr._install_pending           # B 的 pending 必须仍在
+        assert cfg.data["agent_link"]["claude_wsl"] is False  # 配置不得被 A 写回
+        assert not mgr.monitors["claude_wsl"]._running        # 监视器不得被 A 启动
+        assert not any("联动已开启" in b for b in bubbles), f"不得弹完成气泡: {bubbles}"
         # B 的真实回调随后派发：正常生效（写配置、启动监视器、弹气泡）
         release_b.set()
         thread_b.join(timeout=5.0)
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline:
             app.processEvents()
-            if cfg.data["agent_link"]["dsh"]:
+            if cfg.data["agent_link"]["claude_wsl"]:
                 break
             time.sleep(0.01)
-        assert cfg.data["agent_link"]["dsh"] is True
-        assert mgr.monitors["dsh"]._running
-        assert any("安装完成" in b for b in bubbles), f"应有 B 的完成气泡: {bubbles}"
+        assert cfg.data["agent_link"]["claude_wsl"] is True
+        assert mgr.monitors["claude_wsl"]._running
+        assert any("联动已开启" in b for b in bubbles), f"应有 B 的完成气泡: {bubbles}"
 
     def test_normal_completion_still_applies(self, tmp_path, monkeypatch):
         """正常路径回归：安装完成后回调照常生效（写配置、启动监视器、
@@ -3728,302 +2753,20 @@ class TestInstallFinishedGuard:
         bubbles = []
         release = threading.Event()
         cfg, mgr = self._make_manager(tmp_path, bubbles, monkeypatch, release)
-        mgr.set_enabled("dsh", True)
+        mgr.set_enabled("claude_wsl", True)
         install_thread = self._install_thread()
         release.set()
         install_thread.join(timeout=5.0)
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline:
             app.processEvents()
-            if cfg.data["agent_link"]["dsh"]:
+            if cfg.data["agent_link"]["claude_wsl"]:
                 break
             time.sleep(0.01)
-        assert cfg.data["agent_link"]["dsh"] is True
-        assert mgr.monitors["dsh"]._running
-        assert any("安装完成" in b for b in bubbles), f"应有完成气泡，实际: {bubbles}"
-        mgr.set_enabled("dsh", False)
-        assert cfg.data["agent_link"]["dsh"] is False
-
-class TestUnknownBridgeEventReminder:
-    """未知桥接事件 → 提醒用户更新/重装 bridge。
-
-    识别：DSH 监视器里，事件名在「语义层 / 状态机 / _poll 直通名单」全部
-    不认识才算未知（claude/cursor 的 transcript 噪声不算）。提醒受 bridge
-    概率门控制，同一 agent 在冷却窗口内只弹一次（未知事件成串时不刷屏）。
-    """
-
-    def _make_mgr(self, tmp_path):
-        app = QApplication.instance() or QApplication([])
-        bubbles = []
-
-        class DummyWin:
-            def isVisible(self):
-                return True
-
-            def show_bubble(self, text, duration_ms=3000):
-                bubbles.append(text)
-
-        cfg = Config(base=tmp_path)
-        clock = [1000.0]
-        mgr = AgentLinkManager(DummyWin(), cfg, min_interval=2.0, clock=lambda: clock[0])
-        return mgr, bubbles, clock
-
-    def test_monitor_emits_only_unknown_dsh_events(self, tmp_path):
-        """监视器只对「全识别路径都不认识」的 DSH 事件发 unknown_bridge_event。"""
-        app = QApplication.instance() or QApplication([])
-        mon = BaseAgentMonitor("dsh", tmp_path)
-        unknown = []
-        mon.unknown_bridge_event.connect(lambda k, d: unknown.append((k, d)))
-        events_file = mon.events_file
-        events_file.parent.mkdir(parents=True, exist_ok=True)
-        events_file.touch()
-        mon._poll()  # 初始化 tailer（首轮不重放）
-        with open(events_file, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"event": "brand/sparkle", "ts": 1}) + "\n")             # 未知
-            f.write(json.dumps({"event": "execution/failed", "ts": 2}) + "\n")          # 语义层已知
-            f.write(json.dumps({"event": "agent/status", "state": "working", "ts": 3}) + "\n")  # 状态机已知
-            f.write(json.dumps({"event": "model_access", "errorCode": "429", "ts": 4}) + "\n")   # 直通名单已知
-            f.write(json.dumps({"event": "cordis/request-run", "ts": 5}) + "\n")        # 直通名单已知
-        mon._poll()
-        assert [(k, d.get("event")) for k, d in unknown] == [("dsh", "brand/sparkle")]
-        mon.stop()
-
-    def test_user_message_is_not_unknown(self, tmp_path):
-        """桥的核心合法事件绝不判为「未知桥接事件」。
-
-        回归：DSH 的 user/message 是扁平记录（无 type/source 字段），语义层
-        normalize_event 返回 None、状态机不建模 → 漏登记直通名单会把每次真人
-        消息（对话开始）误判成「更新/重装 bridge」提醒（10 分钟冷却 → 表现为
-        「有时候触发」的未知事件）。bridge/diagnostic、command/done、
-        pet/control-clicked、bridge/control-received 同属漏网：都是桥合法发出
-        的事件，语义层未建模，必须经直通名单兜底。真正未知的事件照常触发。
-        """
-        app = QApplication.instance() or QApplication([])
-        mon = BaseAgentMonitor("dsh", tmp_path)
-        unknown = []
-        mon.unknown_bridge_event.connect(lambda k, d: unknown.append((k, d)))
-        events_file = mon.events_file
-        events_file.parent.mkdir(parents=True, exist_ok=True)
-        events_file.touch()
-        mon._poll()  # 初始化 tailer（首轮不重放）
-        with open(events_file, "a", encoding="utf-8") as f:
-            # 与桥写出的形态一致：扁平记录，无 type 字段
-            f.write(json.dumps({"event": "user/message", "text": "hi", "step": None,
-                                "sessionId": "s1", "ts": 1}) + "\n")
-            f.write(json.dumps({"event": "bridge/diagnostic", "bridgeDir": "X", "ts": 2}) + "\n")
-            f.write(json.dumps({"event": "command/done", "step": 1, "ts": 3}) + "\n")
-            f.write(json.dumps({"event": "pet/control-clicked", "ts": 4}) + "\n")
-            f.write(json.dumps({"event": "bridge/control-received", "ts": 5}) + "\n")
-            f.write(json.dumps({"event": "brand/sparkle", "ts": 6}) + "\n")  # 真未知仍要报
-        mon._poll()
-        assert [(k, d.get("event")) for k, d in unknown] == [("dsh", "brand/sparkle")]
-        mon.stop()
-
-    def test_watchdog_and_control_events_are_not_unknown(self, tmp_path):
-        """桥接/肥鱼回显真实会写、语义层与状态机都没建模的事件不得判成「未知」。
-
-        漏登记后果与 user/message 同型：每次写盘触发一次「更新/重装 bridge」
-        误提醒（10 分钟冷却 → 表现为偶发弹窗）。来源：
-        - tool-workflow/run-end：桥接 STATE_EVENT_TYPES（与已登记的 run-start 成对）；
-        - web_search_begin / web_search_end / context_compacted：桥接
-          WATCHDOG_EVENT_TYPES 直写（供探索看门狗，非状态迁移）；
-        - pet/control-queued：旧版控制队列写盘回显（dsh_control 已删，仅兼容旧桥）。
-        """
-        app = QApplication.instance() or QApplication([])
-        mon = BaseAgentMonitor("dsh", tmp_path)
-        unknown = []
-        mon.unknown_bridge_event.connect(lambda k, d: unknown.append((k, d)))
-        events_file = mon.events_file
-        events_file.parent.mkdir(parents=True, exist_ok=True)
-        events_file.touch()
-        mon._poll()  # 初始化 tailer（首轮不重放）
-        with open(events_file, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"event": "tool-workflow/run-end", "step": 1, "ts": 1}) + "\n")
-            f.write(json.dumps({"event": "web_search_begin", "ts": 2}) + "\n")
-            f.write(json.dumps({"event": "web_search_end", "ts": 3}) + "\n")
-            f.write(json.dumps({"event": "context_compacted", "ts": 4}) + "\n")
-            f.write(json.dumps({"event": "pet/control-queued", "ts": 5}) + "\n")
-            f.write(json.dumps({"event": "brand/sparkle", "ts": 6}) + "\n")  # 真未知仍要报
-        mon._poll()
-        assert [(k, d.get("event")) for k, d in unknown] == [("dsh", "brand/sparkle")]
-        mon.stop()
-
-    def test_non_dsh_monitor_never_emits_unknown(self, tmp_path):
-        """claude/cursor 等 transcript 噪声不算桥接未知事件（只查 DSH 监视器）。"""
-        app = QApplication.instance() or QApplication([])
-        mon = BaseAgentMonitor("cursor", tmp_path)
-        unknown = []
-        mon.unknown_bridge_event.connect(lambda k, d: unknown.append((k, d)))
-        events_file = mon.events_file
-        events_file.parent.mkdir(parents=True, exist_ok=True)
-        events_file.touch()
-        mon._poll()
-        with open(events_file, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"event": "brand/sparkle", "ts": 1}) + "\n")
-        mon._poll()
-        assert unknown == []
-        mon.stop()
-
-    def test_wiring_manager_bubbles_reminder(self, tmp_path):
-        """Monitor → Manager 全链路：收到未知事件即弹更新/重装提醒。"""
-        mgr, bubbles, _ = self._make_mgr(tmp_path)
-        mgr.monitors["dsh"].unknown_bridge_event.emit("dsh", {"event": "brand/sparkle"})
-        assert len(bubbles) == 1
-        assert "更新" in bubbles[0] or "重装" in bubbles[0], bubbles[0]
-        mgr.shutdown()
-
-    def test_cooldown_reminds_once_per_window(self, tmp_path):
-        """同一 agent 冷却窗口内只提醒一次；窗口过后再次提醒。"""
-        mgr, bubbles, clock = self._make_mgr(tmp_path)
-        mgr.monitors["dsh"].unknown_bridge_event.emit("dsh", {"event": "brand/sparkle"})
-        mgr.monitors["dsh"].unknown_bridge_event.emit("dsh", {"event": "brand/sparkle"})
-        assert len(bubbles) == 1, "冷却窗口内重复未知事件不得刷屏"
-        clock[0] += 601.0
-        mgr.monitors["dsh"].unknown_bridge_event.emit("dsh", {"event": "brand/sparkle"})
-        assert len(bubbles) == 2, "冷却窗口过后应再次提醒"
-        mgr.shutdown()
-
-
-class TestNotifyDshState:
-    """dsh_state 收敛状态注入（notify_dsh_state）回归。
-
-    legacy AgentStatus 基线只有 working/idle（bridge 设计），thinking 等状态由
-    dsh_state.py 收敛后经此喂给既有呈现管线——DSH 的思考气泡/对话开始反应
-    因此稳定触发（此前该状态对 legacy 监视器结构性不可见）。
-    """
-
-    def _make_mgr(self, tmp_path):
-        app = QApplication.instance() or QApplication([])
-        switched = []
-        bubbles = []
-
-        class DummyWin:
-            cats = {"acts": ["写代码", "原地敲击桌面互动", "吃Token", "轻快记录", "漂浮踏步"]}
-            idles = ["待机呼吸"]
-            _bubble_busy_until = 0.0
-
-            def isVisible(self):
-                return True
-
-            def _switch(self, name):
-                switched.append(name)
-
-            def request_link_anim(self, name):
-                switched.append(name)
-
-            def request_link_idle(self):
-                if self.idles:
-                    switched.append(self.idles[0])
-
-            def show_bubble(self, text, duration_ms=3000):
-                bubbles.append(text)
-
-            def _pick(self, lst):
-                return lst[0]
-
-        win = DummyWin()
-        win.switched = switched
-        cfg = Config(base=tmp_path)
-        clock = [1000.0]
-        mgr = AgentLinkManager(win, cfg, min_interval=2.0, clock=lambda: clock[0])
-        return mgr, win, bubbles, clock
-
-    def test_thinking_drives_bubble_and_anim_when_linked(self, tmp_path):
-        """联动开启（白盒模拟 DSH 监视器运行）时，thinking 必须到达气泡+动画。
-
-        此前 DSH 的 thinking 只存在于 dsh_state 收敛结果里、永远不进 legacy 管线，
-        思考气泡从不触发；notify_dsh_state 必须打通这条链。"""
-        mgr, win, bubbles, clock = self._make_mgr(tmp_path)
-        mgr.monitors["dsh"]._running = True  # white-box：等效 agent_link.dsh 已启用
-        try:
-            mgr.notify_dsh_state("thinking")
-        finally:
-            mgr.shutdown()
-        assert any("思考" in b for b in bubbles), bubbles
-        assert win.switched, "thinking 必须驱动联动动画"
-
-    def test_thinking_noop_when_link_disabled(self, tmp_path):
-        """DSH 联动未开启（监视器未运行）时注入为 no-op，不惊动用户。"""
-        mgr, win, bubbles, clock = self._make_mgr(tmp_path)
-        try:
-            mgr.notify_dsh_state("thinking")
-        finally:
-            mgr.shutdown()
-        assert bubbles == []
-        assert win.switched == []
-
+        assert cfg.data["agent_link"]["claude_wsl"] is True
+        assert mgr.monitors["claude_wsl"]._running
+        assert any("联动已开启" in b for b in bubbles), f"应有完成气泡，实际: {bubbles}"
+        mgr.set_enabled("claude_wsl", False)
+        assert cfg.data["agent_link"]["claude_wsl"] is False
 
 # ============================================================================
-class TestUnifiedEventEnvelopeSchema:
-    """_poll 统一事件路径必须按**信封**的 schema 解析，而不是展平后的嵌套值。
-
-    背景：_poll 为了兼容旧消费者把 `data` 里的嵌套 dict 展平到顶层
-    （`flattened.update(nested)`）。若语义层也吃这份展平结果，嵌套的
-    `data.schema` 就会覆盖信封的 schema 版本号，造成两个方向的错判：
-    - 信封 v1 + data.schema/v2（v2 文档字段）→ 白名单误拒，语义事件丢失；
-    - 信封 v99 + data.schema/v1 → 绕过白名单，未知版本被当 v1 解析。
-    展平口径本身要保留（raw_record 兼容消费者依赖它）。
-    """
-
-    @staticmethod
-    def _monitor(tmp_path, got, raw):
-        app = QApplication.instance() or QApplication([])  # noqa: F841
-        cfg = Config(base=tmp_path)
-        mon = BaseAgentMonitor("dsh", cfg.dir)
-        mon.normalized_event.connect(got.append)
-        mon.raw_record.connect(lambda key, rec: raw.append(rec))
-        mon.events_dir.mkdir(parents=True, exist_ok=True)
-        mon.events_file.touch()
-        mon._tailer.read_new_lines()  # backfill：先落到文件末尾
-        return mon
-
-    def _feed(self, mon, record):
-        with mon.events_file.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record) + "\n")
-        mon._poll()
-
-    @pytest.mark.parametrize("nested_schema", ["agent-event/v2", "agent-event/v99"])
-    def test_v1_envelope_with_foreign_nested_schema_not_rejected(self, tmp_path, nested_schema):
-        """信封 agent-event/v1 + 任意 data.schema 都不得被误拒。
-
-        嵌套 data 是**载荷内容**（例如 v2 文档自带 schema 字段），它的值再陌生
-        也不代表这条消息的版本——版本由信封决定。
-        """
-        got, raw = [], []
-        mon = self._monitor(tmp_path, got, raw)
-        self._feed(mon, {
-            "schema": "agent-event/v1",
-            "ts": 1, "agent": "dsh", "sessionId": "s1",
-            "event": "llm/retry", "failure": {"code": "429"},
-            "data": {"schema": nested_schema, "document": "payload"},
-        })
-
-        assert got, f"信封版本合法，语义事件不得因嵌套 data.schema={nested_schema} 丢失"
-        assert type(got[0]).__name__ == "RetryEvent", got[0]
-
-    def test_v99_envelope_with_v1_nested_not_bypassed(self, tmp_path):
-        """信封 agent-event/v99 + data.schema=agent-event/v1 不得绕过白名单。"""
-        got, raw = [], []
-        mon = self._monitor(tmp_path, got, raw)
-        self._feed(mon, {
-            "schema": "agent-event/v99",
-            "ts": 1, "agent": "dsh", "sessionId": "s1",
-            "event": "llm/retry", "failure": {"code": "429"},
-            "data": {"schema": "agent-event/v1"},
-        })
-
-        assert got == [], f"未知信封版本必须被语义层拒收，实得 {got}"
-        assert raw, "拒收只影响语义层：原始记录仍须转发给兼容消费者"
-        # legacy 展平口径逐位不变：信封字段可见，且嵌套 data.schema 在
-        # **这一路**仍然覆盖（只给旧消费者的兼容视图，语义层不再受它影响）
-        assert raw[-1]["failure"]["code"] == "429"
-        assert raw[-1]["schema"] == "agent-event/v1"
-
-    def test_legacy_flat_record_unaffected(self, tmp_path):
-        """无嵌套 data 的常规记录（含无 schema 的老记录）语义路径逐位不变。"""
-        got, raw = [], []
-        mon = self._monitor(tmp_path, got, raw)
-        self._feed(mon, {"ts": 1, "agent": "dsh", "sessionId": "s1",
-                         "event": "llm/retry", "failure": {"code": "429"}})
-
-        assert got and got[0].code == "429"

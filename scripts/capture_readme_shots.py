@@ -268,7 +268,7 @@ def island_card(lang: str, out: Path) -> list[Path]:
     island.set_message_count(2)
     island.set_page_buttons(board=True, panorama=True)
     headline, detail = claude_hooks.summarize_sessions(sessions)
-    island.set_balance_info(detail, headline)
+    island.set_card_text(headline, detail)
     island.set_last_message(DEMO[lang]["last_message"])
     hosts = ("vscode", "terminal", "wsl", "desktop")
     island.set_messages([

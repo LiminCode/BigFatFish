@@ -349,7 +349,7 @@ def add_agent_link_menu(menu: QMenu, pet) -> None:
     ]
     # WSL 里的 Claude Code：只在装了 WSL 的 Windows 上才有这个通道
     if claude_hooks.wsl_exe():
-        agents.insert(1, ('claude_wsl', 'Claude Code (WSL)'))   # 紧跟 Claude Code（DSH 项 2026-10-14 下线后首位是 Claude Code）
+        agents.insert(1, ('claude_wsl', 'Claude Code (WSL)'))   # 紧跟 Claude Code
     for agent_key, agent_label in agents:
         act = sub.addAction(agent_label)
         act.setCheckable(True)
@@ -724,7 +724,7 @@ def _align_lyric(pet, kind: str) -> bool:
 def add_music_lyric_align(menu: QMenu, pet, *, icons: bool = True):
     """「歌词对齐」子菜单：纠正快进 / 中途开始播放造成的歌词错位。
 
-    为什么是"一个 id 挂子菜单"而不是五个平级项：与 ``add_harness`` 同一个理由——
+    为什么是"一个 id 挂子菜单"而不是五个平级项：
     菜单模板与用户自己编排过的布局里只会出现 ``music_lyric_align`` 这一个 id。
 
     为什么用「上一句 / 下一句」做主手柄：用户听到的是"现在唱这句"，而不是
@@ -800,31 +800,6 @@ def add_wsl_claude_code(menu: QMenu, pet, *, icons: bool = True):
     if argv is None:
         action.setEnabled(False)
         action.setToolTip(t("menu.shared.wsl_not_found"))
-    return action
-
-
-def add_agent_cost(menu: QMenu, pet, *, icons: bool = True):
-    """右键菜单开关：本轮结束时显示消费金额。
-
-    与设置页开关同一份配置（``agent_cost_enabled``），两边实时联动。
-    """
-    action = add_action(menu, t("menu.shared.show_turn_cost"), "balance" if icons else None)
-    action.setCheckable(True)
-    action.setChecked(bool(pet.cfg.get("agent_cost_enabled", False)))
-
-    def _on_toggled(on: bool) -> None:
-        pet.cfg.set("agent_cost_enabled", bool(on))
-        pet.cfg.save()
-        # 让窗口按新配置同步控制器（与设置页走同一条刷新路径）。
-        for name in ("refresh_pet_settings", "sync_optional_services"):
-            fn = getattr(pet, name, None)
-            if callable(fn):
-                try:
-                    fn()
-                except Exception:
-                    pass
-
-    action.toggled.connect(_on_toggled)
     return action
 
 

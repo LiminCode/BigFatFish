@@ -20,8 +20,7 @@ OverlayShell + 被点 sprite + 行为控制器，使**两套建造器原样复�
     cfg/scale/change_scale/playback_speed/set_playback_speed  → 被点 sprite + 各自那份 config
     on_open_chat / on_open_chat_settings                      → PetInstance.open_chat*
     on_open_modern_settings                                   → OverlayShell.open_settings_for
-    on_show_balance / on_open_todo_panel /
-    on_voice_chime_*                                          → AppShell（进程级服务）
+    on_open_todo_panel / on_voice_chime_*                     → AppShell（进程级服务）
     toggle_agent_link                                         → agent_link_manager（共享 manager）
     trigger_golden_spin / rename_character                    → 壳的 sprite 等价实现（作用被点 sprite）
     install_music_lyric / _music_lyric                        → 壳的音乐（歌词）宿主
@@ -101,7 +100,7 @@ class SpriteMenuFacade:
 
     @property
     def _app_shell(self):
-        """AppShell（app.py）：余额/更新/待办/报时/设置进程等进程级服务。"""
+        """AppShell（app.py）：更新/待办/报时/设置进程等进程级服务。"""
         return getattr(self._instance, "shell", None)
 
     def _hosts(self) -> tuple:
@@ -179,9 +178,9 @@ class SpriteMenuFacade:
             except Exception:
                 log.debug("overlay: facade 气泡展示失败", exc_info=True)
 
-    # 共享建造器（harness_launcher / 音乐启动桥）会把本对象当「pet 宿主」用
+    # 共享建造器会把本对象当「pet 宿主」用
     def show_bubble(self, text: str, duration_ms: int = 3200, **_ignored) -> None:
-        """宿主形气泡面（``launch_harness_gui`` / ``_MusicLaunchBridge`` 读它）。"""
+        """宿主形气泡面。"""
         self._bubble(str(text), duration_ms)
 
     @property
@@ -319,22 +318,6 @@ class SpriteMenuFacade:
         return lambda: opener(sprite)
 
     # ---------------------------------------------------------------- 进程级服务（AppShell）
-    @property
-    def on_show_balance(self):
-        """「DeepSeek 余额」：``AppShell.show_balance``（app._wire_window 注入的
-        同一个方法）；父窗传**壳**——与 overlay 点击路径（``overlay_shell:1225``
-        的 ``handler(self)``）同口径，壳具备 ``cfg`` / ``show_bubble`` /
-        ``request_link_anim`` 全套宿主面。传 ``shell.overlay``（OverlayWindow）
-        会让 ``_show_balance_payload`` 在 ``win.show_bubble`` 上 AttributeError。
-        """
-        if not self._chat_enabled():
-            return None
-        fn = _first_callable(self._hosts(), ("show_balance",))
-        if fn is None:
-            return None
-        shell = self._shell
-        return lambda *_ignored: fn(shell)
-
     @property
     def on_open_todo_panel(self):
         return _first_callable(self._hosts(), ("open_todo_panel",))

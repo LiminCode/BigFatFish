@@ -101,7 +101,7 @@ CUSTOM_ICON_CHOICES = (
     ("对话", "chat"), ("屏幕", "screen"), ("播放", "play"),
     ("角色", "character"), ("速度", "speed"), ("尺寸", "size"),
     ("肥鱼", "pet"), ("交互", "interaction"), ("置顶", "pin"),
-    ("隐藏", "hide"), ("应用", "application"), ("余额", "balance"),
+    ("隐藏", "hide"), ("应用", "application"), 
     ("清除", "clear"), ("网页", "web"), ("下载", "download"), ("更新", "update"),
     ("自动化", "automation"), ("设置", "settings"), ("待办", "todo"),
 )

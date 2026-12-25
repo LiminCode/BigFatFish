@@ -26,13 +26,11 @@ def test_template_limits_and_ignores_bad_values():
 def test_all_advertised_fields_reach_presentation_layer():
     """模板宣称的每个字段都必须真正到达表现层（气泡/弹窗文案渲染）。
 
-    两层机械验证，杜绝「模板提供了字段、运行时却从未注入」的糖衣：
-    1. AST 解析 pet/agent_link.py 与 pet/app.py 里全部 _dialogue/_persona_text
+    机械验证，杜绝「模板提供了字段、运行时却从未注入」的糖衣：
+    1. AST 解析 pet/agent_link.py 里全部 _dialogue
        调用点，断言 PARAMETERS[key] == 该 key 调用点显式注入的 kwargs 并集
        （双向：多宣称=占位符永远原样露出的谎言；少宣称=已注入却不告知）。
-       动态 key 调用点（activity/pattern/model_access）按 kwargs 签名归组校验。
-    2. UPSTREAM_FIELDS 的每个上下文字段都必须在桥接插件源码中出现（桥确实
-       会写出），或属于 Pet 侧注入（agent_key）。
+       动态 key 调用点（activity）按 kwargs 签名归组校验。
     规则说明：docs/persona-and-voice.md
     """
     import ast
@@ -40,22 +38,22 @@ def test_all_advertised_fields_reach_presentation_layer():
 
     from pet.persona_template import (
         CONDITIONAL_PARAMETERS, DISPLAY_HINTS, EVENT_SOURCES, LEGACY_HIDDEN_PARAMETERS,
-        PARAMETERS, UPSTREAM_FIELDS, VARIABLES,
+        PARAMETERS, VARIABLES,
     )
 
     root = Path(__file__).resolve().parent.parent
     delivered = {}
     expansion_keys = set()
     dynamic = []
-    for fname in ("agent_link.py", "app.py"):
+    for fname in ("agent_link.py",):
         tree = ast.parse((root / "pet" / fname).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
             callee = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
-            if callee not in ("_dialogue", "_persona_text") or not node.args:
+            if callee != "_dialogue" or not node.args:
                 continue
-            key_arg = node.args[0] if callee == "_dialogue" else node.args[1]
+            key_arg = node.args[0]
             # agent_key 是 _dialogue 的统一预设路由参数（ticket 05），不是模板注入
             # 字段：模板不宣称它，AST 收集时排除，避免与 PARAMETERS 严格对齐误报。
             kws = {kw.arg for kw in node.keywords if kw.arg and kw.arg != "agent_key"}
@@ -67,23 +65,18 @@ def test_all_advertised_fields_reach_presentation_layer():
             else:
                 dynamic.append((has_expansion, frozenset(kws)))
 
-    # 动态 key 调用点：activity（**values 展开）/ model_access（count + **conditional 展开）
+    # 动态 key 调用点：activity（**values 展开）
     assert (True, frozenset()) in dynamic, "activity 调用点应显式传 values 字典（含 tool/callId 等）"
-    assert (False, frozenset({"count"})) in dynamic or (True, frozenset({"count"})) in dynamic, \
-        "model_access 动态调用点缺失（count + **conditional 展开）"
-    # activity 调用点会读记录里的 target/ok 并按需注入，但桥接写出的 tool/call
+    # activity 调用点会读记录里的 target/ok 并按需注入，但 tool/call
     # 记录从不含这两个字段——活动气泡渲染时填充物是 tool/call，因此模板不宣称
     # （写了就是永不替换的占位符）。脱敏口径：command/argsKey 不落盘不注入。
     activity_fields = ("name", "tool", "label", "callId", "step",
                        "sessionName", "projectName")
     activity_unadvertised = {"target", "ok"}
-    # model_access 的 key 是变量：dynamic_delivered 需包含 count + 条件参数
-    model_access_fields = {"count"} | set(CONDITIONAL_PARAMETERS["model_access.one"])
     dynamic_delivered = {
         "activity.read": set(activity_fields), "activity.search": set(activity_fields),
         "activity.edit": set(activity_fields), "activity.run": set(activity_fields),
         "activity.default": set(activity_fields),
-        "model_access.one": set(model_access_fields), "model_access.many": set(model_access_fields),
     }
 
     data = build_persona_template(None)
@@ -91,14 +84,13 @@ def test_all_advertised_fields_reach_presentation_layer():
 
     # variables/upstream 结构 sanity：cordis 等死字段不得回流
     assert set(VARIABLES) == {
-        "name", "command", "label", "body", "count", "reasons", "detail", "text",
+        "name", "command", "label", "body", "count", "reasons",
         "tool", "toolName", "argsKey", "callId", "step",
-        "sessionName", "projectName", "event",
-        "errorCode", "errorMessage", "errorKind", "consecutiveRetryCount", "retry",
+        "sessionName", "projectName",
+        "errorCode", "errorMessage",
         "retries", "retryExhausted", "failureType",
     }
     assert "cordis" not in data["upstream"]["fields"]
-    assert "sessionName" in UPSTREAM_FIELDS["base"], "Bridge 必须直接写出 sessionName"
     assert set(PARAMETERS) == set(entries) == set(phrase_keys())
     for key, entry in entries.items():
         assert key in DISPLAY_HINTS and key in EVENT_SOURCES, key
@@ -110,10 +102,6 @@ def test_all_advertised_fields_reach_presentation_layer():
     # 典型误报场景抽查：状态机/检测器触发的弹窗只有保证参数
     assert entries["start"]["parameters"] == ["name"]
     assert entries["agent.error"]["parameters"] == ["name"]
-    assert entries["llm_error.api"]["parameters"] == []
-    assert {"count", "errorCode", "errorMessage", "consecutiveRetryCount", "retry",
-            "sessionName", "projectName"} == set(
-        entries["model_access.one"]["parameters"])
     assert "approval.command" not in entries, "命令明文审批文案已随脱敏减法移除"
 
     # ── 核心保证：模板宣称参数与调用点注入对齐 ──
@@ -157,28 +145,7 @@ def test_all_advertised_fields_reach_presentation_layer():
         assert set(CONDITIONAL_PARAMETERS.get(key, ())), (
             key + " 使用了 **conditional 展开，但 CONDITIONAL_PARAMETERS 未声明")
 
-    # 审批/提问/限流/余额：与调用点一致
+    # 审批/提问：与调用点一致
     assert "approval.command" not in entries, "命令明文审批文案已随脱敏减法移除"
     assert set(entries["approval.tool"]["parameters"]) >= {"name", "label", "toolName"}
     assert set(entries["question.one"]["parameters"]) >= {"name", "body", "sessionName"}
-    assert {"count", "errorCode", "errorMessage"} <= set(entries["model_access.one"]["parameters"])
-    assert entries["balance.result"]["parameters"] == ["text"]
-
-    # balance.loading/balance.result 真实渲染（pet/app.py），必须可导出；死键不得回流
-    assert "balance.loading" in entries and "balance.result" in entries
-    assert "balance.query" not in entries
-
-    # ── 上下文字段层：桥接插件确实写出这些字段（或 Pet 侧注入）──
-    bridge_src = (root / "integrations" / "dsh-pet-bridge" / "index.js").read_text(encoding="utf-8")
-    agent_link_src = (root / "pet" / "agent_link.py").read_text(encoding="utf-8")
-    pet_side_fields = {"agent_key"}
-    for group, fields in UPSTREAM_FIELDS.items():
-        for field in fields:
-            if field in pet_side_fields:
-                assert "agent_key" in agent_link_src
-                continue
-            pattern = chr(92) + "b" + re.escape(field) + chr(92) + "b"
-            assert re.search(pattern, bridge_src), (
-                "UPSTREAM_FIELDS[" + repr(group) + "] 的 " + repr(field)
-                + " 在桥接插件中不存在，模板不得宣称"
-            )

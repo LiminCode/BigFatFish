@@ -51,11 +51,11 @@ def test_loader_snapshot_and_reload_are_idempotent():
 def test_picker_renders_builtin_preset_and_rotates_variants():
     picker = PhrasePicker()
     for mode in BUILTIN_MODES:
-        first = picker.get(mode, "thinking", "回退", name="DSH")
+        first = picker.get(mode, "thinking", "回退", name="OpenCode")
         assert first != "回退", f"{mode} 应命中预设 thinking 文案"
-        assert "DSH" in first
+        assert "OpenCode" in first
         # 同一 key 轮换：再次取不得重复首句
-        assert picker.get(mode, "thinking", "回退", name="DSH") != first
+        assert picker.get(mode, "thinking", "回退", name="OpenCode") != first
 
 
 def test_picker_unknown_mode_or_missing_key_returns_fallback():
@@ -65,40 +65,21 @@ def test_picker_unknown_mode_or_missing_key_returns_fallback():
 
 
 def test_custom_reads_unified_global_layer_and_fills_text():
-    """自定义模式：双层统一预设 {global:…} 下 balance.result 的 {text} 必须被替换。
+    """自定义模式：双层统一预设 {global:…} 下 agent.missing 的 {text} 必须被替换。
 
     回归：PhrasePicker.custom 原先只查顶层 key，双层存档把文案放在
-    global 层导致应用级事件（余额气泡 余额情况：{text}）误落未格式化 fallback。
+    global 层导致应用级事件（安装气泡 安装情况：{text}）误落未格式化 fallback。
     """
     picker = PhrasePicker()
-    unified = {"global": {"balance.result": ["余额 {text}"]}, "agents": {}}
-    assert picker.custom(unified, "balance.result", "余额情况：{text}", text="12.34") == "余额 12.34"
+    unified = {"global": {"agent.missing": ["安装 {text}"]}, "agents": {}}
+    assert picker.custom(unified, "agent.missing", "安装情况：{text}", text="12.34") == "安装 12.34"
 
     # 扁平旧结构仍兼容
-    flat = {"balance.result": ["余额 {text}"]}
-    assert picker.custom(flat, "balance.result", "余额情况：{text}", text="12.34") == "余额 12.34"
+    flat = {"agent.missing": ["安装 {text}"]}
+    assert picker.custom(flat, "agent.missing", "安装情况：{text}", text="12.34") == "安装 12.34"
 
     # 未命中（双层但该 key 无 global 文案）→ 返回 fallback 原文，由调用方格式化
-    assert picker.custom({"global": {}}, "balance.result", "余额情况：{text}", text="0") == "余额情况：{text}"
-
-
-def test_persona_text_custom_missing_key_formats_fallback():
-    """应用级 _persona_text：custom 模式未命中自定义文案时 fallback 占位符必须填充。
-
-    回归：余额气泡 余额情况：{text} 在自定义模板下露出字面量 {text}——custom 分支
-    之前直接 return picker.custom(...)（未格式化 fallback），与内置模式不一致。
-    """
-    import types
-
-    from pet import app as app_mod
-
-    cfg = {"dialogue_mode": "custom", "dialogue_phrases": {}}
-    win = types.SimpleNamespace(cfg=types.SimpleNamespace(get=lambda k, d=None: cfg.get(k, d)))
-    assert app_mod._persona_text(win, "balance.result", "余额情况：{text}", text="99.99") == "余额情况：99.99"
-
-    # 命中自定义 global 文案：同样填充 {text}
-    cfg["dialogue_phrases"] = {"global": {"balance.result": ["自定义余额 {text}"]}, "agents": {}}
-    assert app_mod._persona_text(win, "balance.result", "余额情况：{text}", text="1.25") == "自定义余额 1.25"
+    assert picker.custom({"global": {}}, "agent.missing", "安装情况：{text}", text="0") == "安装情况：{text}"
 
 
 def test_default_phrases_prefer_legacy_first_variant():

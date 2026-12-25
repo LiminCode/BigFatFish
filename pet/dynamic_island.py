@@ -4,10 +4,10 @@
 - 常驻顶层小窗，可显示图标、名称、信息槽、状态区（Claude Code 会话计数 + API 连接图标：
   绿 = 对话 API 可用，红 = 不可用）；
 - 支持拖拽、四边停靠半隐藏（收成细条、鼠标靠近滑出）、位置持久化；
-- 单击胶囊按 ``click_action`` 展开卡片（余额/最近消息/快捷按钮）或切换肥鱼显隐；
+- 单击胶囊按 ``click_action`` 展开卡片（会话汇总/最近消息/快捷按钮）或切换肥鱼显隐；
   肥鱼隐藏时也一样（卡片上的「显示肥鱼」是恢复入口）；
 - 信息槽二选一：当前时间，或今日用量（Claude Code 今天用掉的 token，见 claude_usage）；
-- 事件动效（``event_effects``）：AI 回复/余额刷新时位移弹跳 +
+- 事件动效（``event_effects``）：AI 回复时位移弹跳 +
   表面轻压 + 短暂呼吸，静止时完全无定时器开销；
 - ``bump()`` 供碰撞系统调用：被撞时表面压扁回弹（史莱姆果冻形变只作用于
   胶囊外形，文字图标保持锐利）+ 按撞击方向轻微踢动；
@@ -161,15 +161,13 @@ def metro_tilt_params(rect, degrees: tuple[float, float] = _METRO_TILT_DEG,
     longest = max(rect.width(), rect.height(), base)
     scale = longest / float(base)
     return (degrees[0] / scale, degrees[1] / scale), distance * scale
-_PLACEHOLDER_KEYS = {"island.balance.placeholder": "余额 --", "island.tier.placeholder": "余额峰谷 --",
-                     "island.usage.placeholder": "--"}
-
-
 def _all_placeholder_texts(key: str) -> set[str]:
     """这个占位键在各语言里的写法（判断「现在显示的还是占位值」用）。"""
     from . import i18n
 
     return {i18n.table(code).get(key, "") for code in i18n.LANGUAGES} - {""}
+
+
 _API_STATUS_COLORS = {
     "ok": QColor(80, 220, 120),        # 对话 API 可用
     "bad": QColor(229, 72, 77),        # Key 无效 / 没权限 / 端点不通
@@ -344,7 +342,7 @@ class DynamicIsland(QWidget):
     toggle_pet_requested = Signal()
     open_chat_requested = Signal()
     open_settings_requested = Signal()
-    card_expanded = Signal()  # 卡片展开（AppShell 借此静默刷新余额）
+    card_expanded = Signal()  # 卡片展开（AppShell 借此刷新会话汇总）
     briefing_requested = Signal()  # 点了胶囊最右边的「工作简报」按钮
     personal_requested = Signal()  # 点了「个人助理」按钮（简报图标右边的小人形）
     usage_dashboard_requested = Signal()  # 点了信息槽里的「今日用量」数字（近 7 天仪表盘）
@@ -377,10 +375,9 @@ class DynamicIsland(QWidget):
         self._drag_offset: QPoint | None = None
         self._dragging = False
         self._press_global: QPoint | None = None
-        self._balance_tier_text = t("island.tier.placeholder")
-        self._balance_text = t("island.balance.placeholder")
+        self._card_detail = t("session.none_hint")
+        self._card_headline = t("session.none")
         self._pet_visible = True
-        self._agent_active = False
         self._api_state = "unknown"
         self._api_detail = ""
         self._briefing_state = "hidden"   # hidden 不画 / idle / unread 有一份没看过的
@@ -545,7 +542,7 @@ class DynamicIsland(QWidget):
 
         触发点全部事件驱动或复用既有通道，不新增定时器/线程：
         ``showEvent``、本进程窗口被激活（前台/焦点信号）、单击岛、
-        既有信息刷新心跳（``_refresh``：30s 心跳 + 余额/配置刷新各一次）。
+        既有信息刷新心跳（``_refresh``：30s 心跳 + 配置刷新各一次）。
         隐藏态直接返回 False——可见与否由用户决定，隐藏即静默。
         """
         if not self.isVisible():
@@ -633,9 +630,10 @@ class DynamicIsland(QWidget):
         self._clear_icon_cache()
         self.update()
 
-    def set_balance_info(self, tier_text: str, balance_text: str) -> None:
-        self._balance_tier_text = str(tier_text or t("island.tier.placeholder"))
-        self._balance_text = str(balance_text or t("island.balance.placeholder"))
+    def set_card_text(self, headline: str, detail: str) -> None:
+        """展开卡片的两行：会话汇总的标题与详情。"""
+        self._card_headline = str(headline or t("session.none"))
+        self._card_detail = str(detail or t("session.none_hint"))
         self._sync_card_labels()
         self._refresh()
 
@@ -1071,25 +1069,16 @@ class DynamicIsland(QWidget):
             self._sync_card_labels()    # 胶囊宽度变了：卡片文字按新宽度重排
             self._refresh()
 
-    def set_agent_active(self, active: bool) -> None:
-        """dsh/agent 工作状态：上升沿弹一下提示开工（谁在忙看会话计数）。"""
-        active = bool(active)
-        rising = active and not self._agent_active
-        self._agent_active = active
-        if rising:
-            self._bounce(impulse=3.0)
-        self.update()
-
     def set_last_message(self, text: str) -> None:
         """记录最近一条 AI 消息（展开卡片里显示摘要）。"""
         self._last_message = str(text or "").strip()
         self._sync_card_labels()
 
     def notify_event(self, kind: str = "generic") -> None:
-        """事件动效入口：reply / balance / generic。尊重 event_effects 开关。"""
+        """事件动效入口：reply / generic。尊重 event_effects 开关。"""
         if not self._event_effects_enabled():
             return
-        impulse = {"reply": 5.0, "balance": 3.5}.get(kind, 3.0)
+        impulse = 5.0 if kind == "reply" else 3.0
         self._bounce(impulse=impulse)
         if kind == "reply":
             self._breathe_until = time.monotonic() + _BREATHE_AFTER_EVENT_S
@@ -1140,17 +1129,16 @@ class DynamicIsland(QWidget):
         self._refresh()
 
     def _relabel_placeholders(self) -> None:
-        """语言换了：还是占位值的几处（余额 -- / 今日 --）按新语言重写；有真实数据的不动。"""
-        placeholders = {t_zh: key for key, t_zh in _PLACEHOLDER_KEYS.items()}
-        for attr, key in (("_balance_text", "island.balance.placeholder"),
-                          ("_balance_tier_text", "island.tier.placeholder"),
+        """语言换了：还是占位值的几处（没有会话 / 今日 --）按新语言重写；有真实数据的不动。"""
+        for attr, key in (("_card_headline", "session.none"),
+                          ("_card_detail", "session.none_hint"),
                           ("_usage_text", "island.usage.placeholder")):
-            if placeholders.get(getattr(self, attr)) == key or getattr(self, attr) in _all_placeholder_texts(key):
+            if getattr(self, attr) in _all_placeholder_texts(key):
                 setattr(self, attr, t(key))
 
     def _refresh(self) -> None:
         """内容变化后立即重算尺寸、夹回屏幕并重绘。"""
-        # 复用既有刷新通道重申置顶（30s 信息心跳 + 余额/配置刷新各一次）：系统
+        # 复用既有刷新通道重申置顶（30s 信息心跳 + 配置刷新各一次）：系统
         # 事件（explorer 重启/DPI 变更/休眠唤醒，QTBUG-30359）或别的 topmost 窗
         # 抢走带顶后，最迟一个周期内自行回到最上——不为此新增定时器
         self.reassert_topmost()
@@ -1163,7 +1151,7 @@ class DynamicIsland(QWidget):
 
     # ------------------------------------------------------------ 卡片
     def _build_card(self) -> None:
-        """展开卡片：标题行 + 详情行（会话汇总或余额/峰谷）+ 最近消息 + 三个快捷按钮。默认隐藏。"""
+        """展开卡片：标题行 + 详情行（会话汇总）+ 最近消息 + 三个快捷按钮。默认隐藏。"""
         self._card_box = QWidget(self)
         self._card_box.setObjectName("dynamic-island-card")
         # 卡片底板由窗口 paintEvent 统一绘制（圆角连续），控件容器自身透明
@@ -1172,15 +1160,15 @@ class DynamicIsland(QWidget):
         layout = QVBoxLayout(self._card_box)
         layout.setContentsMargins(_CARD_MARGIN_X, 6, _CARD_MARGIN_X, 12)
         layout.setSpacing(4)
-        self._card_balance_label = QLabel(self._card_box)
-        self._card_tier_label = QLabel(self._card_box)
+        self._card_headline_label = QLabel(self._card_box)
+        self._card_detail_label = QLabel(self._card_box)
         self._card_message_label = QLabel(self._card_box)
-        # 三行文字都是外来内容（会话标题 / 余额文案 / AI 回复）：按纯文本原样显示
+        # 三行文字都是外来内容（会话标题 / AI 回复）：按纯文本原样显示
         # （带尖括号不当富文本），折行由 wrap_elided 排好（见 _sync_card_labels）
-        for label in (self._card_balance_label, self._card_tier_label,
+        for label in (self._card_headline_label, self._card_detail_label,
                       self._card_message_label):
             label.setTextFormat(Qt.TextFormat.PlainText)
-        for label in (self._card_balance_label, self._card_tier_label,
+        for label in (self._card_headline_label, self._card_detail_label,
                       self._card_message_label):
             layout.addWidget(label)
         # 「消息记录」：没接消息记录（旧 PetWindow 拓扑）时整个不出现（见 set_messages）
@@ -1216,9 +1204,9 @@ class DynamicIsland(QWidget):
         menu_appearance = dict(self.config.get("context_menu_appearance") or {})   # 字号 / 密度跟右键菜单
         secondary_hex = secondary.name() if isinstance(secondary, QColor) else "#a0aabe"
         accent_hex = self._accent_color().name()
-        self._card_balance_label.setStyleSheet(
+        self._card_headline_label.setStyleSheet(
             f"color: {primary_hex}; font-weight: bold; font-size: 14px;")
-        self._card_tier_label.setStyleSheet(f"color: {secondary_hex}; font-size: 11px;")
+        self._card_detail_label.setStyleSheet(f"color: {secondary_hex}; font-size: 11px;")
         self._card_message_label.setStyleSheet(f"color: {secondary_hex}; font-size: 11px;")
         # 按钮：圆角 8px、描边跟随主题色、悬停加亮；不用系统默认灰按钮
         button_style = (
@@ -1248,8 +1236,8 @@ class DynamicIsland(QWidget):
         self._message_panel.retranslate()      # 语言可能刚换过；没换时只是重填一遍文字
         text_width = self._card_width() - 2 * _CARD_MARGIN_X - 2
         for label, text, max_lines in (
-                (self._card_balance_label, self._balance_text, _CARD_HEADLINE_LINES),
-                (self._card_tier_label, self._balance_tier_text, _CARD_DETAIL_LINES),
+                (self._card_headline_label, self._card_headline, _CARD_HEADLINE_LINES),
+                (self._card_detail_label, self._card_detail, _CARD_DETAIL_LINES),
                 (self._card_message_label, self._last_message or t("island.ui.no_recent_messages"), _CARD_MESSAGE_LINES)):
             label.ensurePolished()      # 字号来自样式表：排版前要先落到 font() 上
             lines = wrap_elided(text, label.font(), text_width, max_lines)
@@ -1374,7 +1362,7 @@ class DynamicIsland(QWidget):
         self._ensure_anim_timer()
 
     def _ensure_anim_timer(self) -> None:
-        # 隐藏即休眠：隐藏态不被后台事件（AI 回复/余额刷新）拉起 60fps
+        # 隐藏即休眠：隐藏态不被后台事件（AI 回复）拉起 60fps
         # 动画定时器空转；showEvent 恢复时会重刷新并重启动效
         if not self.isVisible():
             return
@@ -1390,7 +1378,7 @@ class DynamicIsland(QWidget):
             # （贴边底板被位移或 >1 缩放硬切的实机修复，见 paintEvent），
             # ``_squished_capsule_rect`` 又冻结 squish——上面这些通道收敛到任何
             # 值都不改变一个像素，不能当"动画活跃"判据。否则每次 bump（岛被宠
-            # 撞）/余额弹跳都在半透明顶层窗上白跑 ~1s 的 60fps 重绘（实机每帧
+            # 撞）都在半透明顶层窗上白跑 ~1s 的 60fps 重绘（实机每帧
             # 一次窗口合成）。几何动画（_geo_to，展开/收起滑移）照常驱动重绘。
             return False
         # 阈值 = 感知量级（44px 高胶囊）：|squish-1| 0.01 → 0.44px 形变、
@@ -1939,7 +1927,7 @@ class DynamicIsland(QWidget):
         """展开卡片底板：alpha 钳到下限 215。
 
         胶囊透明度设置只该影响胶囊本体（不挡视线）；卡片是阅读界面，
-        跟着透明化会让余额/消息直接糊在壁纸上（实机反馈）。QColor 与
+        跟着透明化会让消息直接糊在壁纸上（实机反馈）。QColor 与
         glass 的 QLinearGradient 两种背景分别钳制。
         """
         if isinstance(background, QLinearGradient):
@@ -2064,7 +2052,7 @@ class DynamicIsland(QWidget):
 
         # 展开卡片时跳过一切整窗变换（kick 平移/呼吸/倾斜/缩放）：卡片底板
         # 贴窗口边缘绘制，任何位移或 >1 缩放都会把它顶出窗口被硬切（截边
-        # 实机反馈；kick 来自展开后的余额刷新弹跳，是必然路径）
+        # 实机反馈；kick 来自展开时的弹跳）
         if self._mode == "expanded":
             tilt, scale = 0.0, 1.0
         else:
@@ -2174,7 +2162,7 @@ class DynamicIsland(QWidget):
         """内容层（图标/名称/信息/状态区）的缓存位图。
 
         为什么缓存（拖岛扫鱼实测定案）：paintEvent 均值 6.2ms，大头是 CJK
-        文字的 shaping/回退字体解析；而内容只在刷新（时间跳变/余额刷新/
+        文字的 shaping/回退字体解析；而内容只在刷新（时间跳变/
         配置变更）时变化，拖拽/弹簧期间逐帧重画纯属浪费。缓存后每帧一次
         blit（亚毫秒）。blit 走同一 painter 的整窗变换（kick 为整数平移，
         文字锐利口径不变）；squish 只调制胶囊外形、本来就不碰内容层。
@@ -2204,7 +2192,7 @@ class DynamicIsland(QWidget):
             return self._content_pixmap
         # 内容层的命中路径不问 provider（否则拖拽期间每帧取图），只有重建时才问。
         # auto 模式 provider 返回 None 时也不写进 key，于是"没头像"的内容层照样
-        # 命中缓存，等下次真正重建（时间/余额/配置变化）时再重试取图。
+        # 命中缓存，等下次真正重建（时间/配置变化）时再重试取图。
         icon_pm = self._icon_pixmap_scaled(_ICON_PIXMAP_PX) if icon else None
         if icon_pm is not None:
             key = key + (self._icon_pixmap_token,)

@@ -175,11 +175,6 @@ def vector_menu_icon(menu: QMenu, name: str, size: int | None = None, ink: str |
         painter.drawEllipse(QPointF(8.0, 8.0), 6.0, 3.8)
         painter.drawEllipse(QPointF(8.0, 8.0), 1.5, 1.5)
         painter.drawLine(QPointF(2.5, 13.5), QPointF(13.5, 2.5))
-    elif name == "balance":
-        painter.drawEllipse(QPointF(8.0, 8.0), 6.0, 6.0)
-        painter.drawLine(QPointF(5.0, 5.5), QPointF(11.0, 5.5))
-        painter.drawLine(QPointF(8.0, 4.0), QPointF(8.0, 12.0))
-        painter.drawArc(QRectF(5.2, 5.0, 5.6, 6.0), 70 * 16, 220 * 16)
     elif name == "update":
         painter.drawArc(QRectF(2.0, 2.0, 12.0, 12.0), 35 * 16, 285 * 16)
         painter.drawPolygon(QPolygonF([QPointF(10.7, 1.8), QPointF(14.0, 2.5), QPointF(12.0, 5.3)]))
@@ -254,9 +249,6 @@ def vector_menu_icon(menu: QMenu, name: str, size: int | None = None, ink: str |
         painter.drawLine(QPointF(3.0, 13.0), QPointF(13.0, 3.0))
         painter.drawLine(QPointF(3.0, 8.5), QPointF(3.0, 13.0)); painter.drawLine(QPointF(7.5, 13.0), QPointF(3.0, 13.0))
         painter.drawLine(QPointF(8.5, 3.0), QPointF(13.0, 3.0)); painter.drawLine(QPointF(13.0, 3.0), QPointF(13.0, 7.5))
-    elif name == "harness":
-        painter.drawRoundedRect(QRectF(1.5, 2.5, 13.0, 11.0), 1.5, 1.5)
-        painter.drawLine(QPointF(4.0, 6.0), QPointF(6.0, 8.0)); painter.drawLine(QPointF(6.0, 8.0), QPointF(4.0, 10.0)); painter.drawLine(QPointF(8.0, 10.0), QPointF(11.5, 10.0))
     elif name == "web":
         painter.drawEllipse(QPointF(8.0, 8.0), 6.0, 6.0)
         painter.drawEllipse(QPointF(8.0, 8.0), 2.7, 6.0)

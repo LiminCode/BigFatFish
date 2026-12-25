@@ -71,7 +71,7 @@
 - `reload()` 不是把磁盘上的键全读进来，而是按写死的键列表逐个取。**新增顶层键必须同时加进默认值表和白名单**；
   漏了的表现是 `set` + `save` 都成功、磁盘上也有，下一个 `Config()` 读出来却是默认值。`tests/test_config_schema.py` 的快照守着两处。
 - 反过来，把键移出白名单就是迁移：旧值下次加载时丢掉、保存后从文件里消失（`music_player_paths` 就是这样删的）。
-- 设置页保存只写自己管的键；已下线入口对应的键（`balance_*` 等）留在用户配置里不会被覆盖。
+- 设置页保存只写自己管的键。
 - 其余读写、备份、损坏恢复见 [配置读写](config-and-data.md)。
 
 ### 模型服务列表与 API Key
@@ -149,12 +149,11 @@
 
 ### 已下线的入口与有意留下的代码
 
-口径：**只摘入口，不删能力**；用户配置里已有的值原样留着。
+口径：**只摘入口，不删能力**；用户配置里已有的值原样留着。2026-12-24 起不再这样做新的下线：没有入口的代码直接删
+（[ADR 0035](adr/0035-drop-dsh-harness-and-balance.md)）；DSH 联动、Harness 启动器、DeepSeek 余额已连代码和配置键一起删掉。
 
 | 下线的入口 | 留下的（有意） |
 |---|---|
-| 右键 / 托盘的「DeepSeek 余额」「DeepSeek Harness」「打开网页版 DeepSeek」；设置页「余额与服务状态」一节、「点击显示余额」、「随肥鱼启动 dsh 服务 / 自启目标」；灵动岛「卡片内容」里的余额选项 | `pet/balance.py`、`pet/harness_launcher.py`、`AppShell._maybe_autostart_harness`（读 `harness_autostart`，默认关）、`click_show_balance` 的点击路径、`balance_*` / `harness_*` 配置键；`dynamic_island.card_source` 的 `balance` 值仍认，`auto` 在没开 Claude Code 联动时仍回落到余额卡片 |
-| 「Agent 联动」里的 DSH 开关 | `DshMonitor` 与 `agent_link.dsh`：已经开着的人监视器照跑，要关只能改配置文件；配置全景也有意不给开（`settings_table` 里是 `not_editable`：从页面打开只会起一个没有桥接插件的监视器）。彻底删 DSH 联动是另一件事 |
 | 「Agent 联动」里的会话小鱼 / 最近的对话选值子菜单（上限、保留天数、配色、字号、桂冠；2026-11-19） | 在配置全景「会话小鱼」「最近的对话」两组里改；菜单只剩开关和「会话小鱼设置…」。`SpriteMenuFacade` 里对应的 `set_*` 方法一起删了，别处改了由 `OverlayShell._sync_session_settings` 生效 |
 | 灵动岛卡片里的「最近的对话」列表和它的「显示行数」设置（2026-12-23，会话看板替掉） | 记录本身（`pet/claude_session_history.py`、`pet/session_history_service.py`）和「记录最近的对话」开关、保留天数、条数：冻结的小鱼、消息记录的跳转、看板的工作区都靠它。旧配置里的 `agent_link.session_history_rows` 读入即丢 |
 | 「音乐」子菜单、网易云 / QQ 音乐播放器（找程序的模块、启动扫盘、设置页三行、`music_player_paths`） | 歌词气泡与唱歌联动（读系统媒体会话）；`pet/music_lyric.py` 仍查 QQ 音乐 / lrclib / 网易云三个公开接口（那是查词来源，与播放器无关）；`shared.py` 里的 `add_music_pause / next / prev / quit / lyric_align` 已不在任何菜单里但没删 |
@@ -301,8 +300,7 @@
     没有哪个顶层键在两组里都能改；写入只动改了的键。
   - `depends_on` 只能指一个开关，或一个有空串选项的下拉（空串 = 没有，对话背景的「纯色」就是）。别的下拉不行：「自定义时间点只在频率选了自定义时才用」这种依赖下拉的关系表达不了，写在那一项的说明里。
   **一组在设置窗口里本来就没有控件、只在右键菜单里的**（会话小鱼那几项），搬的是菜单：开关留在菜单，选值的子菜单换成一条
-  「会话小鱼设置…」跳到页面。`dsh` 在五组里都是 `not_editable`（DSH 菜单项已下线）；
-  提示音那一组每个时刻两项——开关、「用哪个声音」（`choice_or_text`：内置几个用 `labels` 配文字，自填就是音频文件路径）——
+  「会话小鱼设置…」跳到页面。提示音那一组每个时刻两项——开关、「用哪个声音」（`choice_or_text`：内置几个用 `labels` 配文字，自填就是音频文件路径）——
   「用哪个声音」带 `action="preview_sound"`，页面上多一个「试听」按钮（动作，不是设置；见[配置全景](config-panorama.md)「动作：设置项旁边的「试听」」）。
   搬来的组在图上要有一块磁贴；如果它只通到这组设置、没有连线，`features.FEATURES` 那一行写 `inside="settings"`，收进「大肥鱼设置」。
   一项设置要带动作按钮时，`Setting.action` 写 `settings_table.ACTIONS` 里的名字，处理器在 `pet/panorama/actions.py` 登记；

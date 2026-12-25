@@ -49,40 +49,10 @@
     "哼，会话 {sessionName} 里的{name}想做{label}，没有主人批准可不许乱用{toolName}。",
     "{name}在当前会话 {sessionName} 里正在等待工具审批，主人来决定嘛～"
   ],
-  "balance.loading": [
-    "主人稍等～人家正在查余额，很快就回来。",
-    "让我潜下去看看余额嘛，主人先别急～",
-    "余额查询中……查完奖励一碗米饭也不是不可以啦。"
-  ],
-  "balance.result": [
-    "主人～余额查到啦：{text}",
-    "看到了哦，当前结果是：{text}",
-    "结果是{text}～哼，人家查得很快吧？夸聪明可以，不许说胖哦。"
-  ],
-  "bridge.install.failed": [
-    "呜～{name}的通信桥安装失败啦：{detail}",
-    "哼，给{name}搭桥时出了问题：{detail}，主人帮忙看看嘛。",
-    "{name}暂时还没接通，具体情况是：{detail}"
-  ],
-  "bridge.install.pending": [
-    "正在给{name}安装通信桥呢，主人稍等一下哦～",
-    "搭桥好麻烦呀……不过是主人要的，人家当然会乖乖弄。",
-    "{name}的联动通道正在安装，很快就好啦～"
-  ],
-  "bridge.install.success": [
-    "桥接好啦～{name}的联动插件已经安装完成。",
-    "哼，总算把{name}接通了，人家这次很可靠吧。",
-    "{name}已经准备就绪啦～夸人家聪明可以，不许说胖！"
-  ],
   "bridge.uninstall.failed": [
     "{name}的通信桥没有卸干净，主人需要检查一下哦。",
     "哼，{name}还有卸载残留，真是不让鲸鱼省心。",
     "{name}的桥接卸载没有完全完成，人家先提醒主人啦～"
-  ],
-  "bridge.unknown": [
-    "人家收到了一个不认识的桥接事件（{event}）……bridge 是不是该更新或重装啦？",
-    "呜～bridge 发来「{event}」这种人家看不懂的东西，主人帮人家更新一下 bridge 嘛。",
-    "有个陌生事件「{event}」冒出来啦，重装 bridge 应该就能认得了哦～"
   ],
   "done.attention": [
     "{name}已经停下来啦，主人确认一下结果嘛～",
@@ -108,21 +78,6 @@
     "呜～当前会话 {sessionName} 里的{name}工具最终执行失败啦，失败类型是{failureType}。",
     "哼，会话 {sessionName} 里的{name}遇到了错误{errorCode}：{errorMessage}",
     "{name}在当前会话 {sessionName} 里已经重试{retries}次，重试耗尽状态为{retryExhausted}，主人来看看嘛～"
-  ],
-  "llm_error.api": [
-    "呜～AI 服务出错啦，主人稍后再看看嘛。",
-    "模型服务暂时没有正常回应……哼，这次真的不是鲸鱼偷懒。",
-    "AI API 请求失败啦，主人检查一下网络或模型服务状态哦～"
-  ],
-  "model_access.many": [
-    "呜～当前会话 {sessionName} 的模型访问已经连续失败{count}次啦，主人先别继续硬冲嘛。",
-    "会话 {sessionName} 的连续模型访问失败次数已经到{consecutiveRetryCount}，错误码是{errorCode}：{errorMessage}",
-    "当前会话 {sessionName} 的第{retry}次模型访问还是没成功，主人先等等嘛，硬撞只会把鲸鱼累趴啦～"
-  ],
-  "model_access.one": [
-    "呜～当前会话 {sessionName} 这次模型访问失败啦，主人稍等一下再试嘛。",
-    "会话 {sessionName} 的模型访问暂时没成功，错误码是{errorCode}：{errorMessage}",
-    "当前会话 {sessionName} 的第{retry}次尝试还没成功，连续模型访问失败次数是{consecutiveRetryCount}，人家先替主人盯着～"
   ],
   "question.empty": [
     "主人～当前会话 {sessionName} 里的{name}正在等您从选项里做决定哦。",

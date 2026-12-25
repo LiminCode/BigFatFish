@@ -817,7 +817,6 @@ def test_modern_context_menu_has_compact_semantic_groups(monkeypatch):
     class FakePet:
         on_open_chat = lambda self: None
         on_look_screen = lambda self: None
-        on_show_balance = lambda self, parent=None: None
         on_open_chat_settings = lambda self: None
         on_open_legacy_settings = lambda self: None
         on_open_modern_settings = lambda self: None
@@ -940,8 +939,8 @@ def test_context_menu_has_no_deepseek_entries():
         return labels
 
     labels = labels_in(menu)
-    for label in ("DeepSeek 余额", "DeepSeek Harness", "启动 dsh web 界面", "启动桌面端界面", "停止服务", "打开网页版 DeepSeek"):
-        assert label not in labels, label
+    for label in ("DeepSeek", "dsh"):
+        assert not any(label in text for text in labels), label
     assert "GitHub 项目页" not in labels
     menu.close()
     app.processEvents()
@@ -2592,7 +2591,6 @@ def test_pet_app_binds_about_to_quit_once_to_current_window(tmp_path, monkeypatc
     owner = AppShell(FakeApp(), Config(tmp_path))
     owner.instance._create_ui = lambda cid: None
     owner.instance._apply_spawn_offset = lambda: None
-    owner._apply_balance_timer = lambda: None
 
     old = FakeWin()
     owner.instance.win = old
@@ -2610,54 +2608,6 @@ def test_pet_app_binds_about_to_quit_once_to_current_window(tmp_path, monkeypatc
     owner._on_about_to_quit()  # 触发 aboutToQuit（直接调用同样的槽）
     assert current.saved == 1
     assert old.saved == 0  # 旧窗口不再被保存
-
-
-def test_dsh_converged_state_wiring_drives_thinking(tmp_path, monkeypatch):
-    """单读方合并后：收敛器状态/真人消息仍打通联动管线。
-
-    回归（原 dsh_state tracker 接线用例的继任者）：DshMonitor 是桥目录唯一
-    读方，收敛输出经 ``dsh_state_changed`` / ``dsh_user_message`` 到管理器——
-    thinking/真人消息注入 ``notify_dsh_state``、offline 收交互，AppShell 侧只剩
-    灵动岛活跃指示（无岛时绝不崩）。
-    """
-    from PySide6.QtWidgets import QApplication
-
-    from pet.app import AppShell
-    from pet.config import Config
-
-    QApplication.instance() or QApplication([])
-    owner = AppShell(QApplication.instance(), Config(tmp_path))
-    manager = owner._shared.agent_link
-    monitor = manager.monitors["dsh"]
-
-    notified: list[str] = []
-    dismissed: list[bool] = []
-    monkeypatch.setattr(manager, "notify_dsh_state", lambda state: notified.append(state))
-    monkeypatch.setattr(manager, "dismiss_all_interactions", lambda: dismissed.append(True))
-
-    try:
-        # 真人消息 = 对话开始：与状态边沿竞态解耦的稳定触发
-        monitor.dsh_user_message.emit("s1", "hi")
-        assert notified == ["thinking"]
-
-        # thinking 状态也触发（turn/start 路径）；同轮重复由呈现管线去重
-        notified.clear()
-        monitor.dsh_state_changed.emit("working", "thinking", "turn/start")
-        assert notified == ["thinking"]
-
-        # offline：收掉失效的常驻审批/问题气泡
-        monitor.dsh_state_changed.emit("thinking", "offline", "")
-        assert dismissed == [True]
-
-        # 非 thinking/offline/等待态不动作
-        notified.clear()
-        monitor.dsh_state_changed.emit("thinking", "working", "tool/call")
-        assert notified == []
-
-        # AppShell 转发口在无岛时必须静默 no-op
-        owner._on_dsh_state_changed("working", "thinking")
-    finally:
-        owner._shared.stop_all()
 
 
 def test_external_character_dirs_uses_variant_then_legacy_fallback(tmp_path, monkeypatch):

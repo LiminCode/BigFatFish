@@ -34,7 +34,7 @@ class WindowFeatureGateMixin:
         """肥鱼隐藏时的联动监视器处置（_pause_activity 委托）。
 
         灵动岛反馈面可用（hidden_chat 开 + 岛在）时**不暂停**：隐藏期间岛是
-        交互面，DSH 联动事件仍需实时驱动岛反馈气泡（气泡经
+        交互面，联动事件仍需实时驱动岛反馈气泡（气泡经
         hidden_bubble_redirect 改道）。否则照旧 pause() 省电（原行为）。"""
         manager = getattr(self, "agent_link_manager", None)
         if manager is None:
@@ -59,7 +59,7 @@ class WindowFeatureGateMixin:
         raw = self.cfg.get("agent_link", {})
         if not isinstance(raw, dict):
             return False
-        for key in ("dsh", "claude", "claude_wsl", "cursor", "opencode"):
+        for key in ("claude", "claude_wsl", "cursor", "opencode"):
             if bool(raw.get(key, False)):
                 return True
         return bool(raw.get("custom_agents"))

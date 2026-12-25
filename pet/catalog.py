@@ -524,8 +524,7 @@ def build_categories(names, manifest: dict | None = None, folder_map: dict | Non
         acts = []
         known = {DIR_IDLE, DIR_TURN, DIR_MOVE, DIR_CLICK, DIR_DRAG}
         for folder, ns in by_folder.items():
-            # random/ 和未知目录（含 events/balance）都进入随机动作池：
-            # 余额动画既要能按档位触发，也要允许在随机动画/手动菜单里播放。
+            # random/ 和未知目录（含 events/）都进入随机动作池：
             if folder == DIR_RANDOM or folder not in known:
                 acts.extend(ns)
         seen_acts = set()

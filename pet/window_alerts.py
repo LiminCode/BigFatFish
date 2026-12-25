@@ -32,7 +32,7 @@ def alert_survives_suppression(alert_type: str, *, sticky: bool, buttons, priori
     if kind in {
         "approval", "question", "interaction", "approval/resolved", "question/resolved",
         "interaction/resolved", "lifecycle", "turn/end", "task_complete",
-        "execution/failed", "agent/request-error", "session/end", "balance",
+        "execution/failed", "agent/request-error", "session/end",
     }:
         return True
     return bool(sticky or buttons) and int(priority) <= 1
@@ -106,7 +106,7 @@ def restore_after_suppression(host) -> None:
                     sticky=True, buttons=current.get("buttons"),
                 )
         elif bubble is not None:
-            # 存活但非 sticky 的 current（task_complete/turn/balance 等）：
+            # 存活但非 sticky 的 current（task_complete/turn 等）：
             # 抑制期被隐藏且 hidden 链路被抑制守卫截断——不重挂则
             # _alert_current 永不清除，pump_alerts 永久 early-return，
             # 后续提醒全部被吞（队列死锁）。按原时长重挂，超时后走正常
@@ -291,7 +291,7 @@ def pump_alerts(host) -> None:
 
 
 def clear_alerts(host) -> None:
-    """清空提醒消息队列并关闭当前提醒（DSH 离线/重启时全部失效）。"""
+    """清空提醒消息队列并关闭当前提醒。"""
     host._alert_queue.clear()
     host._alert_current = None
     host._sticky_bubble_active = False
@@ -302,7 +302,7 @@ def clear_alerts(host) -> None:
 
 
 def hide_bubble(host) -> None:
-    """主动关闭当前气泡并解除 sticky（审批结束 / DSH 离线时调用）。
+    """主动关闭当前气泡并解除 sticky（审批结束时调用）。
 
     若关闭的是队列中的提醒，则自动弹出下一条。"""
     host._sticky_bubble_active = False

@@ -249,7 +249,7 @@ python -m venv .venv
 | 移除了什么 | 原因 |
 |---|---|
 | 在线更新、安装包、发版构建及其 CI 工作流 | 它们装的是上游的发布版；本项目从源码运行（`run.bat` / `python -m pet`）。 |
-| DeepSeek 的入口：余额、Harness、网页版，以及灵动岛上的余额信息 | 本项目围绕 Claude Code；代码保留，只是摘掉了入口。 |
+| DeepSeek 余额、Harness 启动器、DSH 联动 | 本项目围绕 Claude Code（[ADR 0035](docs/adr/0035-drop-dsh-harness-and-balance.md)）。 |
 | 网易云 / QQ 音乐的启动入口，以及启动时为找它们扫磁盘 | 改用 YouTube Music；那次扫描每次启动要 3～5 秒。歌词照旧。 |
 | 灵动岛胶囊上的状态圆点 | 换成了 API 连接图标和会话计数。 |
 | 看屏幕、拖文件解读、视觉模型设置 | 这里用不上（[ADR 0016](docs/adr/0016-drop-screen-watching-and-file-interpret.md)）。 |

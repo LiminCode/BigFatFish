@@ -239,8 +239,6 @@ STORES: tuple[Store, ...] = (
     # ``cache`` 在这张表里的意思只是「丢了能重新生成」，不是「谁都可以清」：存储表不决定删什么。
     Store("reading_cache", "personal", "data", ("reading_cache/*",), "cache", ("reading_service",), _REBUILD),
     Store("lyrics_cache", "personal", "data", ("lyrics_cache/*.json",), "cache", ("music_lyric",), _REBUILD),
-    Store("probe_cache", "personal", "data", ("harness_probe_cache.json", "balance_cache.json"), "cache",
-          ("harness_launcher", "app"), _REBUILD),
     Store("panorama_snapshot", "mixed", "data", ("panorama/*",), "cache", ("panorama",), _REBUILD),
     Store("desktop_layout_helper", "personal", "data", ("desktop-layout/VirtualDesktop-*.exe",), "cache",
           ("desktop_layout_backend",), _REBUILD, code_names=("VirtualDesktop-{}.exe",)),
@@ -285,7 +283,6 @@ NOT_STORES: dict[str, str] = {
     "text_clips.json": "角色包自带的文字片段：只读",
     "{}.{}.json": "随包发的台词预设（persona_presets/<模式>.<语言>.json）：只读",
     "dsh-pet-media-meta-cache.json": "素材元数据缓存：在系统临时目录里，丢了重新探",
-    "package.json": "DSH 插件档案里的文件：别家程序的，肥鱼只在用户同意安装桥接插件时改它",
     "opencode.db": "别家程序（OpenCode）的数据库：只读",
     "conversation_summaries.db": "别家程序（Antigravity）的对话库：只读",
     "obsidian.json": "Obsidian 的库登记表：只读，用来判断知识库有没有登记",
@@ -294,7 +291,6 @@ NOT_STORES: dict[str, str] = {
     "language_server.log": "别家程序（Antigravity 桌面版）的日志：只读，用来看登没登录",
     "workspace.json": "VS Code 的工作区描述：只读",
     "wpndatabase.db": "Windows 通知中心的数据库：只读（先复制到临时目录再读）",
-    "bridge.install.pending": "一条台词的键，不是文件",
     "wsl.pending": "一条界面文案的键，不是文件",
 }
 _NOT_STORE_NAMES = frozenset(_PLACEHOLDER.sub("*", name) for name in NOT_STORES)

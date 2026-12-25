@@ -284,7 +284,7 @@ class PhrasePicker:
         统一走 ``phrase_for_agent`` 解析（route="" 只读 global 层）：兼容
         旧扁平 ``{key: [...]}`` 与统一预设双层 ``{global: {key: [...]},
         agents: …}`` 两种存档结构——后者若只按顶层 ``custom_phrases.get(key)``
-        查会漏掉 global 层文案，让余额气泡等应用级事件误落 fallback。
+        查会漏掉 global 层文案，让应用级事件误落 fallback。
         """
         raw = phrase_for_agent(custom_phrases, "", key)
         if raw is None:
@@ -332,9 +332,7 @@ def phrase_keys() -> tuple[str, ...]:
 
 # Pet/桥接级「公共事件」：不随具体 Agent 归属，编辑某 Agent 专属文案层时隐藏。
 PUBLIC_DIALOGUE_EVENTS: frozenset[str] = frozenset({
-    "balance.loading", "balance.result",
-    "bridge.install.pending", "bridge.install.success", "bridge.install.failed",
-    "bridge.uninstall.failed", "bridge.unknown",
+    "bridge.uninstall.failed",
 })
 
 
