@@ -133,6 +133,20 @@ def test_missing_or_corrupt_state_file_just_starts_fresh(tmp_path):
     assert again.draw("deck", CARDS) in CARDS
 
 
+def test_a_deck_with_wrong_types_is_skipped_and_the_rest_is_kept(tmp_path):
+    """JSON 合法但某副牌的类型不对：只丢那一副（启动时读这个文件，抛错就起不来了）。"""
+    path = tmp_path / shuffle_bag.STATE_FILE_NAME
+    path.write_text(json.dumps({"version": 1, "decks": {
+        "bad-used": {"used": "x"},
+        "bad-queue": {"queue": 5},
+        "good": {"queue": ["b"], "seen": ["a"], "last": "a", "used": 1.0},
+    }}), encoding="utf-8")
+    store = _store()
+    store.attach(path)
+    assert store.draw("good", ["a", "b"]) == "b"
+    assert store.draw("bad-used", CARDS) in CARDS and store.draw("bad-queue", CARDS) in CARDS
+
+
 def test_without_a_file_nothing_is_written(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     store = _store()
@@ -226,6 +240,45 @@ def test_popup_goes_through_the_whole_folder_before_repeating(tmp_path):
         names = [Path(w.property("sourceImage")).name for w in opened]
         assert sorted(names[:5]) == sorted(names[5:]) == [f"meme-{i}.png" for i in range(5)]
         assert names[4] != names[5]
+    finally:
+        manager.close_all()
+        app.processEvents()
+
+
+def test_popup_opens_only_the_drawn_picture_and_skips_broken_ones(tmp_path, monkeypatch):
+    """每次弹窗只打开抽中的那一张；坏文件抽中就换一张，绝不弹空窗。"""
+    import pet.fun_image_popup as popup_mod
+
+    for index in range(5):
+        Image.new("RGB", (40, 30), (index * 40, 90, 160)).save(tmp_path / f"meme-{index}.png")
+    probed = []
+    real = popup_mod._is_readable
+    monkeypatch.setattr(popup_mod, "_is_readable", lambda path: probed.append(path) or real(path))
+    manager = popup_mod.OjingjingWindowManager()
+    try:
+        manager.open_window(show=False, config={"image_dir": str(tmp_path)})
+        assert len(probed) == 1
+
+        (tmp_path / "broken.png").write_bytes(b"not-an-image")
+        names = [Path(manager.open_window(
+            show=False, config={"image_dir": str(tmp_path)}).property("sourceImage")).name
+            for _ in range(12)]
+        assert "broken.png" not in names
+        assert set(names) == {f"meme-{i}.png" for i in range(5)}
+    finally:
+        manager.close_all()
+        app.processEvents()
+
+
+def test_popup_falls_back_when_no_picture_in_the_folder_is_readable(tmp_path):
+    import pet.fun_image_popup as popup_mod
+
+    (tmp_path / "broken.jpg").write_bytes(b"not-an-image")
+    manager = popup_mod.OjingjingWindowManager()
+    try:
+        window = manager.open_window(show=False, config={"image_dir": str(tmp_path)})
+        shown = Path(window.property("sourceImage"))
+        assert shown.parent == popup_mod.oijingjing_image_path().parent
     finally:
         manager.close_all()
         app.processEvents()

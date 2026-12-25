@@ -38,7 +38,7 @@ ENABLED = False
 _lock = threading.Lock()
 _counts: dict[str, int] = {}
 _collectors: list = []
-# reader 登记表：label -> (weakref(queue), weakref(thread), frame_bytes)
+# reader 登记表：label -> (weakref(queue), weakref(thread))
 _readers: dict[str, tuple] = {}
 _started_at = 0.0
 _ticker: threading.Thread | None = None
@@ -61,12 +61,12 @@ def register_collector(fn) -> None:
         _collectors.append(fn)
 
 
-def note_reader(label: str, q, thread, frame_bytes: int) -> None:
+def note_reader(label: str, q, thread) -> None:
     """登记一个 reader 的帧队列（weakref，不延长寿命；关闭时无操作）。"""
     if not ENABLED:
         return
     try:
-        entry = (weakref.ref(q), weakref.ref(thread), int(frame_bytes))
+        entry = (weakref.ref(q), weakref.ref(thread))
     except TypeError:
         return
     with _lock:
@@ -74,7 +74,7 @@ def note_reader(label: str, q, thread, frame_bytes: int) -> None:
 
 
 def _queue_snapshot(q) -> tuple[int, int]:
-    """(帧数, 字节数)：优先按真实条目长度求和，退化到 qsize×帧大小。"""
+    """(帧数, 字节数)：按真实条目长度求和；读不到条目时只有帧数，字节报 0。"""
     try:
         items = list(q.queue)
     except Exception:
@@ -104,7 +104,7 @@ def live_readers() -> list[tuple[str, int, int]]:
     out = []
     with _lock:
         entries = list(_readers.items())
-    for label, (qref, tref, _fb) in entries:
+    for label, (qref, tref) in entries:
         q = qref()
         t = tref()
         if q is None or t is None or not t.is_alive():

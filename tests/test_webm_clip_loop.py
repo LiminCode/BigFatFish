@@ -326,6 +326,38 @@ def test_loop_boundary_parks_then_exits_on_grace_timeout(app, tmp_path, monkeypa
         app.processEvents()
 
 
+class _SlowToDrainQueue:
+    """前 ``full_times`` 次放入都报满（各等满给的时限），之后才有空位。"""
+
+    def __init__(self, full_times: int) -> None:
+        self.full_times = full_times
+        self.items = []
+
+    def put(self, item, timeout=0.0):
+        if self.full_times > 0:
+            self.full_times -= 1
+            time.sleep(timeout)
+            raise queue.Full
+        self.items.append(item)
+
+
+@pytest.mark.parametrize("paused", [True, False])
+def test_end_marker_waits_out_a_pause(app, tmp_path, monkeypatch, paused):
+    """暂停期间没人取帧，队列满是正常的：这段时间不计入放弃时限，否则恢复后
+    永远等不到「播完」。没暂停还一直满才算病态，到时限放弃。"""
+    monkeypatch.setattr(webm_clip_mod, "_END_MARKER_PUT_TIMEOUT", 0.02)
+    clip = _make_clip(tmp_path)
+    q = _SlowToDrainQueue(full_times=10)
+    try:
+        if paused:
+            clip.pause()
+        assert clip._put_end_marker(q, threading.Event(), clip._generation) is paused
+        assert q.items == ([None] if paused else [])
+    finally:
+        clip.cleanup()
+        app.processEvents()
+
+
 def test_loop_boundary_wakes_on_hard_stop(app, monkeypatch, tmp_path):
     """驻留期间硬停（stop_evt + gate）：立即退出，不等宽限期。"""
     clip = _make_clip(tmp_path)
@@ -1045,9 +1077,9 @@ def test_switch_restart_same_clip_sets_first_frame(app, tmp_path):
     try:
         clip.stop()          # _switch 的 movie.stop()
         clip.jumpToFrame(0)  # _switch 的 movie.jumpToFrame(0)
-        assert clip._current_pixmap is not None, "重启后显示槽必须为首帧"
+        assert clip.currentPixmap() is not None, "重启后显示槽必须为首帧"
         assert clip._current_image is first, "重启后显示槽必须复用首帧缓存"
-        assert not clip._current_pixmap.isNull()
+        assert not clip.currentPixmap().isNull()
     finally:
         clip.cleanup()
         app.processEvents()

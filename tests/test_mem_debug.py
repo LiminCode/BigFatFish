@@ -57,7 +57,7 @@ def test_reader_registry_tracks_live_threads_only():
     thread = threading.Thread(target=_worker, name='mem-debug-test-worker')
     thread.start()
     try:
-        mem_debug.note_reader('x#1', q, thread, 4)
+        mem_debug.note_reader('x#1', q, thread)
         q.put((b'1234', 0))
         samples = {label: (frames, nbytes)
                    for label, frames, nbytes in mem_debug.live_readers()}

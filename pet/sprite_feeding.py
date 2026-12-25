@@ -8,11 +8,9 @@ file_eater 的模块级纯函数（不复制口径）。
 
 - dragEnter/dragMove：本地文件 URL + 命中 sprite → acceptProposedAction，
   否则 ignore（事件落回下层应用——全屏 overlay 不抢桌面拖放）；
-- 吃到文件夹时遍历整棵树可能要几秒（网络盘更久），放到后台线程量；动画立刻播，统计
-  与气泡等量完再回主线程做；
-- drop：统计（file_eaten_stats.json 同格式同路径）+ 吃相关动画
-  （_pick_eating_animation 同规则，经 behavior.play_once 一次性播放）+
-  气泡反馈（_bubble_cb 接缝，4.1c-④ 气泡落地后接线，缺省静默）。
+- drop：先收下事件、立刻播吃相关动画（经 behavior.play_once 一次性播放），
+  再在工作线程里量大小（拖进来的可能是一整棵目录树，量一遍要好几秒）；量完回到
+  GUI 线程写统计（file_eaten_stats.json）、冒气泡（_bubble_cb，缺省静默）。
 """
 from __future__ import annotations
 
@@ -21,9 +19,8 @@ import random
 import threading
 from datetime import datetime
 from pathlib import Path
-from types import SimpleNamespace
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Signal, Slot
 
 from .file_eater import (
     STATS_FILE_NAME,
@@ -45,21 +42,37 @@ def _local_paths(mime) -> list[str]:
             if url.isLocalFile() and url.toLocalFile()]
 
 
-def _measure(paths) -> tuple[int, int, int]:
-    """全部路径合计的 (文件数, 文件夹数, 字节数)。"""
-    files = folders = total_bytes = 0
-    for raw in paths:
-        fc, dc, size = _measure_path(Path(raw))
-        files += fc
-        folders += dc
-        total_bytes += size
-    return files, folders, total_bytes
+#: 在量的那几次投喂。这里持有它们，QObject 才不会在工作线程里被回收。
+_MEASURING: set[_Measurement] = set()
 
 
-class _MeasuredBridge(QObject):
-    """后台线程 → 主线程：量完的 (文件数, 文件夹数, 字节数)。"""
+class _Measurement(QObject):
+    """一次投喂的大小统计：工作线程里量，``done`` 回 GUI 线程。"""
 
-    measured = Signal(object)
+    done = Signal(int, int, object)   # 文件数、文件夹数、字节数（会超过 32 位，用 object）
+
+    def __init__(self, paths: list[str], on_done) -> None:
+        super().__init__()
+        self._paths = paths
+        self._on_done = on_done
+        self.done.connect(self._finish)
+        _MEASURING.add(self)
+        threading.Thread(target=self._run, daemon=True, name="pet-feeding-measure").start()
+
+    def _run(self) -> None:
+        files = folders = total = 0
+        for raw in self._paths:
+            fc, dc, size = _measure_path(Path(raw))
+            files, folders, total = files + fc, folders + dc, total + size
+        try:
+            self.done.emit(files, folders, total)
+        except RuntimeError:
+            pass                      # 程序正在退出，Qt 对象已经没了
+
+    @Slot(int, int, object)
+    def _finish(self, files: int, folders: int, total: int) -> None:
+        _MEASURING.discard(self)
+        self._on_done(files, folders, total)
 
 
 class SpriteFeedingController:
@@ -74,8 +87,6 @@ class SpriteFeedingController:
         cfg_dir = getattr(config, "dir", None)
         self.stats_path = Path(cfg_dir) / STATS_FILE_NAME if cfg_dir else None
         self._bubble_cb = None  # 4.1c-④ 气泡反馈接缝（shell 接线）
-        self._bridge = _MeasuredBridge(overlay)
-        self._bridge.measured.connect(lambda totals: self._digest(*totals))
 
     # ---------------------------------------------------------------- 拖放判定
     def accepts(self, event) -> bool:
@@ -93,27 +104,12 @@ class SpriteFeedingController:
         if not paths or self._overlay.sprite_at(event.position()) is None:
             event.ignore()
             return
-        self.eat_paths(paths)
         event.acceptProposedAction()
+        self._play_eating_animation()
+        _Measurement(paths, self._on_measured)
 
     # ---------------------------------------------------------------- 反馈
-    def eat_paths(self, paths) -> None:
-        """吃动画立刻播；量大小、记统计、冒气泡——有文件夹时在后台量。"""
-        self._play_eating_animation()
-        if any(Path(raw).is_dir() for raw in paths):
-            threading.Thread(target=self._measure_in_background, args=(list(paths),),
-                             name="feeding-measure", daemon=True).start()
-        else:
-            self._digest(*_measure(paths))
-
-    def _measure_in_background(self, paths) -> None:
-        totals = _measure(paths)
-        try:
-            self._bridge.measured.emit(totals)
-        except RuntimeError:
-            pass   # 量的时候窗口已经关了
-
-    def _digest(self, files: int, folders: int, total_bytes: int) -> None:
+    def _on_measured(self, files: int, folders: int, total_bytes: int) -> None:
         stats = self._record(files, folders, files + folders, total_bytes)
         self._show_feedback(files, folders, total_bytes, stats)
 
@@ -138,7 +134,7 @@ class SpriteFeedingController:
 
     def _play_eating_animation(self) -> None:
         cats = self._behavior._categories(self._sprite.library)
-        name = _pick_eating_animation(SimpleNamespace(acts=list(cats["acts"])))
+        name = _pick_eating_animation(list(cats["acts"]))
         if name:
             self._behavior.play_once(self._sprite, name)
 

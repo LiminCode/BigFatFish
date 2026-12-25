@@ -9,10 +9,10 @@
   发布前再验一次身份，转换期间源被换掉 ⇒ 产物丢弃（绝不发布戳与帧不符的世代）；
 - 原子发布（``<世代名>.tmp/`` → rename）+ 固化 ffmpeg 参数（阶段一**永远无损**）+
   幂等跳过 + 拒绝向「非源身份命名的目录」发布（不许再造无戳缓存）；
-- **两段式管线（W1/W2）**：阶段一（无损抓帧）→ 阶段二（逐帧白底反解 + Q70 重编码，
-  原地覆盖）→ 发布。调用序列、阶段二的输入就是阶段一的像素、产物逐帧都是**有损**
-  容器（RIFF chunk 不是 ``VP8L``）、alpha 逐位不变；阶段二整段失败 ⇒ 丢弃半成品
-  （绝不发布「meta 写着 Q70+反解、帧却是无损」的假凭证）；单帧坏掉 ⇒ 整段作废、
+- **两段式管线（W1/W2）**：阶段一（无损抓帧）→ 阶段二（逐帧白底反解 + 无损重编码，
+  原地覆盖）→ 发布。调用序列、阶段二的输入就是阶段一的像素、产物逐帧都是无损
+  容器（RIFF chunk = ``VP8L``）、alpha 逐位不变；阶段二整段失败 ⇒ 丢弃半成品
+  （绝不发布「meta 写着反解过、帧却没反解」的假凭证）；单帧坏掉 ⇒ 整段作废、
   帧数契约不变、整段照发；取消/会话结束落在阶段二 ⇒ 逐帧停手 + 丢弃半成品；
 - 发布收口：同路径旧目标先挪 ``<世代名>.replacing/`` 再发布，rename 抛错则
   回滚（旧目标一个字节不丢）+ 半成品路径被普通文件占住时清掉照转——发布/回滚/
@@ -30,7 +30,7 @@
 - 锁被占时库侧有界重试：锁失败不永久放弃别的角色，也不无限轮询；
 - 库接线：无戳旧版产物不采纳（回退 WebM，不冻结）、源换版后旧世代立即失效、
   后台供给转出新世代后 rescan 采纳、有待清扫世代或回朝旧账时也拉 worker；
-- 编码档位与供给范围：**全部 clip 统一一档**（Q70 + 白底反解，encoder 串比对进
+- 编码档位与供给范围：**全部 clip 统一一档**（无损 + 白底反解，encoder 串比对进
   采纳闸门）；改档前的「热集无损 / 冷集 Q80」世代一律不采纳并重新进待转清单
   （迁移路径：回退 WebM 播放 + 后台按新档重新供给）；供给范围 = 热集 + random +
   events，供给序热集 → events → random；冷集不再换档；
@@ -113,11 +113,21 @@ def _make_pack(tmp_path: Path, folders: dict[str, list[str]]) -> tuple[Path, Pat
     return videos, tmp_path / "frameseq"
 
 
+#: 改档之前真实写进过 meta 的档位串：这些产物必须一律不采纳
+OLD_ENCODERS = (
+    "libwebp lossless (bgra straight)",
+    "libwebp lossy q80 (bgra straight)",
+    "libwebp lossy q70 (bgra straight, unblend-white)",
+    "libwebp lossy q70 (bgra straight, unblend-white-v3)",
+    "libwebp lossy q70 (bgra straight, unblend-white-v5)",
+)
+
+
 def _meta(webm: Path, frames: int, *, stamp: str | None = None,
           encoder: str | None = None) -> dict:
     """带源身份戳的 meta（缺 stamp 参数则现算当前源的 sha256）。
 
-    默认写**当前档**的 encoder 串与反解标记（Q70 + 白底反解）——档位是采纳条件的
+    默认写**当前档**的 encoder 串与反解标记——档位是采纳条件的
     一部分，写错档的夹具等于造一份不可采纳的产物。
     """
     return {
@@ -186,7 +196,7 @@ def _stamped(webm: Path, videos: Path, frameseq: Path, *, frames: int = FRAME_CO
              blob: bytes = b"webp", encoder: str | None = None) -> Path:
     """按产品命名契约落一个「当前源」的可用世代目录（f_*.webp + 带戳 meta）。
 
-    encoder 默认写**当前档**串（Q70 + 白底反解）——档位是采纳条件的一部分，写错档
+    encoder 默认写**当前档**串——档位是采纳条件的一部分，写错档
     的夹具等于造一份不可采纳的产物；``encoder`` 可显式传旧档串去验迁移路径。
     """
     out_dir = fp.clip_out_dir(webm, videos, frameseq)
@@ -208,7 +218,7 @@ def _legacy_dir(webm: Path, videos: Path, frameseq: Path, *,
     if meta:
         (out_dir / "meta.json").write_text(
             json.dumps({"fps": 24.0, "source": Path(webm).name, "frames": frames,
-                        "encoder": fp.LEGACY_ENCODER_DESCS[0]}), encoding="utf-8")
+                        "encoder": OLD_ENCODERS[0]}), encoding="utf-8")
     return out_dir
 
 
@@ -1108,7 +1118,7 @@ def test_provision_once_stops_after_session_ending(tmp_path, monkeypatch):
     那一段**在阶段二立刻停手**（半成品丢弃，不在关机窗口里再烧一遍反解+编码）。
 
     改两段式之前，这一轮会把阶段一已跑完的那段发布出去（闸门管的是"不再起新的活"）；
-    现在阶段一之后还有一段秒级的 Python 工作（逐帧反解 + Q70 重编码），关机窗口里
+    现在阶段一之后还有一段秒级的 Python 工作（逐帧反解 + 无损重编码），关机窗口里
     必须连它也停住——所以这一段被丢弃（``skipped``），下次启动按需重转。「不再起新活」
     的部分照旧：第二个 clip 连 ffmpeg 都不派生。
     """
@@ -1570,7 +1580,7 @@ def test_library_rejects_v3_generation_and_adopts_v5(tmp_path, monkeypatch):
     videos, frameseq = _make_pack(tmp_path, {"idle": ["x.webm"]})
     webm = videos / "idle" / "x.webm"
     v3_encoder = "libwebp lossy q70 (bgra straight, unblend-white-v3)"
-    assert v3_encoder in fp.LEGACY_ENCODER_DESCS
+    assert v3_encoder in OLD_ENCODERS
     gen = fp.clip_out_dir(webm, videos, frameseq)
     _write_frames(gen, FRAME_COUNT)
     (gen / "meta.json").write_text(json.dumps({
@@ -1652,7 +1662,7 @@ def test_maybe_provision_then_rescan_switches_new_clip(tmp_path, monkeypatch):
     """端到端：延迟触发 → 后台转换 → 完成回调 rescan → 新 clip 走帧序列。
 
     这里源已换版（旧世代过期），因此转换同时证明「过期世代不会被拿来蒙混」；
-    范围内的冷集（random）这一轮一起转（有损档）——不再是"冷集仍走 webm"。
+    范围内的冷集（random）这一轮一起转。
     """
     videos, frameseq = _make_pack(
         tmp_path, {"idle": ["x.webm"], "random": ["r.webm"]})
@@ -1704,13 +1714,141 @@ def test_upgrade_round_provisions_one_clip_and_rescans(tmp_path, monkeypatch):
         lib.shutdown()
 
 
-def test_lock_contention_does_not_permanently_abandon_other_library(tmp_path, monkeypatch):
-    """锁被占（另一实例 / 同进程先拿到的库）：有界重试——锁一松开立刻补上。
+def _record_workers(monkeypatch) -> list:
+    """记下本用例里真正建出来的供给线程（一个线程 = 一轮供给）。"""
+    created: list = []
+    real_worker = fp.FrameseqProvisionWorker
 
-    三宠三库在同一个素材根上各自排期，QLockFile 只有先到的能跑；而库的首跑入口
-    ``maybe_provision_frameseq`` 每库一个进程只排一次。没有重试，另外那些角色在
-    这次启动里就再也不会供给（审计口径："锁失败永久放弃别的角色"）。
+    class _RecordingWorker(real_worker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            created.append(self)
+
+    monkeypatch.setattr(fp, "FrameseqProvisionWorker", _RecordingWorker)
+    return created
+
+
+def _block_on_clip(monkeypatch, blocked: str) -> tuple[threading.Event, threading.Event]:
+    """桩 ffmpeg：转到 ``blocked`` 这段就卡住，直到进程被 terminate；其余照常转。
+
+    返回 ``(已卡住, 已终止)`` 两个事件。终止之后再转这一段不再卡。
     """
+    _install_fake_ffmpeg(monkeypatch)
+    normal_popen = fp._popen
+    started, terminated = threading.Event(), threading.Event()
+
+    def _popen(argv, **kwargs):
+        name = Path(argv[argv.index("-i") + 1]).stem
+        if name != blocked or terminated.is_set():
+            return normal_popen(argv, **kwargs)
+        started.set()
+        return _GatedConvertProc(terminated)
+
+    monkeypatch.setattr(fp, "_popen", _popen)
+    return started, terminated
+
+
+def test_sibling_libraries_share_one_provision_round(tmp_path, monkeypatch):
+    """同一角色开几条鱼都只跑一轮供给，每条鱼都认得新转出来的帧序列。"""
+    videos, _frameseq = _make_pack(
+        tmp_path, {"idle": ["x.webm"], "random": ["r.webm"]})
+    _light_clips(monkeypatch)
+    monkeypatch.setattr(fp, "PROVISION_DELAY_MS", 0)
+    monkeypatch.setattr(fp, "PROVISION_LOCK_RETRY_DELAY_MS", 1)
+    calls = _install_fake_ffmpeg(monkeypatch)
+    created = _record_workers(monkeypatch)
+    libs = [MovieLibrary(asset_dir=videos, prewarm_enabled=False) for _ in range(3)]
+    # 另一个角色 id 指着同一套素材：不共享映射对象，照样要学到新世代
+    libs.append(MovieLibrary(character_id="other", asset_dir=videos, prewarm_enabled=False))
+    try:
+        assert libs[3]._frameseq_dirs is not libs[0]._frameseq_dirs
+        for lib in libs:
+            lib.maybe_provision_frameseq()
+        _pump_until(lambda: all(set(lib._frameseq_dirs) == {"x", "r"} for lib in libs))
+        late = MovieLibrary(asset_dir=videos, prewarm_enabled=False)   # 之后才出现的鱼
+        libs.append(late)
+        late.maybe_provision_frameseq()
+        _pump_events(0.3)
+        assert len(created) == 1
+        assert len(calls) == 2
+        assert set(late._frameseq_dirs) == {"x", "r"}
+    finally:
+        for lib in libs:
+            lib.shutdown()
+
+
+def test_provision_moves_to_sibling_when_owner_leaves(tmp_path, monkeypatch):
+    """负责供给的鱼中途离开：另一条接着转；离开前已转好的那段也要进映射。"""
+    videos, _frameseq = _make_pack(tmp_path, {"idle": ["x.webm", "y.webm"]})
+    _light_clips(monkeypatch)
+    monkeypatch.setattr(fp, "PROVISION_DELAY_MS", 0)
+    started, terminated = _block_on_clip(monkeypatch, "y")
+    created = _record_workers(monkeypatch)
+    owner = MovieLibrary(asset_dir=videos, prewarm_enabled=False)
+    heir = MovieLibrary(asset_dir=videos, prewarm_enabled=False)
+    try:
+        owner.maybe_provision_frameseq()
+        heir.maybe_provision_frameseq()
+        _pump_until(started.is_set)                     # x 已转好，卡在 y
+        monkeypatch.setattr(fp, "ffmpeg_exe", lambda: None)   # 接手的一轮自己转不出新的
+        owner.shutdown()
+        _pump_until(lambda: set(heir._frameseq_dirs) == {"x"})
+        assert len(created) == 2
+    finally:
+        terminated.set()
+        owner.shutdown()
+        heir.shutdown()
+
+
+def test_provision_restarts_after_cancelled_session_end(tmp_path, monkeypatch):
+    """关机被取消：再次请求供给时从头排期，不因为上一轮被停掉就永久不转。"""
+    videos, _frameseq = _make_pack(tmp_path, {"idle": ["x.webm", "y.webm"]})
+    _light_clips(monkeypatch)
+    monkeypatch.setattr(fp, "PROVISION_DELAY_MS", 0)
+    started, terminated = _block_on_clip(monkeypatch, "y")
+    lib = MovieLibrary(asset_dir=videos, prewarm_enabled=False)
+    try:
+        lib.maybe_provision_frameseq()
+        _pump_until(started.is_set)
+        set_session_ending(True)
+        lib.stop_all_clips()                            # 会话结束入口：取消在飞的一轮
+        lib.maybe_provision_frameseq()                  # 关机期间：不排期
+        _pump_events(0.1)
+        assert lib._frameseq_worker is None
+
+        set_session_ending(False)
+        lib.maybe_provision_frameseq()
+        _pump_until(lambda: set(lib._frameseq_dirs) == {"x", "y"})
+    finally:
+        set_session_ending(False)
+        terminated.set()
+        lib.shutdown()
+
+
+def test_provision_restarts_when_session_end_stopped_it_early(tmp_path, monkeypatch):
+    """闸门自己让一轮提前收手（没走取消）时，同样不算"本进程已经跑过"。"""
+    videos, _frameseq = _make_pack(tmp_path, {"idle": ["x.webm"]})
+    _light_clips(monkeypatch)
+    monkeypatch.setattr(fp, "PROVISION_DELAY_MS", 0)
+    calls = _install_fake_ffmpeg(monkeypatch)
+    created = _record_workers(monkeypatch)
+    lib = MovieLibrary(asset_dir=videos, prewarm_enabled=False)
+    try:
+        lib.maybe_provision_frameseq()
+        set_session_ending(True)                        # 排期已在途，线程起来就撞上闸门
+        _pump_until(lambda: bool(created) and lib._frameseq_worker is None)
+        assert calls == []
+
+        set_session_ending(False)
+        lib.maybe_provision_frameseq()
+        _pump_until(lambda: set(lib._frameseq_dirs) == {"x"})
+    finally:
+        set_session_ending(False)
+        lib.shutdown()
+
+
+def test_lock_contention_held_elsewhere_is_retried(tmp_path, monkeypatch):
+    """锁被另一个进程占着：有界重试，锁一松开就补上；对方转好的也要重扫进来。"""
     videos, frameseq = _make_pack(tmp_path, {"idle": ["x.webm"]})
     frameseq.mkdir(parents=True, exist_ok=True)
     _light_clips(monkeypatch)
@@ -1765,7 +1903,7 @@ def test_complete_hot_set_still_provisions_cold_set(tmp_path, monkeypatch):
     """热集已完整不等于"无事可做"：random/events 也在供给范围内，照样转。
 
     旧行为只转热集、冷集保留 webm（"热集已完整 → 静默 no-op"）。现在供给范围是
-    热集 + random + events（冷集走有损 Q80），所以完整热集下这一轮仍要起 worker 转
+    热集 + random + events，所以完整热集下这一轮仍要起 worker 转
     random 那个 clip；已完整的 idle 不重复编码，worker 收尾 rescan 后新 clip 采纳。
     """
     videos, frameseq = _make_pack(
@@ -2256,6 +2394,33 @@ def test_tools_shell_delegates_to_core():
     assert shell.HOT_FOLDERS == fp.HOT_FOLDERS
 
 
+def test_tools_shell_refuses_while_the_pet_is_converting(tmp_path, monkeypatch, capsys):
+    """桌宠正在转（占着同一把锁）时命令行工具不动手：两边一起写会互相清半成品。"""
+    import tools.convert_frameseq as shell
+
+    monkeypatch.setattr(shell, "REPO_ROOT", tmp_path)
+    videos = tmp_path / "assets" / "characters" / "x" / "videos"
+    (videos / "idle").mkdir(parents=True)
+    (videos / "idle" / "a.webm").write_bytes(b"webm")
+    frameseq = videos.parent / "frameseq"
+    frameseq.mkdir()
+    calls = _install_fake_ffmpeg(monkeypatch)
+    monkeypatch.setattr(fp, "ffmpeg_exe", lambda: "fake-ffmpeg")
+    monkeypatch.setattr(sys, "argv", ["convert_frameseq.py", "--character", "x"])
+    held = QLockFile(str(frameseq / fp.LOCK_NAME))
+    assert held.tryLock(0) is True
+    try:
+        assert shell.main() == 1
+        assert "正在写这个目录" in capsys.readouterr().err
+        assert calls == []
+    finally:
+        held.unlock()
+    assert shell.main() == 0             # 锁松开后照常转，自己转完也不留锁
+    assert len(calls) == 1
+    assert held.tryLock(0) is True
+    held.unlock()
+
+
 def test_tools_shell_idempotent_and_exit_codes(tmp_path, monkeypatch, capsys):
     """CLI 幂等与退出码不变：完成热集 → 新转 0 / 退出 0；角色缺失 → 退出 1。"""
     import tools.convert_frameseq as shell
@@ -2284,7 +2449,7 @@ def test_tools_shell_idempotent_and_exit_codes(tmp_path, monkeypatch, capsys):
     assert "没有匹配目录的 webm" in capsys.readouterr().err
 
 
-# ------------------- R2：有损档（random/events）+ 递归扫描 + 磁盘准入 + GUI 线程减负
+# ------------------- R2：冷集（random/events）+ 递归扫描 + 磁盘准入 + GUI 线程减负
 def _argv_for(calls: list, webm: Path) -> list[str]:
     """桩进程里属于这个源 webm 的那次转换 argv。"""
     for proc in calls:
@@ -2294,7 +2459,7 @@ def _argv_for(calls: list, webm: Path) -> list[str]:
 
 
 def _expected_tail(webm: Path, videos: Path, frameseq: Path) -> list[str]:
-    """阶段一 argv 的固定尾段：**永远无损**（有损在阶段二），一项都不许动。"""
+    """阶段一 argv 的固定尾段：**永远无损**，一项都不许动。"""
     out_dir = fp.clip_out_dir(webm, videos, frameseq)
     return ["-nostdin", "-v", "error", "-y",
             "-c:v", "libvpx-vp9", "-i", str(webm),
@@ -2303,52 +2468,32 @@ def _expected_tail(webm: Path, videos: Path, frameseq: Path) -> list[str]:
 
 
 def test_encoder_strings_are_frozen():
-    """档位常量冻结：新串一档到底，旧档串只作历史识别（绝不写进 meta）。
-
-    ``white → white-v3 → white-v5`` 都是**像素级**的改档（v2 的产物在深色角色边缘
-    留着白边；v3 的产物铺着一整块 ``a == 1`` 的底板），所以 v2/v3 的串与更早两档
-    并列进 ``LEGACY_ENCODER_DESCS``：它们的产物按既有迁移机制自动不采纳、后台按
-    v5 重供，绝不与 v5 混用。**v4 不是档**：镂空还原（``HOLE_RESTORE_ENABLED``）
-    从未启用，档号直接落到 v5。
-    """
-    assert fp.LOSSY_FOLDERS == ("random", "events")
+    """档位常量冻结：动了它们，所有人的帧序列都要整套重转。"""
     assert fp.ENCODER_DESC == "libwebp lossless (bgra straight, unblend-white-v6)"
     assert fp.UNBLEND_MARK == "white-v6"
-    # v6 起运行编码层必须位精确：无损 + exact（exact 是"透明区 RGB 不被改写"的前提）
+    # 必须位精确：无损 + exact（exact 是"透明区 RGB 不被改写"的前提）
     assert fp.WEBP_LOSSLESS is True
     assert fp.WEBP_EXACT is True
-    assert not hasattr(fp, "WEBP_QUALITY"), "有损档位常量应已移除，避免有人再挂回去"
-    assert fp.LEGACY_ENCODER_DESCS == (
-        "libwebp lossless (bgra straight)",
-        "libwebp lossy q80 (bgra straight)",
-        "libwebp lossy q70 (bgra straight, unblend-white)",
-        "libwebp lossy q70 (bgra straight, unblend-white-v3)",
-        "libwebp lossy q70 (bgra straight, unblend-white-v5)",
-    )
-    assert fp.ENCODER_DESC not in fp.LEGACY_ENCODER_DESCS
-    # 反解 v3 的三个可调常量（依据见模块注释）+ v5 清掉的 alpha 值
+    assert fp.ENCODER_DESC not in OLD_ENCODERS
+    # 反解的可调常量（依据见模块注释）
     assert (fp.UNBLEND_EXCESS_LUMA, fp.UNBLEND_PULL_MAX_ALPHA,
             fp.UNBLEND_ERODE_PX) == (30, 128, 1)
     assert fp.FAINT_ALPHA == 1
-    # 镂空还原仍挂起（v5 里没有它；开启要另行换档）
-    assert fp.HOLE_RESTORE_ENABLED is False
 
 
 def test_scope_follows_first_level_folder(tmp_path):
-    """供给范围由 webm 相对 videos_dir 的第一级目录决定；冷集不再换档。"""
-    videos, _ = _make_pack(tmp_path, {"idle": ["a.webm"], "random": ["r.webm"],
-                                      "events": ["balance/e.webm"]})
-    assert fp.is_lossy_clip(videos / "idle" / "a.webm", videos) is False
-    assert fp.is_lossy_clip(videos / "random" / "r.webm", videos) is True
-    assert fp.is_lossy_clip(videos / "events" / "balance" / "e.webm", videos) is True
-    assert set(fp.SUPPLY_FOLDERS) == set(fp.HOT_FOLDERS) | set(fp.LOSSY_FOLDERS)
+    """供给范围由 webm 相对 videos_dir 的第一级目录决定（热集 + random + events）。"""
+    videos, frameseq = _make_pack(tmp_path, {
+        "idle": ["a.webm"], "random": ["r.webm"], "events": ["balance/e.webm"],
+        "extras": ["z.webm"]})
+    planned = [webm.name for webm, _out in fp.plan_clips(videos, frameseq)]
+    assert planned == ["a.webm", "e.webm", "r.webm"]
 
 
 def test_all_folders_share_one_lossless_stage_one_argv(tmp_path, monkeypatch):
     """热集与冷集的**阶段一** argv 完全一致（都是一趟无损抓帧）。
 
-    改档（W1/W2）后档位不再由目录决定：三条 clip 的 argv 必须逐项相同，冷集参数
-    只留给阶段二（Q70 + 反解）。
+    档位不由目录决定：三条 clip 的 argv 必须逐项相同。
     """
     videos, frameseq = _make_pack(tmp_path, {
         "idle": ["a.webm"], "random": ["r.webm"], "events": ["balance/e.webm"]})
@@ -2365,24 +2510,6 @@ def test_all_folders_share_one_lossless_stage_one_argv(tmp_path, monkeypatch):
         assert "-quality" not in tail
 
 
-def test_convert_clip_lossy_flag_is_inert_and_meta_is_single_tier(
-        tmp_path, monkeypatch):
-    """``convert_clip(lossy=True)`` 只作兼容参数：argv/meta 与不带它时一模一样。"""
-    videos, frameseq = _make_pack(tmp_path, {"random": ["r.webm"]})
-    webm = videos / "random" / "r.webm"
-    out_dir = fp.clip_out_dir(webm, videos, frameseq)
-    calls = _install_fake_ffmpeg(monkeypatch)
-
-    assert fp.convert_clip(webm, out_dir, exe="fake-ffmpeg", lossy=True) == (True, "")
-    argv = calls[0].argv
-    assert argv[argv.index("-lossless") + 1] == "1"
-    assert "-quality" not in argv
-    meta = json.loads((out_dir / "meta.json").read_text(encoding="utf-8"))
-    assert meta["encoder"] == fp.ENCODER_DESC
-    assert meta["unblend"] == fp.UNBLEND_MARK
-    assert fp.current_generation(webm, videos, frameseq) == out_dir
-
-
 def test_legacy_encoder_generations_are_not_adopted_and_are_replanned(tmp_path):
     """改档迁移路径：旧的「热集无损 / 冷集 Q80」世代一律不采纳，并重新进待转清单。
 
@@ -2394,9 +2521,9 @@ def test_legacy_encoder_generations_are_not_adopted_and_are_replanned(tmp_path):
     hot = videos / "idle" / "a.webm"
     lossy = videos / "random" / "r.webm"
     hot_gen = _stamped(hot, videos, frameseq,
-                       encoder=fp.LEGACY_ENCODER_DESCS[0])       # 旧热集：无损串
+                       encoder=OLD_ENCODERS[0])       # 旧热集：无损串
     cold_gen = _stamped(lossy, videos, frameseq,
-                        encoder=fp.LEGACY_ENCODER_DESCS[1])      # 旧冷集：Q80 串
+                        encoder=OLD_ENCODERS[1])      # 旧冷集：Q80 串
 
     assert fp.is_complete(hot_gen) is True    # 身份 + 帧数自洽（档位不在此判）
     assert fp.is_complete(cold_gen) is True
@@ -2405,7 +2532,7 @@ def test_legacy_encoder_generations_are_not_adopted_and_are_replanned(tmp_path):
     assert sorted(w.name for w, _ in fp.plan_clips(videos, frameseq)) == [
         "a.webm", "r.webm"]
 
-    # 换成当前档串（Q70 + 反解）即刻可采纳
+    # 换成当前档串即刻可采纳
     for webm, gen in ((hot, hot_gen), (lossy, cold_gen)):
         (gen / "meta.json").write_text(
             json.dumps(_meta(webm, FRAME_COUNT)), encoding="utf-8")
@@ -2443,7 +2570,7 @@ def test_v2_unblend_generation_is_not_adopted_and_replans(tmp_path):
     ``ENCODER_DESC`` ⇒ 回退 WebM 播放 + 后台按 v3 重供；v3 串的世代照常采纳。
     """
     v2_desc = "libwebp lossy q70 (bgra straight, unblend-white)"
-    assert v2_desc in fp.LEGACY_ENCODER_DESCS and v2_desc != fp.ENCODER_DESC
+    assert v2_desc in OLD_ENCODERS and v2_desc != fp.ENCODER_DESC
     videos, frameseq = _make_pack(tmp_path, {"idle": ["a.webm"]})
     webm = videos / "idle" / "a.webm"
     gen = _stamped(webm, videos, frameseq, encoder=v2_desc)
@@ -2469,7 +2596,7 @@ def test_mismatched_encoder_generation_is_reencoded(tmp_path, monkeypatch):
     out_dir = fp.clip_out_dir(webm, videos, frameseq)
     _write_frames(out_dir)
     (out_dir / "meta.json").write_text(json.dumps(
-        _meta(webm, FRAME_COUNT, encoder=fp.LEGACY_ENCODER_DESCS[1])),
+        _meta(webm, FRAME_COUNT, encoder=OLD_ENCODERS[1])),
         encoding="utf-8")
     calls = _install_fake_ffmpeg(monkeypatch)
 
@@ -2658,7 +2785,7 @@ def test_idle_round_marks_report_and_does_not_rescan(tmp_path, monkeypatch):
         lib.shutdown()
 
 
-# ================= W1/W2：两段式管线（无损抓帧 → 逐帧白底反解 + Q70）=================
+# ================= W1/W2：两段式管线（无损抓帧 → 逐帧白底反解 + 无损重编码）=================
 def _tmp_dir_of(out_dir: Path) -> Path:
     return out_dir.with_name(out_dir.name + fp.TMP_SUFFIX)
 
@@ -2675,7 +2802,7 @@ def _read_frames(out_dir: Path) -> list[tuple[int, int, int, int]]:
 def _webp_is_lossless(path: Path) -> bool:
     """RIFF 容器里的编码 chunk 是不是无损（``VP8L`` = 无损，``VP8X``/``VP8 `` = 有损）。
 
-    这是"阶段二真的把每一帧重编成了 Q70"的**机器可查**证据：只看文件头四个字节，
+    这是"产物没有被有损编码动过"的**机器可查**证据：只看文件头四个字节，
     不依赖体积或 PSNR 这类会被内容影响的旁证。
     """
     return path.read_bytes()[12:16] == b"VP8L"
@@ -2711,7 +2838,7 @@ def test_two_stage_call_order_and_lossless_stage_one(tmp_path, monkeypatch):
     assert seen["stage1_done"] == 1                  # 阶段一已经跑完
     assert seen["published"] is False                 # 发布在阶段二之后
     assert out_dir.is_dir() and _tmp_dir_of(out_dir).exists() is False
-    # 阶段一 = 无损（有损只在阶段二）
+    # 阶段一 = 无损
     argv = calls[0].argv
     assert argv[argv.index("-lossless") + 1] == "1"
     assert "-quality" not in argv
@@ -2772,10 +2899,8 @@ def test_published_frames_keep_alpha_and_move_towards_character_color(
     软白边靠它压掉）。契约收窄成两条可判定的性质：**alpha 只降不升**，且**邻域全是
     不透明像素的像素保持 255**（微缩只啃边界，不伤内部）。
 
-    RGB 不做逐位断言：阶段二是 Q70 **有损**编码，小夹具上的量化噪声本来就到几十
-    个色阶（8×8 实测最坏 ≈45）——精确口径留在纯函数单测里。这里断言的是有损编码
-    改不了的两件事：alpha 的方向性、白底污染的方向被纠正（反解值比白底混合存值更
-    靠近角色色，两者相差 ≈90 色阶，噪声吃不掉这个差）。
+    RGB 的精确口径留在纯函数单测里；这里断言两件事：alpha 的方向性、白底污染的方向
+    被纠正（反解值比白底混合存值更靠近角色色）。
     """
     videos, frameseq = _make_pack(tmp_path, {"idle": ["a.webm"]})
     webm = videos / "idle" / "a.webm"
@@ -2853,7 +2978,7 @@ def test_stage_two_structural_failure_discards_scratch_and_reports(
     """整段进不了阶段二 ⇒ 半成品清干净、目标不落地、按失败返回（假 meta 绝不发布）。
 
     结构失败（Pillow/ImageMath 不可用）与"单帧坏掉"是两回事：前者意味着这一轮
-    根本没产出**当前档**的帧，发布一份写着 Q70 + 反解的 meta 就是假凭证。
+    根本没产出**当前档**的帧，发布一份写着当前档的 meta 就是假凭证。
     """
     videos, frameseq = _make_pack(tmp_path, {"idle": ["a.webm"]})
     webm = videos / "idle" / "a.webm"
@@ -2912,7 +3037,7 @@ def test_upgrade_round_reprovisions_when_only_legacy_tier_generation_exists(
     videos, frameseq = _make_pack(tmp_path, {"idle": ["x.webm"]})
     webm = videos / "idle" / "x.webm"
     old_gen = _stamped(webm, videos, frameseq,
-                       encoder=fp.LEGACY_ENCODER_DESCS[0])
+                       encoder=OLD_ENCODERS[0])
     _light_clips(monkeypatch)
     monkeypatch.setattr(fp, "PROVISION_DELAY_MS", 0)
     calls = _install_fake_ffmpeg(monkeypatch)

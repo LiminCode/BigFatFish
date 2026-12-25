@@ -224,7 +224,7 @@ class PetInstance:
         lib.schedule_high_priority_warm()
         lib.schedule_low_priority_warm()
         # 首跑帧序列自动供给（B 档）：延迟 5s 后台低优转热集，静默 no-op 兜底
-        getattr(lib, 'maybe_provision_frameseq', lambda: None)()
+        lib.maybe_provision_frameseq()
         logging.info('素材加载完成：%s %d 段动画', character_id, len(lib.names()))
         return lib
 

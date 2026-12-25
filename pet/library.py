@@ -7,7 +7,7 @@ Media library —— 多形象，自动识别 webm / gif。
 - 也支持外部扩展目录（exe 同目录/用户数据目录下的 characters/<id>/videos）
 - 如果目录里是 *.webm 则用 WebMClip；如果是 *.gif 则用 GifClip
 
-对外保持与窗口层一致的形状：
+对外保持与显示层一致的形状：
 - movie(name) -> clip object
 - movies() -> name -> clip mapping
 - frames(name) / duration(name)（秒）
@@ -80,6 +80,27 @@ def reap_orphan_provision_workers() -> int:
     return len(done)
 
 
+class _ProvisionRun:
+    """一个帧序列根在本进程里的供给状态（只在 GUI 线程读写）。
+
+    同一角色开几条鱼，素材和帧序列根都是同一份：只由一个库负责跑一轮，跑完本进程
+    不再起第二轮。负责的库中途离开，或那一轮被会话结束停掉，就放手让别人（或它
+    自己之后）重新认领。
+    """
+
+    __slots__ = ('owner', 'done', 'rescan_due')
+
+    def __init__(self) -> None:
+        self.owner: "weakref.ref[MovieLibrary] | None" = None   # 正在负责的库
+        self.done = False
+        # 磁盘上可能多了本进程还不知道的世代（上一轮没跑完就停了 / 另一个进程在转）：
+        # 下一轮收尾必须重扫，哪怕它自己一段也没转
+        self.rescan_due = False
+
+
+_PROVISION_RUNS: dict[str, _ProvisionRun] = {}
+
+
 # QMovie 播放速度补偿（%）：GIF 路线使用，校准 QMovie 偏慢问题
 PLAYBACK_SPEED = 120
 
@@ -96,7 +117,6 @@ class GifClip(QObject):
 
     frameChanged = Signal(int)
     finished = Signal()
-    errorOccurred = Signal(str)
 
     def __init__(self, path: Path, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -106,7 +126,6 @@ class GifClip(QObject):
         self._movie.setSpeed(PLAYBACK_SPEED)
         self._movie.frameChanged.connect(self._on_frame_changed)
         self._movie.finished.connect(self.finished)
-        self._movie.error.connect(lambda err: self.errorOccurred.emit(str(err)))
         self._frame_count = 0
         self.playback_speed = 1.0
         self._movie.jumpToFrame(0)
@@ -310,11 +329,10 @@ class MovieLibrary(QObject):
         self._low_warm_in_flight = False
         self._warm_state_lock = threading.Lock()  # 保护在飞标志与完成标志
         self._shutdown = False
-        # 首跑帧序列供给（B 档）：排期幂等标志 + library 拥有的供给线程句柄
+        # 首跑帧序列供给（B 档）：本库请求过供给没有（决定能不能接手别的库留下的一轮）、
+        # 本库正在跑的供给线程、锁被另一个进程占着时已重试的次数
         self._frameseq_provision_requested = False
         self._frameseq_worker = None
-        # 锁被占时的有界重试计数（见 _retry_frameseq_provision_after_lock）：三宠三库
-        # 抢同一把素材根锁，抢不到的那个若就此收手就再也不会供给。
         self._frameseq_lock_retries = 0
         # 非播放中 clip 的残留帧回收（内存瘦身第一刀）：低频兜底定时器，随
         # 低优先级预热排期开、随隐藏/关闭停（见 pause_warm / shutdown）。
@@ -546,7 +564,7 @@ class MovieLibrary(QObject):
         都要调一次 build_categories，此前每次都重算）。返回浅拷贝——调用方
         （含测试）可以随便改，不会污染共享的那份。
         """
-        shared = getattr(self, '_shared', None)
+        shared = self._shared
         if shared is not None:
             high, low = shared.priority
             return list(high), list(low)
@@ -709,7 +727,10 @@ class MovieLibrary(QObject):
             return
         self._prewarm_enabled = enabled
         if not enabled:
+            trimming = self._idle_trim_timer.isActive()
             self.pause_warm()
+            if trimming:
+                self._idle_trim_timer.start()   # 回收管的是内存，不随预热一起关
         elif visible is not False:
             self._warm_paused = False
             self.schedule_high_priority_warm()
@@ -760,6 +781,8 @@ class MovieLibrary(QObject):
         worker, self._frameseq_worker = self._frameseq_worker, None
         if worker is None:
             return True
+        self._provision_run().rescan_due = True   # 停下之前可能已经转好了几段
+        self._release_provision()
         try:
             worker.cancel()
         except Exception:
@@ -809,7 +832,10 @@ class MovieLibrary(QObject):
         self._hand_off_shared_warm()
         # 首跑供给线程：取消 + 有界等待（口径与超时兜底见
         # cancel_frameseq_provision——关机/切角色窗口里绝不留下不受控的重编码进程）。
+        owned = self._owns_provision()
         self.cancel_frameseq_provision()
+        if owned:
+            self._hand_off_provision()
         for clip in tuple(self._movies.values()):
             try:
                 # close() 优先（FrameSeqClip：stop + worker 退役留引用）——它的
@@ -839,7 +865,7 @@ class MovieLibrary(QObject):
         （主宠退出 → 子宠被提升为主）时若直接丢令牌，同角色素材就再没人预热了。
         这里显式交接给第一个活着的兄弟库（它下一拍照既有 2s 延迟补跑）。
         """
-        shared = getattr(self, '_shared', None)
+        shared = self._shared
         if shared is None or not shared.is_warm_owner(self):
             return
         shared.release_warm_owner(self)
@@ -870,16 +896,13 @@ class MovieLibrary(QObject):
         责任：责任持有者退出后（_hand_off_shared_warm 交出的令牌）本库随下一次
         隐藏/恢复即接手，不必额外轮询。
         """
+        # 池级残留回收随隐藏/恢复成对（与 schedule_low_priority_warm 同款判断）：
+        # pause_warm 停掉它，恢复显示时这里必须重启，否则首次隐藏后就再也没有回收。
+        # 它管的是本库自己的内存，与预热开没开、责任在谁手里都无关，故放在各处早退之前。
+        self._start_idle_trim()
         if not self._prewarm_enabled:
             return  # Phase 2：动画预热关闭时，隐藏/恢复都不再自动拉起预热
         self._warm_paused = False
-        # 池级残留回收随隐藏/恢复成对（与 schedule_low_priority_warm 同款判断）：
-        # pause_warm 停掉它，恢复显示时这里必须重启——它的唯一启动点在建库/角色
-        # 交接的那次排期，不在这里补上就是"首次隐藏后终身停摆"，已停播 clip 的
-        # 残留解码帧再无人回收。兄弟库照样重启：回收管的是本库自己的内存，
-        # 与预热责任在谁手里无关（故放在 _warm_peer 早退之前）。
-        if not self._idle_trim_timer.isActive():
-            self._idle_trim_timer.start()
         self._warm_peer = not self.claim_shared_warm()
         if self._warm_peer:
             return
@@ -997,7 +1020,8 @@ class MovieLibrary(QObject):
                     self._warm_objects(
                         clips, 1,
                         generation=generation,
-                        cancelled=lambda: self._warm_paused or generation != self._warm_generation,
+                        cancelled=lambda: (self._warm_paused or session_ending()
+                                           or generation != self._warm_generation),
                         include_frames=(self._prewarm_policy == "full"),
                     )
                 finally:
@@ -1008,6 +1032,7 @@ class MovieLibrary(QObject):
                     with self._warm_state_lock:
                         self._low_first_frames_done = (
                             not self._warm_paused
+                            and not session_ending()
                             and generation == self._warm_generation
                         )
                         self._low_warm_in_flight = False
@@ -1033,7 +1058,7 @@ class MovieLibrary(QObject):
         避免完成标志被旧批次置 False 后无人再排期（去重保证不会双批并发）。
         """
         try:
-            if self._warm_paused or not self._prewarm_enabled:
+            if self._warm_paused or not self._prewarm_enabled or session_ending():
                 return
             if self._warm_peer:
                 return  # 兄弟库：本批不由本库跑，没有"批次未完成"要补
@@ -1070,16 +1095,18 @@ class MovieLibrary(QObject):
         预热由预热责任持有者跑一次就够（素材相同、结果相同），兄弟库重复跑只是
         白建一整套 clip 对象再白预热一遍。池级残留回收照旧开——它管的是内存。
         """
+        self._start_idle_trim()   # 预热关着（省电模式）也要回收
         if not self._prewarm_enabled:
             return
         self._warm_peer = not self.claim_shared_warm()
         if not self._warm_peer:
             self._low_warm_timer.start()
-        # 预热排期即代表进程进入"会反复切换动画"的常态：启动池级残留回收。
+
+    # ------------------------------------------------------------------ 池级回收
+    def _start_idle_trim(self) -> None:
         if not self._idle_trim_timer.isActive():
             self._idle_trim_timer.start()
 
-    # ------------------------------------------------------------------ 池级回收
     def _on_idle_trim(self) -> None:
         """定时器槽：低频兜底回收（异常绝不逃逸到 Qt 事件循环）。"""
         try:
@@ -1157,9 +1184,8 @@ class MovieLibrary(QObject):
         逐 clip 兜异常：半销毁（C++ 侧已删）或 stop() 抛错的 clip 不得阻断其余
         clip 的收口，本路径必须尽力而为。
 
-        首跑供给线程一并取消（``cancel_frameseq_provision``）：本方法是**两条拓扑
-        唯一的会话结束入口**（legacy 由 ``AppShell._on_session_end`` 逐窗调、overlay
-        由 ``OverlayShell._on_session_end`` 逐库调），只停 clip 不取消它，关机窗口里
+        首跑供给线程一并取消（``cancel_frameseq_provision``）：本方法是**会话结束的
+        唯一入口**（``OverlayShell._on_session_end`` 逐库调），只停 clip 不取消它，关机窗口里
         那个线程照样能派生转换 ffmpeg——issue #111 要挡的正是这种派生。取消 = 置谓词
         + terminate 在飞进程 + 有界等待：正常毫秒级返回（取消被响应时线程当场退出），
         最坏受 2s 上界约束；真卡住的那个由 ``cancel_frameseq_provision`` 的孤儿兜底
@@ -1185,9 +1211,8 @@ class MovieLibrary(QObject):
         深层目录的世代目录同样在映射内（扫描递归到任意深度）。采纳前按当前源重算
         sha256 比对（``current_generation``，与生产者共用同一谓词）：源换版 ⇒
         旧世代立即不采纳，本库回退 webm 播放（不冻结、不播错素材），后台供给
-        随后转出新世代。档位也在同一谓词里核对：世代必须是**当前档**产物
-        （``ENCODER_DESC`` = Q70 + 白底反解），档位不符 = 不采纳（回退 webm 播放）
-        ——改档（W1/W2）后旧的「热集无损 / 冷集 Q80」世代全部走这条路径。
+        随后转出新世代。档位也在同一谓词里核对：不是当前档
+        （``ENCODER_DESC``）的产物不采纳，回退 webm 播放。
 
         不采纳的形态：旧版无戳 ``<stem>/`` 与 meta 缺戳的产物（**没有身份凭证
         的缓存绝不当当前源用**——真实部署包里的 153MB 帧集正是这个形态）、
@@ -1208,9 +1233,8 @@ class MovieLibrary(QObject):
 
         首跑自动供给（maybe_provision_frameseq）转换结束后在 GUI 线程调用本
         方法重建映射：此后**新请求**的 clip 走 FrameSeqClip，已创建的 clip
-        不动（进程内已有播放器不换实现）。供给轮确实转了新世代或清扫了退役世代时
-        才调用（见 ``_on_frameseq_provision_finished``）：本方法要重算源哈希，无事
-        可做的收尾里重扫纯属白做。
+        不动（进程内已有播放器不换实现）。何时值得重扫见
+        ``_on_frameseq_provision_finished``：本方法要重算源哈希。
 
         就地更新共享映射（同角色多库共用一个 dict 对象）：本方法**原地清空再填充**
         ``self._frameseq_dirs``，绝不重新绑定——兄弟库持有的就是同一个 dict，首库
@@ -1240,29 +1264,67 @@ class MovieLibrary(QObject):
 
     # ------------------------------------------------------------ 首跑帧序列供给
     def maybe_provision_frameseq(self) -> None:
-        """库创建后调用：延迟 5s 后台低优先级供给帧序列（热集 + random/events，幂等入口）。
+        """库创建后调用：延迟 5s 后台低优先级供给帧序列（热集 + random/events，可重复调用）。
+
+        同一个帧序列根在本进程里只跑一轮，由第一个来请求的库负责（见
+        ``_ProvisionRun``）；其余的库直接返回，那一轮收尾时会重建它们的映射。被会话
+        结束停掉的一轮不算跑过：关机取消后再调一次本方法就重新排期。
 
         PET_FRAMESEQ=0（dev 逃生门）/ 会话结束（issue #111）时静默 no-op；
         「范围内都有可用世代 / 拿不到实例锁 / 无 ffmpeg exe」在供给 worker 内静默
         no-op。只排一个 QTimer.singleShot，绝不阻塞库创建。
 
-        一轮 = 一次启动，代价有上限（``frameseq_provision.provision_once``）：升级
-        形态（旧版无戳帧集在场，播放不降级）**每个启动周期合计**只迁一个 clip——配额
-        记在进程内共享的台账上（键 = 素材根），三宠三库共用同一份，不是每库一份；
-        起手上限到点也不再起新的 clip（已起手的跑完，不硬杀 ffmpeg），余下留到下次
-        启动；失败的 clip 按指数退避；磁盘余量不足的 clip 不起手。所以升级后帧序列
-        不是一次补齐，未迁到的 clip 继续走现 WebM 路径（行为不变，只是帧序列来得
-        晚一点）。供给范围与档位见 ``frameseq_provision``（全部 clip 统一 Q70 +
-        白底反解；单 clip 转一段 = 无损抓帧 + 逐帧反解重编码，比旧的一趟 ffmpeg
-        慢，因此起手上限与预算口径更吃紧）。
+        一轮的代价有上限（``frameseq_provision.provision_once``）：起手上限到点不再起
+        新的 clip（已起手的跑完，不硬杀 ffmpeg），有旧版无戳帧集的 clip 一次启动只迁
+        一个，失败的 clip 按指数退避，磁盘余量不足的不起手；余下都留到下次启动。没有
+        帧序列的 clip 继续走 WebM 播放。
         """
-        if self._frameseq_provision_requested:
-            return
-        if frameseq_provision.provision_disabled() or session_ending():
+        if (self._shutdown or frameseq_provision.provision_disabled()
+                or session_ending()):
             return
         self._frameseq_provision_requested = True
+        run = self._provision_run()
+        owner = run.owner() if run.owner is not None else None
+        if run.done or (owner is not None and not owner._shutdown):
+            return
+        run.owner = weakref.ref(self)
+        self._frameseq_lock_retries = 0
         QTimer.singleShot(frameseq_provision.PROVISION_DELAY_MS,
-                          self._start_frameseq_provision)
+                          self, self._start_frameseq_provision)
+
+    def _provision_key(self) -> str:
+        """供给状态按帧序列根认（与实例锁同一个范围）。"""
+        root = self._asset_dir.parent / 'frameseq'
+        try:
+            return str(root.resolve())
+        except OSError:
+            return str(root)
+
+    def _provision_run(self) -> _ProvisionRun:
+        return _PROVISION_RUNS.setdefault(self._provision_key(), _ProvisionRun())
+
+    def _owns_provision(self) -> bool:
+        owner = self._provision_run().owner
+        return owner is not None and owner() is self
+
+    def _release_provision(self) -> None:
+        if self._owns_provision():
+            self._provision_run().owner = None
+
+    def _provision_peers(self) -> list[MovieLibrary]:
+        """用同一个帧序列根的其它活库。"""
+        key = self._provision_key()
+        return [lib for lib in list(_LIVE_MOVIE_LIBRARIES)
+                if lib is not self and not getattr(lib, '_shutdown', True)
+                and lib._provision_key() == key]
+
+    def _hand_off_provision(self) -> None:
+        """本库退出时供给还没跑完：交给一个请求过供给的兄弟库重新排期。"""
+        self._release_provision()
+        for lib in self._provision_peers():
+            if lib._frameseq_provision_requested:
+                lib.maybe_provision_frameseq()
+                return
 
     def _start_frameseq_provision(self) -> None:
         """延迟回调（GUI 线程）：只起 worker，**"有没有活干"的判定全留给 worker 线程**。
@@ -1283,6 +1345,7 @@ class MovieLibrary(QObject):
             worker = frameseq_provision.FrameseqProvisionWorker(
                 self._asset_dir, root, parent=self)
         except Exception:
+            self._release_provision()
             logging.getLogger(__name__).debug('帧序列供给排期失败', exc_info=True)
             return
         worker.finished_work.connect(self._on_frameseq_provision_finished)
@@ -1292,65 +1355,72 @@ class MovieLibrary(QObject):
             worker.start()
         except Exception:
             self._frameseq_worker = None
+            self._release_provision()
             logging.getLogger(__name__).debug('帧序列供给线程启动失败', exc_info=True)
 
     def _on_frameseq_provision_finished(self) -> None:
         """供给收尾（GUI 线程槽）：**确有变化时**重建映射，此后新 clip 走 FrameSeqClip。
 
-        库已收尾（``shutdown()``）时丢弃这个迟到的信号：此刻 rescan 会重算源哈希、
-        重建映射、把世代目录登记进进程级「在用世代」集合——库都没了，这些登记既
-        无收益又会让已退役目录再也清扫不掉（"在用"与"活 clip 在读"从此无法区分）。
-        worker 的取消发生在 ``shutdown()``，而 queued ``finished_work`` 必须等 GUI
-        事件循环才投递，所以"库已收尾、槽才到"是常态而非异常。
+        ``finished_work`` 要等 GUI 事件循环才投递，线程被取消（退出 / 会话结束）之后才到
+        是常态：那时本库已经放手（``_frameseq_worker`` 是 None，或已换成还没跑完的新
+        线程），这里直接返回。已收尾的库尤其不能重扫——往「在用世代」里登记会让退役
+        目录再也清扫不掉。
 
-        rescan 只在 ``report.converted`` / ``report.retired`` 非零时做：它要按当前源
-        给每个已有世代目录的 clip 重算哈希（满配 ≈53MB）。无事可做的轮次
-        （``report.idle``）或只清退役标记的轮次，映射与重扫前逐条相同——重扫只是白烧
-        一次启动后的 I/O。
+        重扫要按当前源给每个已有世代目录的 clip 重算哈希（满配 ≈53MB），所以只在确实
+        转了 / 清扫了，或磁盘上可能有别人转好的世代（``rescan_due``）时做。
         """
-        if self._shutdown:
-            self._frameseq_worker = None
+        worker = self._frameseq_worker
+        if self._shutdown or worker is None or not worker.done:
             return
-        worker, self._frameseq_worker = self._frameseq_worker, None
-        report = getattr(worker, 'report', None)
-        if report is not None and (report.converted
-                                   or getattr(report, 'retired', 0)):
-            self.rescan_frameseq()
-        if report is not None:
-            logging.getLogger(__name__).info(
-                '帧序列首跑供给收尾：新转 %s / 跳过 %s / 失败 %s / 清扫退役 %s / '
-                '预算搁置 %s / 退避搁置 %s / 磁盘搁置 %s / 迁移配额已用 %s%s，'
-                '帧序列映射 %d 段',
-                report.converted, report.skipped, report.failed,
-                getattr(report, 'retired', 0),
-                getattr(report, 'deferred_budget', 0),
-                getattr(report, 'deferred_backoff', 0),
-                getattr(report, 'deferred_disk', 0),
-                getattr(report, 'migrations', 0),
-                '（本轮无事可做）' if getattr(report, 'idle', False) else '',
-                len(self._frameseq_dirs),
-            )
-        if report is not None and getattr(report, 'locked', False):
+        self._frameseq_worker = None
+        report, run = worker.report, self._provision_run()
+        if report.locked:
+            run.rescan_due = True          # 占着锁的那个进程多半正在转
             self._retry_frameseq_provision_after_lock()
-        else:
-            self._frameseq_lock_retries = 0
+            return
+        if report.interrupted:
+            run.rescan_due = True
+            self._release_provision()
+            self.maybe_provision_frameseq()   # 会话还在结束就什么都不做；已恢复就重来
+            return
+        if report.converted or report.retired or run.rescan_due:
+            run.rescan_due = False
+            self._rescan_frameseq_everywhere()
+        run.done = True
+        self._release_provision()
+        logging.getLogger(__name__).info(
+            '帧序列首跑供给收尾：新转 %s / 跳过 %s / 失败 %s / 清扫退役 %s / '
+            '预算搁置 %s / 退避搁置 %s / 磁盘搁置 %s / 迁移配额已用 %s%s，'
+            '帧序列映射 %d 段',
+            report.converted, report.skipped, report.failed, report.retired,
+            report.deferred_budget, report.deferred_backoff, report.deferred_disk,
+            report.migrations,
+            '（本轮无事可做）' if report.idle else '',
+            len(self._frameseq_dirs),
+        )
+
+    def _rescan_frameseq_everywhere(self) -> None:
+        """重建本库的映射，以及同一素材上没和本库共用映射对象的库（别的角色 id）。"""
+        self.rescan_frameseq()
+        seen = {id(self._frameseq_dirs)}
+        for lib in self._provision_peers():
+            if id(lib._frameseq_dirs) not in seen:
+                seen.add(id(lib._frameseq_dirs))
+                lib.rescan_frameseq()
 
     def _retry_frameseq_provision_after_lock(self) -> None:
-        """锁被占：本库这一轮一个 clip 都没动，别就此永久放弃（有界重试）。
+        """锁被另一个进程占着（另一个桌宠，或命令行转换工具）：有界重试。
 
-        QLockFile 是一把建在素材根上的锁：三宠三库（或另一实例）几乎同时排期时，只有
-        先拿到锁的那个跑得成，其余 ``report.locked = True`` 立即返回；而本库的首跑入口
-        ``maybe_provision_frameseq`` 每个进程只排一次 —— 没有这个重试，没抢到锁的那些
-        角色在这次启动里就再也不会供给（审计口径："锁失败永久放弃别的角色"）。
-
-        重试有界：``PROVISION_LOCK_RETRY_LIMIT`` 次、退让从
-        ``PROVISION_LOCK_RETRY_DELAY_MS`` 起逐次翻倍封顶 —— 只重排一个 QTimer（不等待
-        锁、不引常驻线程、不阻塞 GUI），每次尝试在 worker 里 tryLock 失败即返回。超出
-        上限的角色留到下次启动重新排期（仍不是永久放弃）。
+        最多 ``PROVISION_LOCK_RETRY_LIMIT`` 次，退让从 ``PROVISION_LOCK_RETRY_DELAY_MS``
+        起逐次翻倍封顶；只重排一个 QTimer，不等锁、不引常驻线程。次数用完就放手，留给
+        之后出现的库或下次启动。
         """
         if self._frameseq_lock_retries >= frameseq_provision.PROVISION_LOCK_RETRY_LIMIT:
+            self._release_provision()
             return
         self._frameseq_lock_retries += 1
+        logging.getLogger(__name__).debug(
+            '帧序列供给：锁被另一个进程占着，第 %d 次重试', self._frameseq_lock_retries)
         QTimer.singleShot(
             frameseq_provision.lock_retry_delay_ms(self._frameseq_lock_retries),
             self, self._start_frameseq_provision)
@@ -1424,7 +1494,7 @@ class MovieLibrary(QObject):
         return list(self._paths)
 
     def movies(self) -> dict[str, object]:
-        """当前已创建（已加载）的 clip 映射，供窗口层连接信号。"""
+        """当前已创建（已加载）的 clip 映射，供 sprite 连接信号。"""
         return dict(self._movies)
 
 

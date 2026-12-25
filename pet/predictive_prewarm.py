@@ -6,8 +6,7 @@
 
 - 决策点前置：当前动画墙钟剩余 ≤ 提前量（帧驱动），掷骰决定下一个动画，并在后台
   预解码其首帧进 LRU。
-- 掷骰产物一律照存（含 idle/turn）——防稳态分布漂移（盲审 P1-1）；``_should_predict``
-  只闸预热不闸预测（idle/turn 时不预测会重塑稳态分布，预热才可能被跳过）。
+- 掷骰产物一律照存（含 idle/turn）——拒收重掷会让稳态分布漂移（盲审 P1-1）。
   预测只存动画名，不预提交移动计划/位置/朝向；gap 由调用方守卫。
 - 预测记录单槽 ``{name, context_anim, gen}``。消费规则只有一条：context_anim
   与当前动画一致且代次未变（gap 期间另要求 gap 仍激活），不符即弃、现场掷骰
@@ -16,8 +15,8 @@
 - 预热深度 = 只解首帧（``warm_first_frame``，幂等），不预起 reader。
 - perfstats 计数器：predict.made / predict.hit / predict.miss_invalid。
 
-本模块是纯控制器：不 import window / webm_clip；对窗口的依赖（掷骰、预热、
-可否预测判定）经构造注入回调，避免循环依赖。
+本模块是纯控制器：不 import window / webm_clip；对行为控制器的依赖（掷骰、预热）
+经构造注入回调，避免循环依赖。
 
 只在 GUI 线程使用（被 _on_frame / _pick_next / _switch 帧驱动触发）。
 """
@@ -71,27 +70,16 @@ def roll_next(pools, exclude: str | None = None, *, rng=None) -> str | None:
 class PredictivePrewarm:
     """预测式接力预热的单槽状态机（GUI 线程使用）。
 
-    调用方（``BehaviorController``）：换动画 → ``begin_anim``；临近播完 → ``on_frame``；选下一个动画 → ``consume``；
-    隐藏 / 切角色 → ``clear``。
+    调用方（``BehaviorController``）：换动画 → ``begin_anim``；临近播完 → ``on_frame``；选下一个动画 → ``consume``。
     """
 
-    def __init__(self, *, roll, warm, should_predict) -> None:
+    def __init__(self, *, roll, warm) -> None:
         self._roll = roll                 # (exclude) -> str | None
         self._warm = warm                 # (name) -> None
-        self._should_predict = should_predict  # (name) -> bool
         self._prediction: dict | None = None   # {name, context_anim, gen}
         self._gen: int = 0                # 动画代次（begin_anim 每次自增）
         # 观测计数（供 perfstats 打点 / 测试直接断言）
         self.counts = {"made": 0, "hit": 0, "miss_invalid": 0}
-
-    @property
-    def prediction(self) -> dict | None:
-        """当前预测记录（只读，非 None 即本代次已预测）。"""
-        return self._prediction
-
-    @property
-    def generation(self) -> int:
-        return self._gen
 
     def begin_anim(self, name: str) -> None:
         """切换到新动画（_switch 内调用）：换代。
@@ -100,14 +88,6 @@ class PredictivePrewarm:
         「消费规则只有一条」，规则化，不依赖各交互入口手动清状态）。
         """
         self._gen += 1
-
-    def clear(self) -> None:
-        """隐藏/切角色/暂停：作废旧预测（幂等，不换代）。
-
-        仅用于生命周期守卫（_hidden_paused 或关闭）；交互打断不走这里，交给
-        consume 的 context/gen 校验（自然作废）。
-        """
-        self._prediction = None
 
     def on_frame(
         self,
@@ -124,8 +104,7 @@ class PredictivePrewarm:
 
         **掷骰只掷一次，产物照存**（含 idle/turn）——盲审 P1-1：若掷出 idle/turn
         就拒收并在窗口内逐帧重掷，稳态分布会从 30/10/40/20 漂到 ≈1/0/67/31
-        （肥鱼不再回待机）。``should_predict`` 只闸**预热**（idle/turn pinned，
-        预热是纯浪费，规格 A6-2），不闸预测本身。
+        （肥鱼不再回待机）。
 
         返回 True 表示本帧实际创建了预测（供测试/打点）。
         """
@@ -144,11 +123,10 @@ class PredictivePrewarm:
             "context_anim": name,
             "gen": self._gen,
         }
-        if self._should_predict(predicted):
-            try:
-                self._warm(predicted)
-            except Exception:
-                pass  # 预热失败不致命，后续播放按需同步解码（最坏退化现状）
+        try:
+            self._warm(predicted)
+        except Exception:
+            pass  # 预热失败不致命，后续播放按需同步解码（最坏退化现状）
         if perfstats.ENABLED:
             perfstats.note("predict.made")
         self.counts["made"] += 1

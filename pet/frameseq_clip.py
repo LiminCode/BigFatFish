@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """FrameSeqClip：无损 WebP 帧序列播放器（帧序列化 B 档，热集专用）。
 
-与 WebMClip/GifClip 同一播放器接口（frameChanged/finished/errorOccurred
+与 WebMClip/GifClip 同一播放器接口（frameChanged/finished
 + start/stop/jumpToFrame/currentImage/currentPixmap/frameCount/duration/
 set_playback_speed/...），供 MovieLibrary 在存在帧序列素材时替换
 WebMClip——热路径（idle/move/turn/click/drag ≈95% 播放时长）从此没有
@@ -73,6 +73,8 @@ DEFAULT_FPS = 24.0
 PREFETCH_STALL_MS = 500.0
 #: 连续超时次数达到它 → 降级同步加载兜底（保证播放链不断，不跳帧不冻结）。
 PREFETCH_STALL_LIMIT = 3
+#: 读一帧超过这个时长就记一行日志（正常 ~2.5ms），见 ``_PrefetchWorker.prefetch``
+SLOW_LOAD_MS = 200.0
 
 
 def _now() -> float:
@@ -194,7 +196,8 @@ class _FramePaths:
 _LIVE_WORKERS: list = []
 
 #: 进程级 clip 强钉表（见 ``FrameSeqClip.__init__`` 注释）：在途 ``loaded``
-#: 交付命中析构中的 clip = UAF。生产里 clip 本就被库缓存常驻，钉表零增量。
+#: 交付命中析构中的 clip = UAF。库收口后 clip 仍被钉到进程结束，所以 ``close()``
+#: 必须放掉它的全部帧，只剩一个小对象。
 _LIVE_CLIPS: list = []
 
 
@@ -220,7 +223,13 @@ class _PrefetchWorker(QObject):
     @Slot(int)
     def prefetch(self, idx: int) -> None:
         if 0 <= idx < len(self._frames):
-            self.loaded.emit(idx, QImage(str(self._frames[idx])))
+            started = _now()
+            img = QImage(str(self._frames[idx]))
+            spent_ms = (_now() - started) * 1000.0
+            if spent_ms >= SLOW_LOAD_MS:
+                # 「预取超时」的旁证：有这行 = 读盘慢，没有 = 请求排队久
+                logger.info("frameseq 读一帧用了 %.0fms：%s", spent_ms, self._frames[idx])
+            self.loaded.emit(idx, img)
 
 
 class FrameSeqClip(QObject):
@@ -228,7 +237,6 @@ class FrameSeqClip(QObject):
 
     frameChanged = Signal(int)
     finished = Signal()
-    errorOccurred = Signal(str)
     #: 内部：后台预热解出的帧 0 → 显示槽提交（跨线程队列投递，见
     #: ``warm_first_frame``）。用信号而不是 QMetaObject.invokeMethod：信号
     #: 的参数类型在类创建时就绑定了，不受模块级 ``QImage`` 被测试替身替换
@@ -247,7 +255,7 @@ class FrameSeqClip(QObject):
         # 强钉入进程级存活表（与 ``_LIVE_WORKERS`` 同族防线）：worker 经 queued
         # 信号交付 ``loaded`` 到本 clip 的 ``_on_loaded``（Python 槽）；clip 被
         # 丢弃而未 close 时，GUI 线程析构撞上共享线程的在途交付 = UAF 段错误。
-        # 生产里 clip 本就由库缓存常驻，钉表只兜"丢弃未收口"路径，量有界。
+        # 每个 clip 一个小对象；帧由 ``close()`` 放掉。
         _LIVE_CLIPS.append(self)
         self._dir = Path(frames_dir)
         self._fps = DEFAULT_FPS
@@ -300,8 +308,9 @@ class FrameSeqClip(QObject):
         # 线程上——不能 deleteLater（没人处理），只能保留引用不跨线程销毁）
         self._retired_workers: list[_PrefetchWorker] = []
         self._worker = _PrefetchWorker(self._frames)
-        #: close() 幂等标志（worker 退役只许一次：重复断信号/重复入列无意义）
+        #: 已收口：``close()`` 幂等，之后迟到的预取 / 预热帧一律不收
         self._closed = False
+        self._bad_frame_logged = False   # 坏帧一段只记一次
         # 预热帧的提交走 clip 自身线程（QueuedConnection 队列投递）：后台预热
         # 线程只解码，不在 GUI 侧状态（_img/_img_frame/_pending）上并发写。
         self._warm_frame_ready.connect(
@@ -365,7 +374,7 @@ class FrameSeqClip(QObject):
         「帧 0 解码」列：改前 2 次/改后 1 次，每次起播都付）。
         """
         if not self._frames:               # 帧表按 meta 现推；0 帧 = 空素材目录
-            self.errorOccurred.emit(f"frameseq: 空素材目录 {self._dir}")
+            logger.debug("frameseq 启动被拒，空素材目录：%s", self._dir)
             return False
         self._timer.stop()
         self._cur = 0
@@ -427,7 +436,7 @@ class FrameSeqClip(QObject):
             self._timer.start()
 
     def close(self) -> None:
-        """停止播放并退役预取 worker（MovieLibrary.shutdown/收尾调用）。幂等。
+        """停止播放、放掉全部帧并退役预取 worker（MovieLibrary.shutdown/收尾调用）。幂等。
 
         worker 退役 = 断开交付信号 + 留引用（``_retired_workers``），**绝不
         deleteLater**：共享线程被看门狗重建/退出收口杀掉后，挂在死线程队列里
@@ -441,6 +450,7 @@ class FrameSeqClip(QObject):
             return
         self._closed = True
         self.stop()
+        self.clear_display_frame()
         old = self._worker
         try:
             old.loaded.disconnect(self._on_loaded)
@@ -525,7 +535,7 @@ class FrameSeqClip(QObject):
         ``release_idle_frames`` 刚清空的槽重新填回。同线程调用（GUI 侧预热）
         保持原有的同步语义。
         """
-        if self._img is not None or not self._frames:
+        if self._closed or self._img is not None or not self._frames:
             return
         img = QImage(str(self._frames[0]))
         if img.isNull():
@@ -545,7 +555,7 @@ class FrameSeqClip(QObject):
         已经提交过新帧（起播/跳帧）就不动它——预热帧只值一次 ~1.2ms 解码，
         绝不能倒写显示槽。
         """
-        if self._img is not None or self._running:
+        if self._closed or self._img is not None or self._running:
             return
         self._apply(img, 0)
         self._pending[0] = img
@@ -594,8 +604,13 @@ class FrameSeqClip(QObject):
     @Slot(int, QImage)
     def _on_loaded(self, idx: int, img: QImage) -> None:
         self._wanted = -1
+        if self._closed:
+            return
         if img.isNull():
-            return  # 坏帧：保持现状，不崩播放链
+            # 提前预取到的坏帧先丢掉，轮到它时会再读一次；仍读不出才跳过
+            if self._running and idx == self._awaiting:
+                self._skip_bad_frame(idx)
+            return
         if self._running and idx == self._awaiting:
             self._cur = idx
             self._clear_awaiting()  # 到货 = 恢复：看门狗状态清零，此后不再告警
@@ -604,6 +619,20 @@ class FrameSeqClip(QObject):
             self._request(idx + 1)  # 链式预取下一帧
         else:
             self._pending[idx] = img
+
+    def _skip_bad_frame(self, idx: int) -> None:
+        """播放位置在等的这一帧读不出：跳过它继续播，画面停在上一帧直到下一张好帧。
+
+        采纳闸门只核对帧数和首尾文件，中间某帧内容坏了（断电留下的全零文件）要到
+        播放时才发现；停在这里等，这段动画就永远到不了 ``finished``。
+        """
+        if not self._bad_frame_logged:
+            self._bad_frame_logged = True
+            logger.warning("frameseq 帧文件读不出，跳过：%s（删掉这个目录会重新转换）",
+                           self._frames[idx])
+        self._cur = idx
+        self._clear_awaiting()
+        self._request(idx + 1)
 
     def _advance(self) -> None:
         self._flush_pending_interval()  # 排队的变速在本次 timeout 落地（零代价）
@@ -683,9 +712,10 @@ class FrameSeqClip(QObject):
             len(self._pending), thread_alive)
         self._stall_count = 0
         img = QImage(str(self._frames[idx]))   # 同步兜底直读帧路径（帧表按编号现推）
-        if img.isNull():
-            return  # 坏帧：保持现状，下个 tick 重新走看门狗
         if not self._running:
+            return
+        if img.isNull():
+            self._skip_bad_frame(idx)
             return
         self._cur = idx
         self._clear_awaiting()
