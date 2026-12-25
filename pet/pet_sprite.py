@@ -159,9 +159,11 @@ class PetSprite(QObject):
         # 逐只显隐（M14 / PHASE4_DESIGN 4.1b）：False = 不绘制、不命中、不进
         # 位置 fanout（隐藏是"整只退出合成与交互面"，不是"变透明"）。默认 True。
         self._visible = True
-        # 播放节拍暂停（O3）：隐藏/挂起期间为 True——clip 的定时器停摆，当前
-        # 帧/播放位置/在途帧全部原地保留，恢复时从暂停处续播（不重放）。
+        # 播放节拍暂停有两个互不相干的来源，任一为真就停：
+        # _clip_paused = 隐藏 / 锁屏挂起（pause_clip / resume_clip），
+        # _frozen = 冻结的会话小鱼（set_frozen）。
         self._clip_paused = False
+        self._frozen = False
 
     # ---------------------------------------------------------------- 显隐（M14）
     @property
@@ -188,36 +190,44 @@ class PetSprite(QObject):
 
     # ---------------------------------------------------------------- 播放节拍暂停（O3）
     def pause_clip(self) -> None:
-        """停当前 clip 的播放节拍（隐藏/挂起期零帧推进）。
+        """停当前 clip 的播放节拍（隐藏/挂起期零帧推进）；幂等。
 
-        只停 clip 自身的定时器：当前帧、播放位置（``_cur``）、在途预取帧
-        （``_pending``）与显示图全部原地保留——恢复时从暂停处续播，绝不
-        ``restart_clip`` / ``jumpToFrame(0)``（隐藏再显示不得闪回第 0 帧，也不
-        出现首帧等待）。无 clip / clip 无该接口（GifClip）时按 no-op 处理。
-        幂等：重复暂停不做第二次下推（隐藏与挂起可能叠加触发）。
+        只停 clip 自身的定时器：当前帧、播放位置、在途预取帧与显示图全部原地保留，
+        恢复时从暂停处续播，绝不 ``restart_clip`` / ``jumpToFrame(0)``（隐藏再显示
+        不得闪回第 0 帧）。
         """
-        if self._clip_paused:
-            return
-        self._clip_paused = True
-        clip = self._clip
-        pause = getattr(clip, "pause", None)
-        if callable(pause):
-            pause()
+        self._set_pause_flag("_clip_paused", True)
 
     def resume_clip(self) -> None:
-        """恢复播放节拍（从暂停处续播，不重置播放位置）。幂等。"""
-        if not self._clip_paused:
-            return
-        self._clip_paused = False
-        clip = self._clip
-        resume = getattr(clip, "resume", None)
-        if callable(resume):
-            resume()
+        """解除隐藏/挂起的暂停（从暂停处续播）；冻结着的仍然不动。幂等。"""
+        self._set_pause_flag("_clip_paused", False)
+
+    def set_frozen(self, frozen: bool) -> None:
+        """冻结：停在当前姿势上，直到解冻——解锁、恢复显示、换绑都不会让它动起来。"""
+        self._set_pause_flag("_frozen", bool(frozen))
+
+    def _set_pause_flag(self, name: str, value: bool) -> None:
+        before = self.clip_paused
+        setattr(self, name, value)
+        if self.clip_paused != before:
+            self._push_clip_pause()
+
+    def _push_clip_pause(self) -> None:
+        """把 sprite 的暂停状态推给当前 clip（没有 clip / clip 没有该接口时跳过）。
+
+        起播之后也要推一次：暂停中换绑、续圈，新起的 clip 得立刻回到暂停；没暂停则
+        清掉 clip 上滞留的 ``_paused``——暂停期被换绑掉的 clip 在库缓存里一直揣着它，
+        下次 ``start()`` 看到就不起定时器，画面冻在首帧。未暂停的 clip 上 ``resume()``
+        什么也不做。
+        """
+        call = getattr(self._clip, "pause" if self.clip_paused else "resume", None)
+        if callable(call):
+            call()
 
     @property
     def clip_paused(self) -> bool:
-        """当前是否处于"播放节拍暂停"（隐藏/挂起；诊断与测试的只读面）。"""
-        return self._clip_paused
+        """播放节拍当前是否停着（隐藏 / 挂起 / 冻结）。"""
+        return self._clip_paused or self._frozen
 
     # ---------------------------------------------------------------- 几何
     @property
@@ -754,21 +764,7 @@ class PetSprite(QObject):
         if not callable(start):
             return True
         accepted = start() is not False
-        if self._clip_paused:
-            # 隐藏中换绑（行为链照常推进）：新 clip 立刻回到暂停——否则隐藏
-            # 的那只又开始按帧率解码，"隐藏期零推进"的契约被换绑悄悄破坏。
-            pause = getattr(clip, "pause", None)
-            if callable(pause):
-                pause()
-        else:
-            # 暂停契约归 sprite 持有，clip 的 _paused 不得跨绑定滞留：暂停期
-            # 被换绑掉的 clip 在库缓存里一直揣着 _paused（恢复路径只续当前
-            # clip），下次 start() 看到滞留标记不起定时器 = 画面永久冻在首帧
-            # （拖拽悬空/走路动画变静态图的根因）。sprite 未暂停 = 契约不
-            # 成立，必须清掉滞留；未暂停的 clip 上 resume() 是 no-op。
-            resume = getattr(clip, "resume", None)
-            if callable(resume):
-                resume()
+        self._push_clip_pause()
         return accepted
 
     def restart_clip(self) -> bool:
@@ -801,20 +797,7 @@ class PetSprite(QObject):
         self._frame_sig = None
         self._frame_dirty = True
         accepted = start() is not False
-        if self._clip_paused:
-            # 圈末续圈（行为链）打断不了"隐藏期零推进"：重新压回暂停（口径
-            # 与 bind_clip 同点，见那里的注释）。
-            pause = getattr(clip, "pause", None)
-            if callable(pause):
-                pause()
-        else:
-            # 与 bind_clip 的 else 分支对称：本 clip 被 pause 过、又被 stop
-            # 过（半暂停态：stop 只停表，不清 _paused）时，restart 的 start()
-            # 看到滞留标记不起定时器 = 续圈之后画面冻在首帧。sprite 未暂停
-            # = 暂停契约不成立，清掉滞留（未暂停时 resume() 是 no-op）。
-            resume = getattr(clip, "resume", None)
-            if callable(resume):
-                resume()
+        self._push_clip_pause()
         return accepted
 
     def _on_clip_finished(self) -> None:
@@ -943,8 +926,8 @@ class PetSprite(QObject):
         产生暗边；缩放后的预乘图同时充任命中测试的 alpha 源（预乘不动 alpha
         字节）。镜像见 :meth:`_mirror_image`（Qt 6.9+ 用 ``flipped(Horizontal)``，
         更早的版本回退 ``mirrored(True, False)``，轴向相同：左右镜像）。
-        D2：缩放目标是物理像素（CANVAS*scale*dpr），pixmap 携带
-        setDevicePixelRatio(dpr)，Qt 按逻辑大小绘制，HiDPI 下不糊。
+        D2：缩放目标是物理像素（CANVAS*scale*dpr），pixmap 携带 DPR，Qt 按逻辑
+        大小绘制，HiDPI 下不糊。
 
         O1 恒等短路：源已是 ARGB32_Premultiplied 就不 convert，源尺寸已是目标
         物理尺寸就不 scaled——两步都不再白调（Qt 自己对同格式 convert / 同尺寸
@@ -963,10 +946,11 @@ class PetSprite(QObject):
         sig = (id(clip), frame_n, self._mirror_frame(), self.scale, self._dpr)
         if sig == self._frame_sig:
             return False
-        img = clip_current_image(clip)
-        if img is None or img.isNull():
+        source = clip_current_image(clip)
+        if source is None or source.isNull():
             # 首帧未就绪/素材损坏：保留上一帧（若有），跳过本次重建
             return False
+        img = source
         if self._mirror_frame():
             img = self._mirror_image(img)
         w, h = self._scaled_size()
@@ -975,14 +959,15 @@ class PetSprite(QObject):
         if (img.width(), img.height()) != (w, h):
             img = img.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
                              Qt.TransformationMode.SmoothTransformation)
-        pm = QPixmap.fromImage(img)
-        pm.setDevicePixelRatio(self._dpr)
-        self._pixmap = pm
-        # V-15：显式深拷贝——convertToFormat（同格式）与 scaled（同尺寸）都会
-        # 返回隐式共享副本，恒等短路后 img 更可能**直接就是 clip 的活帧缓冲**，
-        # 不拷贝则 _hit_image 会与解码侧的图别名（scale=1.0&dpr=1 时实测同指针），
-        # 后台解码线程写缓冲时命中图被跨线程改。一帧一次 memcpy，成本可忽略
-        self._hit_image = img.copy()
+        if img.cacheKey() == source.cacheKey():
+            # 一步变换都没真做：img 还和 clip 的活帧共用内存，解码线程写缓冲时命中图
+            # 会跟着变（V-15），必须拷一份。做过任何一步的 img 是私有的，不用再拷。
+            img = img.copy()
+        # DPR 写在 img 上再转：成品与命中图共用这一份像素（两边都只读）。先转后在
+        # pixmap 上设 DPR 会让 Qt 整幅再拷一次。
+        img.setDevicePixelRatio(self._dpr)
+        self._pixmap = QPixmap.fromImage(img)
+        self._hit_image = img
         self._frame_sig = sig
         return True
 

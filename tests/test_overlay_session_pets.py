@@ -662,6 +662,29 @@ def test_recent_conversations_without_a_process_become_frozen_fish(shell, persis
     assert _session_pets(shell) == []
 
 
+def test_a_frozen_fish_stays_still_after_unlock_and_after_hide_and_show(shell, persistent, monkeypatch):
+    """锁屏再解锁、整窗隐藏再显示，都只解除它们自己的暂停：没有「冻结」素材的冻结鱼照旧停着，别的鱼续播。"""
+    monkeypatch.setattr(shell.overlay, "isVisible", lambda: True)
+    playing = {}
+    from tests.test_sprite_menu_facade import FakeClip
+    monkeypatch.setattr(FakeClip, "pause", lambda clip: playing.__setitem__(clip, False), raising=False)
+    monkeypatch.setattr(FakeClip, "resume", lambda clip: playing.__setitem__(clip, True), raising=False)
+    persistent.history_store.record("claude", "old-1111-aaaa", seen=NOW - 86400, cwd=r"C:\Users\me\Pet", title="旧对话")
+    persistent.reconcile()
+    frozen, live = _session_pets(shell)[0], shell.spawn_session_pet()
+    live.bind_clip("idle1")
+    assert playing[frozen._clip] is False and playing[live._clip] is True
+
+    shell.driver.set_suspended(True)
+    assert playing[live._clip] is False
+    shell.driver.set_suspended(False)
+    assert playing[live._clip] is True and playing[frozen._clip] is False, "解锁后"
+
+    shell._set_all_clips_paused(True)
+    shell._set_all_clips_paused(False)
+    assert playing[live._clip] is True and playing[frozen._clip] is False, "隐藏再显示后"
+
+
 def test_a_frozen_conversation_that_comes_back_alive_thaws(shell, persistent):
     persistent.history_store.record("claude", "old-1111-aaaa", seen=NOW - 3600, cwd=r"C:\Users\me\Pet")
     persistent.reconcile()
