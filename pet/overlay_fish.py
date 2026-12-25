@@ -14,6 +14,7 @@ from .config import (
     SESSION_PETS_MAX_CAP,
 )
 from .overlay_slot_settings import PER_SLOT_SETTING_KEYS
+from .pet_sprite import INTERACTION_NORMAL
 
 
 class FishMixin:
@@ -241,12 +242,14 @@ class FishMixin:
     def is_session_pet(self, sprite) -> bool:
         return sprite in self._session_pets
 
-    def spawn_session_pet(self):
+    def spawn_session_pet(self, key=None):
         """生一只会话小鱼，返回 sprite；到上限返回 None。
 
         与 ``_spawn_slot`` 的区别只有身份：不分配 slot（身份永不回收，自动生成会
         把 128 个名额耗光）、不落种配置、不进活跃清单，重启不复活。角色跟主配置，
         大小是主肥鱼的一半；不自言自语。
+
+        ``key`` = 它代表的会话 ``(agent, sessionId)``：这个会话的鱼以前待过哪，就回到哪。
         """
         if len(self._session_pets) >= self._session_pet_limit():
             return None
@@ -255,13 +258,18 @@ class FishMixin:
         sprite = self._sprite_factory(lib, QPointF(0, 0), scale)
         sprite.home_screen = self._screen
         sprite.set_bounds(QRect(self._bounds))
-        sprite.set_pos(self._spawn_sprite_pos(sprite, {}))
+        place = self.session_places.get(key)
+        self.session_places.claim(key)
+        sprite.set_pos(self._spawn_sprite_pos(sprite, place))
+        sprite.facing = place.get("facing", sprite.facing)
         self.overlay.add_sprite(sprite)
         if not self._clips_playable():
             self._set_sprite_clip_paused(sprite, True)
         self._spawned.append(sprite)
         self._spawned_libs[sprite] = lib
         self._session_pets.add(sprite)
+        if key is not None:
+            self._session_pet_keys[sprite] = key
         self._apply_settings_to_new_sprite(sprite)
         self._ensure_sprite_bubble(sprite)
         return sprite
@@ -328,17 +336,36 @@ class FishMixin:
         body, rect = sprite.body_rect(), sprite.rect()
         bounds = self._bounds_of(sprite)
         others = [s.body_rect() for s in (self.sprite, *self._spawned) if s is not sprite]
-        spot = overlay_spawn_state.free_spawn_spot(
-            (body.width(), body.height()),
-            (main_body.x(), main_body.y(), main_body.width(), main_body.height()),
-            [(r.x(), r.y(), r.width(), r.height()) for r in others],
-            (bounds.left(), bounds.top(), bounds.right() + 1, bounds.bottom() + 1))
+        taken = [(r.x(), r.y(), r.width(), r.height()) for r in others]
+        held = self._held_places(sprite, body, bounds)
+
+        def _find(occupied):
+            return overlay_spawn_state.free_spawn_spot(
+                (body.width(), body.height()),
+                (main_body.x(), main_body.y(), main_body.width(), main_body.height()),
+                occupied,
+                (bounds.left(), bounds.top(), bounds.right() + 1, bounds.bottom() + 1))
+
+        spot = _find(taken + held)
+        if spot is None and held:
+            spot = _find(taken)                  # 站不下了：留着的位置也可以站
         if spot is None:
             # 可用区全满（鱼太多 / 屏幕太小）：退回旧的逐级错开，至少不完全重合
             index = len(self._spawned) + 1
             return QPointF(main_body.x() + main_body.width() + 24 * index, main_body.y())
         # 落点是身体框左上角；sprite.pos 是画布左上角，差一个身体框在画布内的偏移
         return QPointF(spot[0] - (body.x() - rect.x()), spot[1] - (body.y() - rect.y()))
+
+    def _held_places(self, sprite, body: QRect, bounds: QRect) -> list[tuple[int, int, int, int]]:
+        """``sprite`` 这块屏上，替还没出场的会话小鱼留着的位置（身体框；会话小鱼一样大，按 ``body`` 的大小算）。"""
+        screen, rects = self._screens.screen_of(sprite), []
+        for place in self.session_places.expected():
+            if (self._screens.find(place.get("screen_name")) or self._screen) is not screen:
+                continue
+            rects.append((round(bounds.left() + place["rx"] * bounds.width() - body.width() / 2),
+                          round(bounds.top() + place["ry"] * bounds.height() - body.height() / 2),
+                          body.width(), body.height()))
+        return rects
 
     def _restore_spawned_pets(self) -> None:
         """D5：启动恢复依据 = 活跃宠清单（**不是** slot 配置存在）。
@@ -376,6 +403,8 @@ class FishMixin:
         （旧架构进程退出即整套资源释放；留着就是孤儿顶层气泡 + 空转定时器）。
         """
         config_dir = self._spawn_config_dir()
+        self._note_session_place(sprite)         # 换成冻结鱼、被收起再召回：都回到这里
+        self._session_pet_keys.pop(sprite, None)
         self._session_pets.discard(sprite)
         slot = self._spawned_slots.pop(sprite, None)
         geometry = self._sprite_geometry(sprite, self._bounds_of(sprite))
@@ -540,12 +569,34 @@ class FishMixin:
         self.save_spawned_positions()
         self._slot_signature_cache = self._slot_config_signatures()     # 自己写的，不算外部变更
 
-    def save_spawned_positions(self) -> None:
-        """逐只按各自 slot 身份持久化几何（重启复活的位置来源）。"""
+    def _autosave_little_fish(self) -> None:
+        """每半分钟记一次小肥鱼的位置（没挪过的不写盘）：走开的、被撞开的、列队飞过去的都不经过拖拽，
+        而进程常被直接结束，等不到退出时那一次。"""
+        self._refresh_slot_settings_if_changed()        # 先应用别处刚改的设置：下面刷新签名会把它当成自己写的
+        self.save_spawned_positions(settled_only=True)
+        self._slot_signature_cache = self._slot_config_signatures()
+
+    @staticmethod
+    def _settled(sprite) -> bool:
+        """站在某处，而不是正被拖着、甩出去或在列队的路上。"""
+        return getattr(sprite, "interaction_state", INTERACTION_NORMAL) == INTERACTION_NORMAL
+
+    def _note_session_place(self, sprite) -> None:
+        key = self._session_pet_keys.get(sprite)
+        if key is not None and self._settled(sprite):
+            self.session_places.note(key, self._sprite_geometry(sprite, self._bounds_of(sprite)))
+
+    def save_spawned_positions(self, *, settled_only: bool = False) -> None:
+        """逐只持久化位置（重启后的位置来源）：手动生的按各自 slot 身份，会话小鱼按会话。"""
+        for sprite in self._session_pet_keys:
+            self._note_session_place(sprite)
+        self.session_places.save(self._session_pet_keys.values())
         config_dir = self._spawn_config_dir()
         if not config_dir:
             return
         for sprite in list(self._spawned):
+            if settled_only and not self._settled(sprite):
+                continue
             slot = self._spawned_slots.get(sprite)
             geometry = self._sprite_geometry(sprite, self._bounds_of(sprite))
             if slot and geometry:

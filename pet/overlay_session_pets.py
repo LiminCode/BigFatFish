@@ -414,7 +414,7 @@ class SessionPetController(QObject):
             if key in self._frozen or self._decisions.is_dismissed(key):
                 continue
             try:
-                sprite = shell.spawn_session_pet()
+                sprite = shell.spawn_session_pet(key)
             except Exception:  # noqa: BLE001 - 冻结鱼是锦上添花，生不出来不能把壳带倒
                 log.exception("冻结的会话小鱼生成失败")
                 break
@@ -636,9 +636,9 @@ class SessionPetController(QObject):
                 self._unseated.add(key)
                 self._after_update()
                 return  # 用户刚把小肥鱼都退了：这只等「召回」（或它自己又活跃起来）
-            sprite = shell.spawn_session_pet()
+            sprite = shell.spawn_session_pet(key)
             if sprite is None and self._make_room(phase):
-                sprite = shell.spawn_session_pet()
+                sprite = shell.spawn_session_pet(key)
             if sprite is None:
                 self._unseated.add(key)
                 self._after_update()

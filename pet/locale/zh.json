@@ -2244,7 +2244,7 @@
   "stores.distill_candidates.holds": "从会话记录里摘出来、等着蒸馏的用户原话（含公司侧内容），滚动 90 天",
   "stores.distill_candidates.why": "有意只留本机（ADR 0015 不备份会话原文）；会话记录还在就能重新摘",
   "stores.assistant_state.name": "个人侧功能的簿记",
-  "stores.assistant_state.holds": "最新一份个人简报、活跃时长、喂食统计、关掉的小鱼、Gemini 侧栏的对话名和先后、洗牌、看屏幕的冷却",
+  "stores.assistant_state.holds": "最新一份个人简报、活跃时长、喂食统计、关掉的小鱼、会话小鱼的位置、Gemini 侧栏的对话名和先后、洗牌、看屏幕的冷却",
   "stores.assistant_state.why": "每天重新生成或自己长回来",
   "stores.work_state.name": "公司侧功能的簿记",
   "stores.work_state.holds": "最新一份工作简报、Slack 关注的上次结果、笔记的提醒时间",
