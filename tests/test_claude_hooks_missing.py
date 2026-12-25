@@ -24,6 +24,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 from pet import claude_hooks
 from pet.agent_link import AgentLinkManager, ClaudeCodeMonitor
 from pet.config import Config
+from tests.link_host import LinkHost
 from pet.context_menus import shared as menu_shared
 
 ALL = list(ClaudeCodeMonitor.HOOK_EVENTS)
@@ -40,10 +41,9 @@ def _pump_until(predicate, budget_s: float = 20.0) -> bool:
     return predicate()
 
 
-class _Win:
+class _Win(LinkHost):
     cats = {"acts": ["写代码"]}
     idles = ["待机呼吸"]
-    _bubble_busy_until = 0.0
 
     def __init__(self) -> None:
         self.bubbles: list[str] = []
@@ -57,7 +57,7 @@ class _Win:
     def request_link_idle(self):
         pass
 
-    def show_bubble(self, text, duration_ms=3000):
+    def show_bubble(self, text, duration_ms=3000, **_kw):
         self.bubbles.append(text)
 
 

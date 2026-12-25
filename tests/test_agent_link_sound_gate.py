@@ -11,29 +11,13 @@ from PySide6.QtWidgets import QApplication
 from pet import agent_link
 from pet.agent_link import AgentLinkManager
 from pet.config import Config
+from tests.link_host import LinkHost
 
 app = QApplication.instance() or QApplication([])
 
 
-class _Win:
-    cats = {"acts": ["写代码"], "acts_map": {}}
-    idles = ["待机"]
-    _bubble_busy_until = 0.0
-
-    def isVisible(self):
-        return True
-
-    def mark_activity(self):
-        pass
-
-    def request_link_anim(self, name):
-        pass
-
-    def request_link_idle(self):
-        pass
-
-    def show_bubble(self, *_a, **_kw):
-        pass
+class _Win(LinkHost):
+    cats = {"acts": ["写代码"]}
 
 
 @pytest.fixture()

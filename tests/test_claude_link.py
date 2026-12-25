@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 from pet import claude_hooks, uninstall_cleanup
 from pet.agent_link import AgentLinkManager, ClaudeCodeMonitor
 from pet.config import Config
+from tests.link_host import LinkHost
 from pet.context_menus import shared as menu_shared
 
 _REAL_DEFAULT_TESTS = {"test_claude_code_links_are_on_by_default_but_an_explicit_choice_is_kept"}
@@ -72,8 +73,8 @@ def _monitor(tmp_path, key: str = "claude"):
     mon.events_file.touch()
     mon._tailer.read_new_lines()        # 首读：定位到末尾（之后的追加才算新事件）
     got = _Got()
-    mon.state_changed.connect(lambda k, s: got.append(("state", k, s)))
-    mon.activity.connect(lambda k, t: got.append(("tool", k, t)))
+    mon.state_event.connect(lambda ev: got.append(("state", ev.agent, ev.state)))
+    mon.activity_event.connect(lambda ev: got.append(("tool", ev.agent, ev.tool)))
     mon.session_done.connect(lambda k, p: got.append(("session_done", k, p)))
     mon.approval_requested.connect(lambda k, p: got.append(("approval_request", k, p)))
     mon.approval_resolved.connect(lambda k, p: got.append(("approval_resolved", k, p)))
@@ -251,10 +252,9 @@ def test_events_file_is_not_emptied_while_a_session_is_busy(tmp_path, monkeypatc
 
 # ---------------------------------------------------------------- 管理器：气泡
 
-class _Win:
+class _Win(LinkHost):
     cats = {"acts": ["写代码", "吃Token"]}
     idles = ["待机呼吸"]
-    _bubble_busy_until = 0.0
 
     def __init__(self) -> None:
         self.bubbles: list[str] = []
@@ -271,7 +271,7 @@ class _Win:
     def request_link_idle(self):
         self.idle_requests += 1
 
-    def show_bubble(self, text, duration_ms=3000):
+    def show_bubble(self, text, duration_ms=3000, **_kw):
         self.bubbles.append(text)
 
     def show_alert(self, text, **kwargs):

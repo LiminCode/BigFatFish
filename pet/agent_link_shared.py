@@ -52,7 +52,7 @@ class PetHostProxy:
             self._call("show_bubble", text, duration_ms=duration_ms, **kwargs)
 
     def show_alert(self, text: str, **kwargs) -> None:
-        """交互式提醒（审批 / 提问 / Watchdog）入队；参数见 ``window_alerts.show_alert``。"""
+        """交互式提醒（等批准）入队；参数见 ``window_alerts.show_alert``。"""
         if self.isVisible():
             self._call("show_alert", text, **kwargs)
 
@@ -69,23 +69,8 @@ class PetHostProxy:
         if alert_id:
             self._call("resolve_alert", alert_id)
 
-    def clear_alerts(self) -> None:
-        self._call("clear_alerts")
-
-    def hide_bubble(self) -> None:
-        self._call("hide_bubble")
-
-    def mark_activity(self) -> None:
-        self._call("mark_activity")
-
-    def clear_pending_link_anim(self) -> None:
-        self._call("clear_pending_link_anim")
-
     def set_link_next_provider(self, provider) -> None:
         self._call("set_link_next_provider", provider)
-
-    def hold_bubble(self, seconds: float) -> None:
-        self._call("hold_bubble", seconds)
 
     # ---- 状态 ----
     @property
@@ -98,23 +83,17 @@ class PetHostProxy:
         return self._state("hidden_bubble_redirect", None)
 
     @property
-    def _bubble_suppressed(self) -> bool:
-        return bool(self._state("_bubble_suppressed", False))
+    def alert_open(self) -> bool:
+        """提醒队列里有东西（正挂着一条，或还有排队的）。"""
+        return self._state("_alert_current", None) is not None or bool(self._state("_alert_queue", None))
 
     @property
-    def _sticky_bubble_active(self) -> bool:
+    def sticky_bubble_active(self) -> bool:
         return bool(self._state("_sticky_bubble_active", False))
 
     @property
-    def _alert_current(self):
-        return self._state("_alert_current", None)
-
-    @property
-    def _alert_queue(self) -> bool:
-        return bool(self._state("_alert_queue", None))
-
-    @property
-    def _bubble_busy_until(self) -> float:
+    def bubble_busy_until(self) -> float:
+        """气泡位被占到什么时候（``time.monotonic()`` 的时刻）。"""
         return self._state("_bubble_busy_until", 0.0)
 
 
@@ -124,12 +103,6 @@ class SharedAgentLinkManager(AgentLinkManager):
     def __init__(self, proxy: PetHostProxy, config, **kw) -> None:
         super().__init__(proxy, config, **kw)
         self._stopped = False
-
-    def pause(self) -> None:
-        pass
-
-    def resume(self) -> None:
-        pass
 
     def shutdown(self) -> None:
         # 不停监视器，但基类的「过继给 QApplication」必须继承：parent 为 None 时 C++ 对象归 Python 持有，

@@ -47,7 +47,7 @@
 **台词文案不写死在代码里**：改内置口吻就改 JSON；不要新增内嵌文案的 Python 常量。已删除、不要恢复的旧物：
 `persona_phrases.py` 里硬编码的 `_PHRASES`、`pet/persona_phrases.json`、`pet/persona_phrases_templates/`。
 
-内置预设是扁平的 `{事件键: [文案…]}`，现在 21 个事件、每个 3 条；载入时清洗成每键 ≤8 条、每条 ≤240 字。
+内置预设是扁平的 `{事件键: [文案…]}`，现在 14 个事件、每个 3 条；载入时清洗成每键 ≤8 条、每条 ≤240 字。
 **键集合就是事件词表**（`phrase_keys()`），没有另一份硬编码词表。
 
 ### 气泡台词：路由
@@ -60,14 +60,13 @@ legacy / whale_maid : 内置预设[key]                        → 调用方传�
 - `legacy` 也是 JSON 预设，**不透传调用方原文案**；默认模式下气泡说什么由数据文件决定。
 - 自定义模式下某事件留空，回退到的是代码里的兜底文案，**不是**「默认模式」预设那句（两者措辞不同）。设置页文案已照实写；要改成按预设回退是另一个决定。
 - `dialogue_phrases` 是两层：`global` + `agents[agent_key]`（只存差异）。旧式扁平 `{事件: [...]}` 当作 `global`。`Config._normalize_pet_settings` 清洗并删掉空的覆盖。
-- 专属层**只在 `custom` 模式读**，且只对把 `agent_key` 传给 `_dialogue()` 的转述事件生效：`start`、`thinking`、`activity.*`、`done.*`、`agent.attention`、`agent.error`。审批 / 提问 / 失败这些「对你说」的事件，以及 `bridge.*`、`agent.missing`，只走 `global`。
+- 专属层**只在 `custom` 模式读**，且只对把 `agent_key` 传给 `_dialogue()` 的转述事件生效：`start`、`thinking`、`activity.*`、`done.*`、`agent.attention`、`agent.error`。审批这类「对你说」的事件，以及 `bridge.*`、`agent.missing`，只走 `global`。
 - 同一事件多条时轮换，避免同一个键连续重复。
 - 占位符只能用该事件在 `PARAMETERS` 里声明的字段，越界会原样露出 `{xxx}`。条件字段（`CONDITIONAL_PARAMETERS`）上游没给时自动隐藏。
 - **模板变量的真相在代码里**：`pet/persona_template.py` 的 `VARIABLES` / `PARAMETERS` / `CONDITIONAL_PARAMETERS` / `EVENT_DESCRIPTIONS`。
   模板里能写的 `{变量名}` 就是调用点传入的 kwargs 名，没有别名层（代码传 `toolName=` 就写 `{toolName}`）。改变量先改这些常量；
   `tests/test_persona_template.py` 用 AST 双向校验「模板宣称的变量 == 调用点真的注入的」，多宣称或少宣称都会红。
   同轮触发的上下文记录字段（`UPSTREAM_FIELDS`）只写进导出模板顶层做说明，不进各事件的可用变量，免得写出运行时替换不了的占位符。
-  `activity.*`（正在调用工具）、`failure.tool`（工具出错）、`approval.tool`（待审批的工具调用）名字里都有 tool，语义不同。
 
 ### 内置预设的英文版
 

@@ -17,6 +17,7 @@ from pet import settings_table as st
 from pet.agent_link import AgentLinkManager, CustomAgentMonitor
 from pet.config import Config
 from pet.panorama import render, settings_api
+from tests.link_host import LinkHost
 from tests.test_panorama_page import FAKE_DOM, _evaluate
 from tests.test_panorama_settings_panel import API, REPORT, _desc
 
@@ -111,12 +112,9 @@ def test_the_form_draws_a_table_with_add_and_delete_and_saves_the_rows_as_dicts(
 
 # ---------------------------------------------------------------- 热生效
 
-class _Win:
+class _Win(LinkHost):
     def isVisible(self):
         return True
-
-    def mark_activity(self):
-        pass
 
     def show_bubble(self, *_a, **_k):
         pass

@@ -31,6 +31,7 @@ from pet.agent_link import AgentLinkManager
 from pet.config import Config
 from pet.modern_settings_dialog import ModernSettingsDialog
 from pet.webm_clip import WebMClip
+from tests.link_host import LinkHost
 @pytest.fixture
 def app():
     return QApplication.instance() or QApplication([])
@@ -178,7 +179,7 @@ class TestWebMClipFrameContract:
 class TestAgentBusy:
     def test_any_busy_considers_running_monitors(self, tmp_path):
         cfg = Config(base=tmp_path)
-        mgr = AgentLinkManager(None, cfg)
+        mgr = AgentLinkManager(LinkHost(), cfg)
         assert mgr.any_busy() is False
 
         mon = mgr.monitors["opencode"]

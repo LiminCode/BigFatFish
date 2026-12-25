@@ -16,6 +16,7 @@ import pytest
 from pet import autostart as autostart_mod
 from pet import config as config_mod
 from pet.config import Config
+from tests.link_host import LinkHost
 
 OLD, NEW = "dsh-pet-standalone", "big-fat-fish"
 
@@ -328,7 +329,7 @@ def _manager(tmp_path, **agent_link):
     QApplication.instance() or QApplication([])
     config = Config(base=tmp_path)
     config.set("agent_link", {"claude": False, "claude_wsl": False, **agent_link})
-    return AgentLinkManager(None, config)
+    return AgentLinkManager(LinkHost(), config)
 
 
 def test_the_link_manager_refreshes_hooks_once_after_a_migration(tmp_path, monkeypatch):

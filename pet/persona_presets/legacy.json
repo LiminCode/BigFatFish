@@ -44,11 +44,6 @@
     "{name} 正在当前会话 {sessionName} 中等待你确认 {label}。",
     "请确认是否允许当前会话 {sessionName} 中的 {name} 继续执行。"
   ],
-  "approval.tool": [
-    "当前会话 {sessionName} 中，{name} 请求使用工具 {toolName}。",
-    "请确认是否允许当前会话 {sessionName} 中的 {name} 执行 {label}。",
-    "{name} 正在当前会话 {sessionName} 中等待工具 {toolName} 的使用批准。"
-  ],
   "bridge.uninstall.failed": [
     "{name} 的通信桥未能完全卸载。",
     "{name} 的桥接组件仍有残留，请检查一下。",
@@ -63,36 +58,6 @@
     "{name} 已完成本轮任务。",
     "{name} 执行完成，可以查看结果了。",
     "{name} 已顺利完成当前任务。"
-  ],
-  "failure.generic": [
-    "当前会话 {sessionName} 中，{name} 本轮执行失败，失败类型：{failureType}。",
-    "{name} 在当前会话 {sessionName} 中执行失败，错误码：{errorCode}，错误信息：{errorMessage}",
-    "当前会话 {sessionName} 中的 {name} 已重试 {retries} 次，重试耗尽状态：{retryExhausted}。"
-  ],
-  "failure.retry": [
-    "当前会话 {sessionName} 中，{name} 多次重试后仍未成功。",
-    "{name} 在当前会话 {sessionName} 中已重试 {retries} 次，错误码：{errorCode}。",
-    "当前会话 {sessionName} 中的 {name} 重试后仍然失败：{errorMessage}，失败类型：{failureType}。"
-  ],
-  "failure.tool": [
-    "当前会话 {sessionName} 中，{name} 的工具执行失败。",
-    "{name} 在当前会话 {sessionName} 中调用工具时出现错误：{errorMessage}",
-    "当前会话 {sessionName} 中的 {name} 工具执行异常，失败类型：{failureType}，错误码：{errorCode}。"
-  ],
-  "question.empty": [
-    "当前会话 {sessionName} 中，{name} 正在等待你的选择。",
-    "{name} 在当前会话 {sessionName} 中有一项 {label} 需要你确认。",
-    "当前会话 {sessionName} 中的 {name} 正在等待你从选项中做出决定。"
-  ],
-  "question.many": [
-    "当前会话 {sessionName} 中，{name} 有 {count} 个问题等待回答。",
-    "{name} 在当前会话 {sessionName} 中有 {count} 个问题需要你确认。",
-    "当前会话 {sessionName} 中的 {name} 正在等待你处理这 {count} 个问题。"
-  ],
-  "question.one": [
-    "当前会话 {sessionName} 中，{name} 正在询问：{body}",
-    "{name} 在当前会话 {sessionName} 中有一个问题需要你决定：{body}",
-    "请回答当前会话 {sessionName} 中 {name} 的问题：{body}"
   ],
   "start": [
     "{name} 已开始执行任务。",

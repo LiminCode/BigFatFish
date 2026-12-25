@@ -12,6 +12,7 @@ import tests.test_overlay_window_capabilities as cap
 from pet.agent_link_shared import PetHostProxy, SharedSubsystems
 from pet.config import Config
 from pet.overlay_shell import OverlayShell
+from tests.link_host import LinkHost
 
 app = QApplication.instance() or QApplication([])
 
@@ -54,7 +55,7 @@ def test_a_bubble_reaches_the_real_overlay_shell(tmp_path):
         assert proxy.isVisible() is True
         proxy.show_bubble("主人在忙什么呀", duration_ms=1200)
         assert shell._speech_bubble.isVisible()
-        assert proxy._bubble_busy_until > 0.0
+        assert proxy.bubble_busy_until > 0.0
         assert set(proxy.cats) == set(shell.cats)
     finally:
         shell.overlay.close()
@@ -88,9 +89,12 @@ def test_a_hidden_host_gets_no_speech_but_still_gets_the_clean_up():
     assert host.calls == []
     proxy.resolve_alert("a")
     proxy.resolve_alert("")                               # 空 id 不转发
-    proxy.clear_alerts()
-    proxy.hide_bubble()
-    assert [name for name, _a, _k in host.calls] == ["resolve_alert", "clear_alerts", "hide_bubble"]
+    assert [name for name, _a, _k in host.calls] == ["resolve_alert"]
+
+
+def test_the_fake_host_of_the_link_tests_has_nothing_the_real_one_lacks():
+    missing = [name for name in vars(LinkHost) if not name.startswith("__") and not hasattr(PetHostProxy, name)]
+    assert missing == []
 
 
 def test_an_alert_keeps_its_buttons_and_id():
@@ -104,11 +108,10 @@ def test_before_the_overlay_exists_everything_is_a_quiet_no_op():
     proxy = PetHostProxy(_AppShell(None))
     assert proxy.isVisible() is False
     assert proxy.cats == {} and proxy.hidden_bubble_redirect is None
-    assert (proxy._bubble_suppressed, proxy._sticky_bubble_active) == (False, False)
-    assert proxy._alert_current is None and proxy._alert_queue is False
+    assert proxy.sticky_bubble_active is False
+    assert proxy.alert_open is False
     proxy.show_bubble("x")
     proxy.set_link_next_provider(lambda: None)
-    proxy.mark_activity()
 
 
 def test_the_host_is_read_live():
@@ -125,7 +128,6 @@ def test_hiding_does_not_stop_the_shared_manager_and_stop_all_is_idempotent(tmp_
     stopped = []
     monkeypatch.setattr(AgentLinkManager, "shutdown", lambda self: stopped.append(self))
     shared = SharedSubsystems(_AppShell(Config(base=tmp_path)))
-    shared.agent_link.pause()
     shared.agent_link.shutdown()
     assert stopped == []
     shared.stop_all()
