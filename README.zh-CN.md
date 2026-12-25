@@ -278,7 +278,7 @@ python -m venv .venv
 - [docs/development.md](docs/development.md)：怎么跑、怎么测、怎么提交和合并 PR。
 - [CHANGELOG.md](CHANGELOG.md)：用户看得见的变化，一行一条。
 - [CONTEXT.md](CONTEXT.md)：领域术语表。
-- 测试：`python -m pytest -q`（无界面环境设 `QT_QPA_PLATFORM=offscreen`）。
+- 测试：`python tools/run_tests.py`（一个文件一个进程，碰不到你真实的配置）。
 - 本页的截图是真实组件和页面喂演示数据渲染的。重新生成：`python scripts/capture_readme_shots.py`（桌面部分；需要肥鱼
   第一次运行时生成的帧序列，或用 `BFF_FRAMES_ROOT` 指向有帧序列的检出）和 `python scripts/capture_readme_pages.py`
   （浏览器页面）。

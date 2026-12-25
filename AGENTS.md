@@ -127,7 +127,7 @@ ADR 三节齐全且已登记、`docs/` 顶层文档都在 `docs/README.md` 登�
 
 CI 反复红的代价极高（每轮 5-10 分钟 + 诊断烧调用额度）。硬性规矩：
 
-- **推送前必过三道本地门**：ruff、全量 pytest、受影响时序测试族的高负载
+- **推送前必过三道本地门**：ruff、全量测试（`tools/run_tests.py`）、受影响时序测试族的高负载
   复跑（本地 CPU 打满跑 3 遍）。缝合/脚本化改动后必须重跑 ruff——
   重复定义/残留 import 这类一眼问题不许交给 CI 去发现。
 - **写时序测试 = CI 优先纪律**：新测试涉及真实线程/Qt 事件循环时，一律
@@ -139,8 +139,10 @@ CI 反复红的代价极高（每轮 5-10 分钟 + 诊断烧调用额度）。�
 - 诊断类排查能本地复现就不派付费子代理；派子代理必须给齐已知排除项，
   避免重复劳动烧额度。
 
-Run focused tests before `python -m pytest -q`. Set
-`QT_QPA_PLATFORM=offscreen` in headless environments. A restricted macOS
+Run tests with `python tools/run_tests.py [files]`, focused ones first, then all
+(about 90 s): one process per file, with its own app-data and home directories, so
+the real settings and `~/.claude` are out of reach. A bare `python -m pytest -q`
+runs everything in one process without that protection. A restricted macOS
 sandbox may deny Unix socket creation; rerun QLocalServer tests with local IPC
 permission rather than treating errno 1 as a product failure.
 

@@ -18,15 +18,21 @@ run.bat                                  # 或 .venv\Scripts\python.exe -m pet
 ## 测试
 
 ```powershell
-$env:QT_QPA_PLATFORM = "offscreen"                    # 无界面环境必须
-$env:APPDATA = "$env:TEMP\bff-test-appdata"           # 别让测试碰真实配置
-.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider tests\test_xxx.py
+.venv\Scripts\python.exe tools\run_tests.py                       # 全量，约 90 秒
+.venv\Scripts\python.exe tools\run_tests.py tests\test_xxx.py    # 只跑几个，也认 文件::用例
 .venv\Scripts\python.exe -m ruff check pet tests
 ```
 
+- **本机跑测试用 `tools/run_tests.py`**，不直接跑 pytest。它一个文件一个进程、几个文件同时跑（`-j` 改个数，缺省约为核数的 2/5），
+  每个进程有自己的 `APPDATA` 和用户目录，真的 `wsl` / `claude` / `gh` / `code` 起不来（`tools/test_guard/`）：
+  碰不到真实配置和 `~/.claude`。一个文件原生崩溃只算它自己失败。
+- **它看不到文件之间的互相影响**（共享的 `QApplication`、没停的定时器、留下的调色板）。那要在一个进程里跑
+  `python -m pytest -q`（约 10 分钟），CI 就是这样跑的；本机要这样跑，先把 `APPDATA`、`USERPROFILE` 指到临时目录，
+  设 `QT_QPA_PLATFORM=offscreen`，并把 `tools\test_guard` 放进 `PYTHONPATH`。
+
 - **跑多大范围**按 `AGENTS.md` 的风险门：局部的界面或单个控件的行为，跑新测试加受影响的测试族就够，
   并在 PR 描述里写明为什么没跑全量；动了共享模型、配置迁移、生命周期、线程、平台分支的要跑全量
-  （`python -m pytest -q`，约 10 分钟）。
+  （`tools/run_tests.py` 不带参数）。
 - ruff 只开了 F 级规则，格式问题不会让 CI 变红。脚本化的批量改动之后必须重跑 ruff。
 - **时序测试**：涉及真实线程、Qt 事件循环、动画的断言一律「轮询目标状态 + 宽预算」，
   不用固定 sleep 猜时序，不赌目录枚举顺序，不拿 `monotonic` 的绝对值做算术。
