@@ -19,7 +19,7 @@ CSRSS 被拆），CreateProcess 明明成功、子进程却在 user32/gdi32 的 
 4. Windows 原生探测器：WM_QUERYENDSESSION / WM_ENDSESSION / Qt 的
    commitDataRequest / aboutToQuit 都能 arm 该 latch，且幂等、不误报；
 5. AppShell 编排：会话结束时逐窗 match_shutdown（停止动画/timer/预热）；
-6. **静默静态门**：webm_clip 每一处 ffmpeg spawn 调用点的作用域内都必须有
+6. **静默静态门**：webm_clip 与 animation_thumbnail 每一处 ffmpeg spawn 调用点的作用域内都必须有
    ``session_ending()`` 门——未来新增 spawn 路径时该用例直接变红。
 """
 from __future__ import annotations
@@ -35,12 +35,14 @@ import pytest
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 
+from pet import animation_thumbnail
 from pet import session_watcher as session_watcher_mod
 from pet import webm_clip as webm_clip_mod
 from pet.session_watcher import SessionWatcher
 from pet.webm_clip import WebMClip
 
 WEBM_CLIP_SRC = Path(webm_clip_mod.__file__).read_text(encoding="utf-8")
+THUMBNAIL_SRC = Path(animation_thumbnail.__file__).read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -132,6 +134,29 @@ def test_warm_and_meta_probe_refuse_to_spawn_when_session_ending(tmp_path, monke
     clip._ensure_meta()
     assert spy.total == 0, "预热/探测路径必须在会话结束后静默放弃"
     clip.cleanup()
+
+
+def test_menu_thumbnail_refuses_to_spawn_when_session_ending(tmp_path, monkeypatch):
+    """菜单缩略图的取帧同样要拦；关机取消后再开菜单能正常取到（空结果不留在缓存里）。"""
+    calls = []
+
+    def read_frames(*_args, **_kwargs):
+        calls.append(1)
+        yield {"fps": 24.0, "duration": 1 / 24.0, "size": (2, 2)}
+        yield b"\xff" * 16
+
+    monkeypatch.setattr(animation_thumbnail.imageio_ffmpeg, "read_frames", read_frames)
+    monkeypatch.setattr(animation_thumbnail, "_DISK_CACHE_DIR", tmp_path / "thumbs")
+    source = tmp_path / "a.webm"
+    source.write_bytes(b"webm")
+
+    webm_clip_mod.set_session_ending(True)
+    assert animation_thumbnail.decode_representative_frame(source).isNull()
+    assert calls == []
+
+    webm_clip_mod.set_session_ending(False)
+    assert not animation_thumbnail.decode_representative_frame(source).isNull()
+    assert calls == [1]
 
 
 def test_ffmpeg_exe_probe_refuses_to_spawn_when_session_ending(monkeypatch):
@@ -532,7 +557,7 @@ def test_app_shell_start_installs_session_watcher(app, tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 5) 静默静态门：webm_clip 的每一处 spawn 调用点都必须在 session_ending 门内
+# 5) 静默静态门：webm_clip 与菜单缩略图的每一处 spawn 调用点都必须在 session_ending 门内
 # ---------------------------------------------------------------------------
 
 _SPAWN_CALL = re.compile(r"imageio_ffmpeg\.(read_frames|count_frames_and_secs)\(")
@@ -573,21 +598,22 @@ def _enclosing_scope(lines: list, index: int) -> str:
 
 def test_every_ffmpeg_spawn_site_is_gated_by_session_ending():
     """新增 ffmpeg spawn 路径时必须同时加门，否则本用例变红（issue #111 护栏）。"""
-    lines = WEBM_CLIP_SRC.splitlines()
-    code_lines = _code_line_numbers(WEBM_CLIP_SRC)
     offenders = []
-    sites = 0
-    for i, line in enumerate(lines):
-        if (i + 1) not in code_lines:
-            continue  # 注释/文档字符串：不是 spawn 点
-        if not _SPAWN_CALL.search(line):
-            continue
-        sites += 1
-        if "session_ending()" not in _enclosing_scope(lines, i):
-            offenders.append(f"webm_clip.py:{i + 1}: {line.strip()}")
+    sites = []
+    for name, source in (("webm_clip.py", WEBM_CLIP_SRC), ("animation_thumbnail.py", THUMBNAIL_SRC)):
+        lines = source.splitlines()
+        code_lines = _code_line_numbers(source)
+        for i, line in enumerate(lines):
+            if (i + 1) not in code_lines:
+                continue  # 注释/文档字符串：不是 spawn 点
+            if not _SPAWN_CALL.search(line):
+                continue
+            sites.append(name)
+            if "session_ending()" not in _enclosing_scope(lines, i):
+                offenders.append(f"{name}:{i + 1}: {line.strip()}")
 
-    assert sites == 3, (
-        f"ffmpeg spawn 调用点数从 3 变成 {sites}——清单已变，护栏需同步核对："
+    assert sites == ["webm_clip.py"] * 3 + ["animation_thumbnail.py"], (
+        f"ffmpeg spawn 调用点变成了 {sites}——清单已变，护栏需同步核对："
         "新增/删除 spawn 路径后必须回看本用例与 session_ending 门"
     )
     assert not offenders, (

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """FrameSeqClip：无损 WebP 帧序列播放器（帧序列化 B 档，热集专用）。
 
-与 WebMClip/GifClip 同一播放器接口（frameChanged/finished/errorOccurred
+与 WebMClip/GifClip 同一播放器接口（frameChanged/finished
 + start/stop/jumpToFrame/currentImage/currentPixmap/frameCount/duration/
 set_playback_speed/...），供 MovieLibrary 在存在帧序列素材时替换
 WebMClip——热路径（idle/move/turn/click/drag ≈95% 播放时长）从此没有
@@ -224,7 +224,6 @@ class FrameSeqClip(QObject):
 
     frameChanged = Signal(int)
     finished = Signal()
-    errorOccurred = Signal(str)
     #: 内部：后台预热解出的帧 0 → 显示槽提交（跨线程队列投递，见
     #: ``warm_first_frame``）。用信号而不是 QMetaObject.invokeMethod：信号
     #: 的参数类型在类创建时就绑定了，不受模块级 ``QImage`` 被测试替身替换
@@ -362,7 +361,7 @@ class FrameSeqClip(QObject):
         「帧 0 解码」列：改前 2 次/改后 1 次，每次起播都付）。
         """
         if not self._frames:               # 帧表按 meta 现推；0 帧 = 空素材目录
-            self.errorOccurred.emit(f"frameseq: 空素材目录 {self._dir}")
+            logger.debug("frameseq 启动被拒，空素材目录：%s", self._dir)
             return False
         self._timer.stop()
         self._cur = 0

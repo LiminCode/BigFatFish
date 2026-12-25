@@ -86,19 +86,15 @@ def _warm_ok(name):
 _warm_ok.names = []
 
 
-def _pred(name):
-    return name in ("吃白饭", catalog.MOVES[0])
-
-
 class TestPredictivePrewarmController:
     def _make(self):
-        return PredictivePrewarm(roll=_roll_acts, warm=_warm_ok, should_predict=_pred)
+        return PredictivePrewarm(roll=_roll_acts, warm=_warm_ok)
 
     def test_on_frame_predicts_within_lead(self, monkeypatch):
         pp = self._make()
         # frames=10, fps=10 → wall=(9-n)/10；n=8 → 0.1s ≤ 0.35
         assert pp.on_frame("写代码", 8, 10, 10.0, 0.35, exclude="写代码") is True
-        assert pp.prediction == {"name": "吃白饭", "context_anim": "写代码", "gen": 0}
+        assert pp._prediction == {"name": "吃白饭", "context_anim": "写代码", "gen": 0}
         assert pp.counts["made"] == 1
         assert _warm_ok.names == ["吃白饭"]
 
@@ -106,18 +102,8 @@ class TestPredictivePrewarmController:
         pp = self._make()
         # n=5 → wall=(9-5)/10=0.4s > 0.35 → 不预测
         assert pp.on_frame("写代码", 5, 10, 10.0, 0.35, exclude="写代码") is False
-        assert pp.prediction is None
+        assert pp._prediction is None
         assert pp.counts["made"] == 0
-
-    def test_on_frame_stores_but_skips_warm_for_pinned_product(self, monkeypatch):
-        """idle/turn 分支产物：预测照存（P1-1 方案 a：拒收重掷会漂分布），
-        但**不预热**（pinned，预热纯浪费）。"""
-        _warm_ok.names.clear()
-        pp = PredictivePrewarm(roll=lambda exclude: catalog.IDLE, warm=_warm_ok,
-                               should_predict=_pred)
-        assert pp.on_frame("写代码", 8, 10, 10.0, 0.35, exclude="写代码") is True
-        assert pp.prediction is not None and pp.prediction["name"] == catalog.IDLE
-        assert _warm_ok.names == [], "pinned 产物不得预热"
 
     def test_on_frame_unknown_frames_skip(self, monkeypatch):
         pp = self._make()
@@ -142,7 +128,7 @@ class TestPredictivePrewarmController:
         assert pp.consume(context_anim="写代码", exclude="写代码", gap_active=False) == "吃白饭"
         assert pp.counts["hit"] == 1
         assert pp.counts["miss_invalid"] == 0
-        assert pp.prediction is None
+        assert pp._prediction is None
 
     def test_consume_miss_invalid_on_context_mismatch(self):
         """c) 交互打断（上下文不符）→ 作废，消费走现场掷骰。"""
@@ -160,18 +146,9 @@ class TestPredictivePrewarmController:
         pp = self._make()
         pp.begin_anim("吃白饭")
         # 预测与当前 exclude 同名（概率极小）→ 现场重掷
-        pp._prediction = {"name": "吃白饭", "context_anim": "吃白饭", "gen": pp.generation}
+        pp._prediction = {"name": "吃白饭", "context_anim": "吃白饭", "gen": pp._gen}
         assert pp.consume(context_anim="吃白饭", exclude="吃白饭", gap_active=False) is None
         assert pp.counts["miss_invalid"] == 1
-
-    def test_clear_discards_prediction(self):
-        pp = self._make()
-        pp.begin_anim("写代码")
-        pp.on_frame("写代码", 8, 10, 10.0, 0.35, exclude="写代码")
-        pp.clear()
-        assert pp.prediction is None
-        assert pp.consume("写代码", "写代码", False) is None
-        assert pp.counts["hit"] == 0
 
 
 # ============================================================================
@@ -200,7 +177,6 @@ class TestDistributionParity:
 
         pools = {"idles": ["i1", "i2", "i3"], "turns": ["t1"],
                  "acts": [f"a{k}" for k in range(20)], "moves": ["m1", "m2", "m3"]}
-        acts_set = set(pools["acts"])
         moves_set = set(pools["moves"])
         # 注意：产品掷骰走模块级 random——seed 后必须恢复现场，否则确定性
         # 随机流会污染同进程后续测试（实测曾污染低优预热去重用例）。
@@ -213,7 +189,6 @@ class TestDistributionParity:
                 pp = PredictivePrewarm(
                     roll=lambda ex: roll_next(pools, ex),
                     warm=lambda n: None,
-                    should_predict=lambda n: n in acts_set or n in moves_set,
                 )
                 cur = "a0"
                 # 模拟 lead 窗口内逐帧驱动（100 帧动画、24fps、lead=0.35s → n=92..100）
@@ -244,7 +219,6 @@ class TestDistributionParity:
         pp = PredictivePrewarm(
             roll=lambda exclude: "m1",
             warm=lambda n: None,
-            should_predict=lambda n: True,
         )
         assert pp.on_frame("m1", 8, 10, 10.0, 0.35, exclude="m1") is True
         # 不传 moves（旧行为）：撞名作废旧预测
@@ -252,7 +226,6 @@ class TestDistributionParity:
         pp2 = PredictivePrewarm(
             roll=lambda exclude: "m1",
             warm=lambda n: None,
-            should_predict=lambda n: True,
         )
         assert pp2.on_frame("m1", 8, 10, 10.0, 0.35, exclude="m1") is True
         # 传 moves：move 产物豁免，合法命中

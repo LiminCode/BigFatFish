@@ -7,7 +7,7 @@ Media library —— 多形象，自动识别 webm / gif。
 - 也支持外部扩展目录（exe 同目录/用户数据目录下的 characters/<id>/videos）
 - 如果目录里是 *.webm 则用 WebMClip；如果是 *.gif 则用 GifClip
 
-对外保持与窗口层一致的形状：
+对外保持与显示层一致的形状：
 - movie(name) -> clip object
 - movies() -> name -> clip mapping
 - frames(name) / duration(name)（秒）
@@ -117,7 +117,6 @@ class GifClip(QObject):
 
     frameChanged = Signal(int)
     finished = Signal()
-    errorOccurred = Signal(str)
 
     def __init__(self, path: Path, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -127,7 +126,6 @@ class GifClip(QObject):
         self._movie.setSpeed(PLAYBACK_SPEED)
         self._movie.frameChanged.connect(self._on_frame_changed)
         self._movie.finished.connect(self.finished)
-        self._movie.error.connect(lambda err: self.errorOccurred.emit(str(err)))
         self._frame_count = 0
         self.playback_speed = 1.0
         self._movie.jumpToFrame(0)
@@ -566,7 +564,7 @@ class MovieLibrary(QObject):
         都要调一次 build_categories，此前每次都重算）。返回浅拷贝——调用方
         （含测试）可以随便改，不会污染共享的那份。
         """
-        shared = getattr(self, '_shared', None)
+        shared = self._shared
         if shared is not None:
             high, low = shared.priority
             return list(high), list(low)
@@ -867,7 +865,7 @@ class MovieLibrary(QObject):
         （主宠退出 → 子宠被提升为主）时若直接丢令牌，同角色素材就再没人预热了。
         这里显式交接给第一个活着的兄弟库（它下一拍照既有 2s 延迟补跑）。
         """
-        shared = getattr(self, '_shared', None)
+        shared = self._shared
         if shared is None or not shared.is_warm_owner(self):
             return
         shared.release_warm_owner(self)
@@ -1186,9 +1184,8 @@ class MovieLibrary(QObject):
         逐 clip 兜异常：半销毁（C++ 侧已删）或 stop() 抛错的 clip 不得阻断其余
         clip 的收口，本路径必须尽力而为。
 
-        首跑供给线程一并取消（``cancel_frameseq_provision``）：本方法是**两条拓扑
-        唯一的会话结束入口**（legacy 由 ``AppShell._on_session_end`` 逐窗调、overlay
-        由 ``OverlayShell._on_session_end`` 逐库调），只停 clip 不取消它，关机窗口里
+        首跑供给线程一并取消（``cancel_frameseq_provision``）：本方法是**会话结束的
+        唯一入口**（``OverlayShell._on_session_end`` 逐库调），只停 clip 不取消它，关机窗口里
         那个线程照样能派生转换 ffmpeg——issue #111 要挡的正是这种派生。取消 = 置谓词
         + terminate 在飞进程 + 有界等待：正常毫秒级返回（取消被响应时线程当场退出），
         最坏受 2s 上界约束；真卡住的那个由 ``cancel_frameseq_provision`` 的孤儿兜底
@@ -1497,7 +1494,7 @@ class MovieLibrary(QObject):
         return list(self._paths)
 
     def movies(self) -> dict[str, object]:
-        """当前已创建（已加载）的 clip 映射，供窗口层连接信号。"""
+        """当前已创建（已加载）的 clip 映射，供 sprite 连接信号。"""
         return dict(self._movies)
 
 

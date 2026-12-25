@@ -195,7 +195,7 @@ _FFMPEG_EXE_LOCK = threading.Lock()
 # codec 路径不变，语义零差异。
 # 批8：-stream_loop/-readrate 不在这个共享集里——它们只属于主播放
 # reader，且仅当帧数精确已知（count_frames_and_secs 或其缓存）时由
-# _reader_local 按 clip 追加（帧数未知/估算则退化为播一遍自然结束，
+# _reader 按 clip 追加（帧数未知/估算则退化为播一遍自然结束，
 # 现状路径）；首帧解码只读一帧即关，绝不带循环参数。
 _FFMPEG_INPUT_PARAMS = [
     '-c:v', 'libvpx-vp9',
@@ -213,8 +213,8 @@ _FFMPEG_INPUT_PARAMS = [
 # 极其频繁（冷首帧预热 / reader 换代 / 元数据探测 / 圈末回收后 fresh spawn），
 # 撞上关机窗口的概率因此几乎为 100%。
 #
-# 闸门语义：一旦收到会话结束通知就**永久**置位（进程正在退出，不需要复位），
-# 之后所有 ffmpeg spawn 路径一律拒绝。调用方契约零改动——被拒的路径都已有
+# 闸门语义：收到会话结束通知就置位，此后所有 ffmpeg spawn 路径一律拒绝；关机被
+# 取消时复位（见 set_session_ending）。调用方契约零改动——被拒的路径都已有
 # 既有降级：start() 返回 False（窗口层回退上一动画/待机，见
 # tests/test_switch_start_failure_window.py），首帧解码返回 None（走缓存帧），
 # 元数据探测保留默认值（后续按需再取）。
@@ -226,19 +226,22 @@ _SESSION_ENDING = False
 
 
 def session_ending() -> bool:
-    """会话是否已结束（Windows 关机/注销已开始）。置位后绝不再 spawn ffmpeg。"""
+    """会话是否正在结束（Windows 关机/注销已开始）。置位期间绝不 spawn ffmpeg。"""
     return _SESSION_ENDING
 
 
 def set_session_ending(armed: bool = True) -> None:
-    """置位/复位会话结束闸门（幂等；产品代码只置位，复位仅供测试收口）。"""
+    """置位/复位会话结束闸门（幂等）。
+
+    关机被取消时会复位，所以任何因为它而停下的工作都必须能重新开始，不许留下永久标记。
+    """
     global _SESSION_ENDING
     if _SESSION_ENDING == bool(armed):
         return
     _SESSION_ENDING = bool(armed)
     logger.info(
-        '会话结束闸门%s：此后不再派生 ffmpeg 子进程（issue #111）',
-        '已置位' if _SESSION_ENDING else '已复位',
+        '会话结束闸门%s（issue #111）',
+        '已置位：不再派生 ffmpeg 子进程' if _SESSION_ENDING else '已复位：恢复正常',
     )
 
 
@@ -1114,7 +1117,6 @@ class WebMClip(QObject):
 
     frameChanged = Signal(int)
     finished = Signal()
-    errorOccurred = Signal(str)
 
     def __init__(self, path, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -1193,7 +1195,6 @@ class WebMClip(QObject):
         # jumpToFrame 冷路径不 kick 任何解码，旧帧由窗口顶着，播过留热由
         # _process_frame 的源帧 0 顺手写缓存兜底。
         self._first_frame_lock = threading.Lock()
-        self._first_frame_done = threading.Event()
         # 首帧解码生命周期（P1-2）：与播放 reader 同一回收体系。
         # _first_frame_gen 是首帧解码代次：cancel_first_frame_warm/cleanup 时自增，
         # 使在飞解码的结果作废（不写入缓存）；_first_frame_procs 登记在飞首帧
@@ -1603,6 +1604,9 @@ class WebMClip(QObject):
         return self._current_frame_index
 
     def currentPixmap(self):
+        """当前显示帧的 QPixmap：第一次有人要时才构建（上屏走 ``currentImage``）。"""
+        if self._current_pixmap is None and self._current_image is not None:
+            self._current_pixmap = QPixmap.fromImage(self._current_image)
         return self._current_pixmap
 
     def currentImage(self):
@@ -1623,7 +1627,7 @@ class WebMClip(QObject):
         的慢涨（A1）。软停驻留（park）绝不清：park 的 clip 可能仍是当前显示
         对象且可能被 re-arm 续圈——park 在 stop() 早退、不经 _hard_stop，
         本方法不受影响。清空后 currentPixmap() 为 None，调用方（非当前显示
-        对象）已有 None 兜底（window._rebuild_frame 空图跳过）。
+        对象）已有 None 兜底（sprite 重建遇空图跳过）。
         """
         self._current_image = None
         self._current_pixmap = None
@@ -1721,7 +1725,7 @@ class WebMClip(QObject):
             logger.warning('clip 已 cleanup，拒绝启动 reader: %s', self.path)
             return False
         if imageio_ffmpeg is None:
-            self.errorOccurred.emit(str(_IMPORT_ERROR or 'imageio_ffmpeg 不可用'))
+            logger.debug('webm 启动被拒: %s', _IMPORT_ERROR or 'imageio_ffmpeg 不可用')
             return False
         if session_ending():
             # 会话结束（关机/注销）：绝不再拉起新的取帧进程（issue #111）。
@@ -1792,7 +1796,7 @@ class WebMClip(QObject):
             # 能看到「某代退役但队列未释放」。weakref，不影响生命周期。
             mem_debug.note_reader(
                 f'{os.path.basename(str(self.path))}#{gen_id}',
-                self._queue, thread, self._w * self._h * self._bpp,
+                self._queue, thread,
             )
         # 缺陷 19：_running 只在 reader 与播放节拍都真的起来之后才置位。修前它
         # 早于 thread.start()/_timer.start()，任一步抛错都留下「_running=True 却
@@ -2022,16 +2026,16 @@ class WebMClip(QObject):
             self._current_frame_index = 0  # 回到首帧 = 源时间线 0（P1 复审）
             if self._first_image is not None:
                 # 首帧已缓存（后台 warm_first_frame 或上次同步解码）：
-                # 主线程直接转 QPixmap，零阻塞、无旧帧残留窗口。
+                # 直接当显示帧，零阻塞、无旧帧残留窗口。
                 self._current_image = self._first_image
-                self._current_pixmap = QPixmap.fromImage(self._first_image)
+                self._current_pixmap = None
                 _ffr_evict(_ffr_touch(self))  # LRU 置顶 + 执行被逐出项（不丢弃）
             else:
                 self._current_image = None
                 self._current_pixmap = None
                 # GUI 线程永不同步解码首帧（实测定案：冷路径 100-337ms 冻结）。
                 # 此处不 kick 任何解码：窗口在播放首帧到达前继续显示旧帧
-                # （_rebuild_frame 对空 pixmap 跳过，旧帧天然顶着）；播放路径
+                # （sprite 重建遇空图跳过，旧帧天然顶着）；播放路径
                 # 的 reader 会在后台解码交付，源帧 0 由 _process_frame 顺手写进
                 # 首帧缓存（播过留热），冷启动/切换全程无 GUI 阻塞。
                 # （曾短暂改为 kick 后台 warm 线程——套件内大量并发后台解码
@@ -2156,7 +2160,7 @@ class WebMClip(QObject):
     def _store_first_frame(self, img) -> list:
         """把解码结果写入 _first_image 缓存（调用方须已持有 _first_frame_lock）。
 
-        幂等：缓存已存在则跳过；写入后 set _first_frame_done。
+        幂等：缓存已存在则跳过。
         返回待逐出列表——调用方必须在释放本 clip 锁后再 _ffr_evict
         （R3 复审：锁内逐出会取 victim 的锁，构成跨对象持锁嵌套）。
 
@@ -2168,7 +2172,6 @@ class WebMClip(QObject):
             return []
         if self._first_image is None:
             self._first_image = img
-            self._first_frame_done.set()
             share_first_frame(self.path, img)
             # 预算 LRU 登记；逐出返回给调用方、在释放本 clip 锁后执行
             # （R3 复审：持锁期间逐出会取 victim 的锁，跨对象嵌套可死锁）
@@ -2480,11 +2483,10 @@ class WebMClip(QObject):
             # 重试有总时限（Fix C）：病态场景（队列持续满）下有界放弃，绝不
             # 永久空转；_terminate_proc / gen.close() 由 finally 保证。
             self._put_end_marker(q, stop_evt, generation)
-        except Exception as exc:
+        except Exception:
             if self._generation != generation or stop_evt.is_set():
                 return
             logger.exception('webm 解码失败: %s', self.path)
-            self.errorOccurred.emit(str(exc))
             # 异常中断也要放入结束标记，避免动画链卡在最后一帧（同样有界）。
             self._put_end_marker(q, stop_evt, generation)
         finally:
@@ -2575,6 +2577,8 @@ class WebMClip(QObject):
         """
         deadline = time.monotonic() + _END_MARKER_PUT_TIMEOUT
         while not stop_evt.is_set() and self._generation == generation:
+            if self._paused:  # 暂停期没人取帧，队列满是正常的：不计入时限
+                deadline = time.monotonic() + _END_MARKER_PUT_TIMEOUT
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 logger.warning(
@@ -2593,7 +2597,7 @@ class WebMClip(QObject):
 
         返回 True = 续播下一圈（re-arm 已发生）；False = 退出 reader
         （被停止/换代，或宽限期满无人续圈，或 批11-B1 圈边界回收——切走/
-        被打断/回收的 clip 自行退出，由 _reader_local 的 finally 杀掉
+        被打断/回收的 clip 自行退出，由 _reader 的 finally 杀掉
         ffmpeg，绝不泄漏常驻进程）。
 
         「结束标记至多交付一次」：reader 在 _loop_lock 内检查
@@ -2659,7 +2663,7 @@ class WebMClip(QObject):
         if stop_evt.is_set() or self._generation != generation:
             return False
         if not got:
-            logger.info('webm 圈边界宽限期满未续圈，reader 退出: %s', self.path)
+            logger.debug('webm 圈边界宽限期满未续圈，reader 退出: %s', self.path)
             # 复审 P2-1：复位软停驻留标记——reader 退出后 clip 处于
             # 「_running=False, _soft_parked=True」的死而未僵状态（reader 写、GUI 读，
             # GIL 原子 bool，与 _reader_parked 同构）。
@@ -2764,7 +2768,7 @@ class WebMClip(QObject):
         if img.isNull():
             return
         self._current_image = img.copy()
-        self._current_pixmap = QPixmap.fromImage(self._current_image)
+        self._current_pixmap = None
         if src_idx == 0 and self._first_image is None:
             # 播过留热：播放交付的源帧 0 顺手进首帧缓存（GUI 同步解码移除后
             # 热池的主要来源；warm 闸门 _first_frame_warm 的语义来源不变）。
@@ -2788,6 +2792,6 @@ class WebMClip(QObject):
         if self._frame_count > 0 and src_idx >= self._frame_count - 1:
             self._natural_end_pending = True
         if perfstats.ENABLED:
-            # 主线程消费转换（RGBA→QImage→QPixmap）耗时（P0 观测）。
+            # 主线程消费转换（RGBA→QImage）耗时（P0 观测）。
             perfstats.time('webm.consume', perfstats.clock() - _cons_t0)
         self.frameChanged.emit(self._current_frame_index)

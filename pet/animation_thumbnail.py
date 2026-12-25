@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QImageReader
 
 from . import catalog
+from .webm_clip import session_ending
 
 try:
     import imageio_ffmpeg
@@ -65,7 +66,7 @@ def _decode_gif(path: Path) -> QImage:
 
 
 def _decode_webm(path: Path) -> QImage:
-    if imageio_ffmpeg is None:
+    if imageio_ffmpeg is None or session_ending():   # 关机中不再起 ffmpeg（issue #111）
         return QImage()
     generator = None
     try:

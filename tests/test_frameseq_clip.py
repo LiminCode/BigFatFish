@@ -3,7 +3,7 @@
 
 覆盖（帧序列化 B 档）：
 - FrameSeqClip 播放语义：start 首帧异步交付、逐帧推进、末帧 finished、
-  未到货等待不跳帧、jumpToFrame、空目录 errorOccurred + start False、
+  未到货等待不跳帧、jumpToFrame、空目录 start False、
   alpha 通道存活；
 - MovieLibrary.movie() 的 frameseq 优先接线：有 frameseq 目录 →
   FrameSeqClip；无 → 现 webm 路径（WebMClip）。
@@ -194,11 +194,8 @@ def test_empty_dir_fails_clean(tmp_path):
     d = tmp_path / "empty"
     d.mkdir()
     clip = FrameSeqClip(d)
-    errs = []
-    clip.errorOccurred.connect(errs.append)
     try:
         assert clip.start() is False
-        assert len(errs) == 1
         assert clip.frameCount() == 1           # 空目录安全回退
     finally:
         clip.close()
@@ -729,11 +726,8 @@ def test_invalid_meta_frames_falls_back_and_empty_dir_still_fails(
     empty = tmp_path / "empty"
     empty.mkdir()
     clip2 = FrameSeqClip(empty)
-    errs = []
-    clip2.errorOccurred.connect(errs.append)
     try:
         assert clip2.start() is False
-        assert len(errs) == 1
         assert clip2.frameCount() == 1
     finally:
         clip2.close()
