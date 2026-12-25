@@ -74,8 +74,12 @@ def test_golden_spin_on_click_armed_after_click_anim(tmp_path):
         spin = shell._golden_spin
         assert spin is not None and spin.pending_after_click is True
         assert not spin.active
-        # 点击动画播完（一次性状态下降沿）→ 接续旋转
-        shell._on_click_anim_finished()
+        shell.driver.tick_sim(0.05)
+        assert not spin.active, "点击动画还在播，不许抢"
+        for _ in range(2000):                 # 点击动画播完 → 接续旋转
+            shell.driver.tick_sim(0.05)
+            if shell.behavior.state_of(sprite) != "click":
+                break
         assert spin.active
     finally:
         shell._delete_runtime_marker()

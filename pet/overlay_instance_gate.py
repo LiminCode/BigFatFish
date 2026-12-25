@@ -15,8 +15,8 @@
 
 留痕：接管/拒绝/放行都写一行 logging（开发运行可见 stderr），并追加到
 ``<config_dir>/pet-overlay-gate.log``。打包产物是 pythonw 无控制台的 GUI 进程，
-stderr 不存在，「双击了但没反应」必须留有落盘证据；该文件名落在既有
-``pet-*.log*`` 清理命名空间内，随 ``_cleanup_old_pet_logs`` 的 7 天保留策略回收。
+stderr 不存在，「双击了但没反应」必须留有落盘证据。每次启动追加一行，常开常写所以 7 天
+日志清理轮不到它，长得很慢（一年几十 KB）。
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 # 锁文件名：进程级唯一，落在 config 目录（与 settings.lock 平级）。
 LOCK_NAME = "overlay-instance.lock"
-# 留痕文件：pet-* 命名空间内，随既有 7 天日志清理回收。
+# 留痕文件
 TRACE_NAME = "pet-overlay-gate.log"
 # QLockFile 的陈旧判定窗口（与 settings.lock 同值；判定还叠加 pid 存活检查）。
 STALE_LOCK_MS = 30_000

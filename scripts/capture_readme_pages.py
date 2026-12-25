@@ -221,7 +221,7 @@ def review_provider(lang: str):
 
 
 # ---------------------------------------------------------------- 朗读
-def reading_provider(lang: str):
+def reading_provider(lang: str, *, paste: bool = False):
     """朗读页读磁盘的那几步换成假的：页面上不能出现这台机器的路径。"""
     root = Path("D:/Reading")
     entry = lambda name, size, days: reading.Entry(name, root / name, size, time.time() - days * 86400, False)  # noqa: E731
@@ -236,13 +236,10 @@ def reading_provider(lang: str):
     reading.usage = lambda directory: {"files": 2, "bytes": 15_200_000} if str(directory) == str(root) else {"files": 14, "bytes": 42_000_000}
     is_dir = Path.is_dir
     Path.is_dir = lambda self: True if self == root / reading.INBOX_DIR else is_dir(self)
-    service = SimpleNamespace(snapshot=lambda: {"settings": {"reading_dir": str(root), "minimax_model": "speech-2.8-hd",
-                                                             "minimax_voice": tts_settings.normalize({})["minimax_voice"],
-                                                             "paste_dir": "", "paste_model": "",
-                                                             "reading_warn_gb": 5, "reading_cache_mb": 300},
-                                                "job": None, "last": None, "cache_dir": "cache"},
+    settings = {**tts_settings.normalize({"minimax_model": "speech-2.8-hd"}), "reading_dir": str(root)}
+    service = SimpleNamespace(snapshot=lambda: {"settings": settings, "job": None, "last": None, "cache_dir": "cache"},
                               adopt=lambda _inbox, _shelf: None)
-    return reading_page.provider(lambda: service, CONFIG, on_gui, key=lambda: "demo")
+    return reading_page.provider(lambda: service, CONFIG, on_gui, key=lambda: "demo", paste=paste)
 
 
 def paste_script(lang: str) -> str:
@@ -278,7 +275,8 @@ PAGES = {
     "notes": (notes.WORK_NOTES, notes_provider, 1200, 700, 1.0, ""),
     "review": (reports.REVIEW, review_provider, 900, 600, 1.0,
                "document.querySelector('button[data-op=show]').click();"),
-    "reading": (reading_page.REPORT, reading_provider, 1000, 1200, 1.0, paste_script),
+    "reading": (reading_page.REPORT, reading_provider, 1000, 660, 1.0, ""),
+    "reading-paste": (reading_page.PASTE_REPORT, lambda lang: reading_provider(lang, paste=True), 1000, 700, 1.0, paste_script),
 }
 
 
@@ -297,6 +295,12 @@ class _Port:
 
     def report_page(self, _name):
         return self.page
+
+    def report_icon(self, _name):
+        return ""
+
+    def report_title(self, _name):
+        return "BigFatFish"
 
     def report(self, _name, after, _wait):
         if after is None:

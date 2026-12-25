@@ -42,7 +42,6 @@ from .config import APP_DIR_NAME, Config, _default_base
 from .desktop_notify import DesktopNotification, position_stack
 from .library import MovieLibrary
 from .runtime_cleanup import cleanup_stale_runtime_dirs
-from .session_watcher import install_session_watcher
 from .todo_reminder import TodoReminderService
 from .voice_chime_service import VoiceChimeService
 
@@ -1278,6 +1277,9 @@ class AppShell:
         self._overlay_shell = OverlayShell(
             self.app, self.instance,
             agent_link_manager=getattr(getattr(self, "_shared", None), "agent_link", None))
+        # 关机 / 注销的探测器在肥鱼壳里（全进程只装一个），它停动画，本类放开 / 收回单实例锁
+        self._overlay_shell.session_ending.connect(self._on_session_end)
+        self._overlay_shell.session_resumed.connect(self._on_session_resumed)
         # 会话增减 / 换阶段 → 灵动岛卡片（显示 Claude 会话时）跟着刷新。
         # 附加能力：壳没有会话登记表（替身）时跳过，绝不阻断启动。
         sessions_changed = getattr(self._claude_session_registry(), "sessions_changed", None)
@@ -1314,11 +1316,6 @@ class AppShell:
         # 启动时补一次：点击动画绑定对话框不走设置页保存信号，改动要等下次启动才被
         # 发现（合成一句约 20 秒，放晚一点，别和首帧/动画预热抢资源）。
         QTimer.singleShot(9000, self._precache_self_talk_voice_on_start)
-        # issue #111：会话结束（Windows 关机/注销）探测器。必须在窗口就绪后安装
-        # ——它要在关机窗口期到来**之前**就位，才能抢在会话拆除前关掉 ffmpeg
-        # 派生（否则系统会弹 0xc0000142 阻塞关机）。
-        self._install_session_watcher()
-
     def _precache_self_talk_voice_on_start(self) -> None:
         """启动后补一次台词预缓存。
 
@@ -1333,41 +1330,20 @@ class AppShell:
         except Exception:
             logging.exception("启动时预缓存台词语音失败")
 
-    def _install_session_watcher(self) -> None:
-        """安装会话结束探测器（幂等；实例属性强引用保活，不跨实例共享）。"""
-        if getattr(self, "_session_watcher", None) is not None:
-            return
-        try:
-            self._session_watcher = install_session_watcher(
-                app=self.app, on_session_end=self._on_session_end,
-            )
-        except Exception:
-            logging.exception("安装会话结束探测器失败")
-
     def _on_session_end(self) -> None:
-        """会话结束（关机/注销）：关 ffmpeg spawn 闸门、放开单实例锁、留一行日志。
+        """Windows 关机 / 注销：放开单实例锁，让下次开机不必等旧锁过期。
 
-        幂等：重复的会话结束信号（WM_QUERYENDSESSION 之后又有 WM_ENDSESSION、Qt 的 commitDataRequest/aboutToQuit）
-        只收口一次。肥鱼这一侧（停全部 clip、停 tick）由 ``OverlayShell._on_session_end`` 自己做。
-
-        刻意**不**做会话保存/写盘：关机时登录会话已在拆除，那些收尾既非必需又会拉长清理窗口，
-        与「静默、快速、不再派生任何进程」的目标相反。
+        不再起 ffmpeg 的闸门由 SessionWatcher 置，停动画由 ``OverlayShell._on_session_end`` 做。
+        刻意**不**保存、不写盘：会话已在拆除，收尾只会拖长关机。
         """
-        if getattr(self, "_session_end_done", False):
-            return
-        # 「真会话结束」才置位（ops5.5 终审 C2）：SessionWatcher 把 aboutToQuit 也
-        # 汇进同一条 arm 回调——那只是正常退出的兜底，不是关机/注销。靠
-        # ``_on_about_to_quit`` 先行置下的标记区分（Qt 按连接序调槽，主退出先到）。
-        # 不区分的话，查这个标记的地方会把「正常退出」误当「会话结束」跳过。
-        if not getattr(self, "_plain_about_to_quit", False):
-            self._session_end_done = True
-        self._mark_session_ending()
-        # D4：会话结束（关机/注销）路径释放 overlay 单实例进程门。与下面的
-        # 「不做会话保存/写盘/槽位解锁」不冲突——本模块的释放是一次 unlink +
-        # 关句柄，O(1)、不派生进程、不写盘；不显式释放则只剩"进程被拆掉后由
-        # OS 回收句柄 + 下次启动按 QLockFile pid 陈旧判定接管"这条兜底链。
         self._release_overlay_gate()
         logging.info("会话结束：进入静默退出")
+
+    def _on_session_resumed(self) -> None:
+        """关机被取消：把单实例锁拿回来，否则可以再开出第二只肥鱼。"""
+        gate = getattr(self, "_overlay_gate", None)
+        if gate is not None and not gate.acquire():
+            logging.warning("关机取消后没能拿回单实例锁（pid=%s 拿着）", gate.holder_pid())
 
     def _release_overlay_gate(self) -> None:
         """释放单实例进程门（幂等）。"""
@@ -1379,20 +1355,6 @@ class AppShell:
         except Exception:
             logging.exception("释放单实例进程门失败")
 
-    def _mark_session_ending(self) -> None:
-        """置位进程级 ffmpeg spawn 闸门（webm_clip.set_session_ending）。
-
-        覆盖「已进入退出流程、但原生 WM_QUERYENDSESSION 未被观测到」的路径
-        （如托盘退出、Qt aboutToQuit、测试直接调收口）。
-        """
-        # 退出标记与闸门同源（R3-gemini P1）：只走 aboutToQuit 置位会漏掉
-        # 会话结束观察路径，在途 autostart worker 会无视退出继续拉起。
-        self._quitting = True
-        try:
-            webm_clip_mod.set_session_ending(True)
-        except Exception:
-            logging.exception("置位会话结束闸门失败")
-
     # ------------------------------------------------------------ 退出收口
     def _on_about_to_quit(self) -> None:
         """退出前释放进程级资源。
@@ -1400,16 +1362,8 @@ class AppShell:
         肥鱼那一侧（位置落盘、素材库、在飞供给线程、托盘）由 ``OverlayShell._on_about_to_quit`` 自己收口。
         """
         from .chat import session_store as _session_store
-        # issue #111：先关 ffmpeg spawn 闸门，再走正常退出收口——正常退出路径
-        # （托盘退出/最后窗口关闭）同样落在关机前后，绝不能在里面再派生 reader。
-        # 「正常退出兜底」标记（ops5.5 终审 C2）：本槽先于 SessionWatcher 的
-        # aboutToQuit→arm 执行（Qt 按连接序调槽），``_on_session_end`` 凭它区分
-        # 「真会话结束」与「正常退出兜底」，只有前者才置 ``_session_end_done``。
-        self._plain_about_to_quit = True
-        self._mark_session_ending()
-        # 退出标记（R2 第五缺口）：在途自动拉起 worker 凭它中止或补偿收口——
-        # 否则「退出时登记表为空 → worker 随后 spawn 登记」会留下永远无人收的进程。
-        self._quitting = True
+        # 先关 ffmpeg 的闸门：退出常常就落在关机前后，收口里不许再起新进程
+        webm_clip_mod.set_session_ending(True)
         tracker = getattr(self, "_activity_tracker", None)
         if tracker is not None:
             try:

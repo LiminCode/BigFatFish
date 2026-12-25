@@ -27,7 +27,7 @@ def _msg_pointer(message: int):
     msg = wintypes.MSG()
     msg.hwnd = 0
     msg.message = message
-    msg.wParam = 0
+    msg.wParam = 1
     msg.lParam = 0
     msg.time = 0
     msg.pt.x = 0

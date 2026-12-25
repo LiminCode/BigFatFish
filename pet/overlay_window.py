@@ -86,12 +86,12 @@ class OverlayWindow(QWidget):
         # 瞄准 UI 上一次画出的外接矩形（QRegion）：取消/发射后连同新状态一起
         # 局部重绘，保证零残留（不整屏 repaint）。
         self._slingshot_dirty = QRegion()
+        self._escape_watched = False  # 应用级 Esc 过滤器挂着没有（只在瞄准期间）
         # 右键菜单一次性抑制：弹弓消费了右键
         # press 后，随之而来的 ContextMenu 事件必须丢弃（见 event()）。
         self._context_menu_suppressed = False
-        # 键盘焦点：Esc 取消瞄准需要 widget 拿得到键盘焦点。overlay 是防抢焦点窗口（Windows
-        # WS_EX_NOACTIVATE），生产路径通常拿不到焦点——壳层全局 Esc 兜底见
-        # 交付报告清单；本类不主动 setFocus（绝不抢用户前台焦点）。
+        # 能拿到焦点时 Esc 走 keyPressEvent；通常拿不到（防抢焦点窗口，也绝不主动 setFocus），
+        # 那时靠 _watch_escape。
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         # sprite 位置监听（Phase 3b）：sprite -> [cb]，tick 推进后 rect 发生
         # 变化的 sprite 触发其 listeners（cb(sprite)）；外围小窗（气泡等）的
@@ -231,6 +231,7 @@ class OverlayWindow(QWidget):
         # V-12：关窗即停 tick（M-2：从驱动器摘除本 overlay；最后一个摘除时
         # 驱动器停表——多 overlay 场景其余成员继续被驱动）
         self._driver.detach(self)
+        self._watch_escape(False)
         self._disarm_dpr_change_watch()  # D2/P1：摘线，与 showEvent arm 对称
         if self._input_controller is not None:
             self._input_controller.stop()
@@ -508,9 +509,11 @@ class OverlayWindow(QWidget):
         """移除并按其矩形局部刷新（露出下层内容）。
 
         release_clip=True（默认，V-8）：同时释放 sprite 的 clip 所有权
-        （disconnect+stop+清缓存），移除即停解码；屏迁移等保留 clip 的
-        场景传 False。移除后通知 _sprite_removed_listeners（V-9：行为
-        控制器状态表等外部簿记据此注销）。
+        （disconnect+stop+清缓存），移除即停解码；随后通知
+        _sprite_removed_listeners（V-9：行为控制器状态表等外部簿记据此注销）。
+
+        release_clip=False = 搬到另一个窗口（换主屏重建窗口）：clip 留着，也不通知——
+        这只鱼还在，通知了就会丢掉它正保持的动作、探头和彩蛋状态。
         """
         if sprite not in self.sprites:
             return
@@ -527,8 +530,8 @@ class OverlayWindow(QWidget):
             close = getattr(sprite, "close", None)
             if callable(close):
                 close()
-        for cb in list(self._sprite_removed_listeners):
-            cb(sprite)
+            for cb in list(self._sprite_removed_listeners):
+                cb(sprite)
         self.update(QRegion(sprite.rect()))
         # M12c：聚合 sprite 数归零 → 驱动器停表（空窗期不再空转）
         self._driver.note_sprite_count_changed()
@@ -866,9 +869,7 @@ class OverlayWindow(QWidget):
     def keyPressEvent(self, event) -> None:
         """Esc 取消瞄准。
 
-        焦点口径：overlay 通常拿不到键盘焦点（防抢焦点窗口），本处理器在
-        overlay 确有焦点时直接生效；生产路径的 Esc 兜底（全局钩子）由壳层
-        负责，见交付报告「壳层接线清单」。
+        本窗通常拿不到键盘焦点，那时由 ``_watch_escape`` 挂的应用级过滤器接 Esc。
         """
         if event.key() == Qt.Key.Key_Escape and self.slingshot.aiming:
             self._cancel_slingshot(resume_drag=False)
@@ -1003,3 +1004,27 @@ class OverlayWindow(QWidget):
         self._slingshot_dirty = current
         if not dirty.isEmpty():
             self.update(dirty)
+        self._watch_escape(self.slingshot.aiming)
+
+    # ---- 瞄准中的 Esc
+    def _watch_escape(self, on: bool) -> None:
+        """瞄准期间在应用上挂 Esc 过滤器，瞄准一结束就摘。
+
+        本窗不抢焦点，自己的 ``keyPressEvent`` 收不到 Esc，只能在应用级听；但应用级
+        过滤器每个事件都要过一遍 Python（每秒几千次），所以只在瞄准的几秒里挂着。
+        """
+        app = QApplication.instance()
+        if app is None or bool(on) == self._escape_watched:
+            return
+        self._escape_watched = bool(on)
+        if on:
+            app.installEventFilter(self)
+        else:
+            app.removeEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt 命名)
+        if (event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape
+                and self.slingshot.aiming):
+            self._cancel_slingshot(resume_drag=False)
+            return True
+        return False

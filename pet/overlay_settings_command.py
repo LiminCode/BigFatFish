@@ -34,6 +34,8 @@ import re
 import time
 from pathlib import Path
 
+from .config import atomic_replace_with_retry
+
 logger = logging.getLogger(__name__)
 
 # 指令文件：运行时状态文件，刻意不带 config- 前缀——既不进旧 slot 配置 glob
@@ -97,7 +99,7 @@ def _normalize_focus(command: str, focus) -> str | None:
 
 
 def write_command(config_dir: Path | str, command: str, *, target=None, focus=None,
-                  now: float | None = None, issuer_pid: int | None = None) -> bool:
+                  now: float | None = None) -> bool:
     """原子写一条指令（tmp + ``os.replace``）。返回是否落盘成功。
 
     写失败只返回 False + 留日志，不抛：调用方是设置页按钮回调，环境不可写
@@ -122,14 +124,13 @@ def write_command(config_dir: Path | str, command: str, *, target=None, focus=No
         "target": clean_target,
         "focus": clean_focus,
         "issued_at": time.time() if now is None else float(now),
-        "issuer_pid": os.getpid() if issuer_pid is None else int(issuer_pid),
     }
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
                         encoding="utf-8")
-        os.replace(temp, path)
+        atomic_replace_with_retry(temp, path)
     except OSError:
         logger.warning("指令通道：写指令文件失败: %s", path, exc_info=True)
         return False
@@ -140,10 +141,11 @@ def _read_text(path: Path) -> str | None:
     """读指令文件正文；缺失返回空串语义（None=读不到，调用方区分处理）。
 
     返回 ``""`` 表示"文件不存在"（正常常态），返回 None 表示读失败
-    （占用/权限/编码）——两者对调用方的处置不同：前者静默，后者保留重试。
+    （占用/权限）——两者对调用方的处置不同：前者静默，后者保留重试。
+    编码坏了不算读失败：重试也好不了，交给 ``_parse`` 当损坏内容丢掉。
     """
     try:
-        return path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8", errors="replace")
     except FileNotFoundError:
         return ""
     except OSError:
@@ -190,7 +192,6 @@ def _parse(raw: str, *, now: float, max_age_s: float) -> dict | None:
         "target": _normalize_target(target),
         "focus": focus,
         "issued_at": issued_at,
-        "issuer_pid": data.get("issuer_pid"),
     }
 
 

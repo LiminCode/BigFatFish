@@ -47,7 +47,7 @@ def _make_shell(tmp_path, values, *, dpr=1.0):
     lib = fac.RichLibrary()
     shell.lib = lib
     shell.sprite.library = lib
-    shell.overlay.click_feedback = None
+    shell._sound.on_click = lambda *_args: None
     return shell, config
 
 
@@ -128,16 +128,16 @@ def test_dpr_change_rebuilds_cache_without_config_refresh(tmp_path):
     try:
         assert _wait_for(lambda: shell._self_talk_image_cache)
         assert _cached(shell, path).width() == 242
-        cache_before = shell._self_talk_image_cache
+        decoded = shell._self_talk_image_cache[str(path)]
 
         # DPR 没变：几何事件重进一次不得重建
         shell._refresh_self_talk_image_cache_for_dpr()
-        assert shell._self_talk_image_cache is cache_before
+        assert shell._self_talk_image_cache.get(str(path)) is decoded
 
         # 换到 2× 屏：目标长边翻倍，缓存必须重建
         shell._screen = cap.FakeScreen((0, 0, 1920, 1080), (0, 0, 1920, 1040), dpr=2.0)
         shell._refresh_self_talk_image_cache_for_dpr()
-        assert shell._self_talk_image_cache is not cache_before
+        assert shell._self_talk_image_cache.get(str(path)) is not decoded
         assert _wait_for(lambda: shell._self_talk_image_cache)
         assert _cached(shell, path).width() == 484  # 上限 220 × DPR 2.0 × 1.1
     finally:
@@ -157,7 +157,7 @@ def test_same_signature_refresh_skips_redecode(tmp_path, monkeypatch):
     )
     try:
         assert _wait_for(lambda: shell._self_talk_image_cache)
-        cache_before = shell._self_talk_image_cache
+        decoded = shell._self_talk_image_cache[str(path)]
 
         decodes: list = []
 
@@ -172,12 +172,12 @@ def test_same_signature_refresh_skips_redecode(tmp_path, monkeypatch):
         config.set("self_talk_bubble_style", "soft")
         shell.refresh_settings()
         assert decodes == [], "同签名的 refresh 不得重新解码配图"
-        assert shell._self_talk_image_cache is cache_before
+        assert shell._self_talk_image_cache.get(str(path)) is decoded
 
         # 目标尺寸变了（配图尺寸上限热改 330 → 550）：必须按新尺寸重建
         config.set("self_talk_image_max_edge", 550)
         shell.refresh_settings()
-        assert shell._self_talk_image_cache is not cache_before
+        assert shell._self_talk_image_cache.get(str(path)) is not decoded
         assert _wait_for(lambda: decodes), "尺寸签名变化必须重新解码"
         assert _wait_for(lambda: shell._self_talk_image_cache)
         cached = _cached(shell, path)

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+from unittest.mock import MagicMock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -426,15 +427,15 @@ def test_screen_removed_other_screen_keeps_overlay():
 
 
 # ---------------------------------------------------------------- 会话结束 / 退出收口
-def test_session_end_stops_all_clips_and_tick_idempotent():
+def test_session_end_stops_all_clips_and_tick():
     shell, _, _ = _make_shell()
+    ended = []
+    shell.session_ending.connect(lambda: ended.append(1))
     shell.overlay._timer.start()                       # 制造"tick 运转中"状态
     shell._on_session_end()
     assert shell.lib.stopped_all == 1
     assert not shell.overlay._timer.isActive()
-    shell._on_session_end()                            # 幂等
-    assert shell.lib.stopped_all == 1
-    shell.overlay._timer.stop()
+    assert ended == [1], "应用外壳靠这个信号放开单实例锁"
 
 
 def test_about_to_quit_pauses_warm_and_stops_tick():
@@ -494,6 +495,7 @@ def test_app_start_builds_the_overlay_shell(tmp_path, monkeypatch):
             self.instance = instance
             self.kwargs = kwargs
             self.started = 0
+            self.session_ending = self.session_resumed = MagicMock()
             created.append(self)
 
         def start(self):

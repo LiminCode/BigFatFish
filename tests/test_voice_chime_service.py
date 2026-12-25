@@ -17,6 +17,7 @@ import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import MagicMock
 
 from PySide6.QtWidgets import QApplication
 
@@ -425,7 +426,7 @@ def test_about_to_quit_stops_voice_chime_service(tmp_path, monkeypatch):
 
     class FakeOverlayShell:
         def __init__(self, *_args, **_kwargs):
-            pass
+            self.session_ending = self.session_resumed = MagicMock()
 
         def start(self):
             pass
@@ -439,7 +440,6 @@ def test_about_to_quit_stops_voice_chime_service(tmp_path, monkeypatch):
     cfg.set("voice_chime_custom_times", "")
     owner = AppShell(FakeApp(), cfg, enable_chat=False)
     owner._sync_dynamic_island = lambda: None
-    owner._install_session_watcher = lambda: None
     owner.start()
 
     service = owner.voice_chime_service

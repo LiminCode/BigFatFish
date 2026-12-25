@@ -44,7 +44,7 @@ from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QTimer, Qt
+from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QTimer, Qt, Signal
 from PySide6.QtGui import QIcon, QImage, QPixmap, QRegion
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon, QWidget
 
@@ -252,12 +252,11 @@ class _LinkAnimChain:
 
     def tick(self, sprites, dt: float) -> None:
         shell = self._shell
+        shell._release_pending_golden_spin()
         busy = shell._link_anim_busy()
         was_busy, self._was_busy = self._was_busy, busy
         if busy or not was_busy:
             return
-        # 一次性状态（动作/点击/移动）刚播完：黄金回旋 armed 模式在此接续
-        shell._on_click_anim_finished()
         # 待播优先，否则向 provider 要下一个
         if shell._pending_link_anim:
             shell._play_pending_link_anim()
@@ -441,8 +440,7 @@ class _SpriteSelfTalkHost:
         # 配图 decode 走壳共享的路径→QImage 缓存 + 后台预热线程（各 sprite 的
         # 图片清单不同，缓存按绝对路径天然不串号）；**不动**壳的代次计数器，
         # 免得 spawn 一只子宠就把主宠在飞的解码作废。
-        self._shell._warm_shared_self_talk_images(
-            [str(path) for path in self._self_talk_images])
+        self._shell._start_self_talk_image_load(self._self_talk_images)
 
     # ---------------------------------------------------------------- 调度/冒泡
     def schedule(self, *, after_display: bool = False) -> None:
@@ -501,10 +499,9 @@ class _SpriteSelfTalkHost:
             follower = self._shell._bubble_for(self._sprite)
             if follower is None:
                 return False
-            cache = getattr(self._shell, "_self_talk_image_cache", {})
-            image = cache.get(str(value))
+            image = self._shell._self_talk_image_cache.get(str(value))
             if image is None or image.isNull():
-                self._shell._warm_shared_self_talk_images([str(value)])
+                self._shell._start_self_talk_image_load([value])
                 text = window_alerts.fallback_self_talk_text(
                     self._self_talk_texts, self._self_talk_images, value)
                 if text is None:
@@ -634,10 +631,7 @@ class ShellOverlayWindow(OverlayWindow):
             squash = getattr(grab, "squash", None)
             if callable(squash):
                 squash()  # 4.1c 点击 Q 弹
-            cb = getattr(self, "click_feedback", None)
-            if callable(cb):
-                cb()  # 4.1c 点击音效（有无 click 素材都发声，同旧架构）
-            # 点击气泡（自言自语）：回调由壳注入（与 click_feedback 同位置）。
+            # 点击音效 + 点击气泡（自言自语）：回调由壳注入。
             # click_name = 本次点击实际绑定的动画名——只有 on_sprite_clicked 真改绑
             # 了 click clip（返回 True）anim_of 才是点击动画名；无 click 素材时它
             # 读到的是按下前/拖拽名的残留，按契约传 ""（调用方回退全局随机台词）。
@@ -757,12 +751,6 @@ _IMAGE_DECODE_LOCK = threading.Lock()
 #: 条目 = (cache, pending, edge, gen, gen_now)；gen_now 回读壳的换代戳。
 _SELF_TALK_LOAD_Q: "queue.Queue" = queue.Queue()
 
-#: 配图解码结果进程级共享（按绝对路径）：同一图片池只解码一次——overlay
-#: 多宠/多壳同池时不再每壳重解一遍（3 宠 = 3 倍解码的浪费就此消除），也
-#: 让测试期"每壳一批次"的队列积压从根上消失。目标长边变化（DPR/配图大小
-#: 热改）时整表清一次重建（与原来每壳各自重建的口径一致，只是范围变全局）。
-_SELF_TALK_IMAGE_CACHE_SHARED: dict = {}
-_SELF_TALK_IMAGE_CACHE_EDGE: "int | None" = None
 _self_talk_loader_started = False
 _self_talk_loader_lock = threading.Lock()
 
@@ -788,6 +776,8 @@ def _self_talk_loader_loop() -> None:
                         edge, edge,
                         Qt.AspectRatioMode.KeepAspectRatio,
                         Qt.TransformationMode.SmoothTransformation)
+                if gen != gen_now():
+                    break  # 解码期间被换代：缓存已按新尺寸清空，旧图不许再进去
                 cache[path] = img
 
 
@@ -809,6 +799,10 @@ class OverlayShell(QObject):
     AppShell 只构造并 start()。``agent_link_manager`` 由 AppShell 注入；没有注入时呈现面静默空转，绝不阻断启动。
     """
 
+    #: Windows 要关机 / 注销了（真的会话结束，不含普通退出）；关机被取消、会话继续
+    session_ending = Signal()
+    session_resumed = Signal()
+
     def __init__(self, app, instance, *, screen=None, sprite_factory=None,
                  agent_link_manager=None) -> None:
         super().__init__()
@@ -820,7 +814,6 @@ class OverlayShell(QObject):
         self._sprite_factory = sprite_factory or (
             lambda lib, pos, scale: PetSprite(lib, pos=pos, scale=scale))
         self._started = False
-        self._session_end_done = False
         # 音效预热一次性 latch：只在首次 start、overlay 可见前预热一次
         #（_warm_sound_effects_once）；重 show / stop→start 不重复。
         self._sound_warmed = False
@@ -837,6 +830,11 @@ class OverlayShell(QObject):
         # 托盘逐只显隐勾选动作（M14：[sprite, QAction]，菜单重建时替换）
         self._pet_visible_actions: list = []
         self._session_watcher = None
+        self.island_bridge = None       # 灵动岛的碰撞墙（attach_island 接上）
+        # 自言自语配图：绝对路径 → 缩好的 QImage，主肥鱼和小肥鱼共用这一份，加载线程往里填
+        self._self_talk_image_cache: dict = {}
+        self._self_talk_image_cache_sig = None
+        self._self_talk_image_warm_gen = 0
         # D12 指令通道（独立设置进程 → 主进程）；未装时为惰性空转
         self._command_watcher = None
         self._command_timer = QTimer(self)
@@ -922,7 +920,6 @@ class OverlayShell(QObject):
         self._flying_sprites: set = set()
         # 联动动作链（agent_link 的 request_link_anim/idle 落点）
         self._pending_link_anim: str | None = None
-        self._link_anim_current: str | None = None
         self._link_next_provider = None
         self._link_chain: _LinkAnimChain | None = None
         # 快速对话气泡（懒建；无聊天变体 = None 静默降级）
@@ -977,18 +974,7 @@ class OverlayShell(QObject):
         self._rally = SpriteRallyWorld(on_arrived=self._on_rally_arrived)
         self.driver.add_extra_controller(self._rally)
         self.overlay = ShellOverlayWindow(self._screen, driver=self.driver)
-        self.overlay.behavior = self.behavior
-        self.overlay.edge_probe = self._probe
-        self.overlay.click_feedback = self._sound.on_click
-        # 点击气泡（自言自语）+ 点击音效：与 click_feedback 同位置注入
-        self.overlay._on_sprite_click = self._on_sprite_click
-        # M5e：点击触发黄金回旋路由（与 _on_sprite_click 同位置注入）
-        self.overlay._click_route_spin = self._route_click_golden_spin
-        # 4.1c 弹弓：controller 由 OverlayWindow 自持，这里只接 config
-        # （slingshot_enabled 热读，设置页即改即生效）
-        self.overlay.slingshot.config = self._config
-        # 4.1c 全量右键菜单（facade 适配旧 context_menus 建造器）
-        self.overlay._full_menu_builder = self._build_menu_for
+        self._wire_overlay(self.overlay)
         # 跨屏：sprite ↔ 屏幕归属表 + 副屏视口（拖到哪块屏就住哪块屏）
         from .overlay_screens import ScreenRouter
         self._screens = ScreenRouter(self)
@@ -1002,10 +988,10 @@ class OverlayShell(QObject):
         # DPR 由 overlay.add_sprite 按所在屏统一喂（V-11 收口，不再双喂）
         self.sprite.set_bounds(QRect(self._bounds))
         self.overlay.add_sprite(self.sprite)
-        # 4.2b：sprite 移除时注销行为状态（spawn/退出子肥鱼的清理链）
-        self._wire_sprite_removed_hooks(self.overlay)
         # 4.2a：按 rx/ry 比例恢复上次位置（无记录 → 默认右下角）
         self._restore_position()
+        # 先读自言自语设置：下面复活的小肥鱼要把自己的配图放进同一份缓存，缓存尺寸由它定
+        self._load_self_talk_settings()
         # 4.2b：按活跃宠清单复活子肥鱼（D5：依据是运行时清单，不是 slot 配置存在）
         self._restore_spawned_pets()
         # 4.1c 投喂（拖文件喂 sprite，命中判定与穿透同口径）
@@ -1019,8 +1005,6 @@ class OverlayShell(QObject):
         self._watcher.fullscreen_changed.connect(self._on_fullscreen_changed)
         self._watcher.cursor_visibility_changed.connect(
             self._on_cursor_visibility_changed)
-        self.overlay._through_changed = self._on_user_through_changed
-        self.overlay._grab_finished_cb = self._on_grab_finished
         self.overlay.add_position_listener(self.sprite, self._on_main_sprite_moved)
         self._last_marker_write = 0.0
         self._apply_window_capabilities()
@@ -1039,15 +1023,20 @@ class OverlayShell(QObject):
         self._build_tray()
         self._install_settings_command_watch()
 
-    def _wire_sprite_removed_hooks(self, overlay) -> None:
-        """挂 sprite-removed 三条注销监听（``_build`` 与屏迁移共用）。
+    def _wire_overlay(self, overlay) -> None:
+        """把壳的能力接到一个合成窗上：``_build`` 和换屏重建共用这一处。
 
-        ``overlay.remove_sprite`` 按这三条注销外部簿记：行为状态表
-        （``behavior.forget``）、边缘探头 armed/预进入状态（``probe.forget``）、
-        抛掷彩蛋角度（``throw_egg.forget``）。迁移重建 overlay 时漏挂，则
-        屏热插拔/主屏切换之后再退出任意一只宠都不再注销——每退一只泄漏一份
-        强引用（含 pixmap/命中图）与探头状态。
+        只认合成窗、不认具体哪只鱼的接线都放这里；漏接的后果是换屏之后某个能力静默消失。
         """
+        overlay.behavior = self.behavior
+        overlay.edge_probe = self._probe
+        overlay.slingshot.config = self._config      # slingshot_enabled 每次热读
+        overlay._on_sprite_click = self._on_sprite_click
+        overlay._click_route_spin = self._route_click_golden_spin
+        overlay._full_menu_builder = self._build_menu_for
+        overlay._through_changed = self._on_user_through_changed
+        overlay._grab_finished_cb = self._on_grab_finished
+        # 鱼离场时注销它在各控制器里的状态，否则每退一只就留下一份（含图像）
         overlay.add_sprite_removed_listener(self.behavior.forget)
         overlay.add_sprite_removed_listener(self._probe.forget)
         overlay.add_sprite_removed_listener(self._throw_egg.forget)
@@ -1373,7 +1362,6 @@ class OverlayShell(QObject):
             return
         host = self._self_talk_hosts.get(sprite)
         if host is not None:
-            host.reload()
             host.schedule(after_display=after_display)
 
     def _stop_all_self_talk_hosts(self) -> None:
@@ -1394,18 +1382,14 @@ class OverlayShell(QObject):
             host.schedule()
 
     def _init_self_talk(self) -> None:
-        """自言自语状态装配 + 周期定时器。
-
-        文本池走 ``window_alerts.read_self_talk_texts``；DEFAULT 常量取 ``pet/config.py``。
-        """
-        self._load_self_talk_settings()
+        """自言自语的周期定时器（设置已在复活小肥鱼之前读好）。"""
         self._self_talk_timer = QTimer(self)
         self._self_talk_timer.setSingleShot(True)
         self._self_talk_timer.timeout.connect(self._on_self_talk_timeout)
         self._schedule_self_talk()  # 首次排程
 
     def _load_self_talk_settings(self) -> None:
-        """（重）读 self_talk 族配置字段。构造期由 _init_self_talk 调一次；
+        """（重）读 self_talk 族配置字段。构造期调一次；
         运行期配置变更由 refresh_settings 再调——否则改开关/间隔/点击行为
         /配图目录要重启才生效（「改了没反应」会被当成 bug 报回来）。"""
         config = self._config
@@ -1435,15 +1419,10 @@ class OverlayShell(QObject):
         # ——GUI 只在出泡时取缓存（同步读图是 100-256ms 慢帧源，py-spy 实测）。
         # 签名没变就什么都不做：绝大多数 refresh 改的是气泡风格/间隔这类与配图
         # 无关的键，旧实现每次都清空重解全部配图（24 张 36.8MB 的 CPU+IO）。
-        signature = self._self_talk_image_cache_signature()
-        if (getattr(self, "_self_talk_image_cache_sig", None) == signature
-                and getattr(self, "_self_talk_image_cache", None)):
-            self._self_talk_images_checked_at = time.monotonic()
-            return
-        self._self_talk_image_cache = {}
-        self._self_talk_image_cache_sig = signature
         self._self_talk_images_checked_at = time.monotonic()
-        self._warm_self_talk_images()
+        signature = self._self_talk_image_cache_signature()
+        if self._self_talk_image_cache_sig != signature or not self._self_talk_image_cache:
+            self._rebuild_self_talk_image_cache(signature)
 
     def _install_shared_link(self) -> None:
         """把本壳接进共享联动链。
@@ -1506,9 +1485,13 @@ class OverlayShell(QObject):
 
     @property
     def cats(self) -> dict:
-        """素材分类（联动动作链按 acts 名筛选用）。失败回空字典，不抛。"""
+        """主肥鱼的素材分类（联动动作链按 acts 名筛选用）。"""
+        return self._categories_of(self.sprite)
+
+    def _categories_of(self, sprite) -> dict:
+        """一只肥鱼的素材分类；失败回空字典，不抛。"""
         try:
-            return dict(self.behavior._categories(self.sprite.library))
+            return dict(self.behavior._categories(sprite.library))
         except Exception:
             logging.debug("overlay: 取素材分类失败", exc_info=True)
             return {}
@@ -1713,8 +1696,8 @@ class OverlayShell(QObject):
 
         可点态由壳自己切换（见 ``_apply_bubble_interactive``），文本交给跟随器，锚点由 follower 自算（气泡锚 sprite 身体框）。
         """
-        if self._bubble_blocked():
-            return False
+        if self._bubble_blocked() or not self._sprite_visible(self.sprite):
+            return False      # 主肥鱼被单独藏起来时不对着空气说话（通知照常弹）
         self._apply_bubble_interactive()
         return self._show_bubble_text(
             str(text), int(self._self_talk_duration_seconds * 1000))
@@ -1727,7 +1710,7 @@ class OverlayShell(QObject):
         落地走 sprite 版气泡面（配图 = 刀 1 的 ``SpriteBubbleFollower.show_image``），
         不触碰 window 私面。
         """
-        if self._bubble_blocked():
+        if self._bubble_blocked() or not self._sprite_visible(self.sprite):
             return False
         # 审批等一直挂着的气泡优先，自言自语不覆盖（window_alerts 同款守卫）
         if self._sticky_bubble_active or self._alert_current is not None:
@@ -1745,13 +1728,11 @@ class OverlayShell(QObject):
             if live_images != self._self_talk_images:
                 self._self_talk_images = live_images
                 self._warm_self_talk_images()
-                # 清单变了：图片缓存按新清单裁剪（decode 在 worker，
-                # 见 _warm_self_talk_images）
-                cache = getattr(self, "_self_talk_image_cache", None)
-                if isinstance(cache, dict):
-                    live_keys = {str(p) for p in live_images}
-                    for key in [k for k in cache if k not in live_keys]:
-                        cache.pop(key, None)
+                # 清单变了：没人再用的图扔掉。先 list：加载线程可能正往里填
+                live_keys = set(self._all_self_talk_images())
+                for key in list(self._self_talk_image_cache):
+                    if key not in live_keys:
+                        self._self_talk_image_cache.pop(key, None)
         picked = window_alerts.pick_self_talk_choice(
             self._self_talk_texts, self._self_talk_images,
             window_alerts.self_talk_image_chance(self))
@@ -1769,8 +1750,7 @@ class OverlayShell(QObject):
             # 只走 worker 预热好的缓存（GUI 同步读图+解码是 100-256ms 慢帧
             # 源，py-spy 实测）；缓存未命中（decode 在飞/读取失败）这次先
             # 回退文本，下次命中再出图——绝不在 GUI 线程付磁盘/解码税。
-            cache = getattr(self, "_self_talk_image_cache", {})
-            image = cache.get(str(value))
+            image = self._self_talk_image_cache.get(str(value))
             if image is None or image.isNull():
                 self._warm_self_talk_images()
                 text = window_alerts.fallback_self_talk_text(
@@ -1788,45 +1768,26 @@ class OverlayShell(QObject):
 
     def _self_talk_gen_now(self) -> int:
         """当前配图预热换代戳（加载 worker 的作废判据回读口）。"""
-        return getattr(self, "_self_talk_image_warm_gen", 0)
+        return self._self_talk_image_warm_gen
 
-    def _warm_self_talk_images(self, paths=None) -> None:
-        """后台线程解码自言自语配图到 ``_self_talk_image_cache``（QImage，
-        线程安全）；GUI 侧只取缓存。重复调用靠单个守护线程 + 代次去重。
+    def _all_self_talk_images(self) -> list[str]:
+        """主肥鱼和每只小肥鱼的配图路径，去重（它们共用一份缓存）。"""
+        paths = [str(path) for path in self._self_talk_images]
+        for host in self._self_talk_hosts.values():
+            paths.extend(str(path) for path in getattr(host, "_self_talk_images", ()))
+        return list(dict.fromkeys(paths))
 
-        ``paths`` = 要预热的图片清单（缺省 = 主 sprite 的清单）。缓存按绝对路径
-        共享：不同 sprite 的图片目录不同时天然不串号，相同图只解码一次。
-        """
-        cache = self._ensure_self_talk_image_cache()
-        gen = self._self_talk_image_warm_gen = \
-            getattr(self, "_self_talk_image_warm_gen", 0) + 1
-        source = self._self_talk_images if paths is None else list(paths)
-        self._start_self_talk_image_load(cache, source, gen)
+    def _warm_self_talk_images(self) -> None:
+        """后台把所有配图解码进缓存（QImage，线程安全），正在解的上一批作废；界面线程只取缓存。"""
+        self._self_talk_image_warm_gen += 1
+        self._start_self_talk_image_load(self._all_self_talk_images())
 
-    def _warm_shared_self_talk_images(self, paths) -> None:
-        """预热一组图片到共享缓存，但**不动**代次计数器。
-
-        代次机制只服务"主清单热改 → 作废在飞批次"；子宠 spawn/复活时各自的配图
-        清单预热不该取消主宠在飞的解码（那会让主宠的配图自言自语多等一轮）。
-        失效判定照旧按当前代次：之后主清单换代时这批照样作废。
-        """
-        cache = self._ensure_self_talk_image_cache()
-        self._start_self_talk_image_load(
-            cache, paths, getattr(self, "_self_talk_image_warm_gen", 0))
-
-    def _ensure_self_talk_image_cache(self) -> dict:
-        """配图缓存入口：默认进程级共享表（同池只解一次）；调用方显式设置的
-        独立缓存（测试按需隔离）优先。"""
-        global _SELF_TALK_IMAGE_CACHE_EDGE
-        cache = getattr(self, "_self_talk_image_cache", None)
-        if cache is not None and cache is not _SELF_TALK_IMAGE_CACHE_SHARED:
-            return cache  # 显式独立缓存（测试隔离）：不动共享表
-        edge = self._self_talk_image_cache_edge()
-        if _SELF_TALK_IMAGE_CACHE_EDGE is not None and _SELF_TALK_IMAGE_CACHE_EDGE != edge:
-            _SELF_TALK_IMAGE_CACHE_SHARED.clear()  # 目标长边变了：整表重建
-        _SELF_TALK_IMAGE_CACHE_EDGE = edge
-        self._self_talk_image_cache = _SELF_TALK_IMAGE_CACHE_SHARED
-        return _SELF_TALK_IMAGE_CACHE_SHARED
+    def _rebuild_self_talk_image_cache(self, signature) -> None:
+        """清单或目标尺寸变了：清空缓存按新的重解。"""
+        self._self_talk_image_cache_sig = signature
+        self._self_talk_image_warm_gen += 1      # 先作废在解的那批，免得它把旧尺寸的图填回来
+        self._self_talk_image_cache.clear()
+        self._warm_self_talk_images()
 
     def _self_talk_screen_dpr(self) -> float:
         """当前屏 DPR（配图缓存按物理像素定尺寸；读不到按 1.0）。
@@ -1872,27 +1833,25 @@ class OverlayShell(QObject):
         ``devicePixelRatio()`` 比较、连图片清单都不 stat（几何事件可能来得频繁，
         不能白刷 24 张图）。
         """
-        sig = getattr(self, "_self_talk_image_cache_sig", None)
+        sig = self._self_talk_image_cache_sig
         if sig and sig[1] == self._self_talk_image_cache_edge():
             return
-        if sig == self._self_talk_image_cache_signature():
-            return
-        _SELF_TALK_IMAGE_CACHE_SHARED.clear()  # 共享表原位清（其他壳仍持同引用）
-        self._self_talk_image_cache = _SELF_TALK_IMAGE_CACHE_SHARED
-        self._self_talk_image_cache_sig = self._self_talk_image_cache_signature()
         self._self_talk_images_checked_at = time.monotonic()
-        self._warm_self_talk_images()
+        self._rebuild_self_talk_image_cache(self._self_talk_image_cache_signature())
 
     def _cancel_self_talk_image_loads(self) -> None:
         """作废在飞的配图加载批次（stop/退出收口）：换代戳推一格，加载线程
         在下一张图前自查退出。线程是 ``threading.Thread`` 守护线程，不归 Qt
         对象树管——壳停了它们还活着，进程退出时原生解码会撞上 Qt 拆除。"""
-        self._self_talk_image_warm_gen = \
-            getattr(self, "_self_talk_image_warm_gen", 0) + 1
+        self._self_talk_image_warm_gen += 1
 
-    def _start_self_talk_image_load(self, cache, source, gen) -> None:
-        """起一个守护线程把这批图片解码进缓存（空批次不起线程）。"""
-        pending = [str(p) for p in source if str(p) not in cache]
+    def _start_self_talk_image_load(self, paths) -> None:
+        """把还没进缓存的图片交给加载线程（没有就什么都不做）。
+
+        不动换代戳：小肥鱼上场时预热自己的配图，不该作废主肥鱼正在解的那批。
+        """
+        cache = self._self_talk_image_cache
+        pending = [str(p) for p in paths if str(p) not in cache]
         if not pending:
             return
         # 目标尺寸在 GUI 线程算好（读 QScreen DPR 不能在 worker 里做），
@@ -1904,7 +1863,7 @@ class OverlayShell(QObject):
         # 攒多了又把全局锁挤爆、把活批次的预热饿死（CI 超时实锤）。单线程串行
         # = 无并发 + 无雪崩；换代戳逐图复查，作废批次零成本跳过。
         _start_self_talk_loader()
-        _SELF_TALK_LOAD_Q.put((cache, pending, edge, gen, self._self_talk_gen_now))
+        _SELF_TALK_LOAD_Q.put((cache, pending, edge, self._self_talk_image_warm_gen, self._self_talk_gen_now))
 
     def _show_click_self_talk(self, click_name: str = "", sprite=None) -> bool:
         """点击自言自语（``window_alerts.show_click_self_talk`` host 形转发）。
@@ -1936,16 +1895,10 @@ class OverlayShell(QObject):
         actions = getattr(self, "session_actions", None)
         if actions is not None and self.is_session_pet(target):
             # 会话小鱼是状态指示：单击看这个会话的详情，不走自言自语气泡
-            if callable(getattr(self.overlay, "click_feedback", None)):
-                self._sound.on_click(target)
+            self._sound.on_click(target)
             actions.show_card(target)
             return
-        # 点击音效：overlay 的 click_feedback 通道不带 sprite 身份（播放器对
-        # "无 sprite"的调用已按契约静音，见 SpriteSoundPlayer.on_click），真正的
-        # 播放落在这一句——门/音量/音源都取被点的那一只自己的配置。通道被置 None
-        # （测试静音 / 无音效后端降级）时整条点击音效关闭。
-        if callable(getattr(self.overlay, "click_feedback", None)):
-            self._sound.on_click(target)
+        self._sound.on_click(target)      # 开关 / 音量 / 音源都取被点的那一只自己的配置
         cfg = self._sprite_config(target)
         if bool(cfg.get("click_show_self_talk", False)):
             if self._show_click_self_talk(click_name, target):
@@ -2045,9 +1998,7 @@ class OverlayShell(QObject):
         enabled = bool(self._config.get("music_lyric_enabled", False))
         if not enabled and self._music_lyric is None:
             return
-        controller = self.install_music_lyric()
-        controller.apply_lead()
-        controller.sync_enabled(enabled)
+        self.install_music_lyric().sync_enabled(enabled)      # 里面会应用提前量
 
     def shutdown_music_lyric(self) -> None:
         controller = getattr(self, "_music_lyric", None)
@@ -2096,10 +2047,12 @@ class OverlayShell(QObject):
         - 直连模式（``golden_spin_direct``）或角色无点击素材：立即开转并返回
           True，调用方不再播点击反应/音效（点击已被效果层消费）；
         - armed 模式（有点击素材且未开直连）：记 pending 并返回 False，点击
-          动画播完后由 ``_on_click_anim_finished`` 接续。
+          动画播完后由 ``_release_pending_golden_spin`` 接续。
         - 开关关 / 探头激活 / sprite 不支持旋转：False（调用方走普通点击链路）。
         """
-        if getattr(self._probe, "active", False):
+        if self.is_session_pet(sprite):
+            return False      # 会话小鱼的单击是「打开详情卡」，不许被转圈吃掉
+        if self._probe.active:
             return False
         if not bool(self._config.get("golden_spin_on_click", False)):
             return False
@@ -2109,7 +2062,7 @@ class OverlayShell(QObject):
         if spin is None:
             return False
         direct = bool(self._config.get("golden_spin_direct", False))
-        has_clips = bool(self.cats.get("clicks"))
+        has_clips = bool(self._categories_of(sprite).get("clicks"))
         if not direct and has_clips:
             spin.arm_after_click()
             return False
@@ -2117,10 +2070,12 @@ class OverlayShell(QObject):
         spin.spin_direct()
         return True
 
-    def _on_click_anim_finished(self) -> None:
-        """点击动画自然结束。"""
-        spin = getattr(self, "_golden_spin", None)
-        if spin is not None:
+    def _release_pending_golden_spin(self) -> None:
+        """等着接在点击动画后面的那一圈：**被点的那只**播完点击动画就转（每 tick 问一次）。"""
+        spin = self._golden_spin
+        if spin is None or not spin.pending_after_click:
+            return
+        if self.behavior.state_of(self._golden_spin_target) != STATE_CLICK:
             spin.consume_click_finished()
 
     # ---- 联动动作（agent_link 的 request_link_* 落点） ----
@@ -2135,7 +2090,7 @@ class OverlayShell(QObject):
             logging.debug("overlay: 读行为状态失败", exc_info=True)
             return False
 
-    def switch_clip(self, name: str, link_request: bool = False) -> bool:
+    def switch_clip(self, name: str) -> bool:
         """播放指定动画（window.switch_clip 语义：一次性，播完回掷骰链）。"""
         if self.behavior is None or not str(name or ""):
             return False
@@ -2159,13 +2114,11 @@ class OverlayShell(QObject):
         name, self._pending_link_anim = self._pending_link_anim, None
         if not name:
             return
-        self._link_anim_current = name
         self.switch_clip(name)
 
     def request_link_idle(self) -> None:
         """Agent 回到空闲：取消待播联动；一次性动作让它播完自然回待机。"""
         self._pending_link_anim = None
-        self._link_anim_current = None
         if self._link_anim_busy():
             return
         idles = self.idles
@@ -2335,7 +2288,7 @@ class OverlayShell(QObject):
         鼠标事件（岛是独立顶层窗）——没有这条通道，快速甩岛过鱼可能整个手势
         期间一次碰撞结算都没发生。driver 未起（测试宿主/启动早期）时不强接。
         """
-        bridge = getattr(self, "island_bridge", None)
+        bridge = self.island_bridge
         if bridge is not None:
             bridge.close()
             self.island_bridge = None
@@ -2382,7 +2335,6 @@ class OverlayShell(QObject):
         # 的仍在恢复侧被跳过（与整窗显隐同一条判据）。
         self._set_all_clips_paused(False)
         self._sync_runtime_marker()  # D7：设置进程避让
-        self.app.installEventFilter(self)  # Esc 全局兜底（弹弓取消）
         if self.tray is not None:
             self.tray.show()
             self._arm_tray_icon_refresh()
@@ -2391,40 +2343,11 @@ class OverlayShell(QObject):
         # M5f：音乐自动唱歌轮询（可见即按开关恢复；隐藏期间保持停止）
         self.sync_music_sing()
 
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt 命名)
-        """应用级 Esc 兜底：overlay 是防抢焦点窗（WS_EX_NOACTIVATE），
-        keyPressEvent 只在确有焦点时收到 Esc；弹弓瞄准中按 Esc 全局取消。
-
-        F-PERF 快路径：本过滤器注册在 QApplication 上（``start()`` 的
-        ``installEventFilter``），110Hz 重绘 + 定时器 + 输入让它每秒被调用
-        数千次（实机 py-spy：GUI 线程 9.4%），而其中只有「KeyPress + Esc +
-        正在瞄准」这条路要动手。故：
-
-        - 非 KeyPress 第一行直接 ``return False``——不构造 ``super()`` 的
-          C++ 往返（``QObject.eventFilter`` 基类实现恒返回 False，Qt 文档
-          明载 "The default implementation always returns false"，故语义
-          逐位等价，见 tests/test_overlay_shell_event_filter.py）；
-        - 不消费的 KeyPress 同样就地返回 False；
-        - 消费分支（瞄准中 Esc）逐位保留原行为：取消会话 + 返回 True 吞掉
-          事件。
-        """
-        if event.type() != QEvent.Type.KeyPress:
-            return False
-        if event.key() != Qt.Key.Key_Escape:
-            return False
-        overlay = getattr(self, "overlay", None)
-        if overlay is not None and overlay.slingshot.aiming:
-            overlay._cancel_slingshot(resume_drag=False)
-            return True
-        return False
-
     def _run_exit_step(self, label: str, step) -> None:
         """退出收口的一步一隔离（缺陷 13）：单步异常只记日志，不中断后续步骤。
 
-        ``stop()`` / ``_on_about_to_quit()`` 原是一条裸调用链——靠前的可抛步骤
-        （``shutdown_music_lyric`` 内部是无守卫的 ``timer.stop()`` / ``bridge.close()``
-        / ``overlay.stop()``）一旦抛错，位置持久化与在飞供给取消就被整体跳过：
-        配置不落盘、在飞帧序列线程无人取消（库随壳析构活线程 = Qt fatal）。
+        不隔离的话，靠前的一步抛错会让后面的全被跳过：配置不落盘、在飞的帧序列线程
+        没人取消（库随壳析构时线程还活着 = Qt fatal）。
         """
         try:
             step()
@@ -2466,15 +2389,13 @@ class OverlayShell(QObject):
         单只跟随器收尾失败不阻断其余（逐对象容错口径同
         ``_cancel_frameseq_provisions``）。
         """
-        follower = getattr(self, "_bubble_follower", None)
-        if follower is not None:
-            follower.close()
-        for follower in list(self._bubble_followers.values()):
+        for follower in self._all_bubble_followers():
             try:
                 follower.close()
             except Exception:
-                logging.debug("overlay: 停机时子宠气泡收尾失败", exc_info=True)
+                logging.debug("overlay: 停机时气泡收尾失败", exc_info=True)
         self._bubble_followers = {}
+        self._bubble_follower = None
 
     # ---------------------------------------------------------------- 测试收口
     @classmethod
@@ -2500,88 +2421,58 @@ class OverlayShell(QObject):
             except Exception:
                 pass
 
-    def stop(self) -> None:
-        """幂等：重复 stop 是 no-op。
+    def _teardown(self) -> None:
+        """退出时要停的全部东西：``stop()`` 和真正退出共用这一份，重复调用无害。
 
-        退出收口逐步隔离（缺陷 13）：每一步独立 try/except，单步抛错只记日志。
+        每步单独隔离，一步抛错不影响后面的。
         """
+        steps = [
+            ('停自言自语计时', self._self_talk_timer.stop),
+            ('停小肥鱼的自言自语计时', self._stop_all_self_talk_hosts),
+            ('摘设置命令监听', self._teardown_settings_command_watch),
+            # 加载线程不归 Qt 管：推一格换代戳让它在下一张图前停手，否则进程退出时
+            # 原生解码会撞上 Qt 拆除
+            ('作废在解的配图', self._cancel_self_talk_image_loads),
+            ('停托盘图标轮询', self._stop_tray_icon_poll),
+            ('关闭歌词控制器', self.shutdown_music_lyric),
+            ('停音乐唱歌轮询', self._stop_music_sing_polling),
+            ('停止可见性监视器', self._watcher.stop),
+            ('删除运行标记', self._delete_runtime_marker),
+            ('关闭快速对话', self._close_quick_chat),
+            ('关闭会话详情卡', self.session_actions.close),
+            ('保存最近的对话', self._flush_session_history),
+            ('收掉气泡跟随器', self._close_bubble_followers),
+        ]
+        bridge, self.island_bridge = self.island_bridge, None
+        if bridge is not None:
+            steps.append(('关闭灵动岛桥', bridge.close))
+        watcher = self._session_watcher
+        if watcher is not None:
+            # 锁屏通知跟着窗口句柄走；原生过滤器表只存裸指针，都要在对象析构前摘掉
+            steps.append(('反注册锁屏通知', watcher.unregister_session_notifications))
+            steps.append(('摘除会话结束过滤器', watcher.uninstall))
+        steps.append(('停 overlay 驱动', self.overlay.stop))
+        # 先把所有库的转码一起叫停，再逐个关库：库随壳销毁时转码线程还活着就是 Qt fatal
+        steps.append(('取消在飞帧序列供给', self._cancel_frameseq_provisions))
+        steps.append(('关闭素材库', self._shutdown_libraries))
+        for label, step in steps:
+            self._run_exit_step(label, step)
+
+    def stop(self) -> None:
+        """停掉并关窗（测试收口用；重复调用是 no-op）。不保存位置，真正退出走 ``_on_about_to_quit``。"""
         if not self._started:
             return
         self._started = False
-        self._run_exit_step('移除应用级事件过滤器',
-                            lambda: self.app.removeEventFilter(self))
-        timer = getattr(self, "_self_talk_timer", None)
-        if timer is not None:
-            # M9：stop 后不再自我重排（引用环也让壳可被回收）
-            self._run_exit_step('停自我重排定时器', timer.stop)
-        # B7b：子宠各自的计时同样停表
-        self._run_exit_step('停止子宠自言自语计时', self._stop_all_self_talk_hosts)
-        self._run_exit_step('摘设置命令监听', self._teardown_settings_command_watch)
-        # 配图加载守护线程不归 Qt 管（threading.Thread）：换代戳推一格，在飞
-        # 批次下一张图前自查作废——否则壳已停、线程还在往壳的缓存里写，进程
-        # 退出窗口里就是原生解码撞上对象拆除（macOS CI 三连崩的实锤形态之一）。
-        self._run_exit_step('作废在飞配图加载', self._cancel_self_talk_image_loads)
-        self._run_exit_step('关闭歌词控制器', self.shutdown_music_lyric)
-        self._run_exit_step('停音乐唱歌轮询', self._stop_music_sing_polling)
-        bridge = getattr(self, "island_bridge", None)
-        if bridge is not None:
-            self._run_exit_step('关闭灵动岛桥', bridge.close)
-            self.island_bridge = None
-        self._run_exit_step('停止可见性监视器', self._watcher.stop)
-        self._run_exit_step('删除运行标记', self._delete_runtime_marker)
-        self._run_exit_step('关闭快速对话', self._close_quick_chat)
-        self._run_exit_step('关闭会话详情卡', self.session_actions.close)
-        self._run_exit_step('保存最近的对话', self._flush_session_history)
-        self._run_exit_step('收掉气泡跟随器', self._close_bubble_followers)
-        self._run_exit_step('停 overlay 驱动', self.overlay.stop)
+        self._teardown()
         self._run_exit_step('关闭 overlay 窗口', self.overlay.close)
         if self.tray is not None:
             self._run_exit_step('隐藏托盘图标', self.tray.hide)
-        # F3 + 缺陷 14：在飞帧序列供给线程与素材库（主库 + 子宠库）的收口（口径
-        # 同 _on_about_to_quit / _on_session_end）。缺这两步时库不 shutdown，而
-        # 库里活着的供给 QThread 是库的子对象——库随壳销毁会把活线程一起析构
-        # （Qt fatal，见 _on_about_to_quit 的说明）。
-        self._run_exit_step('取消在飞帧序列供给', self._cancel_frameseq_provisions)
-        self._shutdown_libraries()
 
     def _on_about_to_quit(self) -> None:
-        """退出收口：停 tick + 暂停预热 + 监视器与避让标记清理（4.1b）。
-
-        逐步隔离（缺陷 13）：每一步独立 try/except，前置步骤抛错不得让**必做项**
-        （窗口位置落盘 / 子宠位置落盘 / 在飞供给取消）被整体跳过。
-        """
-        self._run_exit_step('停止可见性监视器', self._watcher.stop)
-        watcher = getattr(self, "_session_watcher", None)
-        unregister = getattr(watcher, "unregister_session_notifications", None)
-        if callable(unregister):
-            # 锁屏通知注册与窗口句柄同生共死（O4）
-            self._run_exit_step('反注册锁屏通知', unregister)
-        # Qt 的过滤器表只存裸指针：退出时必须摘掉，绝不给它留一个即将析构的对象
-        uninstall = getattr(watcher, "uninstall", None)
-        if callable(uninstall):
-            self._run_exit_step('摘除会话结束原生过滤器', uninstall)
-        self._run_exit_step('摘设置命令监听', self._teardown_settings_command_watch)
-        self._run_exit_step('删除运行标记', self._delete_runtime_marker)
-        self._run_exit_step('关闭快速对话', self._close_quick_chat)
-        self._run_exit_step('关闭歌词控制器', self.shutdown_music_lyric)
-        self._run_exit_step('停音乐唱歌轮询', self._stop_music_sing_polling)
-        bridge = getattr(self, "island_bridge", None)
-        if bridge is not None:
-            self._run_exit_step('关闭灵动岛桥', bridge.close)
-            self.island_bridge = None
-        # 4.2a：退出持久化（rx/ry/facing/scale）+ 4.2b：子肥鱼逐只按 slot 身份持久化
+        """真正退出：先把每只肥鱼的位置写下来，再停全部东西。"""
         self._run_exit_step('持久化窗口位置', self.save_position)
         self._run_exit_step('持久化子宠位置', self.save_spawned_positions)
-        if self.overlay is not None:
-            self._run_exit_step('停 overlay 驱动', self.overlay.stop)
-        # 主库显式 shutdown（缺陷 14）：shutdown 内部已含 pause_warm 与在飞供给
-        # 取消；无 shutdown 面的库退回只停预热（旧行为）。
-        self._shutdown_library(getattr(self, "lib", None), "主肥鱼")
-        # 首跑供给线程不是预热线程：``pause_warm`` 管不到它，而它自己派生转换
-        # ffmpeg（issue #111 的关机/退出窗口里最不该有的派生），库随本壳销毁时
-        # 活线程还会被一起析构（Qt fatal）。逐库显式取消（口径同 _on_session_end
-        # 的逐库 stop_all_clips）。
-        self._run_exit_step('取消在飞帧序列供给', self._cancel_frameseq_provisions)
+        self._teardown()
 
     def _cancel_frameseq_provisions(self) -> None:
         """取消本路径各库的在飞帧序列供给线程（退出/会话结束收口，issue #111）。
@@ -2648,7 +2539,7 @@ class OverlayShell(QObject):
             return
         menu = QMenu()
         # 气泡是置顶 Tool 窗口（层级高于菜单）：弹出前先隐藏
-        menu.aboutToShow.connect(self._hide_bubble_for_menu)
+        menu.aboutToShow.connect(self._hide_all_bubbles)
         # 弹出前同步逐只勾选态（外部改过 sprite.visible 也能反映）
         menu.aboutToShow.connect(self._sync_tray_pet_visibility)
         menu.addAction(t("menu.tray.show_hide"), self.toggle_pet_visible)
@@ -2690,12 +2581,13 @@ class OverlayShell(QObject):
         mouse_through = menu.addAction(t("menu.tray.click_through"))
         mouse_through.setCheckable(True)
         mouse_through.setChecked(bool(self._config.get("mouse_through", False)))
-        mouse_through.toggled.connect(self._on_user_through_changed)
+        # triggered = 用户点的；toggled 连弹出前的同步勾选也算，会把读到的状态又写回去
+        mouse_through.triggered.connect(self._on_user_through_changed)
         menu.addSeparator()
         autostart = menu.addAction(t("menu.tray.autostart"))
         autostart.setCheckable(True)
-        autostart.setChecked(self._autostart_enabled())
-        autostart.toggled.connect(self._set_autostart_from_tray)
+        autostart.setChecked(bool(self._autostart_enabled()))
+        autostart.triggered.connect(self._set_autostart_from_tray)
         # 弹出前同步勾选态
         menu.aboutToShow.connect(
             lambda: self._sync_tray_toggle_checks(mouse_through, autostart))
@@ -2715,13 +2607,13 @@ class OverlayShell(QObject):
         if old is not None and old is not menu:
             old.deleteLater()
 
-    def _autostart_enabled(self) -> bool:
-        """系统当前是否已注册开机自启。"""
+    def _autostart_enabled(self) -> bool | None:
+        """系统当前是否已注册开机自启；读不到返回 ``None``。"""
         try:
             return bool(autostart_mod.is_enabled())
         except Exception:
             logging.debug("overlay: 读取开机自启状态失败", exc_info=True)
-            return False
+            return None
 
     def _set_autostart_from_tray(self, enabled: bool) -> None:
         """托盘「开机自启」→ 实例的 ``_set_autostart(enabled, 壳)``。
@@ -2744,11 +2636,13 @@ class OverlayShell(QObject):
         """托盘弹出前同步两个勾选项。
 
         设置页/右键菜单改过的开关若不刷新，托盘里的勾选态会过期（用户会以为
-        「点了没反应」）。
+        「点了没反应」）。读不到自启状态时保持原来的勾。
         """
         pairs = ((mouse_through, bool(self._config.get("mouse_through", False))),
                  (autostart, self._autostart_enabled()))
         for action, value in pairs:
+            if value is None:
+                continue
             try:
                 action.setChecked(bool(value))
             except RuntimeError:
@@ -2775,16 +2669,15 @@ class OverlayShell(QObject):
         """把指定 sprite 送回右下角（window.go_default_corner 等价）。"""
         sprite.set_pos(self._default_corner_pos(self._bounds_of(sprite), sprite.rect()))
 
-    def _hide_bubble_for_menu(self) -> None:
-        """托盘菜单弹出前隐藏气泡。
+    def _all_bubble_followers(self) -> list:
+        """每只肥鱼各有一个气泡：主肥鱼的 + 每只小肥鱼的。"""
+        main = getattr(self, "_bubble_follower", None)
+        return ([main] if main is not None else []) + list(self._bubble_followers.values())
 
-        气泡是置顶 Tool 窗口，**每只 sprite 各一只**（B7b），故逐只收起。
-        """
-        followers = [getattr(self, "_bubble_follower", None)]
-        followers.extend(list(self._bubble_followers.values()))
-        for follower in followers:
-            if follower is not None:
-                follower.hide()
+    def _hide_all_bubbles(self) -> None:
+        """收起全部气泡：它们是置顶窗口，会压在托盘菜单上面，也不随肥鱼一起隐藏。"""
+        for follower in self._all_bubble_followers():
+            follower.hide()
 
     def _tray_placeholder_icon(self):
         """首帧未就绪时的托盘占位图标：宠物爪印。
@@ -2817,6 +2710,7 @@ class OverlayShell(QObject):
         if self._refresh_tray_icon_once():
             return
         self._tray_icon_retries = 0
+        self._stop_tray_icon_poll()      # 换图标设置会再来一次：上一个表不停就永远转下去
         timer = QTimer(self)
         timer.setInterval(_TRAY_ICON_POLL_MS)
         timer.timeout.connect(self._poll_tray_icon)
@@ -3176,11 +3070,7 @@ class OverlayShell(QObject):
         self._apply_effective_mouse_through()
 
     def _on_fullscreen_changed(self, hit: bool) -> None:
-        """全屏出现 → 隐藏；退出 → 恢复。
-
-        自动隐藏与手动隐藏同语义（4.3 后半）：隐藏期间 agent_link
-        一并 pause，恢复时 resume。
-        """
+        """全屏出现 → 隐藏；退出 → 恢复（只恢复自己藏的，用户手动藏的不动）。"""
         # 诊断留痕：探测翻转时记录判定原因（2026-09-23 实机抓到 1Hz 翻转，
         # 无原因无法归因——probe 的 why 串本来就有，只差落日志）
         why = ""
@@ -3194,20 +3084,10 @@ class OverlayShell(QObject):
         if hit:
             if not self._auto_hidden and self.overlay.isVisible():
                 self._auto_hidden = True
-                self._hide_bubble_for_visibility()
-                self._set_all_clips_paused(True)
-                self.overlay.hide()
-                self._pause_shared_subsystems()
-                self._pause_warm_all()
-                self._note_sprite_visibility_changed()
+                self._apply_visibility(False)
         elif self._auto_hidden:
             self._auto_hidden = False
-            self.overlay.show()
-            self._restore_sticky_bubble()
-            self._resume_shared_subsystems()
-            self._set_all_clips_paused(False)
-            self._resume_warm_all()
-            self._note_sprite_visibility_changed()
+            self._apply_visibility(True)
 
     def _cursor_transition_blocked(self) -> bool:
         """拖拽进行中（window._cursor_transition_blocked 等价）。"""
@@ -3390,7 +3270,7 @@ class OverlayShell(QObject):
         self._spawned.append(sprite)
         self._spawned_libs[sprite] = lib
         self._spawned_slots[sprite] = slot
-        self._sync_sprite_settings()  # 新 sprite 按**它自己那份** config（M6 + B7b）
+        self._apply_settings_to_new_sprite(sprite)
         # 这只子肥鱼自己的气泡与自己计时的自言自语（旧架构每窗各一套）
         self._ensure_sprite_bubble(sprite)
         host = self._ensure_self_talk_host(sprite)
@@ -3404,6 +3284,11 @@ class OverlayShell(QObject):
             # 刚写过该 slot 文件 → 签名缓存同步刷新：否则下一次目录事件会把这次
             # 自写当成"外部变更"，把**别的**子宠的运行态一起重下发（窄契约破了）。
             self._slot_signature_cache = self._slot_config_signatures()
+
+    def _apply_settings_to_new_sprite(self, sprite) -> None:
+        """新上场的一只按它自己那份配置下发；别的鱼没变，不去重读它们的文件。"""
+        self._apply_sprite_settings_to(sprite)
+        sprite.collision_enabled = self._sprite_collision_enabled(sprite)
 
     # ------------------------------------------------------------ 会话小鱼（临时 sprite）
     SESSION_PET_MAX = 6      # 缺省上限；实际取 agent_link.session_pets_max
@@ -3472,7 +3357,7 @@ class OverlayShell(QObject):
         self._spawned.append(sprite)
         self._spawned_libs[sprite] = lib
         self._session_pets.add(sprite)
-        self._sync_sprite_settings()
+        self._apply_settings_to_new_sprite(sprite)
         self._ensure_sprite_bubble(sprite)
         return sprite
 
@@ -4212,59 +4097,43 @@ class OverlayShell(QObject):
                 continue  # 菜单已销毁（wrapper 失效）：跳过
 
     def set_pet_visible(self, visible: bool) -> None:
-        """显隐切换（app.py toggle_visible 等价）+ 岛状态同步 + 共享子系统 pause/resume。
+        """用户显示 / 隐藏整窗。用户说了算：之后退出全屏不再替他改回来。"""
+        self._auto_hidden = False
+        self._apply_visibility(bool(visible))
+        if not visible:
+            self._notify_pet_hidden()      # 托盘提示怎么恢复（全屏自动隐藏不提示）
 
-        4.3 后半：显隐钩子上接联动监视器的 pause/resume。隐藏时也收起气泡；恢复时把仍挂着的
-        粘滞提醒重新挂上。
+    def _apply_visibility(self, visible: bool) -> None:
+        """整窗显隐要一起动的东西；手动隐藏和全屏自动隐藏共用。
 
-        自言自语定时器与显隐对称：隐藏期间
-        停表（不可见壳不冒泡），恢复显示时重排下一次。
-
-        音乐自动唱歌轮询同样对称：隐藏
-        停表、恢复显示按开关重启。
-
-        O3：整窗隐藏/显示同时逐 sprite 停/续播放节拍，并把主库与**全部**子宠库
-        的动画预热 ``pause_warm`` / ``resume_warm`` 成对切换；
-        隐藏期预热没有可见收益，却仍在派生 ffmpeg。恢复侧在 ``overlay.show()``
-        之后同一分支内补回。
+        看不见的时候：气泡收起、自言自语和听歌检测停表、动画不解码、不预热、联动监视暂停；
+        看得见时逐样恢复，一直挂着的提醒重新挂上。
         """
         if visible:
             self.overlay.show()
-            probe = getattr(self, "_probe", None)
-            if probe is not None:
-                probe.resume()
+            self._probe.resume()
             self._restore_sticky_bubble()
             self._resume_shared_subsystems()
-            if getattr(self, "_self_talk_timer", None) is not None:
-                self._schedule_self_talk()
-            self._resume_all_self_talk_hosts()   # 子宠各自的计时同样恢复
+            self._schedule_self_talk()
+            self._resume_all_self_talk_hosts()
             self.sync_music_sing()
-            self._set_all_clips_paused(False)
-            self._resume_warm_all()
-            self._note_sprite_visibility_changed()
         else:
-            timer = getattr(self, "_self_talk_timer", None)
-            if timer is not None:
-                timer.stop()
+            self._self_talk_timer.stop()
             self._stop_all_self_talk_hosts()
             self._stop_music_sing_polling()
-            self._hide_bubble_for_visibility()
+            self._hide_all_bubbles()
             self.overlay.hide()
-            probe = getattr(self, "_probe", None)
-            if probe is not None:
-                probe.pause()
+            self._probe.pause()
             self._pause_shared_subsystems()
-            self._set_all_clips_paused(True)
-            self._pause_warm_all()
-            # A5：用户主动隐藏 → 托盘提示怎么恢复
-            self._notify_pet_hidden()
-            self._note_sprite_visibility_changed()
+        self._set_all_clips_paused(not visible)
+        self._sync_warm()
+        self._note_sprite_visibility_changed()
         island = getattr(getattr(self._instance, "shell", None), "island", None)
         if island is not None:
             try:
-                island.set_pet_visible(bool(visible))
+                island.set_pet_visible(visible)
             except Exception:
-                pass
+                logging.debug("overlay: 同步灵动岛显隐状态失败", exc_info=True)
 
     # ---------------------------------------------------------------- 预热成对（O3）
     def _all_libraries(self) -> list:
@@ -4276,6 +4145,13 @@ class OverlayShell(QObject):
         libs.extend(lib for lib in getattr(self, "_spawned_libs", {}).values()
                     if lib is not None)
         return libs
+
+    def _sync_warm(self) -> None:
+        """动画预热跟着「真的看得见」走：窗口隐藏或锁屏中任一成立就停。"""
+        if self._clips_playable():
+            self._resume_warm_all()
+        else:
+            self._pause_warm_all()
 
     def _pause_warm_all(self) -> None:
         """隐藏/挂起 → 逐库停预热（在飞首帧预热线程一并收口，见 library.pause_warm）。"""
@@ -4311,14 +4187,6 @@ class OverlayShell(QObject):
             notify()
         except Exception:
             logging.debug("overlay: 隐藏提示失败", exc_info=True)
-
-    def _hide_bubble_for_visibility(self) -> None:
-        """整窗隐藏期收起**全部**气泡（气泡是置顶 Tool 窗，不随 overlay 隐藏）。"""
-        followers = [getattr(self, "_bubble_follower", None)]
-        followers.extend(list(self._bubble_followers.values()))
-        for follower in followers:
-            if follower is not None:
-                follower.hide()
 
     def _restore_sticky_bubble(self) -> None:
         """恢复显示：仍挂着的粘滞提醒重新挂上。"""
@@ -4577,13 +4445,12 @@ class OverlayShell(QObject):
         origin = self.overlay.geometry().topLeft()
         if origin == old_origin:
             return
-        follower = getattr(self, "_bubble_follower", None)
-        if follower is not None:
+        for follower in self._all_bubble_followers():
             try:
                 follower.set_origin(origin)
             except Exception:
                 logging.debug("overlay: 气泡跟随原点同步失败", exc_info=True)
-        bridge = getattr(self, "island_bridge", None)
+        bridge = self.island_bridge
         if bridge is not None:
             try:
                 bridge.set_origin(origin)
@@ -4662,35 +4529,18 @@ class OverlayShell(QObject):
         self._screen = new_screen
         new_bounds = self._local_bounds(new_screen)
         self.overlay = ShellOverlayWindow(new_screen, driver=self.driver)
-        self.overlay.behavior = self.behavior
-        self.overlay.edge_probe = getattr(self, "_probe", None)
-        # 迁移后接线恢复（原 _build 挂在 overlay 上的能力一并重挂，否则
-        # 屏迁移后点击音效/全量菜单/投喂/穿透回调/拖拽收尾全部静默丢失）
-        self.overlay.click_feedback = self._sound.on_click
-        # 4.1c 弹弓：controller 由 OverlayWindow 自持，这里只接 config
-        # （slingshot_enabled 热读，设置页即改即生效）
-        self.overlay.slingshot.config = self._config
-        # 点击气泡（自言自语）：新 overlay 上必须重挂，否则屏迁移后
-        # 点击静默丢失（与 click_feedback 同位置）
-        self.overlay._on_sprite_click = self._on_sprite_click
-        self.overlay._click_route_spin = self._route_click_golden_spin
-        self.overlay._full_menu_builder = self._build_menu_for
-        self.overlay._through_changed = self._on_user_through_changed
-        self.overlay._grab_finished_cb = self._on_grab_finished
+        self._wire_overlay(self.overlay)
         self.overlay.add_position_listener(self.sprite, self._on_main_sprite_moved)
         # 4.2b：子肥鱼随主 sprite 一起迁到新 overlay（否则拔屏/主屏切换后
         # 它们留在已关闭的旧 overlay 上，等于静默消失）
         for sprite in [self.sprite, *self._spawned]:
-            old_overlay.remove_sprite(sprite, release_clip=False)  # 迁移保留 clip
+            old_overlay.remove_sprite(sprite, release_clip=False)  # 搬家不是离场：clip 和保持的动作都留着
             self.overlay.add_sprite(sprite)
             if self._screens.is_foreign(sprite):
                 continue  # 住在别的屏上：下面 rebind 按新原点重新安置
             sprite.home_screen = new_screen
             sprite.set_dpr(float(new_screen.devicePixelRatio()))
             self._migrate_sprite_position(old_bounds, new_bounds, sprite)
-        # sprite-removed 三条注销监听：只在 _build 挂过，重建 overlay 必须重挂，
-        # 否则迁移后退出任意一只宠不再注销行为/探头/彩蛋状态（F2）。
-        self._wire_sprite_removed_hooks(self.overlay)
         self._apply_bounds(new_bounds)
         # 副屏视口挂在旧 overlay 上、坐标相对旧原点：全部重建到新 overlay
         self._screens.rebind(self.overlay)
@@ -4705,7 +4555,7 @@ class OverlayShell(QObject):
             # 跟随器把旧 overlay 记进了自身（构造参数 + 位置监听者），迁移必须
             # **全部**重建（B7b：主 + 每只子宠各一只）。
             self._rebuild_all_bubbles()
-        bridge = getattr(self, "island_bridge", None)
+        bridge = self.island_bridge
         if bridge is not None:
             # 屏迁移：岛墙局部坐标按新 overlay 原点重算（气泡跟随器同款）
             bridge.set_origin(self.overlay.geometry().topLeft())
@@ -4787,7 +4637,8 @@ class OverlayShell(QObject):
         if grab is None:
             return
         try:
-            grab.on_release(QPointF(grab.pos))
+            offset = getattr(grab, "_drag_offset", None)      # on_release 要的是光标位置，不是鱼的位置
+            grab.on_release(QPointF(grab.pos) + (offset if offset is not None else QPointF()))
         except Exception:
             logging.exception("overlay: 屏事件收尾拖拽失败")
         self.overlay._mouse_grab = None
@@ -4798,7 +4649,8 @@ class OverlayShell(QObject):
         try:
             self._session_watcher = install_session_watcher(
                 app=self.app, on_session_end=self._on_session_end,
-                on_suspend_change=self._on_suspend_changed)
+                on_suspend_change=self._on_suspend_changed,
+                on_session_resumed=self._on_session_resumed)
         except Exception:
             logging.exception("overlay: 安装会话结束探测器失败")
             self._session_watcher = None
@@ -4845,31 +4697,34 @@ class OverlayShell(QObject):
         except Exception:
             logging.exception("overlay: 锁屏/挂起降档失败")
         try:
-            if active:
-                self._pause_warm_all()
-            else:
-                self._resume_warm_all()
+            self._sync_warm()
         except Exception:
             logging.debug("overlay: 锁屏/挂起预热成对切换失败", exc_info=True)
 
     def _on_session_end(self) -> None:
-        """会话结束（关机/注销）：停止本路径全部 ffmpeg reader。
+        """会话结束（关机/注销）：停掉全部 ffmpeg 读取进程和 tick，再告诉应用外壳。
 
-        spawn 闸门由 SessionWatcher 自身置位（先闸门后回调，顺序不可颠倒）；
-        这里只做 watcher 不管的部分：停全部 clip + 停 tick。幂等。"""
-        if self._session_end_done:
-            return
-        self._session_end_done = True
-        libs = [self.lib] + [lib for lib in getattr(self, "_spawned_libs", {}).values()]
-        for lib in libs:  # 每只子肥鱼各持独立库（M8）：关机窗口一并停 reader
+        不再起 ffmpeg 的闸门由 SessionWatcher 先置好，这里只收现有的。"""
+        for lib in self._all_libraries():  # 每只肥鱼各持独立库（M8）
             stop_all = getattr(lib, "stop_all_clips", None)
             if callable(stop_all):
                 try:
                     stop_all()
                 except Exception:
                     logging.exception("overlay: 会话结束停止素材库 clip 失败")
-        if self.overlay is not None:
-            self.overlay.stop()
+        self.overlay.stop()
+        self.session_ending.emit()
+
+    def _on_session_resumed(self) -> None:
+        """关机被别的程序拦下、会话继续：把停掉的动画和 tick 接回来。"""
+        self.session_resumed.emit()
+        for sprite in list(self.overlay.sprites):
+            restart = getattr(sprite, "restart_clip", None)
+            if callable(restart):
+                restart()      # 藏着的那只会自己压回暂停
+        if self._started:
+            self.overlay.start()
+        self._sync_warm()
 
 
 def _local_run_list_names() -> dict:
