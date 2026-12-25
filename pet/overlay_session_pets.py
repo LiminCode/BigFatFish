@@ -109,7 +109,7 @@ class SessionPetController(QObject):
         # 该有鱼、却因为满员没拿到或被挤掉的活会话：有位置时先补它们（``_seat_fishless_live``）。
         # 只记这两种——第一次见到就在休息的、用户手动退掉的都不在这里，不会被补回来。
         self._unseated: set[tuple[str, str]] = set()
-        # 用户点了「退出子肥鱼」、还没「召回」：空出来的位置不补（冻结的、认领来的都不出场），只有又活跃起来的会话
+        # 用户点了「收起子肥鱼」、还没「召回」：空出来的位置不补（冻结的、认领来的都不出场），只有又活跃起来的会话
         # 自己带鱼回来。只在内存里，重启就忘。
         self.away = False
 
@@ -287,7 +287,7 @@ class SessionPetController(QObject):
                 signal.connect(self.on_session_update)
 
     def send_away(self) -> None:
-        """「退出子肥鱼」：在场的全部离场，位置空着，等 ``recall``。不是「关闭这只」——不落决定，也不影响「等你回复」。"""
+        """「收起子肥鱼」：在场的全部离场，位置空着，等 ``recall``。不是「关闭这只」——不落决定，也不影响「等你回复」。"""
         live = set(self._pets)
         if not live and not self._frozen:
             return                               # 本来就没有会话小鱼：没什么可召回的
@@ -611,7 +611,7 @@ class SessionPetController(QObject):
         shell = self._shell
         sprite = self._pets.get(key)
         if sprite is not None and not shell.is_session_pet(sprite):
-            # 用户手动把这只退掉了（「退出这只」/「退出子肥鱼」）：忘掉它
+            # 用户手动把这只退掉了（「退出这只」/「收起子肥鱼」）：忘掉它
             self._pets.pop(key, None)
             self._phases.pop(key, None)
             sprite = None

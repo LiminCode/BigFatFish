@@ -157,7 +157,7 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
         self._spawned: list = []
         self._spawned_libs: dict = {}
         self._spawned_slots: dict = {}
-        self._recall_slots: list[int] = []      # 「退出子肥鱼」退掉的身份，等「召回子肥鱼」；只在内存里
+        self._recall_slots: list[int] = []      # 「收起子肥鱼」退掉的身份，等「召回子肥鱼」；只在内存里
         # 会话小鱼（每个 Claude Code 会话一只）：也在 _spawned 里（碰撞 / 绘制 /
         # 隐藏等全部复用），但没有 slot 身份——不进活跃清单、不接管主身份。
         self._session_pets: set = set()
