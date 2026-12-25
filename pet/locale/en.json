@@ -990,8 +990,6 @@
   "menu.tray.main_fish": "Main fish",
   "menu.tray.little_fish_slot": "Little fish [slot-{slot}]",
   "menu.tray.little_fish": "Little fish",
-  "menu.tray.session_fish_named": "Session: {caption}",
-  "menu.tray.session_fish": "Session fish",
   "menu.card_theme.sea": "Sea-salt teal",
   "menu.card_theme.cream": "Cream yellow",
   "menu.card_theme.paper": "Plain paper white",

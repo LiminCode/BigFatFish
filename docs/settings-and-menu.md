@@ -155,6 +155,7 @@
 | 下线的入口 | 留下的（有意） |
 |---|---|
 | 「Agent 联动」里的会话小鱼 / 最近的对话选值子菜单（上限、保留天数、配色、字号、桂冠；2026-11-19） | 在配置全景「会话小鱼」「最近的对话」两组里改；菜单只剩开关和「会话小鱼设置…」。`SpriteMenuFacade` 里对应的 `set_*` 方法一起删了，别处改了由 `OverlayShell._sync_session_settings` 生效 |
+| 托盘菜单里逐只会话小鱼的子菜单（2026-12-24） | 会话小鱼自己的右键菜单、会话看板；手动生的小肥鱼照旧逐只列（`OverlayShell._pet_entries`） |
 | 灵动岛卡片里的「最近的对话」列表和它的「显示行数」设置（2026-12-23，会话看板替掉） | 记录本身（`pet/claude_session_history.py`、`pet/session_history_service.py`）和「记录最近的对话」开关、保留天数、条数：冻结的小鱼、消息记录的跳转、看板的工作区都靠它。旧配置里的 `agent_link.session_history_rows` 读入即丢 |
 | 「音乐」子菜单、网易云 / QQ 音乐播放器（找程序的模块、启动扫盘、设置页三行、`music_player_paths`） | 歌词气泡与唱歌联动（读系统媒体会话）；`pet/music_lyric.py` 仍查 QQ 音乐 / lrclib / 网易云三个公开接口（那是查词来源，与播放器无关）；`shared.py` 里的 `add_music_pause / next / prev / quit / lyric_align` 已不在任何菜单里但没删 |
 | 「显示本轮消费」「检查更新」「夸克网盘下载」「鼠标穿透」菜单项，设置页左下角版本号 | `__version__` 还在；鼠标穿透的入口在设置页和托盘 |
