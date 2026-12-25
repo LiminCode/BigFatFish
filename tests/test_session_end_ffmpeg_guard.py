@@ -13,7 +13,7 @@ CSRSS 被拆），CreateProcess 明明成功、子进程却在 user32/gdi32 的 
 本套件锁定修复的行为契约（全部在公开 seam 上断言）：
 1. 会话结束 latch 置位后，ffmpeg spawn 点（start / reader / 首帧解码 /
    元数据探测 / exe 探测）一律拒绝派生，且**动画启动被拒**沿用既有 False
-   契约（窗口层降级语义已由 test_switch_start_failure_window 锁定）；
+   契约（窗口层降级语义已由 test_library_warm_batches 锁定）；
 2. 未置位时行为不变（对照组用例）；
 3. ``MovieLibrary.stop_all_clips`` 收口全部已建 clip（会话结束时主动停播）；
 4. Windows 原生探测器：WM_QUERYENDSESSION / WM_ENDSESSION / Qt 的

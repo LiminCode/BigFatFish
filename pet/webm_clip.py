@@ -216,7 +216,7 @@ _FFMPEG_INPUT_PARAMS = [
 # 闸门语义：一旦收到会话结束通知就**永久**置位（进程正在退出，不需要复位），
 # 之后所有 ffmpeg spawn 路径一律拒绝。调用方契约零改动——被拒的路径都已有
 # 既有降级：start() 返回 False（窗口层回退上一动画/待机，见
-# tests/test_switch_start_failure_window.py），首帧解码返回 None（走缓存帧），
+# tests/test_library_warm_batches.py），首帧解码返回 None（走缓存帧），
 # 元数据探测保留默认值（后续按需再取）。
 #
 # 权威置位点：pet/session_watcher.py（Windows 原生 WM_QUERYENDSESSION /

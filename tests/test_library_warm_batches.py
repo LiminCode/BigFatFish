@@ -3,7 +3,8 @@
 
 1. pause_warm（隐藏/切角色）代次作废旧批次：旧角色/旧库的预热不会复活；
 2. 批次去重：同一时间最多一个在飞批次，timer/resume 重排的并发触发不重复起批、不重复启动 ffmpeg；
-3. 高优先级预热在暂停、换代时同样放弃。
+3. 高优先级预热在暂停、换代时同样放弃；
+4. pause_warm 同时取消每个 clip 在飞的首帧预热。
 """
 from __future__ import annotations
 
@@ -346,3 +347,45 @@ def test_high_priority_warm_aborts_mid_batch_when_paused(tmp_path, monkeypatch):
     lib._warm_all_meta_background()
     assert lib._movies[catalog.CLICKS[0]].warmed_frame is True
     assert lib._movies[catalog.DRAG].warmed_frame is True
+
+
+def test_library_pause_warm_cancels_inflight_first_frame_warm(tmp_path, monkeypatch):
+    """pause_warm（隐藏/切角色）必须取消在飞的首帧预热。"""
+    class CancelTrackingClip:
+        def __init__(self, path, parent=None):
+            self.path = Path(path)
+            self.cancel_calls = 0
+
+        def warm_meta(self):
+            pass
+
+        def warm_first_frame(self):
+            pass
+
+        def cancel_first_frame_warm(self):
+            self.cancel_calls += 1
+
+    monkeypatch.setattr(library_mod, "WebMClip", CancelTrackingClip)
+    videos = tmp_path / "videos"
+    folders = {
+        "idle": ["待机呼吸休闲.webm"],
+        "turn": ["东张西望.webm"],
+        "move": ["螃蟹走路.webm"],
+        "click": ["点击回应 - 开心跃动.webm"],
+        "drag": ["被鼠标拖拽悬空反馈.webm"],
+        "random": ["写代码.webm"],
+    }
+    for folder, files in folders.items():
+        directory = videos / folder
+        directory.mkdir(parents=True)
+        for name in files:
+            (directory / name).write_bytes(b"fake")
+    lib = library_mod.MovieLibrary(asset_dir=videos)
+
+    clips = list(lib._movies.values())
+    assert clips, "库构造后应有已创建的 clip"
+    assert all(c.cancel_calls == 0 for c in clips)
+
+    lib.pause_warm()
+    assert all(c.cancel_calls == 1 for c in clips), \
+        "pause_warm 必须取消每个已创建 clip 的在飞首帧预热"
