@@ -239,6 +239,51 @@ def test_tray_keeps_a_way_back_for_a_hidden_main_fish(tmp_path):
         _teardown(shell)
 
 
+def test_closed_little_fish_can_be_called_back_from_the_tray_and_the_right_click_menu(tmp_path):
+    """「召回子肥鱼」紧跟在「退出子肥鱼」后面，只在退过之后出现；回来的是原来那几只（同一个身份）。"""
+    shell, _ = _make_persistent_shell(tmp_path)
+    try:
+        assert "召回子肥鱼" not in _labels(_tray_menu(shell))
+        first, _second = _spawn_two(shell)
+        slots = sorted(shell._spawned_slots.values())
+        first.set_pos(QPointF(200, 300))
+        where = shell._sprite_geometry(first, shell._bounds_of(first))
+        slot = shell._spawned_slots[first]
+
+        _action(_tray_menu(shell), "退出子肥鱼").trigger()
+        labels = _labels(_tray_menu(shell))
+        assert labels.index("召回子肥鱼") == labels.index("退出子肥鱼") + 1
+        shell.spawn_pet()                                            # 期间新生的一只不受影响
+        extra = [n for n in shell._spawned_slots.values()]
+
+        _action(_tray_menu(shell), "召回子肥鱼").trigger()
+        assert sorted(shell._spawned_slots.values()) == sorted(slots + extra)
+        assert ovs.load_active_slots(tmp_path / APP_DIR_NAME) == list(shell._spawned_slots.values()), "重启后还在"
+        back = next(s for s, n in shell._spawned_slots.items() if n == slot)
+        now = shell._sprite_geometry(back, shell._bounds_of(back))
+        assert abs(now["rx"] - where["rx"]) < 0.01 and abs(now["ry"] - where["ry"]) < 0.01, "回到原来的位置"
+        assert "召回子肥鱼" not in _labels(_tray_menu(shell))
+
+        for template in ("modern", "legacy"):
+            shell._config.set("context_menu_template", template)
+            assert "召回子肥鱼" not in _all_labels(build_sprite_full_menu(shell, shell.sprite)), template
+        shell.clear_spawned_pets()
+        for template in ("modern", "legacy"):
+            shell._config.set("context_menu_template", template)
+            assert "召回子肥鱼" in _all_labels(build_sprite_full_menu(shell, shell.sprite)), template
+    finally:
+        _teardown(shell)
+
+
+def _all_labels(menu) -> list[str]:
+    found: list[str] = []
+    for act in menu.actions():
+        found.append(act.text())
+        if act.menu() is not None:
+            found.extend(_all_labels(act.menu()))
+    return found
+
+
 def test_tray_aggregate_entries_and_quit(tmp_path):
     shell, _ = _make_persistent_shell(tmp_path)
     quit_calls: list = []
