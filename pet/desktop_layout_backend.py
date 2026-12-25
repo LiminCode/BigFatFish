@@ -74,14 +74,16 @@ def build_helper(data_dir, *, source: Path = SOURCE, csc: Path | None = None,
     compiler = csc or csc_path()
     if compiler is None:
         return None, "csc.exe not found"
-    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(f"{target.stem}.partial.exe")      # 编到一半被杀掉的不能留在正式的名字上
     try:
-        done = run([str(compiler), "-nologo", "-optimize", "-target:exe", f"-out:{target}", str(source)],
+        target.parent.mkdir(parents=True, exist_ok=True)
+        done = run([str(compiler), "-nologo", "-optimize", "-target:exe", f"-out:{partial}", str(source)],
                    capture_output=True, text=True, timeout=120, creationflags=_NO_WINDOW)
+        if done.returncode != 0 or not partial.is_file():
+            return None, f"csc exit {done.returncode}: {(done.stdout or '')[-300:]}"
+        os.replace(partial, target)
     except (OSError, subprocess.SubprocessError) as exc:
         return None, f"csc: {exc}"
-    if done.returncode != 0 or not target.is_file():
-        return None, f"csc exit {done.returncode}: {(done.stdout or '')[-300:]}"
     for old in target.parent.glob(HELPER_NAME.format("*")):
         if old != target:
             try:

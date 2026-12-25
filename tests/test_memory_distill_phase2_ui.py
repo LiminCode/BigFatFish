@@ -367,3 +367,71 @@ def test_scheduled_run_bubbles_and_review_tile_opens_the_tab(tmp_path):
     finally:
         window.close()
         window.deleteLater()
+
+
+def test_a_background_refresh_keeps_what_the_user_is_typing_and_a_closed_page_is_left_alone(tmp_path, monkeypatch):
+    service, _, _ = _service(tmp_path, _Fakes())
+    controller = ui.MemoryDistillController(_Host(), service)
+    controller.open_window()
+    window = controller.window
+    try:
+        window.distill_btn.click()
+        window.proposal_list.setCurrentRow(1)
+        window.list.setCurrentRow(1)
+        window.title_edit.setText("改到一半")
+        window.how_edit.setPlainText("还没写完")
+        window.why_edit.setPlainText("理由")
+        service.changed.emit()                          # 每小时的抽取、上一条的推送做完都会发
+        assert (window.title_edit.text(), window.how_edit.toPlainText(), window.why_edit.toPlainText()) == ("改到一半", "还没写完", "理由")
+        assert window.proposal_list.currentRow() == 1 and window.list.currentRow() == 1
+        window.proposal_list.setCurrentRow(0)
+        assert window.title_edit.text() == "回复用中文", "换一条才换内容"
+        window.close()
+        monkeypatch.setattr(service, "stats", lambda: pytest.fail("页面关着：不重算、不重摆"))
+        service.changed.emit()
+    finally:
+        window.close()
+        window.deleteLater()
+
+
+def test_an_accept_during_a_push_is_pushed_afterwards(tmp_path):
+    fakes = _Fakes()
+    service, _, _ = _service(tmp_path, fakes)
+    service.distill_now()
+    first, second = service.proposals().pending()
+    queued = []
+    service._spawn = queued.append
+    service.review(first.id, run.STATUS_ACCEPTED)
+    service.review(second.id, run.STATUS_ACCEPTED)
+    assert len(queued) == 1, "上一次还在推"
+    queued.pop()()
+    assert len(queued) == 1 and service.sync_state == "pushing", "推的过程中又写了一条：再推一次，不能就显示「已推送」"
+    queued.pop()()
+    assert queued == [] and service.sync_state == "pushed" and fakes.git_calls.count(["push", "-q"]) == 2
+
+
+@pytest.mark.parametrize("name", ["proposals.json", "entries.json"])
+def test_a_damaged_store_is_said_out_loud_and_nothing_is_written_over_it(tmp_path, name):
+    fakes = _Fakes()
+    service, home, _ = _service(tmp_path, fakes)
+    service.distill_now()
+    first, second = service.proposals().pending()
+    service.review(first.id, run.STATUS_ACCEPTED)
+    path = service.root / name
+    broken = path.read_bytes()[:-20]
+    path.write_bytes(broken)
+    block = (home / ".claude" / "CLAUDE.md").read_bytes()
+    controller = ui.MemoryDistillController(_Host(), service)
+    controller.open_window()
+    window = controller.window
+    try:
+        assert name in window.status_label.text() and name in window.run_label.text()
+        service.review(second.id, run.STATUS_ACCEPTED)
+        assert name in window.review_status.text()
+        calls = len(fakes.prompts)
+        service.distill_now()
+        assert len(fakes.prompts) == calls and name in service.distill_state()["last_error"] and not service.distilling
+    finally:
+        window.close()
+        window.deleteLater()
+    assert path.read_bytes() == broken and (home / ".claude" / "CLAUDE.md").read_bytes() == block

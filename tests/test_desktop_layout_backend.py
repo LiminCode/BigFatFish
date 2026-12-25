@@ -32,7 +32,7 @@ def test_build_compiles_once_per_source_and_drops_stale_builds(tmp_path):
     run = _Run()
     exe, reason = b.build_helper(data, source=source, csc=Path("csc.exe"), run=run)
     assert reason == "" and exe == b.helper_path(data, source) and exe.is_file()
-    assert run.calls[0][0] == "csc.exe" and f"-out:{exe}" in run.calls[0] and str(source) == run.calls[0][-1]
+    assert run.calls[0][0] == "csc.exe" and str(source) == run.calls[0][-1]
     assert not stale.exists(), "旧指纹的编译结果删掉"
     again, _ = b.build_helper(data, source=source, csc=Path("csc.exe"), run=run)
     assert again == exe and len(run.calls) == 1, "编过了就不再编"
@@ -47,6 +47,22 @@ def test_build_reports_a_failed_compile_without_raising(tmp_path):
     assert exe is None and "CS1002" in reason
     exe, reason = b.build_helper(tmp_path, source=source, csc=Path("csc.exe"), run=_Run(raises=OSError("nope")))
     assert exe is None and "nope" in reason
+
+
+def test_a_compile_that_was_killed_half_way_is_not_taken_for_a_finished_one(tmp_path):
+    source = tmp_path / "vd.cs"
+    source.write_text("class A {}", encoding="utf-8")
+
+    def killed(args, **_kwargs):
+        Path(next(str(a)[5:] for a in args if str(a).startswith("-out:"))).write_bytes(b"MZ half")
+        raise subprocess.TimeoutExpired("csc", 120)
+
+    assert b.build_helper(tmp_path, source=source, csc=Path("csc.exe"), run=killed)[0] is None
+    run = _Run()
+    exe, reason = b.build_helper(tmp_path, source=source, csc=Path("csc.exe"), run=run)
+    assert reason == "" and len(run.calls) == 1 and exe.read_bytes() == b"MZ", "半截的不算数：重新编"
+    (tmp_path / "file").write_text("x", encoding="utf-8")
+    assert b.build_helper(tmp_path / "file", source=source, csc=Path("csc.exe"), run=run)[0] is None, "数据目录建不了：不往外抛"
 
 
 def test_helper_chains_steps_in_one_call_and_never_raises():

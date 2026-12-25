@@ -8,6 +8,9 @@ from __future__ import annotations
 import datetime as dt
 from pathlib import Path
 
+import pytest
+
+from pet import json_store
 from pet import memory_distill_run as run
 from pet import memory_distill_sink as sink
 from pet import personal_vault as pv
@@ -68,7 +71,136 @@ def test_claude_md_block_is_spliced_in_place_and_the_rest_is_untouched(tmp_path)
     assert sink.splice_block("", "B") == "B\n" and sink.splice_block("x\n" + sink.BLOCK_START + "old" + sink.BLOCK_END + "\ny\n", "B") == "x\nB\ny\n"
 
 
+DAMAGED = {
+    "没有结束标记": "mine\n" + sink.BLOCK_START + "\n- old\nmy text after\n",
+    "没有开始标记": "mine\n- old\n" + sink.BLOCK_END + "\nmy text after\n",
+    "标记反了": "mine\n" + sink.BLOCK_END + "\nmy text\n" + sink.BLOCK_START + "\n",
+    "两块": ("mine\n" + sink.BLOCK_START + "\n- a\n" + sink.BLOCK_END + "\nmy text\n") * 2,
+}
+
+
+@pytest.mark.parametrize("original", DAMAGED.values(), ids=DAMAGED.keys())
+def test_a_damaged_block_is_refused_and_nothing_is_written(tmp_path, original):
+    path = tmp_path / "home" / ".claude" / "CLAUDE.md"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(original.encode("utf-8"))
+    entries = sink.EntriesStore(tmp_path / "store")
+    for _ in range(2):                                  # 以前第一次追加一整块，第二次把中间用户写的字删掉
+        done = sink.apply_proposal(_proposal("回复用中文"), NOW, entries=entries, home=tmp_path / "home",
+                                   backup_dir=tmp_path / "bak")
+        assert "CLAUDE.md" in done.error and not done.claude_md
+        assert path.read_bytes() == original.encode("utf-8") and entries.load() == []
+
+
+def test_markers_and_newlines_inside_an_entry_cannot_end_the_block(tmp_path):
+    path = tmp_path / "CLAUDE.md"
+    store = sink.EntriesStore(tmp_path)
+    store.apply(_proposal("别动 " + sink.BLOCK_END, why="第一行\n第二行", how=sink.BLOCK_START, evidence=(f"原话\n{sink.BLOCK_END}",)), NOW)
+    assert sink.write_claude_md(path, store.load(), now=NOW)
+    text = path.read_text(encoding="utf-8")
+    assert text.count(sink.BLOCK_START) == 1 and text.count(sink.BLOCK_END) == 1
+    assert "第一行 第二行" in text and len(text.splitlines()) == 5, "一条一行：起、标题、条目、时间、止"
+    store.apply(_proposal("第二条"), NOW)
+    assert sink.write_claude_md(path, store.load(), now=NOW) and "- **第二条**" in path.read_text(encoding="utf-8")
+
+
+def test_everything_outside_the_block_and_the_backup_are_byte_identical(tmp_path):
+    path, bak = tmp_path / "CLAUDE.md", tmp_path / "bak"
+    before, after = "# mine\r\n- one\r\n\r\n\r\n".encode(), "\r\ntail \u2028 line\n\n\n".encode()
+    path.write_bytes(before)
+    store = sink.EntriesStore(tmp_path)
+    store.apply(_proposal("第一条"), NOW)
+    assert sink.write_claude_md(path, store.load(), backup_dir=bak, now=NOW)
+    first = path.read_bytes()
+    assert first.startswith(before + sink.BLOCK_START.encode()) and b"\r\n- **" in first and b"\n" not in first.replace(b"\r\n", b"")
+    path.write_bytes(first + after)
+    store.apply(_proposal("第二条"), NOW)
+    assert sink.write_claude_md(path, store.load(), backup_dir=bak, now=NOW)
+    text = path.read_bytes()
+    assert text.startswith(before + sink.BLOCK_START.encode()) and text.endswith(sink.BLOCK_END.encode() + b"\r\n" + after)
+    backups = [p.read_bytes() for p in bak.glob("CLAUDE.md.*.bak")]
+    assert before in backups, "同一秒改两次：最早那份原文留着、逐字节一致"
+
+
+def test_an_unchanged_block_is_not_rewritten_later(tmp_path):
+    path, bak = tmp_path / "CLAUDE.md", tmp_path / "bak"
+    path.write_text("mine\n", encoding="utf-8")
+    store = sink.EntriesStore(tmp_path)
+    store.apply(_proposal("第一条"), NOW)
+    assert sink.write_claude_md(path, store.load(), backup_dir=bak, now=NOW)
+    assert not sink.write_claude_md(path, store.load(), backup_dir=bak, now=NOW + dt.timedelta(days=3))
+    assert len(list(bak.iterdir())) == 1
+
+
+# ---------------------------------------------------------------- 条目库读不了 / 落盘失败
+
+
+def test_an_unreadable_store_is_never_overwritten(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    entries = sink.EntriesStore(tmp_path / "store")
+    kwargs = dict(entries=entries, home=home, backup_dir=tmp_path / "bak")
+    sink.apply_proposal(_proposal("第一条"), NOW, **kwargs)
+    good, block = entries.path.read_bytes(), (home / ".claude" / "CLAUDE.md").read_bytes()
+
+    def denied(self, *args, **kw):
+        if self == entries.path:
+            raise PermissionError(13, "locked")
+        return real(self, *args, **kw)
+
+    real = Path.read_bytes
+    with monkeypatch.context() as patch:                # 读一次没读到（杀毒、同步软件占着）
+        patch.setattr(Path, "read_bytes", denied)
+        done = sink.apply_proposal(_proposal("第二条"), NOW, **kwargs)
+    assert "entries.json" in done.error and entries.path.read_bytes() == good
+
+    for broken in (good[:-20], b"", b'{"other": 1}'):   # 断电写了半截 / 空的 / 形状不对
+        entries.path.write_bytes(broken)
+        for _ in range(2):
+            done = sink.apply_proposal(_proposal("第二条"), NOW, **kwargs)
+            assert "entries.json" in done.error and entries.path.read_bytes() == broken
+        assert any(p.read_bytes() == broken for p in entries.path.parent.glob("entries.json.corrupt-*"))
+        with pytest.raises(json_store.StoreUnreadable):
+            entries.load()
+    assert (home / ".claude" / "CLAUDE.md").read_bytes() == block, "已经写进 CLAUDE.md 的规矩一条没少"
+
+
+@pytest.mark.parametrize("scope, broken", [("global", "CLAUDE.md"), ("project", "MEMORY.md")])
+def test_a_failed_accept_is_rolled_back_and_the_retry_leaves_one_entry(tmp_path, scope, broken):
+    home = tmp_path / "home"
+    memory = home / ".claude" / "projects" / run.encode_project_dir(PET) / "memory"
+    memory.mkdir(parents=True)
+    path = home / ".claude" / "CLAUDE.md" if scope == "global" else memory / "MEMORY.md"
+    entries = sink.EntriesStore(tmp_path / "store")
+    kwargs = dict(entries=entries, home=home, backup_dir=tmp_path / "bak")
+    proposal = _proposal("第一条", scope=scope, project=PET if scope == "project" else "")
+    path.write_bytes("自己写的\n".encode("gbk"))          # 不是 UTF-8：解不出来就不碰
+    done = sink.apply_proposal(proposal, NOW, **kwargs)
+    assert broken in done.error and not done.claude_md and entries.load() == []
+    assert path.read_bytes() == "自己写的\n".encode("gbk")
+    path.write_text("自己写的\n", encoding="utf-8")
+    assert sink.apply_proposal(proposal, NOW, **kwargs).error == ""
+    assert sink.apply_proposal(proposal, NOW, **kwargs).error == ""
+    assert [e.id for e in entries.load()] == [proposal.id], "同一条再接受一次也只有一条"
+    assert path.read_text(encoding="utf-8").count("第一条") == 1
+
+
 # ---------------------------------------------------------------- 项目 memory 目录
+
+
+@pytest.mark.parametrize("title", ["use [WIP] tag", "plain"])
+def test_the_index_line_is_replaced_in_place_and_other_lines_stay_byte_identical(tmp_path, title):
+    index = tmp_path / "MEMORY.md"
+    entry = sink.Entry(id="abc123", scope="project", project=PET, type="feedback", title=title, how="one")
+    head, tail = "- [mine](a.md) \u2028 x\r\n".encode(), b"\x0c- [b](b.md)\r\n\r\n"
+    index.write_bytes(head)
+    sink.write_project_entry(tmp_path, entry)
+    index.write_bytes(index.read_bytes() + tail)
+    entry.how = "two"
+    sink.write_project_entry(tmp_path, entry)
+    line = f"- [{title}](distill-abc123.md) — two\r\n".encode()
+    assert index.read_bytes() == head + line + tail
+    sink.remove_project_entry(tmp_path, entry)
+    assert index.read_bytes() == head + tail
 
 
 def test_project_entry_file_and_index_line(tmp_path):

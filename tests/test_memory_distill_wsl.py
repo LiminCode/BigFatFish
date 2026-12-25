@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -155,13 +156,13 @@ def test_the_same_record_seen_in_two_places_is_stored_once(tmp_path):
 # ---------------------------------------------------------------- 服务
 
 
-def _service(tmp_path, runner, *, scan_wsl: bool = True):
+def _service(tmp_path, runner, *, scan_wsl: bool = True, **kwargs):
     config = Config(tmp_path / "appdata")
     config.set(md.CONFIG_KEY, {**md.normalize(None), "enabled": True, "scan_wsl": scan_wsl})
     home = tmp_path / "home" / ".claude" / "projects"
     _write(home / "C--Users-me-Pet", "p.jsonl", _rec("以后回复用中文", 1, cwd=r"C:\Users\me\Pet", uuid="p-1"))
     return svc.MemoryDistillService(config, spawn=lambda target: target(), roots=[home], wsl_runner=runner,
-                                    opener=lambda target: True)
+                                    opener=lambda target: True, **kwargs)
 
 
 def test_manual_refresh_scans_wsl_and_counts_it(tmp_path):
@@ -184,11 +185,39 @@ def test_scheduled_refresh_does_not_wake_a_stopped_distro(tmp_path):
     runner = _Wsl(root, running=False)
     service = _service(tmp_path, runner)
     service.check()
-    assert runner.listed == 0 and service.stats()["by_side"] == {md.SIDE_PERSONAL: 1}
-    assert service.stats()["wsl"]["state"] == "asleep"
+    assert service.stats()["by_side"] == {md.SIDE_PERSONAL: 1} and service.stats()["wsl"]["state"] == "asleep"
+    assert runner.calls and all(call[:2] == ["-l", "-v"] for call in runner.calls), "只问在不在跑；别的命令都会把它拉起来"
     runner.running = True
     service.check()
     assert runner.listed == 1 and service.stats()["by_side"] == {md.SIDE_PERSONAL: 1, md.SIDE_WORK: 1}
+
+
+def test_the_daily_distills_wait_for_the_scan_and_the_work_side_waits_for_wsl(tmp_path):
+    """到点那一趟：先抽取、再总结，刚抽到的也算进去；公司侧总结要进 WSL，发行版没在跑就等它起来，不去叫醒。"""
+    root = tmp_path / "wsl" / "projects"
+    _write(root / "-home-me-corp", "a.jsonl", _rec("以后都写英文文档", 1))
+    runner = _Wsl(root, running=False)
+    prompts = []
+
+    def complete(prompt, *_a, **_k):
+        prompts.append(prompt)
+        return SimpleNamespace(text="[]")
+
+    service = _service(tmp_path, runner, complete=complete, provider=SimpleNamespace(model="m", effort="high"),
+                       now=lambda: dt.datetime(2026, 11, 10, 22, 0), home=tmp_path / "home")
+    queued = []
+    service._spawn = queued.append
+    service.check()
+    while queued:
+        queued.pop(0)()
+    assert len(prompts) == 1 and "以后回复用中文" in prompts[0], "候选是这一趟才抽到的"
+    assert all(call[:2] == ["-l", "-v"] for call in runner.calls) and service.distill_state(md.SIDE_WORK) == {}
+    assert service.stats()["distill_work"]["asleep"] and not service.is_distilling(md.SIDE_WORK)
+    runner.running = True
+    service.check()
+    while queued:
+        queued.pop(0)()
+    assert any("claude -p" in call[-1] for call in runner.calls) and not service.stats()["distill_work"]["asleep"]
 
 
 def test_wsl_scan_can_be_switched_off_and_failures_do_not_break_the_windows_scan(tmp_path):
@@ -204,11 +233,6 @@ def test_wsl_scan_can_be_switched_off_and_failures_do_not_break_the_windows_scan
     service.refreshed.connect(got.append)
     service.refresh_now()
     assert got == [1] and service.last_error == "" and service.stats()["wsl"]["state"] == "failed"
-
-
-def test_scan_wsl_setting_defaults_on():
-    assert md.normalize(None)["scan_wsl"] is True
-    assert md.normalize({"scan_wsl": False})["scan_wsl"] is False
 
 
 class _Host:

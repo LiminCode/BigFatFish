@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""会话记忆蒸馏·第三期（公司侧）——落盘：接受了的公司侧提案写到 WSL 里的 Claude Code 一定会读的地方。
+"""会话记忆蒸馏（公司侧）——落盘：接受了的公司侧提案写到 WSL 里的 Claude Code 一定会读的地方。
 
 和个人侧（``memory_distill_sink``）同样的三个落点、同样的格式，只是前两个在 WSL 默认发行版里：
 
@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import threading
 from pathlib import Path
 
 from . import claude_hooks
@@ -33,6 +34,11 @@ IO_TIMEOUT_S = 30.0
 BACKUP_PREFIX = "CLAUDE.md.wsl."
 #: 只碰 WSL 里 ``~/.claude`` 之下的文件，路径里只许这些字符（会放进 shell 的双引号里，``$HOME`` 留给那边展开）
 _SAFE_PATH_RE = re.compile(r"\$HOME/\.claude/[A-Za-z0-9._/-]+")
+
+
+#: 一次接受 = 读条目库 → 改 → 读写 WSL 里的文件（每步要几秒）→ 没成就退回条目库。两次接受交叠的话，后一次会按旧的
+#: 条目库渲染、先失败的那次会把另一次的条目一起退掉，所以整段排队
+_APPLY_LOCK = threading.Lock()
 
 
 def _safe(path: str) -> bool:
@@ -101,25 +107,23 @@ def apply_proposal(proposal, now: dt.datetime, *, entries: sink.EntriesStore,
 
     WSL 那边任何一步没成：报原因、把条目库退回这次之前的样子（再接受一次不会多出重复条目）。已经写成的文件不回滚
     ——它们是从条目库渲染的，下次成功时会被整块重写。"""
+    with _APPLY_LOCK:
+        return _apply(proposal, now, entries=entries, runner=runner, backup_dir=backup_dir, vault_dir=vault_dir, mirror=mirror)
+
+
+def _apply(proposal, now: dt.datetime, *, entries: sink.EntriesStore, runner: mdw.WslRunner, backup_dir: Path | str | None,
+           vault_dir: str | Path, mirror: bool) -> sink.Applied:
     outcome = sink.Applied(side=md.SIDE_WORK)
-    before = entries.load()
-    entry, previous = entries.apply(proposal, now)
+    entry, previous, before = sink.accept(proposal, now, entries, outcome)
     if entry is None:
-        outcome.error = t("distill.sink.no_previous", title=proposal.replaces or proposal.title)
         return outcome
-    outcome.entry_id = entry.id
-    all_entries = entries.load()
     try:
+        all_entries = entries.load()
         if entry.scope == "global" or (previous is not None and previous.scope == "global"):
             original = _read(mdw.GLOBAL_CLAUDE_MD, runner)
-            updated = sink.splice_block(original, sink.render_block(all_entries, now))
+            updated = sink.splice_block(original, sink.render_block(all_entries))
             if updated != original:
-                if backup_dir is not None and original:
-                    folder = Path(backup_dir)
-                    folder.mkdir(parents=True, exist_ok=True)
-                    backup = folder / f"{BACKUP_PREFIX}{now:%Y%m%d-%H%M%S}.bak"
-                    if not backup.exists():           # 同一秒里的第二次改动：留着更早的那份
-                        backup.write_bytes(original.encode("utf-8"))
+                sink.back_up(backup_dir, BACKUP_PREFIX, original, now)
                 _write(mdw.GLOBAL_CLAUDE_MD, updated, runner)
                 outcome.claude_md = True
         if entry.scope == "project":
@@ -133,15 +137,15 @@ def apply_proposal(proposal, now: dt.datetime, *, entries: sink.EntriesStore,
                 outcome.removed = True
             else:
                 _write(path, sink.render_memory_file(entry), runner)
-            _write(index_path, sink.index_text(index, entry, remove=entry.retired), runner)
+            updated = sink.index_text(index, entry, remove=entry.retired)
+            if updated != index:
+                _write(index_path, updated, runner)
             outcome.project_file = path
         if mirror and vault_dir and Path(vault_dir).is_dir():
             sink.write_vault_note(vault_dir, all_entries, now, note=sink.WORK_VAULT_NOTE, intro=sink.WORK_VAULT_INTRO)
             outcome.vault_written = True
-    except (_Failed, OSError) as exc:
-        entries.save(before)
-        outcome.error = str(exc) or type(exc).__name__
-        outcome.claude_md = outcome.vault_written = False
+    except (_Failed, OSError, ValueError) as exc:
+        sink.undo(entries, before, outcome, exc)
     return outcome
 
 

@@ -9,7 +9,7 @@ Windows 11 重启后会留下虚拟桌面本身、它们的名字和壁纸，但
 
 - ``desktop``：放到哪个桌面，写 ``desktops`` 里的名字；``*`` = 在所有桌面上显示（钉住）；
 - ``process``：进程名（不带 ``.exe``，不分大小写），必填；
-- ``title``：标题关键字。空 = 这个进程的任何窗口；``re:`` 开头 = 正则（不分大小写）；否则是子串（不分大小写）。
+- ``title``：标题关键字。空 = 这个进程的任何窗口；小写的 ``re:`` 开头 = 正则（匹配时不分大小写）；否则是子串（不分大小写）。
   VS Code 的规则（进程是 Code、填了 ``vscode_uri`` 或标题像工作区名）按**前缀**认：标题是 ``<名字>`` 本身，或以
   ``<名字> [`` / ``<名字> - `` 开头——``acme`` 和 ``acme-dev`` 不会互相认错；
 - ``vscode_uri``：VS Code 工作区的完整地址（``vscode-remote://wsl%2B…/home/…`` 或 ``….code-workspace``）。保存布局时从
@@ -24,7 +24,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from typing import Callable, Iterable
-from urllib.parse import unquote, urlsplit
+
+from . import vscode_state
 
 CONFIG_KEY = "desktop_layout"
 JOB = "desktop_layout"                 # 运行记录里的任务名（立即恢复、启动后的监视各记一行）
@@ -134,7 +135,7 @@ def title_matches(pattern: str, title: str) -> bool:
     pattern = str(pattern or "")
     if not pattern:
         return True
-    if pattern.lower().startswith(_REGEX_PREFIX):
+    if pattern.startswith(_REGEX_PREFIX):              # 只认小写：回信的标题就是「Re: …」
         try:
             return re.search(pattern[len(_REGEX_PREFIX):], title or "", re.IGNORECASE) is not None
         except re.error:
@@ -143,7 +144,7 @@ def title_matches(pattern: str, title: str) -> bool:
 
 
 def _vscode_rule(rule: dict) -> bool:
-    return is_vscode(rule["process"]) and bool(rule["title"]) and not rule["title"].lower().startswith(_REGEX_PREFIX)
+    return is_vscode(rule["process"]) and bool(rule["title"]) and not rule["title"].startswith(_REGEX_PREFIX)
 
 
 def matches(rule: dict, window: Window) -> bool:
@@ -278,40 +279,22 @@ class Workspace:
     """VS Code 自己记着的一个开着的窗口（``storage.json``）。"""
     uri: str
     label: str                       # 标题里的那个名字
-    workspace: bool = False          # 多文件夹工作区（.code-workspace）
-
-
-def _uri_name(uri: str) -> str:
-    path = urlsplit(uri).path if "://" in uri else uri
-    return unquote(path.rstrip("/").rsplit("/", 1)[-1])
 
 
 def vscode_workspaces(storage) -> list[Workspace]:
-    """VS Code 的 ``%APPDATA%\\Code\\User\\globalStorage\\storage.json``：``windowsState`` 下的 ``lastActiveWindow`` 和
-    ``openedWindows[]``，每个窗口是 ``folder``（一个地址）或 ``workspace.configPath``（``.code-workspace`` 的地址）。
-    工作区窗口在标题里叫 ``<文件名> (Workspace)``。读不出来的条目跳过；同一个地址只留一条。"""
-    state = storage.get("windowsState") if isinstance(storage, dict) else None
-    if not isinstance(state, dict):
-        return []
-    entries = [state.get("lastActiveWindow"), *(state.get("openedWindows") or [])]
+    """VS Code 的 ``storage.json`` 里开着的窗口（``vscode_state.opened_windows``）→ 标题里的名字和能重新打开它的地址。
+    工作区窗口在标题里叫 ``<文件名> (Workspace)``；没存过的工作区不要——窗口一关它的文件就没了，记下地址也开不回来。"""
     out: list[Workspace] = []
-    seen: set[str] = set()
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        folder = entry.get("folder") or entry.get("folderUri")
-        workspace = entry.get("workspace") if isinstance(entry.get("workspace"), dict) else None
-        if isinstance(folder, str) and folder:
-            item = Workspace(folder, _uri_name(folder))
-        elif workspace and isinstance(workspace.get("configPath"), str):
-            uri = workspace["configPath"]
-            name = _uri_name(uri)
-            name = name[: -len(".code-workspace")] if name.lower().endswith(".code-workspace") else name
-            item = Workspace(uri, f"{name} (Workspace)", workspace=True)
+    for window in vscode_state.opened_windows(storage):
+        path = vscode_state.uri_path(window.uri)
+        if window.multi_root:
+            if not path.endswith(vscode_state.WORKSPACE_SUFFIX):
+                continue
+            label = f"{vscode_state.workspace_name(path)} (Workspace)"
         else:
-            continue
-        if item.uri not in seen and item.label:
-            seen.add(item.uri)
+            label = path.rstrip("/").rsplit("/", 1)[-1]
+        item = Workspace(window.uri, label)
+        if label and item not in out:
             out.append(item)
     return out
 
@@ -326,15 +309,16 @@ def browser_keyword(process: str, title: str) -> str:
 
 
 def draft(window: Window, desktop: str, workspaces: list[Workspace], *, whole_process: bool = False) -> dict | None:
-    """一个窗口起草成一条规则。VS Code：关键字是工作区名，地址从 ``workspaces`` 里按名字找；没有工作区的窗口（Welcome）
-    不起草。浏览器：当前标签页的标题。钉住的、且这个进程的窗口全是钉住的（``whole_process``，Slack 这种标题天天变的）：
+    """一个窗口起草成一条规则。VS Code：先在它自己的清单（``workspaces``）里找标题对得上的（没开文件的本机窗口标题只有
+    文件夹名，光看标题认不出那是工作区），没有再从标题里取；没有工作区的窗口（Welcome）不起草。浏览器：当前标签页的标题。钉住的、且这个进程的窗口全是钉住的（``whole_process``，Slack 这种标题天天变的）：
     只要进程名。其余：整个标题——只写进程名的规则会把这个进程以后开的每个窗口都挪走。"""
     process = process_name(window.process)
     rule = {name: "" for name in RULE_FIELDS}
     rule["process"] = process
     rule["desktop"] = PIN if window.pinned else desktop
     if is_vscode(process):
-        label = vscode_label(window.title)
+        known = [item.label for item in workspaces if vscode_title_matches(item.label, window.title)]
+        label = max(known, key=len, default="") or vscode_label(window.title)
         if not label:
             return None
         found = [item for item in workspaces if item.label == label]
@@ -343,7 +327,8 @@ def draft(window: Window, desktop: str, workspaces: list[Workspace], *, whole_pr
         return rule
     if window.pinned and whole_process:
         return rule
-    rule["title"] = browser_keyword(process, window.title) if process.lower() in BROWSERS else str(window.title).strip()
+    title = browser_keyword(process, window.title) if process.lower() in BROWSERS else str(window.title).strip()
+    rule["title"] = f"{_REGEX_PREFIX}^{re.escape(title)}" if title.startswith(_REGEX_PREFIX) else title
     return rule if rule["title"] else None
 
 
@@ -367,13 +352,22 @@ def save(settings: dict, windows: list[Window], current_names: list[str], deskto
 
     两者都先把认不出的窗口起草成新规则加在最后（同一条不加两遍）。``update`` 时还把认得出的窗口的规则改成它此刻所在的桌面——
     你改过的关键字、启动命令都留着，只改「放哪」；一条规则认到几个不同桌面上的窗口时，第一个窗口的桌面归它，其余各起一条。
-    没认到任何窗口的规则原样留着（那个程序此刻没开）。
+    没认到任何窗口的规则原样留着（那个程序此刻没开）；它要的桌面在 Windows 里改了名的，跟着改。
     """
     names = desktop_names(current_names, settings["desktops"], default_name) if update or not settings["desktops"] \
         else list(settings["desktops"])
     rules = [dict(rule) for rule in settings["rules"]]
     position = {guid: index for index, guid in enumerate(desktop_ids)}
     out = Saved({**settings, "desktops": names, "rules": rules})
+    if update:
+        before, after = [name.lower() for name in settings["desktops"]], [name.lower() for name in names]
+        # 同一个位置换了名字、旧名哪儿都没有了、新名以前也没有：是改名（不是删了一个、后面的往前挪）
+        renamed = {old: names[index] for index, old in enumerate(before)
+                   if index < len(after) and old not in after and after[index] not in before}
+        for rule in rules:
+            if rule["desktop"].lower() in renamed:
+                rule["desktop"] = renamed[rule["desktop"].lower()]
+                out.updated += 1
 
     def where(window: Window) -> str | None:
         if window.pinned:

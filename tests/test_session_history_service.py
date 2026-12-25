@@ -14,8 +14,10 @@ import pytest
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
-from pet.claude_session_history import SessionHistory
-from pet.session_history_service import SessionHistoryActions, SessionHistoryService
+from pet import session_reopen
+from pet.claude_session_history import SessionHistory, terminal_resume_argv
+from pet.claude_session_jump import JumpResult
+from pet.session_history_service import SessionHistoryService
 
 app = QApplication.instance() or QApplication([])
 
@@ -210,62 +212,47 @@ def test_changes_are_saved_after_a_short_delay_and_on_flush(tmp_path):
 # ---------------------------------------------------------------- 点一行
 
 @pytest.fixture
-def actions():
-    log = SimpleNamespace(popen=[], vscode=[], opened=[])
-
-    def popen(argv):
-        log.popen.append(argv)
-        return True
-
-    def open_vscode(detail):
-        log.vscode.append((detail.agent, detail.cwd, detail.distro))
-        return True
-
-    acts = SessionHistoryActions(
-        popen=popen, open_vscode=open_vscode, open_path=lambda p: log.opened.append(p) or True,
-        which=lambda name: "C:\\wt.exe" if name == "wt" else None, wsl="C:\\wsl.exe")
-    acts.log = log
-    return acts
+def wiring():
+    """``session_reopen.reopen`` 往外够的那几样，全换成记账的替身。"""
+    log = SimpleNamespace(started=[], vscode=[], uris=[], raised=[], found=[])
+    log.kwargs = dict(
+        start=lambda argv: log.started.append(argv) or True,
+        terminal_argv=lambda detail: terminal_resume_argv(detail, which=lambda name: "C:\\wt.exe" if name == "wt" else None,
+                                                          wsl="C:\\wsl.exe"),
+        resume_vscode=lambda detail: log.vscode.append(detail) or JumpResult(True, "已在 VS Code 里重开"),
+        uri=lambda link: log.uris.append(link) or True,
+        raise_app=lambda: log.raised.append(True) or JumpResult(True, "调出了桌面版"),
+        find_workspace=lambda sid, **kw: log.found.append((sid, kw)) or {})
+    return log
 
 
-def _entry(agent="claude", **fields):
+def _detail(agent="claude", **fields):
     store = SessionHistory(None)
     store.record(agent, SID_A, **fields)
-    return store.entries()[0]
+    return session_reopen.detail_of(store.entries()[0])
 
 
-def test_terminal_session_resumes_in_a_terminal_there(actions):
-    message = actions.activate(_entry(cwd="C:\\work\\api", entrypoint="cli"))
-    assert actions.log.popen == [["C:\\wt.exe", "-d", "C:\\work\\api", "cmd", "/k", "claude", "--resume", SID_A]]
-    assert "终端" in message
+def test_terminal_session_resumes_in_a_terminal_there(wiring):
+    result = session_reopen.reopen(_detail(cwd="C:\\work\\api", entrypoint="cli"), **wiring.kwargs)
+    assert wiring.started == [["C:\\wt.exe", "-d", "C:\\work\\api", "cmd", "/k", "claude", "--resume", SID_A]]
+    assert result.ok and "终端" in result.message and "api" in result.message
 
 
-def test_vscode_session_opens_that_workspace(actions):
-    message = actions.activate(_entry(cwd="C:\\work\\api", entrypoint="claude-vscode"))
-    assert actions.log.vscode == [("claude", "C:\\work\\api", "")] and actions.log.popen == []
-    assert "VS Code" in message
+def test_vscode_session_is_reopened_not_just_its_folder(wiring):
+    result = session_reopen.reopen(_detail("claude_wsl", cwd="/home/u/work", distro="Ubuntu", entrypoint="claude-vscode"),
+                                   **wiring.kwargs)
+    (detail,) = wiring.vscode
+    assert (detail.agent, detail.session_id, detail.cwd, detail.distro) == ("claude_wsl", SID_A, "/home/u/work", "Ubuntu")
+    assert result.ok and wiring.started == []
 
 
-def test_wsl_vscode_session_opens_the_remote_workspace(actions):
-    actions.activate(_entry("claude_wsl", cwd="/home/limin/work", distro="Ubuntu", entrypoint="claude-vscode"))
-    assert actions.log.vscode == [("claude_wsl", "/home/limin/work", "Ubuntu")]
+@pytest.mark.parametrize("host, uris, raised", [("local_abc123", ["claude://claude.ai/epitaxy/local_abc123"], []), ("", [], [True])])
+def test_a_desktop_session_goes_back_to_the_desktop_app_never_to_a_terminal(wiring, host, uris, raised):
+    result = session_reopen.reopen(_detail(cwd="C:\\work\\api", entrypoint="claude-desktop", host_session=host), **wiring.kwargs)
+    assert result.ok and (wiring.uris, wiring.raised) == (uris, raised)
+    assert wiring.started == [] and wiring.vscode == []
 
 
-def test_vscode_falls_back_to_the_folder_when_the_code_command_is_missing(actions):
-    actions._open_vscode = lambda _detail: False
-    message = actions.activate(_entry(cwd="C:\\work\\api", entrypoint="claude-vscode"))
-    assert actions.log.opened == ["C:\\work\\api"]
-    assert "code" in message, "说清楚为什么只打开了文件夹"
-
-
-def test_failed_terminal_launch_is_reported(actions):
-    actions._popen = lambda _argv: False
-    assert "打不开" in actions.activate(_entry(cwd="C:\\work\\api", entrypoint="cli"))
-
-
-def test_folder_and_forced_terminal_actions(actions):
-    entry = _entry("claude_wsl", cwd="/home/limin/work", distro="Ubuntu")
-    actions.run("folder", entry)
-    assert actions.log.opened == ["\\\\wsl.localhost\\Ubuntu\\home\\limin\\work"]
-    assert actions.run("terminal", entry) and actions.log.popen, "来源是 VS Code 的也能强制在终端里恢复"
-    assert actions.run("没这个动作", entry) == ""
+def test_failed_terminal_launch_is_reported(wiring):
+    result = session_reopen.reopen(_detail(cwd="C:\\work\\api", entrypoint="cli"), **{**wiring.kwargs, "start": lambda _argv: False})
+    assert not result.ok and "打不开" in result.message

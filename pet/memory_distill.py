@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""会话记忆蒸馏·第一期：把我在 Claude Code 里说过的话（决定、偏好、纠正）从 transcript 抽进本地候选库。
+"""会话记忆蒸馏——抽取：把我在 Claude Code 里说过的话（决定、偏好、纠正）从 transcript 抽进本地候选库。
 
 用户 2026-10-30 的想法：每个会话里他发的消息里藏着决定和偏好，要收起来、定期总结、让以后的 Claude 都遵守。
 设计评审定下的几条（都不在代码里看得出来，写在这）：
@@ -8,7 +8,7 @@
   ``~/.claude/history.jsonl`` 桌面版 / VS Code 不写，不能当源。
 - **公司 / 个人按目录分，不按入口分**：实测桌面版开的 WSL 会话也存在 Windows 这边的 ``projects/ssh-*/`` 里，
   入口写的是 ``claude-desktop``；所以 POSIX 路径一律算公司侧，Windows 路径落在「公司目录」下也算。
-  分流在抽取时就打上 ``side``，蒸馏（第二期）按侧各走各的账号，公司侧的话**根本不进**个人 key。
+  分流在抽取时就打上 ``side``，蒸馏按侧各走各的账号，公司侧的话**根本不进**个人 key。
 - **原始候选库放本地、不进 git**，按本地日期一天一个文件，滚动保留 90 天（git 里「滚动删除」删不掉历史）。
 - 规则打标不用模型：``rule``（说了「以后 / always」）/ ``decision``（AskUserQuestion 的回答、「决定 / 就用」）/
   ``correction``（紧跟我动作后的否定）/ ``task``（其余，低优先级）。
@@ -41,7 +41,7 @@ DEFAULT_KEEP_DAYS = 90
 KEEP_DAYS_RANGE = (1, 3650)              # 候选保留天数能取的范围（配置全景照抄给页面看）
 TIME_CHOICES = ("20:00", "21:00", "21:30", "22:00", "23:00")     # 每日蒸馏时刻的常用值；任何 HH:MM 都收
 DEFAULT_DAILY_AT = "21:30"
-DEFAULT_MODEL = ""                       # 空 = 跟「AI 对话」里的模型一致（个人助理同一约定）；第二期才真的调用
+DEFAULT_MODEL = ""                       # 空 = 跟「AI 对话」里的模型一致（个人助理同一约定）
 #: 设置页模型下拉里的几个常用名
 MODEL_CHOICES = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1")
 #: 公司侧走 WSL 里的 Claude Code（``claude -p --model <名>``），认的是它的别名；默认和工作简报 / 笔记一样
@@ -68,11 +68,9 @@ TAGS = (TAG_RULE, TAG_DECISION, TAG_CORRECTION, TAG_TASK)
 _INJECTED_BLOCK_RE = re.compile(
     r"<(system-reminder|task-notification|ide_opened_file|ide_selection|local-command-caveat|local-command-stdout|"
     r"local-command-stderr|command-name|command-message|command-args|browser_instruction|bash-input|bash-stdout|"
-    r"bash-stderr|create-pr-command|side-sessions-event|ci-monitor-event|pasted_content[^>]*)>.*?</\1>",
+    r"bash-stderr|create-pr-command|side-sessions-event|ci-monitor-event|pasted_content)\b[^>]*>.*?</\1>",
     re.DOTALL)
 _INJECTED_TAG_RE = re.compile(r"</?[a-z][a-z0-9_-]{1,40}(?:\s[^>]*)?>", re.IGNORECASE)
-#: 只贴了图 / 粘贴块时客户端替进去的占位行（「[Image: source: …]」「[Pasted text #1 +12 lines]」）
-_ATTACHMENT_LINE_RE = re.compile(r"^\s*\[(Image|Pasted text)[^\]]*\]\s*$", re.IGNORECASE | re.MULTILINE)
 #: 只贴了图 / 粘贴块时客户端替进去的占位行（「[Image: source: …]」「[Pasted text #1 +12 lines]」）
 _ATTACHMENT_LINE_RE = re.compile(r"^\s*\[(Image|Pasted text)[^\]]*\]\s*$", re.IGNORECASE | re.MULTILINE)
 #: 定时任务 / 监视器发来的消息以方括号标签开头（「[Ticket watch]」「[Request interrupted by user]」）
@@ -139,7 +137,6 @@ def clean_text(raw: str) -> str:
     """剥掉系统注入的块与标签，收紧空白；剩下的是用户自己敲的。"""
     text = _INJECTED_BLOCK_RE.sub("", str(raw or ""))
     text = _INJECTED_TAG_RE.sub("", text)
-    text = _ATTACHMENT_LINE_RE.sub("", text)
     text = _ATTACHMENT_LINE_RE.sub("", text)
     lines = [line.rstrip() for line in text.splitlines()]
     return "\n".join(line for line in lines if line.strip()).strip()
@@ -362,7 +359,6 @@ class CandidateStore:
         self.candidates_dir = self.root / CANDIDATES_DIR
         self.cursors_path = self.root / CURSORS_FILE
         self.last_refresh: str = ""
-        self.last_added: int = 0
         self._known: set[str] | None = None      # 一次 refresh 里已在库的候选 id（用到才读）
 
     # -- 游标 --
@@ -421,7 +417,6 @@ class CandidateStore:
                 cursors.pop(key)
         self._known = None
         self.last_refresh = dt.datetime.now().astimezone().isoformat(timespec="seconds")
-        self.last_added = added
         self.save_cursors(cursors)
         return added
 
@@ -570,8 +565,7 @@ def normalize_time(value) -> str:
 
 
 def normalize(value) -> dict:
-    """配置节 ``memory_distill``：开关、保留天数、公司目录、每日时刻、模型 / effort / 提示词（第二期才用，
-    但按规矩一开始就明文摆出来）。"""
+    """配置节 ``memory_distill``：开关、保留天数、公司目录、每日时刻、模型 / effort / 提示词。"""
     data = value if isinstance(value, dict) else {}
     model = str(data.get("model") or "").strip()
     return {
@@ -583,7 +577,7 @@ def normalize(value) -> dict:
         "effort": wb.normalize_effort(data.get("effort", wb.EFFORT)),
         "prompt_zh": wb.normalize_text(data.get("prompt_zh")),
         "prompt_en": wb.normalize_text(data.get("prompt_en")),
-        "mirror_to_vault": bool(data.get("mirror_to_vault", True)),      # 接受的条目镜像进 AI-Base（第二期）
+        "mirror_to_vault": bool(data.get("mirror_to_vault", True)),      # 接受的条目镜像进 AI-Base
         "scan_wsl": bool(data.get("scan_wsl", True)),                    # 抽取时也扫 WSL 默认发行版里的会话（第三期）
         # 公司侧（第三期）：候选只交给 WSL 里的公司账号蒸馏，时刻 / 模型 / 强度 / 提示词和个人侧分开存
         "work_distill": bool(data.get("work_distill", True)),
@@ -621,7 +615,7 @@ def posix_home_label(path: str) -> str:
     return (PurePosixPath(path) if path.startswith("/") else PureWindowsPath(path)).name or path
 
 
-# ---------------------------------------------------------------- 蒸馏提示词（第二期发给模型；第一期先明文摆在设置里）
+# ---------------------------------------------------------------- 蒸馏提示词（明文摆在设置里，能改）
 
 _PROMPTS = {
     "zh": """你在整理一个人在 Claude Code 里说过的话，目的是提炼出以后每个会话都该遵守的记忆条目。

@@ -143,6 +143,7 @@ def test_not_stores_entries_are_all_still_in_the_code_and_explained():
     ("overlay-instance.lock", "runtime_markers"), ("settings.lock", "runtime_markers"),
     ("memory-distill/entries.json", "distill_entries"), ("memory-distill/entries-work.json", "distill_entries_work"),
     ("memory-distill/proposals.json", "distill_proposals"), ("memory-distill/candidates/2026-01-02.jsonl", "distill_candidates"),
+    ("memory-distill/entries.json.corrupt-1700000000000", "distill_state"), ("session-board.json.corrupt-1700000000000", "session_board"),
     ("sessions/abc123.json", "chat_sessions"), ("message-log.json", "message_log"),
     ("voice_chime_cache/ab/cd.mp3", "voice_cache"),
     ("panorama/panorama.html", "panorama_snapshot"), ("run-journal/2026-11.jsonl", "run_journal"),

@@ -7,8 +7,12 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import threading
 from types import SimpleNamespace
 
+import pytest
+
+from pet import json_store
 from pet import memory_distill as md
 from pet import memory_distill_run as run
 
@@ -116,19 +120,23 @@ RAW = """这是提案：
 """
 
 
+def _proposals(text: str, **kwargs) -> list:
+    return run.parse_proposals(run.parse_output(text)[0] or [], **kwargs)
+
+
 def test_parse_proposals_validates_items_and_maps_project_names_back_to_paths():
-    items = run.parse_proposals(RAW, projects=[r"C:\Users\me\Github\Pet"], run_at="2026-10-31T21:35:00")
+    items = _proposals(RAW, projects=[r"C:\Users\me\Github\Pet"], run_at="2026-10-31T21:35:00")
     assert [p.action for p in items] == ["add", "change", "retire"], "非法动作 / 空标题 / 重复的都丢"
     first, second, third = items
     assert first.scope == "global" and first.project == "" and first.evidence == ["2026-10-30 Pet：explain in chinese from now on"]
     assert second.project == r"C:\Users\me\Github\Pet" and second.replaces == "候选库进 git" and second.evidence == ["2026-10-31 Pet：同意原始库放在本地"]
     assert third.type == "feedback" and third.status == run.STATUS_PENDING and third.run_at == "2026-10-31T21:35:00"
     assert len({p.id for p in items}) == 3 and all(len(p.id) == 10 for p in items)
-    assert run.parse_proposals("[]") == [] and run.parse_proposals("不是 JSON") == []
-    assert run.parse_proposals('{"a": 1}') == [], "不是数组"
-    unknown = run.parse_proposals('[{"action":"add","scope":"project","project":"Nope","title":"x"}]', projects=[])
+    assert _proposals("[]") == [] and _proposals("不是 JSON") == []
+    assert _proposals('{"a": 1}') == [], "不是数组"
+    unknown = _proposals('[{"action":"add","scope":"project","project":"Nope","title":"x"}]', projects=[])
     assert unknown[0].scope == "project" and unknown[0].project == "Nope", "对不回去就原样留着"
-    noproj = run.parse_proposals('[{"action":"add","scope":"project","project":"","title":"x"}]')
+    noproj = _proposals('[{"action":"add","scope":"project","project":"","title":"x"}]')
     assert noproj[0].scope == "global", "项目作用域没写项目就当全局"
 
 
@@ -136,14 +144,14 @@ def test_truncated_output_salvages_the_complete_items():
     """实机（2026-10-31）：high 强度把 16000 个输出 token 几乎全花在思考上，JSON 在第 6 项中间被截断。"""
     cut = RAW.split("```json")[1].split("```")[0]
     cut = cut[:cut.index('{"action": "retire"') + 30]          # 第三项写到一半
-    items = run.parse_proposals("```json" + cut)
+    items = _proposals("```json" + cut)
     assert [p.action for p in items] == ["add", "change"], "前两项完整，抢救回来"
-    assert run.parse_proposals("```json\n[\n  {\"action\": \"add\", \"sco") == [], "一项都没完整就是空"
+    assert _proposals("```json\n[\n  {\"action\": \"add\", \"sco") == [], "一项都没完整就是空"
 
 
 def test_proposal_store_merges_tracks_status_and_dismissed(tmp_path):
     store = run.ProposalStore(tmp_path)
-    items = run.parse_proposals(RAW, projects=[r"C:\Users\me\Github\Pet"])
+    items = _proposals(RAW, projects=[r"C:\Users\me\Github\Pet"])
     assert store.add(items) == 3
     assert store.add(items) == 0, "同 id 不重复"
     assert [p.title for p in store.pending()] == ["回复用中文", "原始候选库放本地", "每日回顾任务"]
@@ -181,7 +189,7 @@ def test_run_once_builds_the_prompt_calls_the_model_and_stores_proposals(tmp_pat
     complete = _complete(RAW)
     settings = {**SETTINGS, "model": "claude-haiku-5-5", "effort": "low"}
     result, state = run.run_once(NOW, settings, rows, {}, SimpleNamespace(model="p", effort="high"),
-                                 store=store, complete=complete, memory="### 现有记忆\n- x")
+                                 store=store, complete=complete, memory_fn=lambda rows: "### 现有记忆\n- x")
     assert result.ok and result.error == ""
     assert result.candidates == 1 and result.proposals == 3 and result.added == 3
     assert result.model == "claude-haiku-5-5" and result.effort == "low" and result.tokens_in == 1200 and result.tokens_out == 300
@@ -199,7 +207,7 @@ def test_run_once_builds_the_prompt_calls_the_model_and_stores_proposals(tmp_pat
 def test_run_once_uses_the_providers_model_when_settings_say_same_as_chat(tmp_path):
     complete = _complete("[]")
     result, state = run.run_once(NOW, SETTINGS, [_row("x", n=1)], {}, SimpleNamespace(model="claude-opus-5-5", effort="xhigh"),
-                                 store=run.ProposalStore(tmp_path), complete=complete, memory="")
+                                 store=run.ProposalStore(tmp_path), complete=complete, memory_fn=lambda rows: "")
     assert result.ok and complete.calls[0]["model"] == "claude-opus-5-5" and complete.calls[0]["effort"] == "high"
     assert result.proposals == 0 and state["done_date"] == "2026-10-31"
 
@@ -215,11 +223,11 @@ def test_run_once_with_nothing_new_marks_the_day_done_without_calling_the_model(
 def test_run_once_failure_and_bad_output_keep_the_cursor_for_a_retry(tmp_path):
     rows = [_row("以后用中文", n=1, tag=md.TAG_RULE)]
     result, state = run.run_once(NOW, SETTINGS, rows, {}, SimpleNamespace(model="m"), store=run.ProposalStore(tmp_path),
-                                 complete=_complete("", fail=True), memory="")
+                                 complete=_complete("", fail=True), memory_fn=lambda rows: "")
     assert not result.ok and result.error == "no network"
     assert "done_date" not in state and "last_candidate_time" not in state and state["attempts"] == 1
     result, state = run.run_once(NOW, SETTINGS, rows, {}, SimpleNamespace(model="m"), store=run.ProposalStore(tmp_path),
-                                 complete=_complete("抱歉，我不会输出 JSON"), memory="")
+                                 complete=_complete("抱歉，我不会输出 JSON"), memory_fn=lambda rows: "")
     assert not result.ok and "JSON" in result.error and "last_candidate_time" not in state
 
 
@@ -233,7 +241,7 @@ def test_truncated_run_keeps_half_the_batch_for_next_time(tmp_path):
         return SimpleNamespace(text=cut, model="m", input_tokens=1, output_tokens=max_tokens, stop_reason="max_tokens")
 
     result, state = run.run_once(NOW, SETTINGS, rows, {}, SimpleNamespace(model="m"), store=run.ProposalStore(tmp_path),
-                                 complete=fake, memory="")
+                                 complete=fake, memory_fn=lambda rows: "")
     assert result.ok and result.truncated and result.proposals == 2 and result.added == 2
     assert state["last_candidate_time"] == "2026-10-31T10:03:00Z", "六条只推到第三条"
     picked, _ = run.select_candidates(rows, state)
@@ -253,16 +261,16 @@ BROKEN_MIDDLE = """```json
 
 
 def test_a_broken_item_in_the_middle_only_loses_itself_and_is_counted():
-    data, dropped = run.parse_array(BROKEN_MIDDLE)
+    data, dropped, _tail = run.parse_output(BROKEN_MIDDLE)
     assert [item["title"] for item in data] == ["第一条", "第三条", "第四条", "第五条"], "坏的那项后面的不能跟着丢"
     assert dropped == 1
-    assert [p.title for p in run.parse_proposals(BROKEN_MIDDLE)] == ["第一条", "第三条", "第四条", "第五条"]
-    assert run.parse_array(RAW)[1] == 0 and run.parse_array("[]") == ([], 0)
-    assert run.parse_array("不是 JSON") == (None, 0)
+    assert [p.title for p in _proposals(BROKEN_MIDDLE)] == ["第一条", "第三条", "第四条", "第五条"]
+    assert run.parse_output(RAW)[1] == 0 and run.parse_output("[]")[:2] == ([], 0)
+    assert run.parse_output("不是 JSON")[:2] == (None, 0)
     tail = BROKEN_MIDDLE.replace('"title": "第五条"}\n]', '"title": "第五')
-    data, dropped = run.parse_array(tail)
+    data, dropped, _tail = run.parse_output(tail)
     assert [item["title"] for item in data] == ["第一条", "第三条", "第四条"] and dropped == 2, "中间坏一项 + 末尾断一项"
-    assert run.parse_array('[ {"action": "add", "title": "说 "不" 的') == (None, 1), "一项都没救回来仍算没按约定输出"
+    assert run.parse_output('[ {"action": "add", "title": "说 "不" 的')[:2] == (None, 1), "一项都没救回来仍算没按约定输出"
 
 
 def test_run_once_reports_dropped_items_and_resends_the_batch_once(tmp_path):
@@ -270,21 +278,21 @@ def test_run_once_reports_dropped_items_and_resends_the_batch_once(tmp_path):
     rows = [_row(f"以后 {i}", n=i, tag=md.TAG_RULE) for i in range(1, 4)]
     store = run.ProposalStore(tmp_path)
     result, state = run.run_once(NOW, SETTINGS, rows, {}, SimpleNamespace(model="m"), store=store,
-                                 complete=_complete(BROKEN_MIDDLE), memory="")
+                                 complete=_complete(BROKEN_MIDDLE), memory_fn=lambda rows: "")
     assert result.ok and result.dropped == 1 and result.resend and not result.truncated
     assert result.proposals == 4 and result.added == 4, "救回来的照常入库"
-    assert state["last_candidate_time"] == "", "游标不推：下次整批重送"
+    assert "last_candidate_time" not in state, "游标不推：下次整批重送"
     assert state["last_result"]["dropped"] == 1 and state["done_date"] == "2026-10-31"
     assert len(run.select_candidates(rows, state)[0]) == 3
     result, state = run.run_once(NOW, SETTINGS, rows, state, SimpleNamespace(model="m"), store=store,
-                                 complete=_complete(BROKEN_MIDDLE), memory="")
+                                 complete=_complete(BROKEN_MIDDLE), memory_fn=lambda rows: "")
     assert result.ok and result.dropped == 1 and not result.resend and result.added == 0
     assert state["last_candidate_time"] == "2026-10-31T10:03:00Z", "连着两次都丢：放行"
     result, state = run.run_once(NOW, SETTINGS, [*rows, _row("以后 9", n=9, tag=md.TAG_RULE)], state,
-                                 SimpleNamespace(model="m"), store=store, complete=_complete(RAW), memory="")
+                                 SimpleNamespace(model="m"), store=store, complete=_complete(RAW), memory_fn=lambda rows: "")
     assert result.dropped == 0 and not result.resend and state["last_result"]["dropped"] == 0
     result, state = run.run_once(NOW, SETTINGS, [*rows, _row("以后 9", n=9, tag=md.TAG_RULE), _row("以后 10", n=10, tag=md.TAG_RULE)],
-                                 state, SimpleNamespace(model="m"), store=store, complete=_complete(BROKEN_MIDDLE), memory="")
+                                 state, SimpleNamespace(model="m"), store=store, complete=_complete(BROKEN_MIDDLE), memory_fn=lambda rows: "")
     assert result.resend, "中间有过一次干净的，重送的额度就回来了"
 
 
@@ -298,7 +306,7 @@ def test_truncation_is_not_double_counted_as_a_dropped_item(tmp_path):
         return SimpleNamespace(text=cut, model="m", input_tokens=1, output_tokens=max_tokens, stop_reason="max_tokens")
 
     result, state = run.run_once(NOW, SETTINGS, rows, {}, SimpleNamespace(model="m"), store=run.ProposalStore(tmp_path),
-                                 complete=fake, memory="")
+                                 complete=fake, memory_fn=lambda rows: "")
     assert result.truncated and result.dropped == 0 and not result.resend
 
 
@@ -309,3 +317,83 @@ def test_build_prompt_keeps_user_template_and_fills_three_placeholders():
     empty = run.build_prompt(SETTINGS, [], "", [], "zh")
     assert "(无)" in empty and "{candidates}" not in empty
     assert "{dismissed}" in md.default_prompt_template("zh") and "{dismissed}" in md.default_prompt_template("en")
+
+
+def test_an_unreadable_proposal_store_is_kept_and_costs_no_model_call(tmp_path):
+    store = run.ProposalStore(tmp_path)
+    store.add([run.Proposal(id="old", action="add", scope="global", project="", type="feedback", title="老的")])
+    broken = store.path.read_bytes()[:-30]
+    store.path.write_bytes(broken)
+    calls = []
+    result, state = run.run_once(NOW, SETTINGS, [_row("a")], {}, SimpleNamespace(model="m"), store=store,
+                                 complete=lambda *a, **k: calls.append(a), memory_fn=lambda rows: "")
+    assert not result.ok and "proposals.json" in result.error and calls == []
+    assert state["attempts"] == 1 and state["last_error"] == result.error and "last_candidate_time" not in state
+    with pytest.raises(json_store.StoreUnreadable):
+        store.update(run.Proposal(id="x", action="add", scope="global", project="", type="feedback", title="t"))
+    assert store.path.read_bytes() == broken and list(tmp_path.glob("proposals.json.corrupt-*"))
+
+
+def test_changes_from_several_threads_do_not_lose_each_other(tmp_path):
+    def proposal(name):
+        return run.Proposal(id=name, action="add", scope="global", project="", type="feedback", title=name)
+
+    store = run.ProposalStore(tmp_path)
+    store.add([proposal("base")])
+    errors, start = [], threading.Barrier(4)
+
+    def work(who):
+        mine = run.ProposalStore(tmp_path)
+        start.wait(30)
+        try:
+            for n in range(25):
+                mine.add([proposal(f"{who}-{n}")]) if n % 2 else mine.update(proposal(f"{who}-{n}"))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work, args=(who,)) for who in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert errors == [] and len(store.load()) == 101
+
+
+def test_a_worktree_candidate_is_labelled_with_its_repository_and_maps_back(tmp_path):
+    """模型照抄清单里的项目名：清单写 worktree 的目录名的话，对不回仓库，条目会写进没人读的目录。"""
+    rows = [_row("以后都这样", n=1, project="C:\\Users\\me\\Github\\Pet\\.claude\\worktrees\\busy-x-1")]
+    head = run.format_candidates(rows).split("|")
+    assert head[1].strip() == "Pet"
+    store = run.ProposalStore(tmp_path)
+    text = json.dumps([{"action": "add", "scope": "project", "project": head[1].strip(), "title": "x"}])
+    run.run_once(NOW, SETTINGS, rows, {}, SimpleNamespace(model="m"), store=store, complete=_complete(text), memory_fn=lambda rows: "")
+    assert store.load()[0].project == "C:\\Users\\me\\Github\\Pet"
+
+
+def test_candidates_that_reach_the_store_late_are_still_sent(tmp_path):
+    """公司侧的候选从两处来：WSL 没扫到的那天，Windows 公司目录里一条更新的会把时间游标推过去。"""
+    def go(rows, state):
+        complete = _complete("[]")
+        result, state = run.run_once(NOW, SETTINGS, rows, state, SimpleNamespace(model="m"), store=run.ProposalStore(tmp_path),
+                                     complete=complete, memory_fn=lambda rows: "")
+        assert result.ok
+        return result.candidates, state
+
+    late, early, newer = _row("晚到的", n=5), _row("早的", n=1), _row("新的", n=30)
+    count, state = go([early, _row("a", n=20)], {"last_candidate_time": "2026-10-31T10:01:00Z"})
+    assert count == 1, "老的状态文件（只有时间游标）照旧：游标之前的算处理过"
+    assert go([early, _row("a", n=20)], state)[0] == 0
+    count, state = go([early, late, _row("a", n=20)], state)
+    assert count == 1 and state["last_candidate_time"] == "2026-10-31T10:20:00Z", "游标不往回走"
+    assert go([early, late, _row("a", n=20)], state)[0] == 0 and go([early, late, _row("a", n=20), newer], state)[0] == 1
+
+
+def test_a_skipped_proposal_is_back_after_the_next_round(tmp_path):
+    store = run.ProposalStore(tmp_path)
+    for side in (md.SIDE_PERSONAL, md.SIDE_WORK):
+        for status in (run.STATUS_SKIPPED, run.STATUS_REJECTED):
+            store.add([run.Proposal(id=side + status, action="add", scope="global", project="", type="feedback", title="t",
+                                    status=status, side=side)])
+    assert store.pending() == []
+    run.run_once(NOW, SETTINGS, [], {}, None, store=store, complete=None)
+    assert [p.id for p in store.pending()] == [md.SIDE_PERSONAL + run.STATUS_SKIPPED], "只这一侧跳过的；拒掉的不回来"

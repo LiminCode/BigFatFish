@@ -156,19 +156,46 @@ def test_a_move_that_does_not_stick_is_reported_as_failed(setup):
     assert report.state == "failed" and report.failed == ["Docker Desktop"] and report.moved == 1
 
 
-def test_unsupported_windows_degrades_to_read_only_and_says_so_once(setup):
+def test_unsupported_windows_degrades_to_read_only_and_says_so_once_per_try(setup):
     world, _config, make, *_rest = setup
     service, events = make(can_move=False)
     service.restore_now()
     assert _wait(lambda: any(e[0] == "finished" for e in events))
-    assert events[-2] == ("unsupported", "helper counted None")
     assert events[-1][1].state == "skipped" and world.calls == [], "一个窗口都不碰"
-    service.restore_now()
-    assert _wait(lambda: sum(e[0] == "finished" for e in events) == 2)
-    assert sum(e[0] == "unsupported" for e in events) == 1, "只说一次"
+    assert [e[0] for e in events] == ["started", "finished"], "手点的结果里已经说了，不再另冒一次"
     service.save_now()
     assert _wait(lambda: any(e[0] == "saved" for e in events))
     assert events[-1][1] is not None, "保存是只读的，照样能用"
+
+
+def test_the_startup_watch_says_once_that_this_windows_cannot_move_windows(setup):
+    _world, _config, make, *_rest = setup
+    service, events = make(can_move=False)
+    service.TICK_MS = 20
+    for count in (1, 2):
+        assert service.begin_watch()
+        assert _wait(lambda: sum(e[0] == "finished" for e in events) == count)
+    assert [e for e in events if e[0] == "unsupported"] == [("unsupported", "helper counted None")]
+
+
+def test_a_helper_that_failed_right_after_login_is_tried_again_on_the_next_restore(setup):
+    """刚登录时资源管理器 / 编译器可能还没就绪：那一次没试成，不等于这台 Windows 挪不了。"""
+    world, _config, make, *_rest = setup
+    ready = []
+
+    def probe():
+        ok = bool(ready)
+        return backend.Backend(FakeHelper(world) if ok else None, "" if ok else "csc: timed out",
+                               read_windows=world.read_windows, read_desktops=world.read_desktops)
+
+    service, events = make()
+    service._probe = probe
+    service.restore_now()
+    assert _wait(lambda: any(e[0] == "finished" for e in events)) and events[-1][1].state == "skipped"
+    ready.append(True)
+    service.restore_now()
+    assert _wait(lambda: sum(e[0] == "finished" for e in events) == 2)
+    assert events[-1][1].state == "ok" and world.windows[0].desktop == "d2"
 
 
 def test_save_now_drafts_rules_from_live_windows_without_touching_config(setup):

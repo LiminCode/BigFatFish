@@ -12,12 +12,10 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtWidgets import QApplication
 
 from pet import claude_launchers, menu_layout
-from pet.context_menu import load_menu_template
-from pet.context_menus import build_legacy_menu, registry
-from tests.test_menu_music_entries_removed import _LegacyHost
+from pet.context_menus import registry
 from tests.test_sprite_menu_parity import _make_overlay
 from tests.test_youtube_music import _action
 
@@ -301,14 +299,6 @@ def test_a_failed_launch_tells_the_user_in_a_bubble(tmp_path, monkeypatch):
         assert len(said) == 2 and all(said)
     finally:
         shell._delete_runtime_marker()
-
-
-def test_the_old_petwindow_menu_has_them_too(installed):
-    menu = QMenu()
-    build_legacy_menu(menu, _LegacyHost(), load_menu_template("legacy"))
-    _action(menu, "Claude Desktop").trigger()
-    _action(menu, "Claude Code（WSL）").trigger()
-    assert installed == [STORE_TARGET, [WT, "-w", "new", *INNER, WT_SCRIPT]]
 
 
 def test_a_saved_menu_layout_picks_them_up_beside_youtube_music():
