@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 
 from .i18n import t
+from .persona_template import CONDITIONAL_PARAMETERS, PARAMETERS
 
 # 语言配置页只展示用户能理解的事件名称；内部 key 仍用于保存和渲染。
 # 下面两张表的中文是 zh 文案的原文（测试与模板按键核对）；显示时经 dialogue_label / dialogue_param 跟随界面语言。
@@ -56,3 +57,15 @@ def dialogue_label(key: str) -> str:
 def dialogue_param(key: str) -> str:
     """模板参数的说明（跟随界面语言）；表外的键原样返回。"""
     return t(f"settings.dialogue.param.{_i18n_ident(key)}") if key in DIALOGUE_PARAMS else key
+
+
+def dialogue_params_hint(key: str) -> str:
+    """「可用参数」提示：调用点注入什么这里就写什么（``persona_template.PARAMETERS``），只在上游给了才有的单独说明。"""
+    params = PARAMETERS.get(key, ())
+    if not params:
+        return ""
+    text = "、".join("{" + item + "}（" + dialogue_param(item) + "）" for item in params)
+    conditional = [item for item in params if item in CONDITIONAL_PARAMETERS.get(key, ())]
+    if conditional:
+        text += t("settings.dlg.these") + "、".join("{" + item + "}" for item in conditional) + t("settings.dlg.are_only_available_when_upstream")
+    return text

@@ -7,8 +7,11 @@ _discover_click_names 必须走 catalog.resolve_character_video_dir（外部 DLC
 """
 from __future__ import annotations
 
+from PySide6.QtWidgets import QApplication
+
 from pet import catalog
-from pet.click_talk_dialog import _discover_click_names
+from pet.click_talk_dialog import ClickTalkBindingsDialog, _discover_click_names
+from pet.config import Config
 
 
 def test_discovers_from_external_dlc_dir(tmp_path, monkeypatch):
@@ -39,3 +42,28 @@ def test_builtin_character_discovers_real_names():
     )
     assert names == expected
     assert names, "内置角色必须有点击动画"
+
+
+def test_lines_of_every_animation_edited_before_saving_are_kept(tmp_path):
+    """改完一个动画再点另一个，前一个改的不能丢；保存只碰自己的那份，别的进程刚存的设置还在。"""
+    app = QApplication.instance() or QApplication([])
+    config = Config(tmp_path)
+    config.save()
+    dialog = ClickTalkBindingsDialog(config)
+    first, second = dialog.click_names[:2]
+    other = Config(tmp_path)
+    other.set("pet_opacity", 55)
+    other.save()
+
+    dialog.text_edit.setPlainText("第一句\n\n第二句")
+    dialog.list.setCurrentRow(1)
+    assert dialog.text_edit.toPlainText() == ""
+    dialog.text_edit.setPlainText("另一个动画的")
+    dialog._save()
+
+    saved = Config(tmp_path)
+    bindings = saved.click_talk_bindings(dialog.character_id)
+    assert (bindings[first], bindings[second]) == (["第一句", "第二句"], ["另一个动画的"])
+    assert saved.get("pet_opacity") == 55
+    dialog.deleteLater()
+    app.processEvents()

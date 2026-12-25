@@ -12,6 +12,7 @@
 - 聊天用的知识库 zip 副本（ADR 0032）：下载、每日同步、仓库名设置。聊天改成直接读个人知识库的 git 克隆，见 ``tests/test_knowledge_base.py``。
 - 灵动岛卡片里的「最近的对话」列表（ADR 0033）：会话看板替掉。背后的记录（``claude_session_history``）留着，冻结鱼和消息跳转在用。
 - 节日提醒（ADR 0030）：服务、设置、文案库、菜单动作。
+- 在线更新（2026-10-11，从源码运行的分支不需要）、右键菜单的「音乐」组、「显示本轮消费」、DeepSeek 三个入口、「鼠标穿透」。
 """
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ RETIRED_FEATURE_MODULES = ("file_interpret", "settings_file_interpret", "proacti
                            "festival_quotes_west_game", "festival_quotes_west_movie", "festival_quotes_west_song", "festival_service",
                            "festival_settings",
                            "chat.legacy_widgets", "chat.crop_dialog", "chat.knowledge_sync",
-                           "island_history_panel")
+                           "island_history_panel", "updater", "update_settings")
 #: 已删除的配置键：读进来就丢，下一次保存从 config.json 里消失
 RETIRED_CONFIG_KEYS = ("file_interpret", "proactive_screen", "quick_launch_apps",
                        "festival_reminder_enabled", "festival_reminder_cn", "festival_reminder_solar_terms", "festival_reminder_west",
@@ -55,12 +56,6 @@ RETIRED_TEXT_PREFIXES = ("file_interpret.", "settings.file.", "settings.domain.f
                          "settings.ai.both_fish_widescreen", "settings.ai.fish_widescreen_wide",
                          "chat.kb.", "settings.ai.kb_synced", "settings.ai.kb_never", "settings.ai.kb_failed", "settings.ai.sync",
                          "stores.knowledge_base_copy", "panorama.kb.no_repo")
-#: 已删除的右键菜单动作：旧的菜单编排里有它们，加载时清掉
-RETIRED_MENU_ACTIONS = ("look_screen", "proactive_screen", "quick_launch", "github_project", "festival_now", "festival_toggle")
-#: 已删除的右键子菜单（整组连壳清掉）
-RETIRED_MENU_SUBMENUS = ("tools_help",)
-
-
 def test_the_modules_are_gone_and_nothing_imports_them():
     assert [name for name in RETIRED_FEATURE_MODULES if (PET_DIR / (name.replace(".", "/") + ".py")).exists()] == []
     offenders = []
@@ -117,25 +112,31 @@ def test_eating_files_no_longer_has_a_seam_for_offering_to_read_them():
 
 
 def test_the_menu_has_no_entry_for_them_and_old_layouts_lose_them(tmp_path):
+    """菜单编辑器不能删菜单项：旧编排里的残留要在载入时清掉，否则一直以「此平台不可用」留在那。"""
+    from pet.config import _MENU_LAYOUT_DROPPED_ACTIONS, _MENU_LAYOUT_DROPPED_SUBMENUS
     from pet.context_menus.registry import MENU_ACTIONS
+    from pet.menu_layout import load_default_menu_layout
 
-    assert not set(RETIRED_MENU_ACTIONS) & set(MENU_ACTIONS.ids)
-    template = (PET_DIR / "menu_templates" / "modern-default-v1.json").read_text(encoding="utf-8")
-    assert all(f'"{action}"' not in template for action in RETIRED_MENU_ACTIONS)
+    def ids(nodes):
+        return {node["id"] for node in nodes} | {found for node in nodes for found in ids(node.get("children", []))}
+
+    dropped = _MENU_LAYOUT_DROPPED_ACTIONS | _MENU_LAYOUT_DROPPED_SUBMENUS
+    assert not dropped & (set(MENU_ACTIONS.ids) | ids(load_default_menu_layout()["nodes"]))
+
+    old = [{"type": "action", "id": action, "visible": True} for action in sorted(_MENU_LAYOUT_DROPPED_ACTIONS)]
     config = Config(tmp_path)
-    assert all(f'"{submenu}"' not in template for submenu in RETIRED_MENU_SUBMENUS)
-    config.set("context_menu_layout", {"version": 1, "nodes": [
-        {"type": "action", "id": "look_screen", "visible": True},
-        {"type": "action", "id": "proactive_screen", "visible": True},
-        {"type": "action", "id": "quick_launch", "visible": True},
-        {"type": "submenu", "id": "tools_help", "label": "工具与帮助", "visible": True,
-         "children": [{"type": "action", "id": "github_project", "visible": True}]},
-        {"type": "action", "id": "festival_now", "visible": True},
-        {"type": "action", "id": "festival_toggle", "visible": True},
-        {"type": "action", "id": "chat", "visible": True},
+    config.set("context_menu_layout", {"schema_version": 1, "layout_id": "user", "nodes": [
+        *old,
+        *({"type": "submenu", "id": submenu, "label": submenu, "visible": True, "children": [*old]}
+          for submenu in sorted(_MENU_LAYOUT_DROPPED_SUBMENUS)),
+        {"type": "submenu", "id": "pet_controls", "label": "肥鱼控制", "visible": True,
+         "children": [*old, {"type": "action", "id": "no_move", "visible": True}]},
+        {"type": "action", "id": "quit", "visible": True},
     ]})
-    kept = [node.get("id") for node in (config.get("context_menu_layout") or {}).get("nodes", [])]
-    assert "chat" in kept and not (set(RETIRED_MENU_ACTIONS) | set(RETIRED_MENU_SUBMENUS)) & set(kept)
+    config.save()
+    nodes = Config(tmp_path).get("context_menu_layout")["nodes"]
+    assert [node["id"] for node in nodes] == ["pet_controls", "quit"]
+    assert [child["id"] for child in nodes[0]["children"]] == ["no_move"]
 
 
 def test_nothing_looks_at_the_screen_any_more():

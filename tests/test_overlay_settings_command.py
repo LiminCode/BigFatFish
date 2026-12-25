@@ -20,15 +20,6 @@ def _now() -> float:
     return 1_800_000_000.0
 
 
-def test_slot_from_instance_id():
-    assert cmd.slot_from_instance_id("slot-3") == 3
-    assert cmd.slot_from_instance_id("slot-0") == 0
-    assert cmd.slot_from_instance_id("") is None
-    assert cmd.slot_from_instance_id(None) is None
-    assert cmd.slot_from_instance_id("slot-x") is None
-    assert cmd.slot_from_instance_id("3") is None
-
-
 # ---------------------------------------------------------------- 写：原子
 def test_write_command_is_atomic_and_leaves_no_temp(tmp_path):
     assert cmd.write_command(

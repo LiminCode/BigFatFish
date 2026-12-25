@@ -28,7 +28,7 @@ from .shared import (
     add_rally_pets,
     add_return_corner,
     add_spawn_pet,
-    add_template_switch,
+    add_switch_to_modern,
     build_animation_categories,
     build_character_menu,
     build_size_menu,
@@ -37,17 +37,14 @@ from .shared import (
 from ..i18n import t
 
 
-def build_legacy_menu(menu: QMenu, pet, template: dict) -> None:
-    """Build only the classic flat menu and its original settings entry."""
+def build_legacy_menu(menu: QMenu, pet) -> None:
+    """Build only the classic flat menu."""
     chat = getattr(pet, "on_open_chat", None)
     chat_settings = getattr(pet, "on_open_chat_settings", None)
-    legacy_settings = getattr(pet, "on_open_legacy_settings", None)
     if chat is not None:
         add_action(menu, t("menu.legacy.ai_chat"), None, chat, close_on_trigger=True)
     if chat_settings is not None:
         add_action(menu, t("menu.legacy.ai_settings"), None, chat_settings, close_on_trigger=True)
-    if legacy_settings is not None:
-        add_action(menu, t("menu.legacy.fish_settings"), None, legacy_settings, close_on_trigger=True)
 
     menu.addSeparator()
     build_animation_categories(menu, pet, icons=False, legacy_labels=True)
@@ -59,7 +56,7 @@ def build_legacy_menu(menu: QMenu, pet, template: dict) -> None:
     add_return_corner(menu, pet, icons=False)
     add_on_top(menu, pet, icons=False)
     add_no_move(menu, pet, icons=False)
-    add_autostart(menu, icons=False)
+    add_autostart(menu, pet, icons=False)
     add_spawn_pet(menu, pet)
     add_rally_pets(menu, pet, icons=False)
     add_lineup_pets(menu, pet, icons=False)
@@ -81,7 +78,7 @@ def build_legacy_menu(menu: QMenu, pet, template: dict) -> None:
     add_agent_link_menu(menu, pet)
 
     menu.addSeparator()
-    add_template_switch(menu, pet, str(template["switch_label"]), str(template["switch_to"]), icons=False)
+    add_switch_to_modern(menu, pet)
 
     menu.addSeparator()
     add_quit(menu, pet, icons=False)

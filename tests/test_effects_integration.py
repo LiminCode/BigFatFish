@@ -7,7 +7,8 @@ from PySide6.QtWidgets import QApplication, QMenu
 
 from pet.config import Config
 from pet.context_menu import populate_context_menu
-from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+from pet.modern_settings_dialog import ModernSettingsDialog
+from pet.settings_widgets import SettingRow
 def _qapp():
     return QApplication.instance() or QApplication([])
 

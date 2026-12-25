@@ -387,7 +387,7 @@ def test_every_answer_of_the_check_has_its_words(language):
         assert strings[f"form_check_vault{state}"].strip()
 
 
-# ───────────────────────── 图上和设置窗口里 ─────────────────────────
+# ───────────────────────── 图上 ─────────────────────────
 
 def test_both_the_vault_and_the_github_tile_open_this_group_even_without_a_clone():
     facts = samples.facts()
@@ -396,24 +396,3 @@ def test_both_the_vault_and_the_github_tile_open_this_group_even_without_a_clone
         nodes = {n["id"]: n for n in sources.build(f)["nodes"]}
         assert nodes["vault_personal"]["settings"] == nodes["gh_personal"]["settings"] == "vault"
         assert "settings" not in nodes["vault_work"] and nodes["f_assistant"]["settings"] == "personal"
-
-
-def test_the_settings_window_only_points_at_the_page(tmp_path, monkeypatch):
-    from pet import modern_settings_dialog as settings_mod
-    from pet import overlay_settings_command as cmd
-    from pet.settings_widgets import SettingRow
-
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    config = Config(tmp_path)
-    config.save()
-    dialog = settings_mod.ModernSettingsDialog(config)
-    try:
-        assert dialog.findChild(SettingRow, "settingRow_github_token") is None
-        moved = dialog.findChild(SettingRow, "settingRow_vault_moved")
-        assert "GitHub 与知识库" in moved.hint_label.text() and "GitHub Token" in moved.property("searchAliases")
-        dialog.vault_open_panorama.click()
-        assert cmd.consume_command(config.dir)["focus"] == "vault"
-    finally:
-        dialog.close()
-        dialog.deleteLater()
-        app.processEvents()

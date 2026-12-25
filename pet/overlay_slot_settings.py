@@ -223,7 +223,7 @@ class SlotSettingsMixin:
         if callable(push):
             push(recycle_minutes)
         try:
-            playback = max(0.25, min(3.0, float(cfg.get("playback_speed", 1.0) or 1.0)))
+            playback = max(0.25, min(4.0, float(cfg.get("playback_speed", 1.0) or 1.0)))
         except (TypeError, ValueError):
             playback = 1.0
         # 已绑定的 clip 热改即生效：只推参数，不重绑/不重启播放，缺该方法的 clip 跳过。

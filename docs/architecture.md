@@ -22,7 +22,6 @@
 | 已退役的模块（多进程多宠、一鱼一窗）不存在、不被 import | 不要复活；所有肥鱼都是合成窗里的 sprite |
 | `app.py` / `agent_link.py` / `context_menus/` 不访问 `win._xxx` | 在 `OverlayShell` 上加公开方法 |
 | `modern_settings_dialog.py` 模块顶层不 import `pet.chat.*` | 延迟到函数里 import（为无聊天变体留的，见 [上游](upstream.md)） |
-| `settings_widgets.py`、`settings_styles*.qss` 不能存在却没人引用 | 删掉或接上 |
 | `modern_settings_dialog.py` 行数只降不涨 | 新设置进配置全景（[ADR 0014](adr/0014-panorama-becomes-the-console.md)），不进这个文件 |
 
 不要靠压行宽、合并语句、删注释把行数塞回预算。预算是**组合性质**：两个各自合规的 PR 合到一起可能越线，合并前先算一遍

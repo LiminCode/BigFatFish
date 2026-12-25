@@ -64,6 +64,7 @@ ACTION_LABELS = {
     "config_panorama": "配置全景",
     "reading_paste": "长文转语音",
     "modern_settings": "肥鱼设置", "quit": "退出",
+    "voice_chime_now": "立即报时", "voice_chime_toggle": "语音报时开关",
 }
 
 

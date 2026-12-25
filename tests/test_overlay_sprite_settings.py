@@ -51,6 +51,15 @@ def test_config_syncs_to_sprite_at_build(tmp_path):
         shell._delete_runtime_marker()
 
 
+def test_the_fastest_playback_step_is_really_applied(tmp_path):
+    """设置和菜单里能选到 4 倍，肥鱼就得真的按 4 倍放。"""
+    shell, _config = _make_shell(tmp_path, {"playback_speed": 4.0})
+    try:
+        assert shell.sprite.playback_speed == 4.0
+    finally:
+        shell._delete_runtime_marker()
+
+
 def test_refresh_settings_resyncs_sprite(tmp_path):
     """设置页改完经 refresh_settings 即生效（不重启）。"""
     shell, config = _make_shell(tmp_path, {"drag_physics": False})

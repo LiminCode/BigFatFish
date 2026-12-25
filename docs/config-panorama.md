@@ -781,7 +781,7 @@ flowchart LR
 ### 入口与体检结论
 
 - 右键菜单动作 `config_panorama`（`pet/context_menus/registry.py`，默认布局 `modern-default-v1.json` 第一组「页」，和四张内容页一起，2026-11-21）；宿主有
-  `on_open_config_panorama` 才显示，两种渲染拓扑都接到 `AppShell.open_config_panorama`。用户已保存的菜单布局会自动并入新动作。
+  `on_open_config_panorama` 才显示，接到 `AppShell.open_config_panorama`。用户已保存的菜单布局会自动并入新动作。
 - 岛的连接面板按钮（`pet/island_connections_ui.py` 的 `panorama_btn`）：单独一行（英文下并排会把面板撑宽），点了先收起面板。
 - 设置窗口里已经搬走的那一组原处的按钮：打开配置全景并直接翻到那一组（见「改设置：页面上的入口」）。
 - 「使用中的模型服务」那条线通不通，取[灵动岛](island.md)上 API 体检器**最近一次**的结论（`AppShell._panorama_health`），

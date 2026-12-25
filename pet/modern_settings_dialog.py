@@ -1,10 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Modern-inspired sidebar settings panel used by the modern context menu.
+"""肥鱼设置窗口：侧栏、搜索、行与行之间的显隐联动、保存与关窗。
 
-拆分后的主对话框模块：ModernSettingsDialog 及对话框装配/配置写回逻辑留守本文件。
-控件库 / 菜单布局编辑器 / AI 设置页 / 主题 QSS 已按结构线拆至
-settings_widgets / settings_menu_layout_editor / settings_theme_qss。
-本文件保留这些符号的 re-export，供 tests 与 pet/ 既有调用向后兼容。
+各页放什么在 ``settings_pages``，控件在 ``settings_pet_controls``，表单怎么写进配置在 ``settings_form``。
 """
 
 from __future__ import annotations
@@ -12,8 +9,6 @@ from __future__ import annotations
 import logging
 
 import shiboken6
-
-
 from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal
 from PySide6.QtGui import (
     QFontDatabase,
@@ -37,11 +32,9 @@ from PySide6.QtWidgets import (
 )
 
 from . import autostart as autostart_mod
-from . import model_services
 from .click_sound import warm_click_sound_effects
 from .config import (
     DEFAULT_CONTEXT_MENU_APPEARANCE,
-    DEFAULT_MENU_EASTER_EGG,
 )
 from .context_menus.icons import (
     vector_widget_icon,
@@ -50,7 +43,6 @@ from .context_menus.registry import MENU_ACTIONS
 from .menu_layout import (
     resolve_menu_layout,
 )
-from .settings_moved import moved_row
 from .settings_widgets import (
     _system_font_families,
     SETTINGS_DOMAIN_NAV,
@@ -62,43 +54,19 @@ from .settings_widgets import (
     ModernSelect,
     CollapsibleGroup,
     SettingRow,
-    ResponsiveActionRow,
     SettingsCard,
     SettingsSection,
     SettingsTabContainer,
     _SettingsPageShell,
-    _system_dark,
 )
 from .settings_theme_qss import _settings_stylesheet
-from .settings_menu_layout_editor import MenuLayoutEditor
-from .persona_template import (
-    CONDITIONAL_PARAMETERS,
-    PARAMETERS,
-)
-from . import settings_interaction
-from . import settings_music
+from . import settings_form
+from . import settings_little_fish
+from . import settings_pages
 from . import settings_pet_controls
 from . import settings_save
-from . import settings_config_backup
-from . import settings_form, settings_help, settings_vscode
 from .i18n import t
-from .settings_dialogue_text import DIALOGUE_LABELS, dialogue_label, dialogue_param
-
-
-# 与 persona_template.PARAMETERS 保持同一真相源：调用点注入什么，这里就宣称什么。
-DIALOGUE_KEY_PARAMS = dict(PARAMETERS)
-
-
-def dialogue_params_hint(key: str) -> str:
-    """「可用参数」提示文案：区分保证注入与条件注入（仅上游记录提供时可用）。"""
-    params = DIALOGUE_KEY_PARAMS.get(key, ())
-    if not params:
-        return ""
-    text = "、".join("{" + item + "}（" + dialogue_param(item) + "）" for item in params)
-    conditional = [item for item in params if item in CONDITIONAL_PARAMETERS.get(key, ())]
-    if conditional:
-        text += t("settings.dlg.these") + "、".join("{" + item + "}" for item in conditional) + t("settings.dlg.are_only_available_when_upstream")
-    return text
+from .window_theme import resolve_dark
 
 
 class ModernSettingsDialog(QDialog):
@@ -110,7 +78,10 @@ class ModernSettingsDialog(QDialog):
                  standalone: bool = False, initial_page: str | None = None):
         super().__init__(parent)
         self.config = config
+        if settings_little_fish.is_little_fish(config):
+            settings_little_fish.follow_main_look(config)
         self.include_ai = bool(include_ai)
+        self._initial_focus_assigned = False
         # standalone=True：本对话框跑在独立设置进程（python -m pet --settings）里，
         # 没有肥鱼窗口/AppShell 可依附。只影响下面几处显式分支，默认 False 时
         # 全部行为与改动前逐位一致。
@@ -122,6 +93,7 @@ class ModernSettingsDialog(QDialog):
         self.resize(800, 560)
         self.setMinimumSize(720, 500)
         self._positioned_away = False
+        self._saved_via_button = False
         self.setModal(False)
         self.setWindowModality(Qt.WindowModality.NonModal)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
@@ -180,320 +152,15 @@ class ModernSettingsDialog(QDialog):
 
         self._build_pet_controls()
 
-        general_content = QWidget()
-        general_layout = QVBoxLayout(general_content)
-        general_layout.setContentsMargins(0, 0, 0, 0)
-        general_layout.setSpacing(18)
-        autostart_desc = t("settings.dlg.start_fish_automatically_when_you") if not self.config.instance_id else t("settings.dlg.start_fish_automatically_when_you_2")
-        launch_rows = [
-            SettingRow("autostart", t("settings.dlg.start_at_sign"), autostart_desc, self.autostart_check),
-        ]
-        # 语言、窗口与系统（置顶、全屏时隐藏、光标隐藏时穿透、直播捕获兼容、Dock 图标、托盘图标）2026-12-20 搬到配置全景：
-        # 设置表的 general 组。这里的控件和保存都删了，原处留一行跳转（下面按域重排时放进「常规」）。
-        general_layout.addWidget(SettingsSection(t("settings.dlg.startup"), launch_rows, general_content))
-        # 配置备份到自己的私有 GitHub 仓库 / 从那里恢复（2026-11-14，蓝屏清零配置之后）
-        general_layout.addWidget(settings_config_backup.config_backup_section(self, general_content))
-        # 拓扑收口：「单进程多开」实验开关已从设置页移除，4.4b 起配置键
-        # `experimental_single_process_spawn` 本身也随多进程多宠退役层删除
-        # （进程内多窗是唯一多宠形态，不再是可切换的实验开关）。
-        general_layout.addStretch(1)
-        self._add_page(t("settings.dlg.general"), "settings", self._page_shell(t("settings.dlg.general"), general_content))
-
-        behavior_content = QWidget()
-        behavior_layout = QVBoxLayout(behavior_content)
-        behavior_layout.setContentsMargins(0, 0, 0, 0)
-        behavior_layout.setSpacing(16)
-        behavior_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.animation"),
-                [
-                    SettingRow("playback_speed", t("settings.dlg.playback_speed"), t("settings.dlg.how_fast_all_fish_animations"), self.speed_select),
-                    SettingRow("animation_gap", t("settings.dlg.pause_between_actions"), t("settings.dlg.rest_time_between_non_idle"), self.gap_spin),
-                    SettingRow(
-                        "idle_low_fps",
-                        t("settings.dlg.power_saving"),
-                        settings_pet_controls.idle_low_fps_hint(),
-                        self.idle_low_fps_check,
-                    ),
-                    SettingRow("no_move", t("settings.dlg.stay_put"), t("settings.dlg.pause_fish_automatic_wandering_desktop"), self.no_move_check),
-                    # 鼠标穿透行归「互动 · 输入」（settings_interaction 构建）。
-                ],
-                behavior_content,
-            )
-        )
-        behavior_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.music"),
-                [
-                    SettingRow("music_sing", t("settings.dlg.sing_along_music"), t("settings.dlg.play_singing_animation_automatically_whe"), self.music_sing_check),
-                    SettingRow("music_lyric", t("settings.dlg.show_lyrics"), t("settings.dlg.show_current_song_lyrics_bubble"), self.music_lyric_check),
-                    SettingRow("music_lyric_lead", t("settings.dlg.lyric_lead_time"), t("settings.dlg.shift_lyrics_relative_audio_positive"), self.music_lyric_lead_spin),
-                ] + settings_music.browser_media_rows(self),
-                behavior_content,
-            )
-        )
-        behavior_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.drag_fling"),
-                [
-                    SettingRow("drag_physics", t("settings.dlg.drag_physics"), t("settings.dlg.enable_drag_inertia_gravity_edge"), self.drag_physics_check),
-                    SettingRow("throw_strength", t("settings.dlg.fling_strength"), t("settings.dlg.caps_top_speed_when_fish"), self.throw_strength_select),
-                    SettingRow("slingshot_enabled", t("settings.dlg.slingshot"), t("settings.dlg.while_dragging_fish_right_click"), self.slingshot_check),
-                    SettingRow("lock_position", t("settings.dlg.lock_position"), t("settings.dlg.fish_stays_where_can_t"), self.lock_position_check),
-                    SettingRow("shift_drag", t("settings.dlg.shift_left_drag"), t("settings.dlg.when_you_have_hold_shift"), self.shift_drag_check),
-                ],
-                behavior_content,
-            )
-        )
-        behavior_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.peek_from_edge"),
-                [
-                    SettingRow(
-                        "edge_probe", t("settings.dlg.peek_from_edge"), t("settings.dlg.dragged_left_right_screen_edge"), self.edge_probe_check
-                    ),
-                ],
-                behavior_content,
-            )
-        )
-        behavior_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.spawn_little_fish"),
-                [
-                    SettingRow(
-                        "spawn_inherit_size",
-                        t("settings.dlg.little_fish_inherit_size"),
-                        t("settings.dlg.when_spawned_little_fish_match"),
-                        self.spawn_inherit_size_check,
-                    ),
-                    SettingRow("spawn_smaller_than_main", t("settings.dlg.one_size_smaller_than_main"), t("settings.dlg.when_inheriting_size_new_little"), self.spawn_smaller_check),
-                    SettingRow("spawn_scale", t("settings.dlg.little_fish_size"), t("settings.dlg.desktop_size_new_little_fish"), self.spawn_scale_combo, stacked=True),
-                    SettingRow(
-                        "clear_spawned_pets", t("settings.dlg.close_all_little_fish"), t("settings.dlg.close_every_spawned_little_fish"), self.clear_spawned_pets_btn
-                    ),
-                ],
-                behavior_content,
-            )
-        )
-        behavior_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.multi_fish_collisions"),
-                [
-                    SettingRow(
-                        "collision_enabled",
-                        t("settings.dlg.collisions"),
-                        t("settings.dlg.fish_collide_each_other_physically"),
-                        self.collision_enabled_check,
-                    ),
-                    SettingRow("collision_restitution", t("settings.dlg.elasticity"), t("settings.dlg.how_much_energy_bounce_keeps"), self.collision_restitution_spin),
-                    SettingRow("collision_friction", t("settings.dlg.friction"), t("settings.dlg.tangential_friction_glancing_hits_0"), self.collision_friction_spin),
-                    SettingRow("collision_mass_scale", t("settings.dlg.mass_multiplier"), t("settings.dlg.weighting_fish_base_mass_0"), self.collision_mass_scale_spin),
-                    SettingRow("collision_impulse_cap", t("settings.dlg.impulse_cap"), t("settings.dlg.most_impulse_single_collision_can"), self.collision_impulse_cap_spin),
-                    SettingRow("collision_sound_enabled", t("settings.dlg.collision_sound"), t("settings.dlg.play_sound_collisions"), self.collision_sound_check),
-                    SettingRow("collision_sound_volume", t("settings.dlg.collision_volume"), t("settings.dlg.volume_collision_sound"), self.collision_sound_volume_spin),
-                ],
-                behavior_content,
-            )
-        )
-        self.collision_policy_note = QLabel(t("settings.dlg.collision_parameters_come_from_coordinat"))
-        self.collision_policy_note.setObjectName("settingHint")
-        self.collision_policy_note.setWordWrap(True)
-        self.collision_policy_note.setContentsMargins(14, 0, 14, 0)
-        behavior_layout.addWidget(self.collision_policy_note)
-        # 「点击反馈」与「自言自语」两组归「互动」域（settings_interaction 构建，
-        # 行数预算原因；组名与顺序的既有契约见 tests/test_menu_layout.py）。
-        # Agent 联动的提示音效 2026-11-21 搬到配置全景（settings_table 的 link_sounds 组，ADR 0014）：这里只剩
-        # 「搬到配置全景了」那一行（settingRow_link_sounds_moved），仍由「自动化与联动」的 Agent 联动折叠框认领。
-        behavior_layout.addWidget(SettingsSection(t("settings.dlg.agent_link_sounds"), [moved_row(self, "link_sounds")], behavior_content))
-        labels = {key: dialogue_label(key) for key in DIALOGUE_LABELS}
-        behavior_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.voice_style"),
-                [
-                    SettingRow(
-                        "dialogue_mode",
-                        t("settings.dlg.voice_style"),
-                        t("settings.dlg.how_fish_talks_self_talk"),
-                        ResponsiveActionRow(self.dialogue_mode_select, [self.dialogue_adopt_btn]),
-                    ),
-                    SettingRow(
-                        "dialogue_scope",
-                        t("settings.dlg.lines_custom_mode_only"),
-                        t("settings.dlg.who_per_event_lines_below"),
-                        self.dialogue_scope_select,
-                        stacked=True,
-                    ),
-                ],
-                behavior_content,
-            )
-        )
-        behavior_layout.addWidget(
-            SettingsCard(
-                [
-                    SettingRow(
-                        "dialogue_template_actions",
-                        t("settings.dlg.bubble_text_template_json"),
-                        t("settings.dlg.copy_template_every_current_bubble"),
-                        self.dialogue_template_actions,
-                        stacked=True,
-                    ),
-                ],
-                behavior_content,
-            )
-        )
-        behavior_layout.addWidget(
-            SettingsCard(
-                [
-                    SettingRow(
-                        f"dialogue_{key}",
-                        labels.get(key, key),
-                        t("settings.dlg.leave_blank_use_base_style") + (dialogue_params_hint(key) or t("settings.dlg.none")),
-                        edit,
-                        stacked=True,
-                    )
-                    for key, edit in self.dialogue_phrase_edits.items()
-                ],
-                behavior_content,
-            )
-        )
-        behavior_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.do_reminders"),
-                [
-                    SettingRow(
-                        "todo_reminder_enabled", t("settings.dlg.do_reminders"), t("settings.dlg.remind_you_time_bubble_desktop"), self.todo_reminder_check
-                    ),
-                    SettingRow(
-                        "todo_reminder_lead_minutes", t("settings.dlg.remind_early"), t("settings.dlg.minutes_before_due_time_remind"), self.todo_reminder_lead_spin
-                    ),
-                ],
-                behavior_content,
-            )
-        )
-        behavior_layout.addStretch(1)
-        self._add_page(t("settings.dlg.fish_behavior"), "play", self._page_shell(t("settings.dlg.fish_behavior"), behavior_content))
-
-        appearance_content = QWidget()
-        appearance_layout = QVBoxLayout(appearance_content)
-        appearance_layout.setContentsMargins(0, 0, 0, 0)
-        appearance_layout.setSpacing(16)
-        appearance_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.fish_display"),
-                [
-                    SettingRow("scale", t("settings.dlg.fish_size"), t("settings.dlg.how_big_fish_appears_desktop"), self.scale_combo),
-                    SettingRow(
-                        "bubble_text_scale",
-                        t("settings.dlg.bubble_text_size"),
-                        t("settings.dlg.size_text_bubbles_bubble_font"),
-                        self.bubble_text_scale_spin,
-                    ),
-                    SettingRow("pet_opacity", t("settings.dlg.opacity"), t("settings.dlg.overall_transparency_fish_window_100"), self.pet_opacity_spin),
-                    # 「气泡方案」行归「互动 · 自言自语」（settings_interaction 构建）。
-                ],
-                appearance_content,
-            )
-        )
-        appearance_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.menu_appearance"),
-                [
-                    SettingRow("menu_theme", t("settings.dlg.color_theme"), t("settings.dlg.follow_system_always_use_light"), self.menu_theme_select),
-                    SettingRow("menu_density", t("settings.dlg.menu_density"), t("settings.dlg.item_height_group_spacing_new"), self.menu_density_select),
-                    SettingRow("menu_radius", t("settings.dlg.corner_radius"), t("settings.dlg.corner_radius_new_right_click"), self.menu_radius_select),
-                    SettingRow("menu_font", t("settings.dlg.ui_font"), t("settings.dlg.font_used_by_new_menu"), self.menu_font_select),
-                    SettingRow("menu_font_size", t("settings.dlg.ui_font_size"), t("settings.dlg.font_size_main_menu_all"), self.menu_font_size_select),
-                    SettingRow("menu_translucent", t("settings.dlg.translucent_menu"), t("settings.dlg.use_translucent_modern_like_floating"), self.menu_translucent_check),
-                    SettingRow("menu_opacity", t("settings.dlg.surface_opacity"), t("settings.dlg.how_much_desktop_shows_through"), self.menu_opacity_spin),
-                ],
-                appearance_content,
-            )
-        )
-        appearance_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.light_theme"),
-                [
-                    SettingRow("light_background", t("settings.dlg.background"), t("settings.dlg.floating_background_light_menu"), self.light_background_picker),
-                    SettingRow("light_foreground", t("settings.dlg.text_color"), t("settings.dlg.main_text_icon_color_light"), self.light_foreground_picker),
-                    SettingRow("light_hover", t("settings.dlg.hover_color"), t("settings.dlg.background_menu_item_under_mouse"), self.light_hover_picker),
-                ],
-                appearance_content,
-            )
-        )
-        appearance_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.dark_theme"),
-                [
-                    SettingRow("dark_background", t("settings.dlg.background"), t("settings.dlg.floating_background_dark_menu"), self.dark_background_picker),
-                    SettingRow("dark_foreground", t("settings.dlg.text_color"), t("settings.dlg.main_text_icon_color_dark"), self.dark_foreground_picker),
-                    SettingRow("dark_hover", t("settings.dlg.hover_color"), t("settings.dlg.background_menu_item_under_mouse"), self.dark_hover_picker),
-                ],
-                appearance_content,
-            )
-        )
-        appearance_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.easter_egg_entry"),
-                [
-                    SettingRow("egg_enabled", t("settings.dlg.show_easter_egg"), t("settings.dlg.whether_easter_egg_entry_shows"), self.egg_enabled_check),
-                    SettingRow("egg_title", t("settings.dlg.entry_title"), t("settings.dlg.text_shown_right_round_avatar"), self.egg_title_edit),
-                    SettingRow("egg_hint", t("settings.dlg.right_side_hint"), t("settings.dlg.short_hint_shown_after_mouse"), self.egg_hint_edit),
-                    SettingRow("egg_avatar", t("settings.dlg.avatar_image"), t("settings.dlg.use_absolute_path_common_image"), self.egg_avatar_picker),
-                    SettingRow("egg_image_dir", t("settings.dlg.pop_up_image_folder"), t("settings.dlg.use_absolute_path_each_click"), self.egg_image_dir_picker),
-                ],
-                appearance_content,
-            )
-        )
-        appearance_layout.addStretch(1)
-        self._add_page(t("settings.dlg.appearance"), "appearance", self._page_shell(t("settings.dlg.appearance"), appearance_content))
-
-        menu_content = QWidget()
-        menu_page_layout = QVBoxLayout(menu_content)
-        menu_page_layout.setContentsMargins(0, 0, 0, 0)
-        menu_page_layout.setSpacing(18)
-        self.menu_template_select = ModernSelect(menu_content, width=156)
-        self.menu_template_select.addItem(t("settings.dlg.new_menu"), "modern")
-        self.menu_template_select.addItem(t("settings.dlg.legacy_menu"), "legacy")
-        self.menu_template_select.setCurrentData(str(self.config.get("context_menu_template", "modern") or "modern"))
-        menu_available_actions = set(MENU_ACTIONS.ids)
-        if not self.include_ai:
-            menu_available_actions.discard("chat")
-        self.menu_available_actions = frozenset(menu_available_actions)
-        menu_enabled_actions = set(menu_available_actions)
-        if not self.config.get("menu_easter_egg", DEFAULT_MENU_EASTER_EGG).get("enabled", True):
-            menu_enabled_actions.discard("ojingjing")
-        self.menu_layout_editor = MenuLayoutEditor(
-            self.config.get("context_menu_layout"),
-            menu_content,
-            available_actions=menu_available_actions,
-            enabled_actions=menu_enabled_actions,
-        )
-        menu_page_layout.addWidget(
-            SettingsSection(
-                t("settings.dlg.content_layout"),
-                [
-                    SettingRow("menu_template", t("settings.dlg.menu_mode"), t("settings.dlg.legacy_menu_only_kept_migration"), self.menu_template_select),
-                    SettingRow("context_menu_layout", t("settings.dlg.menu_layout"), t("settings.dlg.adjust_visibility_order_nesting_edit"), self.menu_layout_editor, stacked=True),
-                ],
-                menu_content,
-            )
-        )
-        menu_page_layout.addStretch(1)
-        self._add_page(t("settings.dlg.menu"), "application", self._page_shell(t("settings.dlg.menu"), menu_content))
-
-
-        # AI rows are composed directly into the final capability domain by
-        # _rebuild_domain_navigation. Do not temporarily hand the controller
-        # widget to a QScrollArea: that creates a second Qt ownership path when
-        # its rows are reparented into the shared card system.
-
-        # 「语音」域的两组（声音、语音报时）都搬到配置全景了：行在 _rebuild_domain_navigation 里现建，只是跳转
-        self._rebuild_domain_navigation()
+        domains = settings_pages.build_domains(self)
+        for name, icon in SETTINGS_DOMAIN_NAV:
+            if name in domains:
+                self._add_page(domain_label(name), icon, self._page_shell(domain_label(name), domains[name]))
         self.sidebar.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.sidebar.setCurrentRow(0)
         if self.initial_page:
             self.select_page(self.initial_page)
-        self._search_rows = self.findChildren(SettingRow)
+        self._search_rows = self.pages.findChildren(SettingRow)
         self._search_matches: list[SettingRow] = []
         self._search_index = -1
         self.search_edit.textChanged.connect(self._search_settings)
@@ -522,8 +189,6 @@ class ModernSettingsDialog(QDialog):
         self._apply_selected_theme()
         # 行全部就位后收敛台词编辑可见性：初始层若为某 Agent 专属则隐藏公共事件行
         settings_pet_controls._apply_dialogue_scope_rows(self)
-        # 行全部就位后标注窗口级键的生效范围（overlay 一窗多宠：只有子宠页需要）
-        settings_pet_controls._apply_window_scope_rows(self)
         #: 表单最近一次和配置一致时的样子：保存时只写和它不同的项
         self._form_saved = settings_form.collect(self)
 
@@ -554,7 +219,7 @@ class ModernSettingsDialog(QDialog):
             "self_talk_image_max_edge",
             "self_talk_image_chance",
         )
-        self._set_setting_rows_visible(keys, enabled)
+        self._set_setting_rows_visible(keys, enabled, dependency="self_talk")
 
     def _update_click_self_talk_controls(self, enabled: bool) -> None:
         """点击自言自语（``click_self_talk``）的后续项显隐。
@@ -603,19 +268,17 @@ class ModernSettingsDialog(QDialog):
         keys: tuple[str, ...],
         visible: bool,
         *,
-        dependency: str = "parent",
+        dependency: str,
     ) -> None:
-        """Show dependent settings as a complete group and repair card dividers."""
+        """一组跟着开关走的行一起显隐，顺手修卡片分隔线。``dependency`` 是那个开关的行 id：搜索命中藏着的行时翻到它。"""
         cards: set[SettingsCard] = set()
         sections: set[SettingsSection] = set()
         for key in keys:
             row = self.findChild(SettingRow, f"settingRow_{key}")
             if row is None:
                 continue
-            dependencies = getattr(row, "_visibility_dependencies", {})
-            dependencies[dependency] = bool(visible)
-            row._visibility_dependencies = dependencies
-            row.setVisible(all(dependencies.values()))
+            row.visibility_dependencies[dependency] = bool(visible)
+            row.setVisible(all(row.visibility_dependencies.values()))
             card = row.parentWidget()
             if isinstance(card, SettingsCard):
                 cards.add(card)
@@ -643,11 +306,7 @@ class ModernSettingsDialog(QDialog):
     def _open_click_talk_bindings(self) -> None:
         from .click_talk_dialog import ClickTalkBindingsDialog
 
-        click_names = None
-        parent = self.parent()
-        if parent is not None and hasattr(parent, "clicks") and parent.clicks:
-            click_names = list(parent.clicks)
-        dialog = ClickTalkBindingsDialog(self.config, click_names=click_names, parent=self)
+        dialog = ClickTalkBindingsDialog(self.config, parent=self)
         dialog.exec()
 
     def _preview_click_sound(self) -> None:
@@ -688,25 +347,15 @@ class ModernSettingsDialog(QDialog):
         settings_pet_controls._export_dialogue_template(self)
 
     def _update_click_sound_controls(self, enabled: bool) -> None:
-        for row_key in ("click_sound_pack", "click_sound_volume", "click_sound_preview"):
-            row = self.findChild(SettingRow, f"settingRow_{row_key}")
-            if row is not None:
-                row.setVisible(bool(enabled))
-                card = row.parentWidget()
-                if isinstance(card, SettingsCard):
-                    card.refresh_separators()
+        self._set_setting_rows_visible(
+            ("click_sound_pack", "click_sound_volume", "click_sound_preview"), enabled, dependency="click_sound")
 
     def _update_golden_spin_controls(self, enabled: bool) -> None:
         """“点击触发黄金回旋”总开关控制“跳过动画”子开关可见性。"""
-        row = self.findChild(SettingRow, "settingRow_golden_spin_direct")
-        if row is not None:
-            row.setVisible(bool(enabled))
-            card = row.parentWidget()
-            if isinstance(card, SettingsCard):
-                card.refresh_separators()
+        self._set_setting_rows_visible(("golden_spin_direct",), enabled, dependency="golden_spin_click")
 
     def _update_translucency_controls(self, enabled: bool) -> None:
-        self._set_setting_rows_visible(("menu_opacity",), enabled)
+        self._set_setting_rows_visible(("menu_opacity",), enabled, dependency="menu_translucent")
 
     def _update_spawn_size_controls(self, inherit_size: bool) -> None:
         """“生小肥鱼继承大小”关闭时才显示独立小肥鱼大小选择。"""
@@ -718,24 +367,16 @@ class ModernSettingsDialog(QDialog):
         self._set_setting_rows_visible(("spawn_smaller_than_main",), bool(inherit_size), dependency="spawn_inherit_size")
 
     def _on_clear_spawned_pets(self) -> None:
-        """一键静默退出所有小肥鱼（slot-N）；它们的设置与数据保留。
+        """「收起子肥鱼」：设置窗口是独立进程，碰不到肥鱼，写一条指令由 ``OverlayShell`` 取走（只有主肥鱼的窗口有这一行）。
 
-        本进程可能是独立设置进程（既无肥鱼壳也无 sprite 世界），所以统一走 **D12 指令通道**：写指令文件，
-        由 ``OverlayShell`` 经 config 目录 watcher + 轮询消费；按本配置身份回填 target，语义收窄到
-        "这一只"（主身份 = 全部）。
-
-        批 I：无确认框无结果框（操作不删数据可重新生成，子肥鱼消失即反馈）。
+        不弹确认：它们的设置和数据都留着，可以再叫回来。
         """
-        from .overlay_settings_command import (
-            CMD_EXIT_SPAWNED_PETS,
-            slot_from_instance_id,
-            write_command,
-        )
-        target = slot_from_instance_id(self.config.instance_id)
-        if write_command(self.config.dir, CMD_EXIT_SPAWNED_PETS, target=target):
-            logging.info("退出子肥鱼：已写下指令（target=%s，主进程消费）", target)
+        from .overlay_settings_command import CMD_EXIT_SPAWNED_PETS, write_command
+
+        if write_command(self.config.dir, CMD_EXIT_SPAWNED_PETS):
+            logging.info("收起子肥鱼：已写下指令，等主进程取走")
         else:
-            logging.warning("退出子肥鱼：写指令文件失败，本次未执行")
+            logging.warning("收起子肥鱼：写指令文件失败，本次未执行")
 
     def _apply_click_sound_enabled_now(self, checked: bool) -> None:
         """点击音效开关即时生效，不等对话框关闭。"""
@@ -774,7 +415,7 @@ class ModernSettingsDialog(QDialog):
         super().showEvent(event)
         # 兜底：未经 _present_dialog 直接 show 的路径仍要避让肥鱼
         self.move_away_from_pet()
-        if not getattr(self, "_initial_focus_assigned", False):
+        if not self._initial_focus_assigned:
             self._initial_focus_assigned = True
             self.sidebar.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -809,6 +450,11 @@ class ModernSettingsDialog(QDialog):
         heading = QLabel(title, heading_host)
         heading.setObjectName("pageTitle")
         heading_layout.addWidget(heading)
+        if settings_little_fish.is_little_fish(self.config):
+            note = QLabel(t("settings.little_fish.others_in_main"), heading_host)
+            note.setObjectName("settingHint")
+            note.setWordWrap(True)
+            heading_layout.addWidget(note)
         page.heading_host = heading_host
         layout.addWidget(heading_host, 0, Qt.AlignmentFlag.AlignHCenter)
         scroll = QScrollArea(page)
@@ -837,248 +483,19 @@ class ModernSettingsDialog(QDialog):
         self.sidebar.addItem(item)
         self.pages.addWidget(page)
 
-    def _rebuild_domain_navigation(self) -> None:
-        """Move existing rows into stable capability domains without cloning state."""
-        old_pages = {self.sidebar.item(index).text(): self.pages.widget(index) for index in range(self.pages.count())}
-        all_rows = list(self.findChildren(SettingRow))
-        claimed: set[SettingRow] = set()
-
-        def claim(*setting_ids: str) -> list[SettingRow]:
-            rows = []
-            for setting_id in setting_ids:
-                row = self.findChild(SettingRow, f"settingRow_{setting_id}")
-                if row is not None and row not in claimed:
-                    claimed.add(row)
-                    rows.append(row)
-            return rows
-
-        def claim_prefix(prefix: str) -> list[SettingRow]:
-            rows = [row for row in all_rows if row.objectName().startswith(f"settingRow_{prefix}") and row not in claimed]
-            claimed.update(rows)
-            return rows
-
-        def page_content(sections) -> QWidget:
-            content = QWidget(self)
-            layout = QVBoxLayout(content)
-            layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(18)
-            for section in sections:
-                title, rows, *options = section
-                rows = [row for row in rows if row is not None]
-                if rows:
-                    layout.addWidget(
-                        SettingsSection(
-                            title,
-                            rows,
-                            content,
-                            advanced=bool(options and options[0]),
-                        )
-                    )
-            layout.addStretch(1)
-            return content
-
-        general = page_content(
-            [
-                (t("settings.general.section"), [moved_row(self, "general")]),
-                (t("settings.dlg.startup"), claim("autostart")),
-                (t("settings.config_backup.section"), claim("config_backup_auto", "config_backup_repo", "config_backup_path", "config_backup_actions")),
-                # 「多开」分组已随拓扑收口 Phase A 隐藏（见上方注释）
-            ]
-        )
-        # 碰撞音效 2 行按 2026-09-17 定稿口径留在「肥鱼」：开关紧跟碰撞开关，
-        # 音量随物理参数进「碰撞参数（高级）」。
-        collision_primary = claim("collision_enabled", "collision_sound_enabled")
-        collision_advanced = claim(
-            "collision_restitution",
-            "collision_friction",
-            "collision_mass_scale",
-            "collision_impulse_cap",
-            "collision_sound_volume",
-        )
-        pet = page_content(
-            [
-                (t("settings.dlg.display"), claim("scale", "bubble_text_scale", "pet_opacity")),
-                (t("settings.dlg.animation_movement"), claim("playback_speed", "animation_gap", "idle_low_fps", "no_move")),
-                (t("settings.dlg.music"), claim("music_sing", "music_lyric", "music_lyric_lead", "music_browser_media")),
-                (t("settings.dlg.drag_fling"), claim("drag_physics", "throw_strength", "slingshot_enabled", "lock_position", "shift_drag")),
-                (t("settings.dlg.peek_from_edge"), claim("edge_probe")),
-                (t("settings.dlg.spawn_little_fish"), claim("spawn_inherit_size", "spawn_smaller_than_main", "spawn_scale", "clear_spawned_pets")),
-                (t("settings.dlg.multi_fish_collisions"), collision_primary),
-                (t("settings.dlg.collision_parameters_advanced"), collision_advanced, True),
-            ]
-        )
-        # 「互动」域（2026-09-22 分页）：整页在本模块构建（settings_interaction，
-        # 行数预算原因），页内用任务标签分成「点击与音效 / 自言自语」两个同级任务；
-        # 行不进 all_rows 快照，因此不需要 claim，也不会掉进「待分类（开发期）」。
-        interaction = settings_interaction.build_interaction_domain(self)
-        # 点击音效 4 行与 click_self_talk / click_talk_bindings
-        # 同享 click_ 前缀，按 2026-09-17 定稿口径整组留在 interaction 域。
-        menu = SettingsTabContainer(self)
-        menu.addTab(
-            "layout",
-            t("settings.dlg.menu_layout"),
-            page_content(
-                [
-                    (t("settings.dlg.content_layout"), claim("menu_template", "context_menu_layout")),
-                ]
-            ),
-        )
-        menu.addTab(
-            "appearance",
-            t("settings.dlg.appearance"),
-            page_content(
-                [
-                    (t("settings.dlg.menu_appearance"), claim("menu_theme", "menu_density", "menu_radius", "menu_font", "menu_font_size", "menu_translucent", "menu_opacity")),
-                    (
-                        t("settings.dlg.advanced_colors"),
-                        claim(
-                            "light_background",
-                            "light_foreground",
-                            "light_hover",
-                            "dark_background",
-                            "dark_foreground",
-                            "dark_hover",
-                        ),
-                        True,
-                    ),
-                    (t("settings.dlg.easter_egg_entry"), claim_prefix("egg_")),
-                ]
-            ),
-        )
-        menu.setProperty("contentMaxWidth", 1240)
-        # 「桌面组件」域（灵动岛）：2026-12-22 整个搬到配置全景（设置表的 island 组），这里只剩一行跳转
-        desktop_components = page_content([(t("settings.dlg.desktop_capsule_dynamic_island"), [moved_row(self, "island")])])
-
-        ai_sections = None
-        if self.include_ai:
-            ai_sections = page_content(
-                [
-                    # 模型服务 2026-12-23 搬到配置全景（每个服务一组，pet/model_services.py）；按钮翻到使用中的那个
-                    (t("settings.dlg.api_list"), [moved_row(self, "model_service", group=model_services.blank(),
-                                                            focus=lambda: model_services.in_use(self.config))]),
-                    # 人设、关于我、两个「聊天能不能查」的开关 2026-12-23 搬到配置全景（设置表的 chat_persona 组）
-                    (t("settings.chat_persona.section"), [moved_row(self, "chat_persona")]),
-                    # 对话窗口的背景和不透明度、系统通知 2026-12-23 搬到配置全景（设置表的 chat_look 组）
-                    (t("settings.chat_look.section"), [moved_row(self, "chat_look")]),
-                    # GitHub Token 和克隆目录 2026-12-23 搬到配置全景（设置表的 vault 组）
-                    (t("settings.vault.section"), [moved_row(self, "vault")]),
-                ]
-            )
-            ai_sections.setObjectName("settingsDomain_ai")
-
-        dialogue_rows = claim_prefix("dialogue_")
-        automation = page_content(
-            [
-                (t("settings.dlg.do_reminders"), claim("todo_reminder_enabled", "todo_reminder_lead_minutes")),
-            ]
-        )
-        # 「自定义台词」＝一个可折叠框（默认折叠）：逐事件文案行全部收进去，
-        # 不用自定义台词的用户不该翻过整页文案框；搜索命中时会自动展开
-        # （见 _search_settings）。全局风格控件（表达风格/专属文案对象/模板 JSON）
-        # 不是事件文案，单独放「文案风格与模板」小节。
-        phrases_box = CollapsibleGroup(t("settings.dlg.custom_lines_per_event"), automation)
-        phrase_edit_keys = set(self.dialogue_phrase_edits)
-        phrase_rows = [row for row in dialogue_rows
-                       if row.objectName()[len("settingRow_dialogue_"):] in phrase_edit_keys]
-        ungated_dialogue_rows = [row for row in dialogue_rows
-                                 if row.objectName()[len("settingRow_dialogue_"):] not in phrase_edit_keys]
-        if phrase_rows:
-            phrases_box.add_group(t("settings.dlg.event_bubble_text"), phrase_rows)
-        phrases_box.set_expanded(False)
-        self.dialogue_phrases_box = phrases_box
-        settings_pet_controls._apply_dialogue_mode_view(self)   # 内置模式 → 折叠框改名并只读显示那套台词
-        automation_layout = automation.layout()
-        # 「Agent 联动」＝两级结构：折叠框下按用途分子组（提示音效）。
-        # 用现成的 CollapsibleGroup.add_group，不需要新造控件。
-        agent_box = CollapsibleGroup(t("settings.dlg.agent_link"), automation)
-        # 提示音效 2026-11-21 搬到配置全景，子组里只剩那一行「搬到配置全景了」（claim_prefix 顺带登记进 claimed，不会再落进「待分类」）。
-        agent_box.add_group(t("settings.dlg.sounds"), claim_prefix("link_sounds_"))
-        agent_box.set_expanded(True)
-        self.agent_link_box = agent_box
-        # dialogue_* 里的全局风格控件（表达风格、专属文案对象、弹窗文案模板 JSON）
-        # 不是某个事件的气泡文案，已被 claim_prefix("dialogue_") 认领（不再进
-        # leftovers），若不显式放回本域就会从设置页里彻底消失。
-        # 顶层顺序：「文案风格与模板」（全局风格控件）在前，自定义台词折叠框随后。
-        insert_at = 0
-        if ungated_dialogue_rows:
-            automation_layout.insertWidget(
-                insert_at,
-                SettingsSection(t("settings.dlg.voice_style_templates"), ungated_dialogue_rows, automation),
-            )
-            insert_at += 1
-            # 「这些台词怎么起作用」：固定台词模板 ≠ 对话人设；说明各自管哪些气泡、存在哪、留空时回退到什么
-            self.bubble_style_help_section = settings_help.help_section(
-                automation, "bubble_style_help", t("settings.dlg.bubble_style_help"),
-                t("settings.dlg.bubble_style_help_hint"), t("settings.dlg.bubble_style_help_body"))
-            automation_layout.insertWidget(insert_at, self.bubble_style_help_section)
-            insert_at += 1
-        automation_layout.insertWidget(insert_at, phrases_box)
-        # 顶层顺序：Agent 联动 → VS Code 工作区 → 文案风格 → 自定义台词。
-        # 必须在上面的插入全部做完之后再插，否则会被后来的 insertWidget(0, ...) 挤下去。
-        automation_layout.insertWidget(0, agent_box)
-        automation_layout.insertWidget(1, SettingsSection(t("settings.dlg.vs_code_workspaces"), settings_vscode.workspace_rows(self), automation))
-
-        # 「通知」域（2026-10-26 用户要求放到第一层）：整个域 2026-12-22 搬到配置全景（设置表的 notifications 组），
-        # 这里只剩一行跳转；保存时也不再碰那个键。
-        notifications = page_content([(t("settings.notifications.section"), [moved_row(self, "notifications")])])
-
-        # 「简报与笔记」域（2026-10-24 用户要求放到第一层）：定时让 AI 替你读、替你记的功能。设置早就搬到配置全景了（ADR 0014），
-        # 每组的「这个功能怎么运作」2026-12-22 也跟着搬到那边的表单上，这里每组只剩一行跳过去的按钮。
-        briefing = page_content(
-            [
-                (t("briefing.settings.section"), [moved_row(self, "work_briefing")]),
-                (t("settings.dlg.slack_watch"), [moved_row(self, "slack_watch")]),
-                (t("notes.settings.section"), [moved_row(self, "work_notes")]),
-                (t("personal.settings.section"), [moved_row(self, "personal")]),
-                (t("distill.settings.section"), [moved_row(self, "distill_personal"), moved_row(self, "distill_work")]),
-            ]
-        )
-
-        # 「语音」总域：鱼开口说话（TTS）类设置。两组都搬到配置全景了（声音 2026-12-19，语音报时 2026-12-20；
-        # ADR 0014），这里每组只剩一行跳过去的按钮（朗读 2026-12-22 从声音那一组分出来）。行是这里现建的，不在 all_rows 里，也就不会掉进「待分类」。
-        # 音效类不属此域：点击音效在「互动 · 点击反馈」、碰撞音效在「肥鱼」碰撞组，Agent 提示音效的跳转行在 Agent 联动折叠框内。
-        voice = page_content(
-            [
-                (t("settings.tts.section"), [moved_row(self, "tts"), moved_row(self, "reading")]),
-                (t("settings.dlg.spoken_time"), [moved_row(self, "voice_chime")]),
-            ]
-        )
-
-        # Preserve any newly added row until it receives an explicit domain decision.
-        leftovers = [row for row in all_rows if row not in claimed]
-        if leftovers:
-            layout = automation.layout()
-            layout.insertWidget(max(0, layout.count() - 1), SettingsSection(t("settings.dlg.unsorted_development"), leftovers, automation))
-
-        while self.pages.count():
-            self.pages.removeWidget(self.pages.widget(0))
-        self.sidebar.clear()
-        domain_content = {
-            "常规": general,
-            "肥鱼": pet,
-            "互动": interaction,
-            "菜单": menu,
-            "桌面组件": desktop_components,
-            "通知": notifications,
-            "AI 与对话": ai_sections,
-            "简报与笔记": briefing,
-            "自动化与联动": automation,
-            "语音": voice,
-        }
-        for label, icon in SETTINGS_DOMAIN_NAV:
-            content = domain_content.get(label)
-            if content is None:
-                continue
-            self._add_page(domain_label(label), icon, self._page_shell(domain_label(label), content))
-        for page in old_pages.values():
-            page.deleteLater()
-
     def _clear_search_matches(self) -> None:
         for row in self._search_rows:
             if row.property("searchMatch"):
                 row.setProperty("searchMatch", False)
                 row.style().unpolish(row)
                 row.style().polish(row)
+
+    def _reachable_row(self, row: SettingRow) -> SettingRow | None:
+        """搜索该落到的行：命中的行正被某个开关藏着就落到那个开关上；别的原因藏着的（如当前台词层用不到）不算命中。"""
+        while row is not None and row.isHidden():
+            switch = next((key for key, on in row.visibility_dependencies.items() if not on), None)
+            row = self.findChild(SettingRow, f"settingRow_{switch}") if switch else None
+        return row
 
     def _search_settings(self, query: str, *, advance: bool = False) -> None:
         query = query.strip().lower()
@@ -1088,8 +505,9 @@ class ModernSettingsDialog(QDialog):
             self._search_index = -1
             self.search_status.hide()
             return
-        matches = [row for row in self._search_rows if query in
-                   f"{row.label.text()} {row.hint_label.text()} {row.objectName()} {row.property('searchAliases') or ''}".lower()]
+        found = [row for row in self._search_rows if query in
+                 f"{row.label.text()} {row.hint_label.text()} {row.objectName()} {row.property('searchAliases') or ''}".lower()]
+        matches = list(dict.fromkeys(row for row in map(self._reachable_row, found) if row is not None))
         if not matches:
             self._search_matches = []
             self._search_index = -1
@@ -1114,8 +532,10 @@ class ModernSettingsDialog(QDialog):
         page = self.pages.widget(page_index)
         ancestor = row.parentWidget()
         while ancestor is not None and ancestor is not page:
+            # 命中收着的组 / 折叠框里的行：先展开，否则搜到了却看不见
+            if isinstance(ancestor, SettingsSection) and ancestor.toggle is not None:
+                ancestor.toggle.setChecked(True)
             if isinstance(ancestor, CollapsibleGroup):
-                # 命中折叠框内的行：先自动展开，否则搜索结果存在但看不见。
                 ancestor.set_expanded(True)
             if isinstance(ancestor, SettingsTabContainer):
                 ancestor.activate_for_descendant(row)
@@ -1135,8 +555,7 @@ class ModernSettingsDialog(QDialog):
 
     def _apply_selected_theme(self, *_args) -> None:
         theme = str(self.menu_theme_select.currentData() or "system")
-        dark = theme == "dark" or (theme == "system" and _system_dark())
-        self.setProperty("settingsDark", dark)
+        self.setProperty("settingsDark", resolve_dark(theme))
         self.setStyleSheet(_settings_stylesheet(theme))
         for control in self.findChildren(ModernSelect):
             if control._popup is not None:
@@ -1217,28 +636,25 @@ class ModernSettingsDialog(QDialog):
             self._form_saved = form
         return ok
 
+    def _save_before_closing(self) -> bool:
+        """不点按钮直接关窗（X / Esc）也存一次。没存上返回 False：窗口留着，改过的还在。"""
+        if self._saved_via_button:
+            return True
+        try:
+            if not self._write_config():
+                return False
+            self._apply_autostart()
+        except Exception:
+            logging.exception("关闭设置时保存配置失败")
+        self._saved_via_button = True        # X 会再走到 reject：别写第二遍
+        return True
+
     def reject(self) -> None:  # noqa: N802 - Qt API
-        """Esc 路径与关闭按钮一致：保存设置并应用开机自启。"""
-        if not getattr(self, "_saved_via_button", False):
-            try:
-                self._write_config()
-                self._apply_autostart()
-            except Exception:
-                logging.exception("Esc 关闭设置时保存配置失败")
-        super().reject()
+        if self._save_before_closing():
+            super().reject()
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
-        """直接关闭（X / Esc）时同样落盘，避免修改丢失。
-
-        设置项都是即时型偏好，与右键菜单/托盘修改的写入时机保持一致；
-        已走「保存并退出」则跳过（防重复写入）。
-        """
-        if not getattr(self, "_saved_via_button", False):
-            try:
-                if not self._write_config():
-                    event.ignore()
-                    return
-                self._apply_autostart()
-            except Exception:
-                logging.exception("关闭设置时保存配置失败")
+        if not self._save_before_closing():
+            event.ignore()
+            return
         super().closeEvent(event)

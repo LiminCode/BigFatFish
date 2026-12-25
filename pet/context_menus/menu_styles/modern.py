@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Compact macOS project-menu appearance used exclusively by modern layout."""
+"""新版右键菜单的外观：配色与圆角的 QSS、自画的软阴影、描边和勾选。"""
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer

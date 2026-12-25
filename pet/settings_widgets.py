@@ -15,6 +15,7 @@ from PySide6.QtGui import (
     QColor,
     QCursor,
     QFontDatabase,
+    QImageIOHandler,
     QImageReader,
     QPainter,
     QPainterPath,
@@ -72,14 +73,8 @@ def _system_dark() -> bool:
     from PySide6.QtGui import QGuiApplication
     return QGuiApplication.palette().window().color().lightness() < 128
 
-BROWSER_CONTROL_SPEC = {
-    "field_height": 32,
-    "border": "#cfd4da",
-    "border_hover": "#aeb6c0",
-    "focus": "#0a84ff",
-    "radius": 0,          # Metro：方角
-    "scrollbar_width": 8,
-}
+#: 字段控件（下拉、输入框）统一的高度
+FIELD_HEIGHT = 32
 
 SETTINGS_DOMAIN_NAV = (
     ("常规", "settings"),
@@ -343,8 +338,6 @@ AUDIO_NAME_FILTER = "settings.ui.filter_audio"
 class ClickSoundPackPicker(QWidget):
     """点击音效包选择器（内置默认/小黄鸭/自定义单文件/自定义文件夹）。"""
 
-    changed = Signal()
-
     def __init__(self, pack: dict | None = None, parent=None):
         super().__init__(parent)
         self.mode_select = ModernSelect(self, width=170)
@@ -369,8 +362,6 @@ class ClickSoundPackPicker(QWidget):
         layout.addWidget(self.stack)
 
         self.mode_select.currentIndexChanged.connect(self._on_mode_changed)
-        self.file_picker.edit.textChanged.connect(lambda: self.changed.emit())
-        self.folder_picker.edit.textChanged.connect(lambda: self.changed.emit())
 
         self.set_pack(pack or {})
 
@@ -385,7 +376,6 @@ class ClickSoundPackPicker(QWidget):
         else:
             self.stack.setCurrentIndex(0)
             self.stack.hide()
-        self.changed.emit()
 
     def value(self) -> dict:
         data = str(self.mode_select.currentData() or "builtin:default")
@@ -486,29 +476,44 @@ class MasonryLayout(QLayout):
         return QSize(300, self.heightForWidth(300))
 
 class MasonryImageCard(QWidget):
-    """Aspect-ratio thumbnail with an elided filename caption."""
+    """Aspect-ratio thumbnail with an elided filename caption.
+
+    建卡片只读文件头里的尺寸（版面一次排好，之后不跳）；画面由 ``load`` 解码，之前是一块底色。
+    """
 
     def __init__(self, path: Path, parent=None):
         super().__init__(parent)
         self.path = path
-        reader = QImageReader(str(path))
-        reader.setAutoTransform(True)
-        source_size = reader.size()
-        if source_size.isValid() and max(source_size.width(), source_size.height()) > 512:
-            source_size.scale(QSize(512, 512), Qt.AspectRatioMode.KeepAspectRatio)
-            reader.setScaledSize(source_size)
-        self.pixmap = QPixmap.fromImage(reader.read())
+        self.pixmap = QPixmap()
+        reader = self._reader()
+        self.source_size = reader.size()
+        if reader.transformation() & QImageIOHandler.Transformation.TransformationRotate90:
+            self.source_size.transpose()
         self.setObjectName("masonryImageCard")
         self.setToolTip(path.name)
         self.setAccessibleName(path.name)
+
+    def _reader(self) -> QImageReader:
+        reader = QImageReader(str(self.path))
+        reader.setAutoTransform(True)
+        return reader
+
+    def load(self) -> None:
+        reader = self._reader()
+        size = reader.size()
+        if size.isValid() and max(size.width(), size.height()) > 512:
+            size.scale(QSize(512, 512), Qt.AspectRatioMode.KeepAspectRatio)
+            reader.setScaledSize(size)
+        self.pixmap = QPixmap.fromImage(reader.read())
+        self.update()
 
     def hasHeightForWidth(self) -> bool:  # noqa: N802
         return True
 
     def _image_height(self, width: int) -> int:
-        if self.pixmap.isNull() or self.pixmap.width() <= 0:
+        if self.source_size.isEmpty():
             return 96
-        natural = round(width * self.pixmap.height() / self.pixmap.width())
+        natural = round(width * self.source_size.height() / self.source_size.width())
         return max(72, min(230, natural))
 
     def heightForWidth(self, width: int) -> int:  # noqa: N802
@@ -542,8 +547,14 @@ class MasonryImageCard(QWidget):
         painter.drawText(QRectF(2, image_height + 5, self.width() - 4, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
 
 class MasonryFlow(QWidget):
+    """瀑布流。画面排着队解码，一次事件循环一张：几百张照片也不会把窗口卡住；收起后剩下的不解。"""
+
     def __init__(self, parent=None, *, column_count: int = 3):
         super().__init__(parent)
+        self._waiting: list[MasonryImageCard] = []
+        self._load_timer = QTimer(self)
+        self._load_timer.setInterval(0)
+        self._load_timer.timeout.connect(self._load_next)
         self.setObjectName("imageMasonryFlow")
         self.layout = MasonryLayout(self, column_count=column_count)
         self.cards: list[MasonryImageCard] = []
@@ -557,6 +568,23 @@ class MasonryFlow(QWidget):
         for card in self.cards:
             self.layout.addWidget(card)
         self._sync_height()
+        self._waiting = list(self.cards)
+        if self.isVisible():
+            self._load_timer.start()
+
+    def _load_next(self) -> None:
+        if self._waiting:
+            self._waiting.pop(0).load()
+        else:
+            self._load_timer.stop()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._load_timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._load_timer.stop()
 
     def _sync_height(self) -> None:
         width = max(300, self.width())
@@ -709,7 +737,6 @@ class ResourcePathPicker(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
         layout.addLayout(path_row)
-        self.image_preview = None
 
     def text(self) -> str:
         return self.edit.text().strip()
@@ -937,7 +964,7 @@ class ModernSelect(QAbstractButton):
         # 该项能否被点中。自绘文本区永远是当前值，调用方保证当前值不是置灰项。
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setFixedHeight(BROWSER_CONTROL_SPEC["field_height"])
+        self.setFixedHeight(FIELD_HEIGHT)
         self.setFixedWidth(width)
         self.clicked.connect(self.showPopup)
 
@@ -960,15 +987,6 @@ class ModernSelect(QAbstractButton):
 
     def itemText(self, index: int) -> str:  # noqa: N802
         return self._items[index][0] if 0 <= index < len(self._items) else ""
-
-    def setItemText(self, index: int, text: str) -> None:  # noqa: N802
-        """改某一项的显示文字（QComboBox 同名同义）；改的是当前项就立刻重画。"""
-        if not 0 <= index < len(self._items):
-            return
-        self._items[index] = (str(text), self._items[index][1])
-        if index == self._index:
-            self.setText(self._items[index][0])
-            self.update()
 
     def findData(self, data) -> int:  # noqa: N802
         for index, (_, item_data) in enumerate(self._items):
@@ -1077,6 +1095,9 @@ class SettingRow(QFrame):
 
     def __init__(self, key: str, title: str, hint: str, control: QWidget, parent=None, *, stacked: bool = False):
         super().__init__(parent)
+        self.setting_id = key
+        #: 管着这一行显隐的开关（行 id）→ 现在让不让显示
+        self.visibility_dependencies: dict[str, bool] = {}
         self.setObjectName(f"settingRow_{key}")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setProperty("stackedControl", stacked)
@@ -1323,7 +1344,7 @@ class SettingsSection(QWidget):
     def refresh_dependency_visibility(self) -> None:
         """Hide a section when every row is suppressed by a parent setting."""
         self.setVisible(any(
-            all(getattr(row, "_visibility_dependencies", {}).values())
+            all(row.visibility_dependencies.values())
             for row in self.rows
         ))
 
@@ -1370,9 +1391,6 @@ class CollapsibleGroup(QWidget):
 
     def set_expanded(self, expanded: bool) -> None:
         self.toggle.setChecked(bool(expanded))
-
-    def is_expanded(self) -> bool:
-        return self.toggle.isChecked()
 
     def _set_expanded(self, expanded: bool) -> None:
         self.body.setVisible(expanded)
@@ -1460,9 +1478,6 @@ class SettingsTabContainer(QWidget):
         elif index == self._current:
             self._buttons[index].setChecked(True)
 
-    def headers(self) -> tuple[SettingsDisclosureHeader, ...]:
-        return tuple(self._buttons)
-
     def keys(self) -> tuple[str, ...]:
         return tuple(self._keys)
 
@@ -1517,9 +1532,7 @@ class _SettingsPageShell(QWidget):
             available = max(0, self.width() - 30 - 28)
             self.heading_host.setFixedWidth(min(self.content_max_width, available))
 
-def _line_edit(text: str = "", *, password: bool = False, width: int = 240) -> QLineEdit:
+def _line_edit(text: str = "", *, width: int = 240) -> QLineEdit:
     edit = QLineEdit(text)
     edit.setMinimumWidth(width)
-    if password:
-        edit.setEchoMode(QLineEdit.EchoMode.Password)
     return edit

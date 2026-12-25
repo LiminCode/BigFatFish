@@ -105,7 +105,7 @@ class ShellOverlayWindow(OverlayWindow):
             event.ignore()
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt 命名)
-        """4.1c：用壳层挂上的全量菜单建造器弹菜单；没挂就不弹。
+        """用壳接上的建造器（``OverlayShell._build_menu_for``）弹菜单。
 
         D13：把**被点中的 sprite** 透传给建造器——菜单里的设置入口要按它自己的
         config 身份打开（否则右击子肥鱼的「肥鱼设置」会静默打开主宠配置）。
@@ -115,15 +115,11 @@ class ShellOverlayWindow(OverlayWindow):
         这里在 ``menu.exec()`` 返回后统一派发；漏了这一步，close_on_trigger 条目
         （AI 对话/肥鱼设置/隐藏肥鱼/退出…）点下去就静默无反应。
         """
-        builder = getattr(self, "_full_menu_builder", None)
-        if builder is None:
-            super().contextMenuEvent(event)
-            return
         target = self.sprite_at(event.pos())
         if target is None:
             event.ignore()
             return
-        menu = builder(target)
+        menu = self._full_menu_builder(target)
         menu.exec(event.globalPos())
         self._dispatch_deferred_menu_callbacks(menu)
         release_menu_tree(menu)
@@ -160,13 +156,10 @@ class ShellOverlayWindow(OverlayWindow):
             10, self, lambda: self._exec_full_menu_at(global_pos))
 
     def _exec_full_menu_at(self, global_pos: QPoint) -> None:
-        builder = getattr(self, "_full_menu_builder", None)
-        if builder is None:
-            return
         target = self.sprite_at(self.mapFromGlobal(global_pos))
         if target is None:
             return
-        menu = builder(target)
+        menu = self._full_menu_builder(target)
         menu.exec(global_pos)
         self._dispatch_deferred_menu_callbacks(menu)
         release_menu_tree(menu)
