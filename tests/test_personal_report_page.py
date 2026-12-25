@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication
 from pet import i18n
 from pet import personal_briefing as pb
 from pet.panorama import actions, reports
-from pet.personal_ui import ALERT_ID, PersonalController
+from pet.personal_ui import PersonalController
 from tests.test_personal_ui import _Fakes, _Host, _service
 
 app = QApplication.instance() or QApplication([])
@@ -134,7 +134,6 @@ def test_the_actions_dispatch_regenerate_and_open_obsidian_by_report_name_and_ad
     assert reports.open_obsidian(lambda: None)() == "unavailable"
     with pytest.raises(actions.ActionError):
         open_it({"report": "work_briefing"})
-    assert reports.generate_work_briefing is reports.generate_briefing
 
     add = reports.add_capture(lambda: service)
     assert add({"report": "personal_briefing", "text": "  周末整理旧书 "}) == {"report": "personal_briefing", "state": "saved",
@@ -193,23 +192,6 @@ def _controller(tmp_path, vault, *, opened=True, watched=False, fakes=None):
     host, opens = _Host(), []
     controller = PersonalController(host, service, open_report=lambda: (opens.append(1), opened)[1], report_watched=lambda: watched)
     return controller, host, service, opens
-
-
-def test_view_opens_the_browser_page_and_counts_as_read(tmp_path, vault):
-    controller, host, service, opens = _controller(tmp_path, vault)
-    states = []
-    controller.state_changed.connect(states.append)
-    service.generate_now()
-    app.processEvents()
-    assert controller.island_state == "unread" and len(host.alerts) == 1
-
-    controller.open_window()
-    assert opens == [1] and not hasattr(controller, "window"), "开的是浏览器里的页，Qt 窗口没有了"
-    assert controller.island_state == "idle" and states == ["unread", "idle"] and host.bubbles == []
-
-    (_text, kwargs), = host.alerts
-    dict(kwargs["buttons"])["查看"]()
-    assert opens == [1, 1] and host.resolved == [ALERT_ID], "提醒上的「查看」走同一条路"
 
 
 def test_a_page_that_cannot_open_says_so_and_no_alert_while_the_page_is_watched(tmp_path, vault):

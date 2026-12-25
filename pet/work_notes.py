@@ -34,8 +34,10 @@ from urllib.parse import quote
 
 from . import claude_hooks
 from . import slack_watch as sw
+from . import state_file
 from . import work_briefing as wb
 from .i18n import t
+from .parsed_folder import ParsedFolder
 
 CONFIG_KEY = "work_notes"
 NOTES_DIR = "note"
@@ -447,22 +449,24 @@ def save(folder: Path | str, note: Note) -> Path:
     return path
 
 
-def load(folder: Path | str, name: str) -> Note | None:
-    path = Path(folder) / f"{name}.md"
+def _read(path: Path) -> Note | None:
     try:
-        return parse(path.read_text(encoding="utf-8"), name)
-    except (OSError, ValueError):                   # ValueError：不是 UTF-8（别的程序存的）
+        return parse(path.read_text(encoding="utf-8"), path.stem)
+    except ValueError:                              # 不是 UTF-8（别的程序存的）
         return None
 
 
-def load_all(folder: Path | str) -> list[Note]:
+def load(folder: Path | str, name: str) -> Note | None:
     try:
-        names = sorted(path.stem for path in Path(folder).glob("*.md"))
+        return _read(Path(folder) / f"{name}.md")
     except OSError:
-        return []
-    notes = [note for note in (load(folder, name) for name in names) if note is not None]
-    notes.sort(key=lambda note: (note.created, note.name), reverse=True)
-    return notes
+        return None
+
+
+def load_all(folder: Path | str, cache: ParsedFolder | None = None) -> list[Note]:
+    """最新的在最前。``cache``：反复读同一个文件夹的带上它，没变的文件不重新解析。"""
+    notes = (cache or ParsedFolder()).read(folder, _read)
+    return sorted(notes, key=lambda note: (note.created, note.name), reverse=True)
 
 
 # ---------------------------------------------------------------- 让公司 Claude 总结
@@ -517,6 +521,7 @@ class SummaryResult:
     reason: str = ""
     tags: list[str] = field(default_factory=list)
     error: str = ""
+    retry: bool = True             # 失败了值不值得再试一次（没有 WSL 就不值得）
     seconds: float = 0.0
     turns: int = 0
     denied: list[str] = field(default_factory=list)
@@ -625,7 +630,7 @@ def summarize(note: Note, now: dt.datetime, model: str, *, run: wb.WslRunner | N
     code, out = run(["-e", "bash", "-lc", wb.claude_command(model, effort=effort)],
                     input_text=build_prompt(note, now, template=template), timeout=CLAUDE_TIMEOUT_S)
     if code == 127 and not out:
-        result = SummaryResult(error=t("notes.error.no_wsl"))
+        result = SummaryResult(error=t("notes.error.no_wsl"), retry=False)
     else:
         result = parse_summary(out, now)
     result.seconds = round(clock() - started, 1)
@@ -800,16 +805,8 @@ def obsidian_uri(repo_dir: str, note: Note, vaults: dict | None = None, folder: 
 # ---------------------------------------------------------------- 状态（提醒过的）
 
 def load_state(config_dir: Path | str) -> dict:
-    try:
-        state = json.loads((Path(config_dir) / STATE_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return state if isinstance(state, dict) else {}
+    return state_file.load(Path(config_dir) / STATE_FILE)
 
 
 def save_state(config_dir: Path | str, state: dict) -> None:
-    path = Path(config_dir) / STATE_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    state_file.save(Path(config_dir) / STATE_FILE, state)

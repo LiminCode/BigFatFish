@@ -73,7 +73,7 @@ def test_the_prompt_says_read_only_names_the_sections_and_the_language():
 def test_the_first_line_is_the_summary_and_the_rest_is_the_body():
     assert pb.parse_text(REPORT) == ("先把周五的扫描补上。", REPORT.split("\n", 1)[1].strip())
     assert pb.parse_text("**概要：** 短句\n\n正文") == ("短句", "正文")
-    assert pb.parse_text("没按约定\n写") == (pb.FALLBACK_SUMMARY, "没按约定\n写")
+    assert pb.parse_text("没按约定\n写") == ("今天的个人简报好了。", "没按约定\n写")
     assert pb.parse_text("") == ("", "")
 
 
@@ -168,3 +168,11 @@ def test_the_state_file_keeps_the_latest_briefing_with_its_usage(tmp_path):
     pb.record(tmp_path, pb.PersonalBriefing(error="boom"), SAT_0900.replace(hour=10))
     assert pb.latest(tmp_path) == briefing and pb.load_state(tmp_path)["error"] == "boom"
     assert pb.load_state(tmp_path)["attempts"] == 2
+
+
+def test_an_answer_that_was_cut_off_is_a_failure_not_a_briefing(vault):
+    class _CutOff(_Completion):
+        stop_reason = "max_tokens"
+
+    briefing = pb.generate(SAT_0900, {**ON, "repo_dir": str(vault)}, _provider(), complete=lambda *a, **k: _CutOff())
+    assert not briefing.ok and "截断" in briefing.error and briefing.tokens_out == 1130

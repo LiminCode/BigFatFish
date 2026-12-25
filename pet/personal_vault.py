@@ -71,15 +71,6 @@ def normalize_model(value) -> str:
     return model if wb._MODEL_RE.fullmatch(model) else ""
 
 
-def normalize_time(value) -> str:
-    """同工作简报的写法，但退回的是这里的默认 08:30。"""
-    match = wb._TIME_RE.fullmatch(str(value if value is not None else ""))
-    if not match:
-        return DEFAULT_TIME
-    hour, minute = int(match.group(1)), int(match.group(2) or 0)
-    return f"{hour:02d}:{minute:02d}" if hour < 24 and minute < 60 else DEFAULT_TIME
-
-
 def normalize_effort(value) -> str:
     effort = str(value or "").strip().lower()
     return effort if effort in EFFORT_LEVELS else ""
@@ -91,7 +82,7 @@ def normalize(value) -> dict:
     return {
         "enabled": data.get("enabled", False) is True,
         "repo_dir": repo_dir,
-        "time": normalize_time(data.get("time")),
+        "time": wb.normalize_time(data.get("time"), DEFAULT_TIME),
         "model": normalize_model(data.get("model")),
         "effort": normalize_effort(data.get("effort")),
     }

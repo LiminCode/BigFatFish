@@ -149,9 +149,6 @@ def generate_briefing(service_of: Callable[[], object]) -> Callable[[], str]:
     return run
 
 
-generate_work_briefing = generate_briefing      # 老名字
-
-
 def capture_composer(service) -> dict:
     """个人简报页顶部的随手记输入区：占位、「记下」、一行说明、一行推送状态、收图的几句话（``images``：页面有它才收粘贴 /
     拖进 / 选择的图片）；``service`` 为 None（没接个人助理）时状态为空（页面那时整页只显示一句说明，输入区也藏着）。"""

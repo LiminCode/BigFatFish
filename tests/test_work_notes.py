@@ -353,47 +353,47 @@ def notes_repo(world):  # noqa: F811
 
 
 def test_sync_commits_only_the_note_folders_and_brings_in_the_remote(notes_repo):
-    world = notes_repo
-    _commit_and_push(world.cloud, "Notes/b.md", "from the other machine\n")
-    _write(world.mine, "note/n.md", "a note\n")                      # slack/ 和 .obsidian/ 都还不存在
-    _write(world.mine, "INDEX.md", "# index\nstill writing\n")
-    _git(world.mine, "add", "INDEX.md")
-    assert world.sync_notes()[0]
-    assert world.remote_log()[:2] == ["note: 加一条", "from the cloud"]
-    assert _git(world.remote, "show", "--name-only", "--format=", "main") == "note/n.md"
-    assert "still writing" in (world.mine / "INDEX.md").read_text(encoding="utf-8") and (world.mine / "Notes/b.md").exists()
-    (world.mine / "note/n.md").unlink()
-    assert world.sync_notes("note: 删除") == (True, "") and world.remote_log()[0] == "note: 删除"
-    assert world.sync_notes() == (True, "") and world.pull_notes() == (True, ""), "没有变化不提交，也不算失败"
+    repo = notes_repo
+    _commit_and_push(repo.cloud, "Notes/b.md", "from the other machine\n")
+    _write(repo.mine, "note/n.md", "a note\n")                      # slack/ 和 .obsidian/ 都还不存在
+    _write(repo.mine, "INDEX.md", "# index\nstill writing\n")
+    _git(repo.mine, "add", "INDEX.md")
+    assert repo.sync_notes()[0]
+    assert repo.remote_log()[:2] == ["note: 加一条", "from the cloud"]
+    assert _git(repo.remote, "show", "--name-only", "--format=", "main") == "note/n.md"
+    assert "still writing" in (repo.mine / "INDEX.md").read_text(encoding="utf-8") and (repo.mine / "Notes/b.md").exists()
+    (repo.mine / "note/n.md").unlink()
+    assert repo.sync_notes("note: 删除") == (True, "") and repo.remote_log()[0] == "note: 删除"
+    assert repo.sync_notes() == (True, "") and repo.pull_notes() == (True, ""), "没有变化不提交，也不算失败"
 
 
 def test_a_conflict_in_a_note_is_backed_out_and_the_next_note_is_not_swept_into_it(notes_repo):
-    world = notes_repo
-    _commit_and_push(world.cloud, "note/n.md", "theirs\n")
-    _write(world.mine, "note/n.md", "ours\n")
+    repo = notes_repo
+    _commit_and_push(repo.cloud, "note/n.md", "theirs\n")
+    _write(repo.mine, "note/n.md", "ours\n")
     for _again in range(2):
-        ok, reason = world.sync_notes()
+        ok, reason = repo.sync_notes()
         assert not ok and "冲突" in reason
-        assert (world.mine / "note/n.md").read_text(encoding="utf-8") == "ours\n" and not (world.mine / ".git/rebase-merge").exists()
-        assert _git(world.mine, "rev-parse", "--abbrev-ref", "HEAD") == "main"
-        _write(world.mine, "note/n2.md", "the next note\n")
-    assert _git(world.remote, "show", "main:note/n.md") == "theirs"
+        assert (repo.mine / "note/n.md").read_text(encoding="utf-8") == "ours\n" and not (repo.mine / ".git/rebase-merge").exists()
+        assert _git(repo.mine, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+        _write(repo.mine, "note/n2.md", "the next note\n")
+    assert _git(repo.remote, "show", "main:note/n.md") == "theirs"
 
 
 def test_a_rebase_in_progress_and_a_colliding_edit_stop_the_sync_before_anything_moves(notes_repo):
-    world = notes_repo
-    _commit_and_push(world.cloud, "Notes/a.md", "line one\nTHEIRS\nline three\n")
-    _write(world.mine, "Notes/a.md", "line one\nOURS\nline three\n")
-    ok, reason = world.pull_notes()
-    assert not ok and "没提交的改动" in reason and "OURS\n" in (world.mine / "Notes/a.md").read_text(encoding="utf-8")
-    assert _git(world.mine, "stash", "list") == ""
-    _git(world.mine, "commit", "-qam", "ours")
-    subprocess.run(["git", "-C", str(world.mine), "pull", "-q", "--rebase"], capture_output=True)
-    _write(world.mine, "note/n.md", "a note\n")
-    before = _git(world.mine, "status", "--porcelain")
-    for ok, reason in (world.sync_notes(), world.pull_notes()):
+    repo = notes_repo
+    _commit_and_push(repo.cloud, "Notes/a.md", "line one\nTHEIRS\nline three\n")
+    _write(repo.mine, "Notes/a.md", "line one\nOURS\nline three\n")
+    ok, reason = repo.pull_notes()
+    assert not ok and "没提交的改动" in reason and "OURS\n" in (repo.mine / "Notes/a.md").read_text(encoding="utf-8")
+    assert _git(repo.mine, "stash", "list") == ""
+    _git(repo.mine, "commit", "-qam", "ours")
+    subprocess.run(["git", "-C", str(repo.mine), "pull", "-q", "--rebase"], capture_output=True)
+    _write(repo.mine, "note/n.md", "a note\n")
+    before = _git(repo.mine, "status", "--porcelain")
+    for ok, reason in (repo.sync_notes(), repo.pull_notes()):
         assert not ok and "没做完" in reason
-    assert _git(world.mine, "status", "--porcelain") == before and (world.mine / ".git/rebase-merge").exists()
+    assert _git(repo.mine, "status", "--porcelain") == before and (repo.mine / ".git/rebase-merge").exists()
 
 
 def test_sync_reports_git_failures_with_the_tail_of_the_output():

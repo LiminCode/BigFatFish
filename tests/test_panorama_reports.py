@@ -160,11 +160,11 @@ def test_english_strings_follow_the_ui_language():
 # ---------------------------------------------------------------- 「重新生成」
 
 def test_generate_reports_the_service_state():
-    assert reports.generate_work_briefing(lambda: None)() == "unavailable"
-    assert reports.generate_work_briefing(lambda: _Service(busy=True))() == "busy"
+    assert reports.generate_briefing(lambda: None)() == "unavailable"
+    assert reports.generate_briefing(lambda: _Service(busy=True))() == "busy"
     ok = _Service()
-    assert reports.generate_work_briefing(lambda: ok)() == "started" and ok.asked == 1
-    assert reports.generate_work_briefing(lambda: _Service(started=False))() == "failed"
+    assert reports.generate_briefing(lambda: ok)() == "started" and ok.asked == 1
+    assert reports.generate_briefing(lambda: _Service(started=False))() == "failed"
 
 
 def test_the_generate_action_only_knows_registered_reports():

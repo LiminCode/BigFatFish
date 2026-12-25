@@ -61,6 +61,10 @@ def test_repeated_failures_back_off_to_an_hour():
     assert sw.is_due(ON, state, T0, active=True)
 
 
+def test_a_clock_set_back_does_not_stop_the_watch():
+    assert sw.is_due(ON, {"last_attempt": (T0 + dt.timedelta(days=30)).timestamp()}, T0, active=True)
+
+
 def test_lookback_starts_at_the_last_success_but_never_more_than_a_day():
     assert sw.since_for({}, T0) == T0 - dt.timedelta(minutes=60)
     assert sw.since_for({"last_ok": (T0 - dt.timedelta(minutes=17)).isoformat()}, T0) == T0 - dt.timedelta(minutes=17)
@@ -104,7 +108,6 @@ def test_the_json_answer_becomes_items_with_keys():
     assert result.ok and result.summary == "发布窗口在等你拍板"
     assert [item["key"] for item in result.items] == ["https://x.slack.com/archives/C1/p1", "Ann|私信：周会改到四点可以吗"]
     assert result.items[0]["urgency"] == "high" and result.items[1]["urgency"] == "normal"
-    assert "[打开](https://x.slack.com/archives/C1/p1)" in result.markdown and "**[急]**" in result.markdown
 
 
 def test_fenced_or_chatty_json_is_still_read():
@@ -112,7 +115,6 @@ def test_fenced_or_chatty_json_is_still_read():
     result = sw.parse_output(json.dumps(
         {"type": "result", "subtype": "success", "result": "好的，结果如下：\n```json\n" + json.dumps(payload) + "\n```"}))
     assert result.ok and result.items[0]["link"] == "" and result.items[0]["urgency"] == "high"
-    assert "没有需要你看的" not in result.markdown
 
 
 @pytest.mark.parametrize("stdout, needle", [
@@ -141,7 +143,7 @@ def test_generate_sends_the_prompt_over_stdin_and_times_the_run():
     assert sw.generate(T0, T0, "sonnet", run=lambda *a, **k: (127, "")).error.startswith("没有找到 WSL")
 
 
-def test_only_new_items_are_announced_and_the_memory_follows_the_items(tmp_path):
+def test_only_new_items_are_announced_even_after_missing_a_round(tmp_path):
     result = sw.parse_output(_claude_json())
     state, fresh = sw.record(tmp_path, result, T0)
     assert [item["title"] for item in fresh] == ["问你发布窗口定了没", "私信：周会改到四点可以吗"]
@@ -149,7 +151,8 @@ def test_only_new_items_are_announced_and_the_memory_follows_the_items(tmp_path)
     again = sw.parse_output(_claude_json({"summary": "", "items": ITEMS[:1] + [{"title": "新的一条", "from": "Bob"}], "error": ""}))
     state, fresh = sw.record(tmp_path, again, T0 + dt.timedelta(minutes=15))
     assert [item["title"] for item in fresh] == ["新的一条"], "上次提醒过的不再冒"
-    assert set(state["alerted"]) == {"https://x.slack.com/archives/C1/p1", "Bob|新的一条"}, "不在结果里的键忘掉"
+    assert sw.record(tmp_path, result, T0 + dt.timedelta(minutes=20))[1] == [], "漏了一次又回来的：提醒过，不再冒"
+    sw.record(tmp_path, again, T0 + dt.timedelta(minutes=25))
     assert sw.latest(tmp_path).items[1]["title"] == "新的一条"
     state, fresh = sw.record(tmp_path, sw.WatchResult(error="超时"), T0 + dt.timedelta(minutes=30))
     assert state["failures"] == 1 and fresh == [] and sw.latest(tmp_path) is not None, "失败不抹掉上一次"
@@ -208,6 +211,19 @@ def test_new_items_raise_an_alert_with_a_way_to_read_them(tmp_path):
     dict(kwargs["buttons"])["查看"]()
     assert opened == [1] and host.resolved == [ALERT_ID], "没接存档时「查看」开浏览器里的 Slack 关注页"
     assert controller.service is service
+
+
+def test_new_items_are_announced_once_even_when_the_state_file_cannot_be_written(tmp_path):
+    service, made = _service(tmp_path)
+    (service._config.dir / sw.STATE_FILE).mkdir(parents=True)
+    host = FakeHost()
+    SlackWatchController(host, service)
+    service.check()
+    app.processEvents()
+    assert len(host.alerts) == 1 and not service.check() and len(made) == 1
+    service.check_now()
+    app.processEvents()
+    assert len(host.alerts) == 1
 
 
 def test_nothing_new_means_silence_unless_asked_by_hand(tmp_path):

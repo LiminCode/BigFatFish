@@ -15,9 +15,8 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject
 
-from . import slack_watch as sw
 from .i18n import t
 
 ALERT_ID = "slack-watch"
@@ -25,8 +24,6 @@ ALERT_ID = "slack-watch"
 
 class SlackWatchController(QObject):
     """把服务的结果摆到宿主上；菜单的动作也落在这里。"""
-
-    state_changed = Signal()
 
     SNOOZE_MINUTES = 60
 
@@ -65,7 +62,7 @@ class SlackWatchController(QObject):
                 self._host.show_bubble(t("slack.bubble.nothing"), 4000)
             return
         urgent = any(item.get("urgency") == "high" for item in fresh)
-        text = result.summary or sw.ALERT_FALLBACK.format(n=len(fresh))
+        text = result.summary or t("slack.alert.fallback", n=len(fresh))
         names = self._archive(fresh)
         buttons = [(t("briefing.alert.view"), lambda: self._on_view(names))]
         if self._notes is not None:
@@ -77,7 +74,7 @@ class SlackWatchController(QObject):
         )
 
     def _archive(self, fresh: list[dict]) -> list[str]:
-        """每条新的存进仓库的 slack/（有「Slack 关注」存档才存）；返回存下的文件名。"""
+        """每条新的存进仓库的 slack/（有「Slack 关注」存档才存）；返回它们的文件名（以前存过的给以前那份）。"""
         if self._notes is None:
             return []
         try:
@@ -98,8 +95,7 @@ class SlackWatchController(QObject):
     def _on_snooze(self, names: list[str]) -> None:
         """「稍后 1 小时」：这批都放到一小时后，到点肥鱼逐条再提醒。"""
         self._host.resolve_alert(ALERT_ID)
-        for name in names:
-            self._notes.service.snooze(name, self.SNOOZE_MINUTES)
+        self._notes.service.snooze_many(names, self.SNOOZE_MINUTES)
 
     def _on_dismiss(self) -> None:
         self._host.resolve_alert(ALERT_ID)

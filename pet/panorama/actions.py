@@ -322,7 +322,7 @@ def preview_sound(config_of: Callable[[], object | None], play: Callable[..., ob
 
 def generate_report(generators: dict) -> Callable[[object], dict]:
     """报告页上的「重新生成」。``generators``：报告名 → 返回 ``started`` / ``busy`` / ``failed`` / ``unavailable`` 的函数
-    （工作简报的在 ``reports.generate_work_briefing``）。不认识的报告名 400 ``bad_report``。"""
+    （工作简报的在 ``reports.generate_briefing``）。不认识的报告名 400 ``bad_report``。"""
     def run(body) -> dict:
         report = body.get("report") if isinstance(body, dict) else None
         if not isinstance(report, str) or report not in generators:

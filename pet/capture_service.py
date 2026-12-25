@@ -165,12 +165,18 @@ class CaptureOrganizer(QObject):
             return
         self._busy = False
         repo_dir, result = done
-        if result.ok:
-            try:
-                co.remember_held(self._config.dir, repo_dir, list(result.held), self._now())
-            except OSError:
-                log.warning("随手记整理：记不下整理不了的那几条", exc_info=True)
+        if result.ok or result.held:                    # 推送失败也要记：不然整理不了的那条每小时再问一次模型
+            co.remember_held(self._config.dir, repo_dir, list(result.held), self._now())
         log.info("随手记整理%s：整理 %d 条 · 跳过 %d · 失败 %d · 还剩 %d · %s · 用时 %.0f 秒 · 输入 %d / 输出 %d tokens%s",
                  "完成" if result.ok else "失败", result.organized, result.skipped, result.failed, result.left, result.model,
                  result.seconds, result.tokens_in, result.tokens_out, "" if result.ok else f"：{str(result.error)[:120]}")
+        self._pick_up_the_rest(repo_dir, result)
         self.finished.emit(result, manual)
+
+    def _pick_up_the_rest(self, repo_dir: str, result) -> None:
+        """跑的时候又记下的、一次装不下的、跑到一半被改过的：过几分钟再来一次，不等每小时那次。"""
+        settings = self.settings()
+        if not result.ok or not settings["enabled"] or self._after_capture.isActive():
+            return
+        if set(co.pending_paths(repo_dir)) - co.unchanged_held(self._config.dir, repo_dir):
+            self._after_capture.start(max(1, settings["delay_minutes"]) * 60_000)

@@ -20,6 +20,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
 from . import work_briefing as wb
+from .i18n import t
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ class WorkBriefingService(QObject):
 
     started = Signal(bool)
     finished = Signal(object, bool)
-    _done = Signal(int, object, bool)       # worker 线程 → GUI 线程（跨线程自动排队）
+    _done = Signal(int, object, bool, object)       # worker 线程 → GUI 线程（跨线程自动排队）
 
     STARTUP_DELAY_MS = 20_000
     CHECK_INTERVAL_MS = 60_000
@@ -115,9 +116,9 @@ class WorkBriefingService(QObject):
             try:
                 briefing = generate(now, model, sources=sources, **extra)
             except Exception as exc:  # noqa: BLE001 - 任何失败都算「这次没生成」，线程不许带病退出
-                briefing = wb.Briefing(error=f"生成时出错：{type(exc).__name__}")
+                briefing = wb.Briefing(error=t("personal.service.error_while_generating_name", name__=type(exc).__name__))
             try:
-                self._done.emit(generation, briefing, manual)
+                self._done.emit(generation, briefing, manual, now)
             except RuntimeError:
                 pass  # 应用正在退出：本对象已销毁
 
@@ -129,14 +130,11 @@ class WorkBriefingService(QObject):
             return False
         return True
 
-    def _on_done(self, generation: int, briefing, manual: bool) -> None:
+    def _on_done(self, generation: int, briefing, manual: bool, started: dt.datetime) -> None:
         if generation != self._generation:
             return  # 已停止：晚到的旧结果
         self._busy = False
-        try:
-            wb.record(self._config.dir, briefing, self._now())
-        except OSError:
-            log.exception("工作简报：写状态文件失败")
+        wb.record(self._config.dir, briefing, started)
         log.info("工作简报%s：用时 %.0f 秒，%d 轮%s", "生成完成" if briefing.ok else "生成失败",
                  briefing.seconds, briefing.turns, f"，被拒的工具 {len(briefing.denied)} 个" if briefing.denied else "")
         self.finished.emit(briefing, manual)
