@@ -121,8 +121,7 @@ def test_full_menu_builds_with_capability_items(tmp_path):
             shell._config.set("context_menu_template", template)
             menu = build_sprite_full_menu(shell)
             labels = _recursive_labels(menu)
-            # 「鼠标穿透」已随上游 ea17bfa 从右键全菜单移除（入口收敛到
-            # 设置页/托盘菜单/命中右键小菜单 sprite_menu.py:58），不再断言。
+            # 「鼠标穿透」不在右键菜单里（入口在设置页和托盘菜单），不断言。
             for expected in ("回到右下角", "窗口置顶", "不移动",
                              "开机自启", "隐藏肥鱼", "肥鱼设置", "退出"):
                 assert expected in labels, f"{template} 菜单缺项: {expected}"
@@ -186,8 +185,7 @@ def test_no_move_bucket_goes_to_acts(tmp_path):
             "random": lambda self: 0.99,          # 移动桶
             "randint": lambda self, a, b: a,
             "choice": lambda self, seq: seq[0]})()
-        st = shell.behavior._states.setdefault(
-            shell.sprite, __import__("pet.sprite_behavior", fromlist=["_SpriteState"])._SpriteState())
+        st = shell.behavior._state_for(shell.sprite)
         shell.behavior._roll_next(shell.sprite, st)
         assert shell.sprite._clip_name == "act1"   # 移动桶并入动作池
         assert shell.sprite.velocity == QPointF(0, 0)
