@@ -190,11 +190,14 @@ python -m venv .venv
 把文字念成 MP3 在浏览器里听（MiniMax，要密钥）。复习页每张卡都有「朗读」；把 `.md` / `.txt` 放进朗读目录的 `inbox`，
 在朗读页点一下念成音频。念之前写着字数和大约价格，超过 $0.20 先问。复习音频肥鱼自己清；朗读目录里的它从不删。
 
-**长文转语音**是同一张页面最上面那一块（右键菜单里也能进），给只想存成文件的长文字用：贴进来多长都行，选 MiniMax 模型和
+**长文转语音**是单独一页（右键菜单，或朗读页右上角的按钮），给只想存成文件的长文字用：贴进来多长都行，选 MiniMax 模型、音色和
 保存目录，超长自动切段、合成、接成一个 mp3。开始前写着切成几段、大约多少钱，跑的时候有进度条；做完写明 MiniMax 实际计费了
 多少字符、合多少钱。
 
-<p align="center"><img src="docs/images/readme/reading-zh.png" alt="朗读页：上面是长文转语音（字数、段数和估价），下面是收件箱文件和已有的音频" width="720"></p>
+<p align="center">
+  <img src="docs/images/readme/reading-zh.png" alt="朗读页：收件箱文件（字数和估价）和已有的音频" width="48%">
+  <img src="docs/images/readme/reading-paste-zh.png" alt="长文转语音：正文、字数、段数和估价，模型、音色和目录" width="48%">
+</p>
 
 ### 和 Claude 聊天
 

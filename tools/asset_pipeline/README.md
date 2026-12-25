@@ -2,8 +2,7 @@
 
 把 AI 生成的绿幕视频做成桌宠能播的角色包。脚本取自
 [PC2005-cloud/dsh-pet](https://github.com/PC2005-cloud/dsh-pet) 的 `scripts/`（提交
-`9266219`，2026-10-10，MIT），按本仓库整理过；提示词配方在 [`prompts/`](../../prompts/README.md)，
-面向使用者的完整教学在根 [`README.md`](../../README.md) 的「素材生成教学」。
+`9266219`，2026-10-10，MIT），按本仓库整理过；提示词配方在 [`prompts/`](../../prompts/README.md)。
 
 ## 准备
 
