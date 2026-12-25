@@ -38,7 +38,7 @@ def _make_lib(tmp_path, monkeypatch, prewarm_policy="balanced"):
         "idle": ["待机呼吸休闲.webm"],
         "turn": ["东张西望.webm"],
         "move": ["螃蟹走路.webm"],
-        "click": ["点击回应 - 开心跃动.webm"],
+        "click": ["点击回应-开心跃动.webm"],
         "drag": ["被鼠标拖拽悬空反馈.webm"],
         "random": ["写代码.webm", "吃白饭.webm"],
     }
@@ -176,6 +176,9 @@ def test_app_create_library_prewarm_derivation(tmp_path, monkeypatch):
             pass
 
         def schedule_low_priority_warm(self):
+            pass
+
+        def maybe_provision_frameseq(self):
             pass
 
         def names(self):
