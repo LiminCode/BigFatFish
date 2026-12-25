@@ -1,6 +1,6 @@
 # 个人侧助理：个人简报与随手记、GitHub 连接器、本地知识库、「关于我」
 
-> 全部走肥鱼自己的 Claude（设置页里的个人 API key），不经 WSL、不碰公司账号。用户看到的是：灵动岛上的人形图标 →
+> 全部走肥鱼自己的 Claude（配置全景里登记的个人 API key），不经 WSL、不碰公司账号。用户看到的是：灵动岛上的人形图标 →
 > 个人简报在浏览器里读（配置全景的报告页），页顶是随手记的输入区、页上能在 Obsidian 打开知识库；聊天里能只读查 GitHub、查个人知识库（本机的克隆）；
 > 配置全景「人设与我」里一段「关于我」。都默认关。公司侧见 [公司侧助理](work-assistant.md)。
 
@@ -33,7 +33,7 @@
 
 ```mermaid
 sequenceDiagram
-    participant UI as 对话入口（聊天窗 / 经典聊天窗 / 快捷对话）
+    participant UI as 对话入口（聊天窗 / 快捷对话 / 岛上的对话）
     participant P as AnthropicProvider.stream
     participant A as api.anthropic.com
     participant G as GitHub 远程 MCP（/readonly）
