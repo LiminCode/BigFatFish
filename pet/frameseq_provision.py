@@ -2,31 +2,19 @@
 """帧序列「首跑自动供给」（帧序列化 B 档）。
 
 素材包不带 frameseq 时（安装包只带 webm），运行时后台低优先级把 webm 转成
-WebP 帧序列。**全部 clip 统一一档**：**无损** + 白底反解 v6（``ENCODER_DESC``）
-——热集（idle/move/turn/click/drag ≈95% 播放时长）与冷集（random/events）不再分档，
-旧的四代产物（热集无损 / 冷集 Q80 / 反解 v2 / 反解 v3）因此都不再被采纳
-（``current_generation``）。
+WebP 帧序列。全部 clip 统一一档：**无损** + 白底反解 v6（``ENCODER_DESC``）；档位串
+不同的旧产物一律不采纳（``current_generation``）。
 
 转换分**两段**（``convert_clip``）：
 
 1. **无损中间帧**：ffmpeg 一次调用把 webm 每一帧写成无损 WebP（``-lossless 1``，
    参数见 ``_ffmpeg_argv``）；
-2. **逐帧白底反解 v5 + 有损重编码**：``unblend_frames_in_place`` 用 Pillow 逐帧跑
-   ``unblend_v3``（反解 ``unblend_rgba`` → 低 alpha 亮色收色 → 镂空还原
-   ``restore_hair_holes`` → alpha 微缩 1px）最后接 **alpha 底板清理**
-   （``floor_faint_alpha``：``a == 1`` 的像素清成全透明）后原地编码**无损 WebP**。镂空还原
-   本来是 v3 档位内的缺陷收口（当时不构成新档），针对
-   v3 结构性够不到的那一类——**抠图整块失败的背景残留**（发丝间该透明的缝隙留成了
-   ``a = 255`` 的实心灰白块）；但它在实机上**误切了白色鲸鳍**（残留与白色艺术品在该
-   判据的形状特征上同构），**已默认挂起**（``HOLE_RESTORE_ENABLED = False``，直通、
-   零开销），所以 v5 也不含它（**没有"v4 产物"**，等用户给出精确残留位置后重标定
-   再开启）。底板清理是 v5 相对 v3 的**唯一**差别：抠图把整块背景留成了 ``a = 1``
-   （实测占 640×360 的 ≈82%），叠在任何背景上都是 ``dst × 254/255``（白底 255 →
-   254，整块矩形比背景暗一档），微缩够不到它。
+2. **逐帧白底反解 + 无损重编码**：``unblend_frames_in_place`` 用 Pillow 逐帧跑
+   ``unblend_v3``（按 alpha 除白 → 低 alpha 亮色收色 → alpha 微缩 1px → alpha 底板
+   清理），再原地编码成无损 WebP。
 
-为什么不让 ffmpeg 一趟做完有损：素材在白底上抠图，半透明像素的存值里混着白
-（``stored = 角色色 × a + 255 × (1-a)``），必须在**有损编码之前**按 alpha 反解
-——先有损再反解等于把白晕连量化噪声一起固化下来。ffmpeg 侧理论上能用 ``geq``
+为什么不让 ffmpeg 一趟做完：素材在白底上抠图，半透明像素的存值里混着白
+（``stored = 角色色 × a + 255 × (1-a)``），要按 alpha 反解。ffmpeg 侧理论上能用 ``geq``
 把反解和编码合成一趟（实测 41ms/帧，比本模块的 Python 逐帧快 ~1.6x），本模块仍
 走 Python 逐帧，理由有三：反解在这里是**纯函数**（``unblend_rgba``，逐像素口径
 由单测钉住；``geq`` 只能靠真跑 ffmpeg 验）；v3 的收色要的是**邻域**信息（最近的
@@ -43,9 +31,8 @@ unlink 而不是一整趟编码。成本对比见 PR 报告的性能分析。
   前 12 位）——**目录名即身份**，meta.json 同时写全量 ``source_sha256``。
   采纳（帧序列化 B 档生效）要求五件事同时成立：目录名看得出戳、meta 有合法
   戳、名字戳 = meta 戳前缀、meta 帧数 = 磁盘帧数、**meta encoder = 当前档位串
-  ``ENCODER_DESC``**（无损 + 白底反解 v6：档位不符说明这份产物不是按当前档产出的
-  ——改档前的热集无损 / 冷集 Q80 / 反解 v2 / 反解 v3 世代全在这一条上被拦住
-  ——宁可重转，不拿旧档产物顶替）；
+  ``ENCODER_DESC``**（档位不符说明这份产物不是按当前档产出的，宁可重转，不拿旧档
+  产物顶替）；
   给强身份时还要求 meta 戳 =
   当前源 sha256。**任何一条不成立都不采纳，回退 WebM 播放**——没有身份凭证的
   旧版/手工产物绝不当当前源用（``<stem>/``、``<stem>.g<戳>.tmp/`` 亦然）。
@@ -91,23 +78,16 @@ unlink 而不是一整趟编码。成本对比见 PR 报告的性能分析。
   libvpx 解码（原生 vp9 解码器静默丢弃 VP9 alpha 位流）、``-pix_fmt bgra``
   直通（libwebp 走 yuva420p 会 chroma 下采样）、``-nostdin``（循环里跑
   ffmpeg 会吞父进程 stdin）；
-- **两段式管线与白底反解 v5**（硬约束，见模块文档）：① 阶段一**永远无损**
-  （``-lossless 1`` 是唯一的阶段一编码档）；② 阶段二逐帧跑 ``unblend_v3``：
-  ``rec = clip((stored - 255×(1-a)) / a, 0, 255)`` 之后接**低 alpha 亮色收色**
-  （a 落在收色带内、且比最近的不透明邻居亮出 ``UNBLEND_EXCESS_LUMA`` 的像素，
-  颜色收成邻居色）、**镂空还原**（实心灰白的背景残留整块切透，只动 alpha；
-  **默认挂起**，见模块常量 ``HOLE_RESTORE_ENABLED``；挂起即不在 v5 里，没有 v4 档）、
-  **alpha 微缩 1px**（3x3 最小值滤波）与 **alpha 底板清理**
-  （``floor_faint_alpha``：``a == 1`` → 0，RGB 同时置 0；v5 的**唯一**新增步骤）。
-  **颜色会被改、alpha 也会被改**（v2 的
-  "alpha 一个位都不动"到此为止）：档位串与反解标记一起换，旧世代按既有迁移机制
-  自动不采纳；收色只动半透明像素，且判据方向决定**只会变暗**——不存在修完反而
-  更亮（>30）的像素。反解本身两端不反解：``a < UNBLEND_MIN_ALPHA``
+- **两段式管线与白底反解**：① 阶段一永远无损（``-lossless 1``）；② 阶段二逐帧跑
+  ``unblend_v3``：``rec = clip((stored - 255×(1-a)) / a, 0, 255)`` 之后接**低 alpha
+  亮色收色**（a 落在收色带内、且比最近的不透明邻居亮出 ``UNBLEND_EXCESS_LUMA`` 的
+  像素，颜色收成邻居色）、**alpha 微缩 1px**（3x3 最小值滤波）与 **alpha 底板清理**
+  （``floor_faint_alpha``：``a == 1`` → 0，RGB 同时置 0）。收色只动半透明像素，且判据
+  方向决定**只会变暗**。反解本身两端不反解：``a < UNBLEND_MIN_ALPHA``
   （除数太小、数值不稳，且这些像素实测 RGB≈0）与 ``a >= UNBLEND_MAX_ALPHA``
-  （白底项 ≤2%，整数除法反而引入 ±1 抖动）。单帧处理不了就**跳过该帧并记日志**
-  （原文件那份无损帧原样留着：能播、帧数对），绝不中断整段供给；只有整段进不了
-  阶段二（Pillow / ``ImageMath.lambda_eval`` 不可用）才按失败收口——宁可不产出，
-  也不写一份「无损 + 反解 v6」却不成立的假 meta。帧数契约因此只有一处定义：
+  （白底项 ≤2%，整数除法反而引入 ±1 抖动）。有一帧处理不了、或整段进不了阶段二
+  （Pillow / ``ImageMath.lambda_eval`` 不可用），整段都按失败收口——宁可不产出，也不
+  写一份「无损 + 反解 v6」却不成立的假 meta。帧数契约因此只有一处定义：
   ``meta.frames`` = 磁盘 ``f_*.webp`` 数（阶段二原地覆盖，一张都不增删）；
 - fps 探测用 ``imageio_ffmpeg.read_frames`` 的 meta（运行时不带 ffprobe）；
 - 幂等：当前源已有可用世代目录 → 跳过（不重编码、不重建半成品）；
@@ -221,12 +201,11 @@ logger = logging.getLogger(__name__)
 
 # 热集目录（≈95% 播放时长）：供给序排在最前
 HOT_FOLDERS: tuple[str, ...] = ("idle", "move", "turn", "click", "drag")
-# 冷集目录（random/events）：数量多、单段短、磁盘占比大（45MB+3MB 对热集 5.45MB），
-# 屏幕时间占比极低。改档后**没有"有损档"**（全部 clip 统一无损）：这组名字只
-# 决定供给序（排在全部热集之后）与迁移配额的先后。
-LOSSY_FOLDERS: tuple[str, ...] = ("random", "events")
+# 冷集目录：数量多、磁盘占比大（45MB+3MB 对热集 5.45MB）、播放占比极低，供给时排在
+# 全部热集之后；编码档与热集相同。
+COLD_FOLDERS: tuple[str, ...] = ("random", "events")
 # 供给范围 = 热集 + 冷集
-SUPPLY_FOLDERS: tuple[str, ...] = HOT_FOLDERS + LOSSY_FOLDERS
+SUPPLY_FOLDERS: tuple[str, ...] = HOT_FOLDERS + COLD_FOLDERS
 # dev 逃生门（不进 Config/设置页/schema）
 ENV_DISABLE = "PET_FRAMESEQ"
 # frameseq 根目录锁（多实例互斥）
@@ -252,7 +231,7 @@ RETIRED_GRACE_S = 24 * 3600.0
 # 供给序：先 idle、再 move、然后其余热集，再 events，最后 random（档内按相对路径，
 # 见 plan_clips / SUPPLY_PRIORITY）。
 SUPPLY_PRIORITY: tuple[str, ...] = ("idle", "move")
-LOSSY_PRIORITY: tuple[str, ...] = ("events", "random")
+COLD_PRIORITY: tuple[str, ...] = ("events", "random")
 MIGRATION_CLIPS_PER_ROUND = 1
 ROUND_BUDGET_S = 120.0
 # 锁被另一个进程占着时库侧的有界重试：首个退让 4s、逐次翻倍、
@@ -265,41 +244,20 @@ BACKOFF_NAME = ".backoff.json"
 BACKOFF_BASE_S = 300.0
 BACKOFF_MAX_S = 6 * 3600.0
 DEFAULT_FPS = 24.0
-# 统一编码档：**全部 clip** 一档（无损 + 白底反解 v6 = v3 三步 + alpha 底板清理）。
-# encoder 串是采纳条件的一部分（``current_generation``），改它 = 全部旧世代失效
-# ——这是设计好的迁移路径：旧世代不采纳 ⇒ 回退 WebM 播放 + 后台按新档重新供给。
-# **v3 与 v5 之间没有"v4 档"**：``HOLE_RESTORE_ENABLED``（镂空还原）从未启用、
-# 现在仍是挂起状态（实机误切白色鲸鳍），所以它不占档位——没有一份产物是"v4 产物"。
-# v5 相对 v3 只多一步：把 ``a == 1`` 的底板清成全透明（``floor_faint_alpha``）。
+# 统一编码档：全部 clip 一档（无损 + 白底反解 v6）。这个串是采纳条件的一部分
+# （``current_generation``）：**改它 = 全部旧世代失效、所有人整套重转**——只在产出的
+# 像素真的变了时才改。
 ENCODER_DESC = "libwebp lossless (bgra straight, unblend-white-v6)"
-# meta 里的反解标记：这份帧集是**白底反解 v6 过**的（供将来识别/迁移用）。
-# 与 ``ENCODER_DESC`` 同写同弃，采纳闸门只看 encoder 串——标记不足以单独构成身份。
+# meta 里的反解标记：只供将来识别，采纳闸门不看它。
 UNBLEND_MARK = "white-v6"
-# 改档之前的 encoder 串（热集无损 / 冷集 Q80 / 反解 v2 / 反解 v3）：**只作历史识别**，
-# 绝不写进 meta。它们天然不等于 ``ENCODER_DESC`` ⇒ 那一代产物不被采纳
-# （迁移路径，不是巧合）；列在这里是为了让"上一代的串长什么样"在代码里可查，
-# 而不是只能靠字符串比对去猜。v2（``unblend-white``）与 v3 的差别是**像素级**的
-# （v2 的产物在深色角色边缘留着白边），所以它必须同旧两档一样重转，不能混用；
-# v3 与 v5 同理（v3 的产物铺着一整块 ``a == 1`` 的底板，叠在任何背景上都会显出一块
-# 浅灰——白底 255 → 254，这正是"白底整块色差"）。
-LEGACY_ENCODER_DESCS: tuple[str, ...] = (
-    "libwebp lossless (bgra straight)",
-    "libwebp lossy q80 (bgra straight)",
-    "libwebp lossy q70 (bgra straight, unblend-white)",
-    "libwebp lossy q70 (bgra straight, unblend-white-v3)",
-    "libwebp lossy q70 (bgra straight, unblend-white-v5)",
-)
-# 阶段二编码参数：libwebp 编码器（Pillow 的 webp 后端就是 libwebp，与 ``_ffmpeg_argv``
-# 用的同一个），quality=70 与用户实测口径一致；method=4 = libwebp 默认压缩档，与
-# ffmpeg 的 ``compression_level`` 默认值 4 同档（实测体积/PSNR 持平，见报告）。
-# v6 起**不再有损**：运行编码层必须位精确（``lossless=True`` + ``exact=True``）。
-# ``exact=True`` 是硬要求——libwebp 默认会改写 ``alpha == 0`` 像素的 RGB，
-# 那样「解码重建 == 参考 RGBA」就不成立。``method=2`` 是无损档的甜点：method=6
-# 只再省 ~2% 体积，编码却慢 7 倍（实测 610ms vs 83ms/帧）。
+# 阶段二编码参数（Pillow 的 webp 后端 = libwebp）：必须位精确。``exact=True`` 是硬要求
+# ——libwebp 默认会改写 ``alpha == 0`` 像素的 RGB，那样「解码重建 == 参考 RGBA」就不
+# 成立。``method=2`` 是无损档的甜点：method=6 只再省 ~2% 体积，编码却慢 7 倍（实测
+# 610ms vs 83ms/帧）。
 WEBP_LOSSLESS = True
 WEBP_EXACT = True
 WEBP_METHOD = 2
-# 白底反解 v3 的两端（详见模块文档「两段式管线与白底反解 v5」）：
+# 白底反解 v3 的两端（详见模块文档「两段式管线与白底反解」）：
 # ``UNBLEND_MIN_ALPHA`` = 0.08 × 255 ≈ 20.4，即 a/255 < 0.08 不反解；a ≥ 250 也不反解。
 UNBLEND_MIN_ALPHA = 21
 UNBLEND_MAX_ALPHA = 250
@@ -331,99 +289,6 @@ UNBLEND_PULL_MAX_ALPHA = 128
 # 依据：素材白晕实测宽 2-4px，5 轮留一倍余量；半径再大对结果无影响（更远的邻居
 # 权重早已趋 0）只增加耗时——每轮 ≈4ms/帧，是单帧预算里最大的一笔。
 UNBLEND_DIFFUSE_ROUNDS = 5
-# ------------------------------------------------- 白底反解 v4：镂空还原（工序四）
-# v3 之后仍有一类盲区：**抠图整块失败的背景残留**。发丝之间的镂空缝隙本该是
-# ``a ≈ 0``，实机目验里却是一块 ``a = 255`` 的实心灰白（墙色、低饱和）——v3 的
-# 反解/收色全部建立在"``a`` 落在半透明带里"之上，对 ``a >= 250`` 的实心块一位
-# 都碰不到（``unblend_rgba`` 上端不反解、``pull_band`` 上限 128）。
-#
-# 判据三层，缺一不切（``restore_hair_holes``）：
-#
-# 1. **候选**（``hole_candidate_mask``）：``a >= 250`` 且亮度 > ``HOLE_LUMA_MIN``
-#    且通道极差 < ``HOLE_RANGE_MAX`` 且 ``r - b <= HOLE_WARM_MAX``。依据：残留是
-#    **墙色**——实测块内颜色 ``(198,204,221)``/``(216,210,215)`` 一档，亮度
-#    190-230、通道极差 5-23、``r - b`` 落在 ``[-27, +6]``；而发丝自己的蓝调高光是
-#    **高饱和**的（极差 60+），皮肤是**暖调**（实测 ``(243,228,218)`` 极差 25、
-#    ``r - b = 25``）——两者都留在候选之外或者被后面的结构口径拦下。
-#    ``HOLE_LUMA_MIN = 150`` 是"明显比发色亮"的下限（发色 ``luma`` 30-110），
-#    ``HOLE_RANGE_MAX = 30`` 与用户给的起点一致；``HOLE_WARM_MAX = 12`` 是
-#    "墙色 vs 肤色"的分界（残留实测上界 +6 对皮肤实测下界 +25，取中），
-#    单靠极差分不开这两类——浅肤色 ``(243,228,218)`` 的极差只有 25，也在 30 之内。
-# 2. **包围**（``surround_mask``）：``HOLE_WINDOW × HOLE_WINDOW``（15×15）邻域里
-#    **蓝调发色**（``b > r + HOLE_HAIR_BLUE_DELTA`` 且 ``b > HOLE_HAIR_BLUE_MIN``
-#    且 ``a >= 250``）占比 >= ``HOLE_SURROUND_MIN``。依据：残留块长在发丛里，四周
-#    是发色；孤立的白块（贴透明背景的白围裙下摆、暴露在轮廓外的白配饰）四周是
-#    透明背景，占比不足。``HOLE_HAIR_BLUE_DELTA/MIN`` 沿用用户给出的
-#    "B > R+20 且 B > 90" 口径（实测发色 ``(50,56,103)`` 一档通过，墙色
-#    ``(216,210,215)`` 的 ``b - r = -1`` 不通过）。
-# 3. **结构**（``_hole_blocks`` + ``_hole_cut_mask``）：三条同时成立——
-#    ① 连通块尺寸落在 ``[HOLE_SIZE_MIN, HOLE_SIZE_MAX]``；② 块里有像素落在
-#    ``a < 250`` 像素的 ``HOLE_EDGE_MAX`` 邻域内（**贴缝证据**）；③ 块的包围带
-#    （外扩 ``HOLE_RING_MAX`` 像素、让开贴块的 2 圈）里**不透明**像素占比 >=
-#    ``HOLE_RING_OPAQUE_MIN``（**实心包围证据**）。
-#    为什么必须有结构条件：光靠 1+2 会切掉两类不该切的东西——**眼睛高光**
-#    （白点 + 深蓝虹膜，虹膜正好通过蓝调判定）和**白蕾丝发箍**（细线织成的巨
-#    大连通网，每个线像素的 15×15 窗口里 80% 以上是发色，占比同样过线）。
-#    ①②③ 正是为它们设的：高光点整块埋在实心皮肤/虹膜内部，到最近的
-#    ``a < 250`` 像素实测 44-84px（远大于 ``HOLE_EDGE_MAX = 12``）；蕾丝网是
-#    一个连通块，远超 ``HOLE_SIZE_MAX``。而**残留块恰恰相反**：它是"发缝里
-#    matting 只做了一半"的产物——缝边已经是半透明，缝内却整块留在 255，
-#    实测到半透明像素 3-8px。两张表的差（8px 对 44px）就是 ``HOLE_EDGE_MAX``
-#    的取值依据，取 12 落在空档正中。
-#    ③ 是第四批实测补上的一条（放烟花段）：这一段的特效是**大片半透明蓝色辉光**，
-#    辉光里的亮斑既落在候选里、又被辉光自身（蓝调、且常为 a=255 的核心）包围，
-#    1+2 会把它当残留切掉——实测 2947px/帧。区分点在**包围带的实心程度**：真残留
-#    嵌在实心发丛里，辉光里的亮斑嵌在半透明场里。
-#
-# **⚠ 挂起（``HOLE_RESTORE_ENABLED``）**：上面这整套判据只做到"发色包围的灰白
-# 实心块"这一步——父代理目视裁定发现它**无法区分抠图残留与白色艺术品**（白色
-# 鲸鳍、白蕾丝都长成同一个形状：亮、低饱和、被发色包围、贴着半透明 AA 边）。
-# 第四批的真素材全量扫描里那道"实心包围"闸就是这两类被同一把尺子量到的证据。
-# 因此工序**默认挂起**（``HOLE_RESTORE_ENABLED = False``，零开销直通），
-# 等用户给出精确的残留位置后再重标定（届时很可能要靠位置/连通块归属这类本模块
-# 拿不到的信息）。**下列参数现值只是历史记录**，不代表已达成可开启的状态。
-# ``HOLE_SIZE_MIN = 8``：1-4px 是单点色度溢出的量级（实测真素材上的零散绿调
-# 像素就是 4px），残留核心实测 82-168px；``HOLE_SIZE_MAX = 600``：蕾丝带那种
-# 连通结构实测 2000px 以上，600 取在两者之间（宁可漏切小块，绝不切错大块——
-# 错杀即失败）。两个阈值作用在不同的量上：``MIN`` 卡的是**命中核心**（判据真正
-# 标出来的像素），``MAX`` 卡的是**最终切出去的那一块**（候选掩膜的连通块，
-# 见 ``_hole_cut_mask``）——真素材实测核心 168px 落在 224px 的候选连通块里。
-HOLE_LUMA_MIN = 150
-HOLE_RANGE_MAX = 30
-HOLE_WARM_MAX = 12
-HOLE_WINDOW = 15
-HOLE_SURROUND_MIN = 0.6
-HOLE_EDGE_MAX = 12
-# 包围带（外扩 HOLE_RING_MAX、再让开贴块的 2 圈）里"不透明"像素的占比下限。
-# 依据（真素材全量实测）：**真残留块** 440 个样本的占比落在 0.481-1.00；
-# **放烟花段特效辉光里的亮斑**（x > 440，远离角色）179 个样本落在 0.072-0.431。
-# 0.50 取在两道分布之间、并有意偏向"不切"那一侧（下侧余量 0.069、上侧 0.019）：
-# 代价是 482 帧里有 5 帧（≈1%）的残留块因为占比 0.481-0.499 落在阈值下而漏切，
-# 换的是特效辉光基本不被切。这是 v4 里余量最小的一道闸，报告里单独标注为需要
-# 目视复核的一条。
-HOLE_RING_MAX = 9
-HOLE_RING_OPAQUE_MIN = 0.5
-# 包围带统计时贴块让出的圈数：``MaxFilter(2×2+1)``（半径 2）以内的像素不计入
-_HOLE_RING_SKIRT = 2
-HOLE_SIZE_MIN = 8
-HOLE_SIZE_MAX = 600
-HOLE_HAIR_BLUE_DELTA = 20
-HOLE_HAIR_BLUE_MIN = 90
-# **工序总开关（默认挂起）**：v4 镂空还原在实机上**误切了白色艺术品**——父代理
-# 目视裁定确认白色鲸鳍被切透。根因是判据走到"发色包围的灰白实心块"这一步就再也
-# 分不下去了：抠图残留与白色艺术品（鲸鳍、蕾丝）**在这个形状特征上完全同构**
-# （亮、低饱和、被蓝调发色包围、贴着半透明 AA 边），上列三层判据只能拦住眼睛
-# 高光与巨大连通网这两种，拦不住"被发色包围的中等白色实体"。
-#
-# 因此现在**默认关闭**：``restore_hair_holes`` 直通返回输入（零开销早退，调用方
-# 不做任何特判——``unblend_v3`` 的工序位置与顺序不变，开关一开就是原来的行为）。
-# 等用户给出**精确的残留位置**后重标定再开启；重标定大概率要引入本模块拿不到的
-# 信息（位置先验 / 连通块归属 / 手工标注），不是调阈值能解决的。
-#
-# **上面那组 HOLE_* 参数现值只是历史记录**：它们对应"第四批真素材全量扫描通过、
-# 但实机目视不通过"的那一版，不代表已达成可开启的状态。开启前必须重新标定。
-HOLE_RESTORE_ENABLED = False
-
 # alpha 微缩（腐蚀）像素数，``UNBLEND_ERODE_PX = 1`` ⇒ 3x3 最小值滤波一次。
 # 依据：反解 + 收色之后边缘还剩一圈"半透明白雾"（软渐变），再把 alpha 收 1px
 # 才能把轮廓环压下去（用户实测：轮廓环亮度 7.1 → 3.4）；2px 会啃到真轮廓，
@@ -454,6 +319,13 @@ _MIGRATION_LOCK = threading.Lock()
 def provision_disabled() -> bool:
     """PET_FRAMESEQ=0 时整体禁用首跑供给（dev 逃生门，仅读环境变量）。"""
     return os.environ.get(ENV_DISABLE, "").strip() == "0"
+
+
+def conversion_lock(frameseq_root: Path | str) -> QLockFile:
+    """往这个帧序列根里写之前必须拿到的锁（后台供给与命令行工具共用）；返回时还没上锁。"""
+    lock = QLockFile(str(Path(frameseq_root) / LOCK_NAME))
+    lock.setStaleLockTime(30000)
+    return lock
 
 
 def lock_retry_delay_ms(attempt: int, *,
@@ -571,20 +443,6 @@ def clip_folder(webm: Path | str, videos_dir: Path | str) -> str:
     return rel.parts[0].lower() if len(rel.parts) > 1 else ""
 
 
-def is_lossy_clip(webm: Path | str, videos_dir: Path | str,
-                  *, folders: Iterable[str] = LOSSY_FOLDERS) -> bool:
-    """该 clip 是否属于**冷集目录**（``LOSSY_FOLDERS`` = random/events）：看第一级目录。
-
-    改档后它**不再选择编码档**（全部 clip 都是无损 + 反解 v6）；剩下的含义只有"冷集"
-    ——供给序把冷集排在全部热集之后（``supply_priority``）。保留是因为构建期 CLI
-    （``tools/convert_frameseq.py``）按它给 ``convert_clip(lossy=...)`` 传参，而那个
-    文件不在本批改动范围内：同名同步更新后，本函数与 ``convert_clip`` 的 ``lossy``
-    参数可一并删除。
-    """
-    folder = clip_folder(webm, videos_dir)
-    return bool(folder) and folder in {str(f).lower() for f in folders}
-
-
 def scan_generations(frameseq_root: Path | str) -> dict[Path, list[Path]]:
     """**递归**扫出 ``{基础目录: [该 clip 的全部世代目录]}``（按 mtime 新→旧）。
 
@@ -698,10 +556,8 @@ def current_generation(webm: Path | str, videos_dir: Path | str,
 
     生产侧（``plan_clips``）与消费侧（``MovieLibrary.rescan_frameseq``）共用
     本谓词——"什么算当前源的帧序列缓存"只有一处定义。档位也是采纳条件：``meta``
-    的 encoder 必须等于当前档位串（``ENCODER_DESC`` = 无损 + 白底反解 v6）——不符说明
-    这份产物不是按当前档位产出的（改档前的热集无损 / 冷集 Q80 / 反解 v2 / 反解 v3、
-    手工搬运、旧工具），
-    不采纳、列进待转。**改档即让全部旧世代走这条路径**：回退 WebM 播放 + 后台按
+    的 encoder 必须等于当前档位串（``ENCODER_DESC``）——不符说明这份产物不是按当前
+    档位产出的（改档前的产物、手工搬运、旧工具），不采纳、列进待转。**改档即让全部旧世代走这条路径**：回退 WebM 播放 + 后台按
     新档重新供给，而不是拿旧档产物顶替。
     """
     digest = source_sha256(webm)
@@ -756,9 +612,9 @@ def supply_priority(webm: Path | str, videos_dir: Path | str) -> tuple[int, str]
     except ValueError:
         pass
     folder = rel.parts[0].lower() if len(rel.parts) > 1 else ""
-    if folder in LOSSY_PRIORITY and folder not in SUPPLY_PRIORITY:
+    if folder in COLD_PRIORITY and folder not in SUPPLY_PRIORITY:
         # 冷集排在全部热集之后：events 又排在 random 之前
-        rank = len(SUPPLY_PRIORITY) + 1 + LOSSY_PRIORITY.index(folder)
+        rank = len(SUPPLY_PRIORITY) + 1 + COLD_PRIORITY.index(folder)
     else:
         try:
             rank = SUPPLY_PRIORITY.index(folder)
@@ -1224,10 +1080,9 @@ def _creation_flags() -> int:
 def _ffmpeg_argv(exe: str, webm: Path, tmp_dir: Path) -> list[str]:
     """阶段一固化参数（任何一项都来自 FEASIBILITY.md 的实测坑，禁止改动）。
 
-    **永远无损**（``-lossless 1``）：这一趟只负责把源像素原样抓下来，有损编码在
-    阶段二（``unblend_frames_in_place``）——先有损再反解会把白晕连量化噪声一起
-    固化，反解就白做了。解码器、像素格式一律不动（``-pix_fmt bgra`` 是 alpha 存活
-    的前提，``-lossless 1`` 保住阶段二的输入是原样像素）。
+    **永远无损**（``-lossless 1``）：这一趟只负责把源像素原样抓下来交给阶段二
+    （``unblend_frames_in_place``），有损会把白晕连量化噪声一起固化。解码器、像素格式
+    一律不动（``-pix_fmt bgra`` 是 alpha 存活的前提，``-lossless 1`` 保住阶段二的输入是原样像素）。
     """
     return [
         exe,
@@ -1262,8 +1117,7 @@ def unblend_rgba(im):
 
     两端不反解（都是硬口径，见 ``UNBLEND_MIN_ALPHA`` / ``UNBLEND_MAX_ALPHA`` 的
     注释）：``a < 21`` 与 ``a >= 250`` 保持原样。**alpha 一个位都不动**——A band
-    原样并回，有损编码那边实测 alpha 也是逐像素无损的（libwebp 的 alpha 通道走
-    无损位流）。
+    原样并回。
 
     精度：反解误差上界 = ``255 × 0.5 / a`` 色阶（存值本来就是整数，除以 a 把它
     放大）——a=21 时 ≈6 阶、a≥64 时 ≤2 阶。越透明越不准，但越透明越看不清：反解
@@ -1445,7 +1299,7 @@ def erode_alpha(im, *, px: int = UNBLEND_ERODE_PX):
 
     收色之后边缘还剩一圈"软白渐变"（半透明像素叠在白底上仍然发白），把 alpha 收
     1px 能把它压掉（用户实测：轮廓环亮度 7.1 → 3.4）。只动 A band：像素变透明之后
-    它的 RGB 已不可见，改 RGB 只会引入无谓的色差（而有损编码里那部分字节本来也不保）。
+    它的 RGB 已不可见，改 RGB 只会引入无谓的色差。
 
     边缘语义 = **edge pad**：Pillow 的秩滤波在边界处把窗口裁到图像内，等价于先按
     边缘复制再取 min（被复制进来的像素就是边界像素自己，取 min 不改变结果）。
@@ -1458,7 +1312,7 @@ def erode_alpha(im, *, px: int = UNBLEND_ERODE_PX):
     return Image.merge("RGBA", (red, green, blue, alpha.filter(ImageFilter.MinFilter(kernel))))
 
 
-# ------------------------------------------------- 白底反解 v5：alpha 底板清理
+# ------------------------------------------------- alpha 底板清理
 # 微缩之后还剩一类像素：**整块底板的 ``a = 1``**。它不是轮廓上的渐隐，而是抠图时
 # 背景整块留下的"几乎全透明"值——实测源 webm 与 v3 产物上占 640×360 的 ≈82%。
 # 它够不到的两个理由：① ``erode_alpha`` 取的是 3×3 最小值，只能啃轮廓外圈 1px，
@@ -1517,241 +1371,6 @@ def floor_faint_alpha(im):
     return Image.merge("RGBA", (*colors.split(), ImageChops.subtract(alpha, faint)))
 
 
-def hole_candidate_mask(im):
-    """近白灰**实心**像素掩膜（L，0/255）：``a >= 250`` 且亮度 > ``HOLE_LUMA_MIN``
-    且通道极差 < ``HOLE_RANGE_MAX`` 且 ``r - b <= HOLE_WARM_MAX``（纯函数，判据见
-    模块常量注释）。
-
-    逐像素口径**只有一处定义**：判定、单测夹具的两侧断言、真素材扫描共用它。
-    实现全在 Pillow 的 C 原语上（``lighter``/``darker``/``subtract``/``point``）：
-    640×360 单帧 7 次带状运算，没有一次逐像素 Python 循环。
-    """
-    Image, _ImageMath, _ImageFilter, ImageChops = _pil()
-    if im.mode != "RGBA":
-        raise ValueError(f"hole_candidate_mask 只接受 RGBA，收到 {im.mode}")
-    rgb = im.convert("RGB")
-    red, green, blue = rgb.split()
-    # 通道极差 = max(R,G,B) - min(R,G,B)（两个 lighter/darker 各一次，3 通道共用）
-    top = ImageChops.lighter(ImageChops.lighter(red, green), blue)
-    bottom = ImageChops.darker(ImageChops.darker(red, green), blue)
-    light = luma_band(rgb).point(lambda v: 255 if v > HOLE_LUMA_MIN else 0)
-    low_sat = ImageChops.subtract(top, bottom).point(
-        lambda v: 255 if v < HOLE_RANGE_MAX else 0)
-    # 墙色不是肤色：残留实测 r - b <= +6，皮肤实测 >= +25。减法饱和到 0，
-    # 偏冷的像素（b > r）天然全部通过。
-    not_warm = ImageChops.subtract(red, blue).point(
-        lambda v: 255 if v <= HOLE_WARM_MAX else 0)
-    # 与反解上端同一个常量：``a >= UNBLEND_MAX_ALPHA`` 才是"实心"
-    # （``a < 250`` 是收色/微缩的地盘，v4 一个像素都不碰）
-    opaque = im.split()[3].point(
-        lambda v: 255 if v >= UNBLEND_MAX_ALPHA else 0)
-    return ImageChops.multiply(
-        ImageChops.multiply(ImageChops.multiply(light, low_sat), not_warm),
-        opaque)
-
-
-def hair_blue_mask(im):
-    """蓝调发色掩膜（L，0/255）：``a >= 250`` 且 ``b > r + HOLE_HAIR_BLUE_DELTA``
-    且 ``b > HOLE_HAIR_BLUE_MIN``（纯函数）。
-
-    它只回答"这个像素是不是**发色**"——包围性判据的信源。用蓝调而不是"深色"
-    是因为深色在角色身上到处都是（睫毛、衣褶、眼睛），会把包围性稀释成"四周
-    不是背景"；发色的蓝调在墙色灰白上是明确的负判（实测墙色 ``b - r = -1``）。
-    """
-    _Image, _ImageMath, _ImageFilter, ImageChops = _pil()
-    if im.mode != "RGBA":
-        raise ValueError(f"hair_blue_mask 只接受 RGBA，收到 {im.mode}")
-    red, _green, blue, alpha = im.split()
-    bluer = ImageChops.subtract(blue, red).point(
-        lambda v: 255 if v > HOLE_HAIR_BLUE_DELTA else 0)
-    deep = blue.point(lambda v: 255 if v > HOLE_HAIR_BLUE_MIN else 0)
-    opaque = alpha.point(lambda v: 255 if v >= UNBLEND_MAX_ALPHA else 0)
-    return ImageChops.multiply(ImageChops.multiply(bluer, deep), opaque)
-
-
-def surround_mask(hair):
-    """邻域发色占比 >= ``HOLE_SURROUND_MIN`` 的掩膜（L，0/255，纯函数）。
-
-    占比用 ``BoxBlur((HOLE_WINDOW - 1) // 2)`` 一次算出来：Pillow 的盒滤波在
-    L 图上就是窗口均值（除数固定为核面积、越界按**边缘复制**补齐——与
-    ``erode_alpha`` 的边界口径同一套），半径 7 正好是 15×15。判据取
-    ``>`` 阈值 ``round(HOLE_SURROUND_MIN × 255)``：8 位量化下 0.6 就是 153。
-    """
-    _Image, _ImageMath, ImageFilter, _ImageChops = _pil()
-    if hair.mode != "L":
-        raise ValueError(f"surround_mask 只接受 L，收到 {hair.mode}")
-    radius = (HOLE_WINDOW - 1) // 2
-    level = round(HOLE_SURROUND_MIN * 255)
-    return hair.filter(ImageFilter.BoxBlur(radius)).point(
-        lambda v: 255 if v >= level else 0)
-
-
-def _hole_blocks(mask):
-    """把掩膜切成 4 连通的块：``[((x0, y0), [(x, y), ...]), ...]``（纯函数）。
-
-    **只在掩膜的包围盒里取像素**：真素材上候选核心只有一百多像素、包围盒几十
-    像素见方，整帧取数据是纯浪费；``getbbox()`` 为空时直接返回（无候选帧的
-    稳态路径因此零成本）。
-    """
-    box = mask.getbbox()
-    if box is None:
-        return []
-    tile = mask.crop(box)
-    width, height = tile.size
-    live = {(index % width, index // width)
-            for index, value in enumerate(tile.get_flattened_data()) if value}
-    blocks: list[tuple[tuple[int, int], list[tuple[int, int]]]] = []
-    while live:
-        seed = next(iter(live))
-        live.discard(seed)
-        stack = [seed]
-        block = [seed]
-        while stack:
-            x, y = stack.pop()
-            for neighbour in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-                if neighbour in live:
-                    live.discard(neighbour)
-                    stack.append(neighbour)
-                    block.append(neighbour)
-        blocks.append(((box[0], box[1]), block))
-    return blocks
-
-
-def _hole_cut_mask(candidate, core, alpha):
-    """要切透的掩膜（L，0/255，纯函数）：对 ``core`` 里每个连通块跑结构口径。
-
-    三条**块级**条件（顺序 = 从便宜到贵）：
-
-    1. 核心尺寸下限 ``HOLE_SIZE_MIN``：判据至少要标出这么多像素才算"抓到一整块
-       残留"（1-4px 是单点色度溢出的量级，实测真素材上就有一撮）；
-    2. **贴缝证据**：核心里有像素落在某个 ``a < 250`` 像素的 ``HOLE_EDGE_MAX``
-       邻域内（挡眼睛高光/皮肤那种深埋在实心区里的浅色块）；
-    3. **实心包围证据**：块的包围带（外扩 ``HOLE_RING_MAX`` 再减掉块自己）里
-       不透明像素占比 >= ``HOLE_RING_OPAQUE_MIN``（挡特效辉光里的亮斑——那里
-       四周自己在半透明）；
-    4. **块粒度**：真正切出去的是**候选掩膜的连通块**（不是逐像素命中的核心——
-       逐像素口径对块内部天然不成立：15×15 窗口被块自己占满。实测真素材：核心
-       168px，落在 224px 的候选块里），该块超过 ``HOLE_SIZE_MAX`` 就整块放弃
-       （挡蕾丝带那种细线织成的巨大连通结构）。
-
-    距离用 ``MinFilter(2 × HOLE_EDGE_MAX + 1)`` 一次算（局部最小 alpha < 250
-    ⇔ 25×25 窗口里有非实心像素），**在核心包围盒外扩后的小块上算**——
-    真素材 640×360 上一次整帧 ``MinFilter(25)`` 实测 272ms，裁到几十像素见方
-    就是 2ms 量级。包围带同理：``MaxFilter(2 × HOLE_RING_MAX + 1)`` 只在该块
-    自己外扩后的小块上做。
-    """
-    Image, _ImageMath, ImageFilter, ImageChops = _pil()
-    from PIL import ImageDraw
-    size = alpha.size
-    window = 2 * HOLE_EDGE_MAX + 1
-    ring_window = 2 * HOLE_RING_MAX + 1
-    opaque = alpha.point(lambda v: 255 if v >= UNBLEND_MAX_ALPHA else 0)
-    cut = Image.new("L", size, 0)
-    for origin, block in _hole_blocks(core):
-        if len(block) < HOLE_SIZE_MIN:
-            continue
-        left = min(x for x, _ in block) + origin[0]
-        top = min(y for _, y in block) + origin[1]
-        right = max(x for x, _ in block) + 1 + origin[0]
-        bottom = max(y for _, y in block) + 1 + origin[1]
-        area = _pad_box((left, top, right, bottom), size, HOLE_EDGE_MAX)
-        local_min = alpha.crop(area).filter(ImageFilter.MinFilter(window))
-        if not any(local_min.getpixel((x + origin[0] - area[0],
-                                       y + origin[1] - area[1])) < UNBLEND_MAX_ALPHA
-                   for x, y in block):
-            continue
-        # 块粒度 = 候选掩膜里与核心相连的那一整块（floodfill 只在连通块上走，
-        # 代价就是这一块的像素数）
-        whole = candidate.copy()
-        ImageDraw.floodfill(
-            whole, (block[0][0] + origin[0], block[0][1] + origin[1]), 128,
-            thresh=0)
-        whole = whole.point(lambda v: 255 if v == 128 else 0)
-        if whole.histogram()[255] > HOLE_SIZE_MAX:
-            continue
-        if not _surrounded_by_opaque(whole, opaque, ring_window):
-            continue
-        cut.paste(255, (0, 0), whole)
-    return cut
-
-
-def _surrounded_by_opaque(block, opaque, ring_window):
-    """块的包围带里不透明像素占比是否达标（纯函数，见 ``HOLE_RING_OPAQUE_MIN``）。
-
-    包围带 = 块外扩 ``HOLE_RING_MAX`` 像素**再减掉块外扩 2 像素**（贴着块的一圈
-    留给 AA 过渡，不参与统计——真残留块的紧邻一圈本来就是半透明的发缝边）。
-    只在块自己外扩后的小块上做两次 ``MaxFilter``（真残留块 30x20 量级 ⇒ 1-3ms）。
-
-    实测（真素材全量）：带内不透明占比 —— 真残留块 0.481-1.00（440 样本），
-    放烟花段辉光里的亮斑 0.072-0.431（179 样本）。取 0.50 落在中间那道窄缝里。
-    """
-    Image, _ImageMath, ImageFilter, ImageChops = _pil()
-    box = block.getbbox()
-    if box is None:
-        return False
-    area = _pad_box(box, block.size, HOLE_RING_MAX)
-    tile = block.crop(area)
-    ring = ImageChops.subtract(
-        tile.filter(ImageFilter.MaxFilter(ring_window)),
-        tile.filter(ImageFilter.MaxFilter(2 * _HOLE_RING_SKIRT + 1)))   # 贴着块的一圈不计
-    total = ring.histogram()[255]
-    if not total:
-        return False
-    hit = ImageChops.multiply(ring, opaque.crop(area)).histogram()[255]
-    return hit / total >= HOLE_RING_OPAQUE_MIN
-
-
-def restore_hair_holes(im):
-    """镂空还原（纯函数）：把"抠图整块漏掉的背景残留"的 alpha 切到 0，颜色不动。
-
-    **默认挂起**（``HOLE_RESTORE_ENABLED = False``）：实机目视确认它把白色鲸鳍
-    一起切了（残留与白色艺术品在"发色包围的灰白实心块"这个形状特征上同构，见
-    开关常量的注释）。挂起时**直通返回输入**——零开销，不做掩膜、不载 Pillow，
-    调用方（``unblend_v3``）对它没有任何特判，开关翻 True 即恢复原行为。
-
-    模式契约（只接受 RGBA）**在挂起时也一样强制**：那一刻函数仍然是"镂空还原"
-    这个工序的入口，收到形状不对的输入就该当场报错，不能因为功能关了就默默把它
-    当成直通函数（否则将来打开开关时，调用点喂进来的坏输入会在别处才炸）。
-
-    工序位置 = ``unblend_v3`` 里**收色之后、alpha 微缩之前**（见 ``unblend_v3``）。
-    只改 alpha 是硬契约：残留块的颜色是墙色，但"看不见"就够了——改颜色反而在
-    有损编码里留下可见的色块（半透明像素的 RGB 在屏幕上会被背景稀释，透明像素
-    的 RGB 则完全不显示）。
-
-    裁剪（纯性能手段，不改结果）只有一处：候选掩膜的包围盒外扩
-    ``max(窗口半径, 贴缝半径)`` 之后算**逐像素包围**——盒内像素的 15×15 邻域
-    完整落在裁剪区内，因此核心掩膜与整帧口径逐像素相同（贴缝距离本来就在更小的
-    核心包围盒上算）。块粒度那一步用**整帧**候选掩膜做 floodfill，不裁剪：
-    "与核心相连"是拓扑性质，裁一刀就可能把块切断。
-
-    无候选（``hole_candidate_mask`` 包围盒为空）时**原对象返回**：稳态帧零成本。
-    """
-    if im.mode != "RGBA":
-        raise ValueError(f"restore_hair_holes 只接受 RGBA，收到 {im.mode}")
-    if not HOLE_RESTORE_ENABLED:            # 挂起：零开销直通（在 _pil() 之前）
-        return im
-    Image, _ImageMath, _ImageFilter, ImageChops = _pil()
-    candidate = hole_candidate_mask(im)
-    box = candidate.getbbox()
-    if box is None:
-        return im
-    margin = max((HOLE_WINDOW - 1) // 2, HOLE_EDGE_MAX)
-    area = _pad_box(box, im.size, margin)
-    tile = im.crop(area)
-    core = ImageChops.multiply(
-        candidate.crop(area), surround_mask(hair_blue_mask(tile)))
-    if core.getbbox() is None:
-        return im
-    whole = Image.new("L", im.size, 0)
-    whole.paste(core, area[:2])
-    cut = _hole_cut_mask(candidate, whole, im.split()[3])
-    if cut.getbbox() is None:
-        return im
-    alpha = im.split()[3]
-    alpha.paste(0, (0, 0), cut)
-    return Image.merge("RGBA", (*im.convert("RGB").split(), alpha))
-
-
 def _pad_box(box: tuple[int, int, int, int], size: tuple[int, int],
              margin: int) -> tuple[int, int, int, int]:
     """把包围盒外扩 ``margin`` 像素并裁到图像内（收色裁剪用）。"""
@@ -1788,14 +1407,11 @@ def _pull_region(im, box: tuple[int, int, int, int]):
 
 
 def unblend_v3(im):
-    """阶段二单帧（纯函数）：白底反解 → 低 alpha 亮色收色 → **镂空还原** →
-    alpha 微缩 1px → **alpha 底板清理**。
+    """阶段二单帧（纯函数）：白底反解 → 低 alpha 亮色收色 → alpha 微缩 1px →
+    alpha 底板清理。产物档位串是 ``ENCODER_DESC``；函数名里的 ``v3`` 是历史编号。
 
-    函数名里的 ``v3`` 指这条链的主体（v2 之后的那三步），**产物档位现在是 v6**
-    （``ENCODER_DESC`` = lossless ``unblend-white-v6``）。v6 与 v5 的**反解链逐位
-    相同**（同一个 ``unblend_v3`` + 链尾 ``floor_faint_alpha``），差别只在编码参数：
-    v6 起 ``lossless=True`` + ``exact=True``，运行编码层位精确（解码重建 == 参考
-    RGBA）。档号里 v4（镂空还原）从未启用、现仍挂起，所以没有 "v4 产物"。
+    抠图整块漏掉的背景残留（发丝间该透明却留成实心灰白的小块）这条链不处理：按形状
+    判据自动切过，会把白色鲸鳍一起切透——两者亮度、饱和度、被发色包围的程度都一样。
 
     收色的两步**必须**在反解之后：反解的除法是 v2 那部分的全部价值（a ≥ 21 的像素
     颜色被除回去），而收色的判据是"亮度差"——先收色等于拿还没除白的存值去比，深色
@@ -1810,49 +1426,24 @@ def unblend_v3(im):
     之后与放在微缩之前**逐位等价**（``floor_faint_alpha`` 的注释里有证明），放在
     最后是因为它产出的就是发布出去的像素。
 
-    **镂空还原**（``restore_hair_holes``，工序四 = 本仓一直叫的 "v4"）放在收色之后、
-    微缩之前。**它现在默认挂起**（``HOLE_RESTORE_ENABLED = False``：实机目视确认
-    误切白色鲸鳍，见该常量注释）——挂起时这一步是 O(1) 直通。
-    工序位置留着，是为了开关一开就回到原位、不必再改这里。
-    放在这个位置的顺序理由（开关开启后成立）：
-
-    - 收色之后是因为它对颜色的要求正好相反——收色要判"比邻居亮多少"，镂空判的是
-      "整块是不是墙色"；顺序对结果没有耦合，但对**阅读**有：读到这里时颜色已经被
-      收过一轮，残留块的颜色才是它最终发布出去的样子；
-    - 微缩之前是因为微缩是 3x3 取最小值：镂空切出来的 0 会把洞再啃大一圈（洞本身
-      的边界因此也带 1px 的软过渡，与轮廓外圈同一套抗锯齿口径）。若放在微缩之后，
-      洞就是硬边。
-
     单帧 640×360 实测（真素材帧，Pillow 12.2 / Python 3.13）：反解 10.2ms +
-    收色 25.6ms（裁剪区内的 5 轮扩散 18ms + 判据 + 替换）+ 微缩 7.0ms = **44ms**；
-    镂空还原开启时实测 **+24.5ms**（第四批口径；挂起时 **+0ms**）；
-    v5 的底板清理实测 **+4.6ms**（640×360 真素材帧、铺满 a==1；无 a==1 的帧
-    **1.3ms**——掩膜 + 包围盒 + 原对象返回，见 PR 报告 §四）。
-    再加无损重编码 83ms（method=2；method=6 要 610ms），含逐帧读写**≈145ms/帧**
-    （预算 210ms；2.5 万帧 ≈41 分钟）。对照：v2 同口径 69.2ms/帧；同一份 v3 代码
-    把扩散放回整帧是 102.8ms（单帧计算，不含编码）——**裁剪是这条管线守得住预算的
-    那一步**（收色带包围盒外扩扩散半径，实测占整帧 27.9%）。
+    收色 25.6ms（裁剪区内的 5 轮扩散 18ms + 判据 + 替换）+ 微缩 7.0ms + 底板清理 4.6ms；
+    再加无损重编码 83ms（method=2），含逐帧读写**≈145ms/帧**
+    （预算 210ms；2.5 万帧 ≈41 分钟）。把扩散放回整帧，单帧计算就要 102.8ms——裁剪
+    是这条管线守得住预算的那一步（收色带包围盒外扩扩散半径，实测占整帧 27.9%）。
     """
     rectified = unblend_rgba(im)
     box = pull_band(rectified.split()[3]).getbbox()
     if box is not None:                     # 没有收色带（例如全不透明帧）就只微缩
         rectified = _pull_region(
             rectified, _pad_box(box, rectified.size, UNBLEND_DIFFUSE_ROUNDS))
-    return floor_faint_alpha(erode_alpha(restore_hair_holes(rectified)))
+    return floor_faint_alpha(erode_alpha(rectified))
 
 
 def unblend_frames_in_place(frames_dir: Path | str, *,
                             cancelled: Callable[[], bool] | None = None
                             ) -> tuple[int, int, bool, str]:
     """阶段二：把目录里的 ``f_*.webp`` 逐帧反解 v6 + **无损**重编码（原地覆盖）。
-
-    ``v5`` = ``unblend_v3``（白底反解 → 低 alpha 亮色收色 → alpha 微缩 1px →
-    alpha 底板清理，见模块文档）。相对 v3 的差别是**背景底板**：``a == 1`` 的像素
-    清成 0（``floor_faint_alpha``）——它就铺在整个画面的背景上（实测 ≈82%），
-    叠在任意背景上都是 ``dst × 254/255``（白底 255 → 254）。所以档位串与反解标记
-    一起换了（``ENCODER_DESC`` / ``UNBLEND_MARK``），v3 及更早的世代按既有迁移机制
-    自动不采纳；相对 v2 的两处差别（**半透明像素的颜色可能被改成邻居颜色**、
-    **轮廓外圈 alpha 会降 1px**）仍在产物里。
 
     返回 ``(已重编码帧数, 跳过帧数, 是否被打断, 错误文本)``：
 
@@ -1861,7 +1452,7 @@ def unblend_frames_in_place(frames_dir: Path | str, *,
       整段作废**——返回值里的 ``skipped`` 是"这一轮不可发布"的信号，不是"跳过就好"；
     - **整段不可用**（Pillow / ``ImageMath.lambda_eval`` 缺失、目录读不开）⇒
       ``(0, 0, False, 错误文本)``：调用方丢弃半成品并按失败收口。绝不发布「meta 写着
-      新档却写着无损、里面却是别的档位」的世代——那是假凭证（与「戳与帧不符」同一类错）；
+      当前档、里面却是别的像素」的世代——那是假凭证（与「戳与帧不符」同一类错）；
     - ``cancelled`` / ``session_ending()`` 置位 ⇒ **停手并置 ``被打断`` 位**：此时
       目录里是「一部分新档 + 一部分未处理」的混合体，绝不能发布，由调用方丢弃半成品
       （issue #111 的关机窗口：逐帧粒度把不可中断的窗口压到一次 unlink）；
@@ -1933,7 +1524,7 @@ def _write_meta(out_dir: Path, webm: Path, *, sha: str, fps: float, frames: int)
     """写带源身份戳的 meta（戳 = 源 sha256 全量；目录名只带前 12 位）。
 
     ``encoder`` 一档到底（``ENCODER_DESC``，采纳闸门按它比对），``unblend`` 是反解
-    标记（``UNBLEND_MARK``）：只做"这份帧集是白底反解 v5 过的"的指纹，采纳不看它——
+    标记（``UNBLEND_MARK``）：只做"这份帧集反解过"的指纹，采纳不看它——
     标记与 encoder 串同写同弃，任何一半都不足以单独构成身份凭证。
     """
     meta = {
@@ -2015,7 +1606,7 @@ def convert_clip(webm: Path | str, out_dir: Path | str, *, force: bool = False,
                  exe: str | None = None, fps_probe: Callable[[Path], float] | None = None,
                  on_proc: Callable[[object], None] | None = None,
                  cancelled: Callable[[], bool] | None = None,
-                 sha: str | None = None, lossy: bool = False) -> tuple[bool, str]:
+                 sha: str | None = None) -> tuple[bool, str]:
     """单 clip 转换：``(是否本次新转, 失败原因或空串)``。
 
     两段式（见模块文档）：
@@ -2026,9 +1617,6 @@ def convert_clip(webm: Path | str, out_dir: Path | str, *, force: bool = False,
       进不了阶段二（Pillow/ImageMath 缺失）⇒ 丢弃半成品、按失败收口；单帧失败只
       跳过那一帧（日志留痕，帧数不变）。
 
-    - ``lossy`` 是**兼容参数**（改档后一档到底，传什么都不改变产物）：构建期 CLI
-      （``tools/convert_frameseq.py``）仍在按目录传它，那个文件不在本批改动范围；
-      同步更新后可连同 ``is_lossy_clip`` 一并删除；
     - 目标必须是「源身份命名的世代目录」（``clip_out_dir`` 的产物）：目录名解析
       不出戳、或戳与当前源 sha256 不符 → 拒绝发布（返回错误，不拉 ffmpeg）；
     - 当前源已有可用世代目录（``is_complete``，含强身份）**且档位相符** →
@@ -2063,7 +1651,6 @@ def convert_clip(webm: Path | str, out_dir: Path | str, *, force: bool = False,
     if not force:
         # 幂等闸门 = 身份/帧数自洽（is_complete 口径）**且**档位相符：只看 is_complete
         # 会让"档位不符"的目录永远列在待转清单里、每次又在这里被跳过（供给永不自洽）。
-        # 改档后"档位不符"就是全部旧世代（无损 / Q80）：它们在这里被判为待重转。
         meta = _complete_meta(target, sha=digest)
         if meta is not None and meta.get("encoder") == ENCODER_DESC:
             return False, ""
@@ -2306,8 +1893,7 @@ def provision_once(videos_dir: Path | str, frameseq_root: Path | str, *,
         root.mkdir(parents=True, exist_ok=True)
     except OSError:
         return report
-    lock = QLockFile(str(root / LOCK_NAME))
-    lock.setStaleLockTime(30000)
+    lock = conversion_lock(root)
     if not lock.tryLock(0):
         report.locked = True
         return report
