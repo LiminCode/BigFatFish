@@ -9,7 +9,8 @@
 | 文件 | 职责 |
 |---|---|
 | `pet/memory_distill.py` | 纯函数：分侧 `classify_side`、清洗 `clean_text` / `is_noise` / `is_human_turn`、打标 `tag_for`、`extract`、`CandidateStore`（游标 + 候选库）、配置 `normalize` / `side_settings`、提示词模板 |
-| `pet/memory_distill_run.py` | 蒸馏：`is_due`、`select_candidates`、`memory_context`、`parse_array` / `parse_proposals`、`ProposalStore`、`run_once`；目录编码 `encode_project_dir` / `project_dir` |
+| `pet/memory_distill_run.py` | 蒸馏：`is_due`、`select_candidates`、`memory_context`、`parse_output` / `parse_proposals`、`ProposalStore`、`run_once`；目录编码 `encode_project_dir` / `project_dir` |
+| `pet/json_store.py` | 条目库、提案库和会话看板的记号怎么读写：读不了 / 看不懂就抛 `StoreUnreadable`（看不懂的另存一份 `.corrupt-*`），绝不当成空的 |
 | `pet/memory_distill_sink.py` | 个人侧落盘：`EntriesStore`、受管块 `render_block` / `splice_block` / `write_claude_md`、项目 memory 文件与索引、知识库那篇 |
 | `pet/memory_distill_wsl.py` | 要进 WSL 才能做的事：`default_distro_running`、`list_transcripts`、`claude_command` / `make_complete`、WSL 里的 `memory_context` |
 | `pet/memory_distill_wsl_sink.py` | 公司侧落盘：经 `wsl.exe` 的 `read_text` / `write_text` / `remove`、`apply_proposal`（失败回滚条目库） |
@@ -60,8 +61,9 @@ flowchart TD
 - **绝不 stat UNC**（`Path.exists()` 在发行版没起来时卡几秒甚至报权限错）。所以 WSL 文件的游标键是 `wsl:<相对路径>`，
   只凭清单判断去留：这一轮列过清单且清单里没有它才删；没列 / 没问到（`list_transcripts` 返回 `None`）时原样保留。
 - WSL 来的文件**整份强制公司侧**，不逐条看 cwd：缺 cwd 的记录否则会落到个人侧、之后被发给个人 key。
-- 定时那趟先问 `wsl -l -v`（不会拉起发行版），默认发行版没在跑就跳过；手动「现在抽取」一定去。WSL 那半失败不影响
-  Windows 这半。只扫默认发行版。
+- **定时做的事绝不叫醒发行版**：先问 `wsl -l -v`（不会拉起它），默认发行版没在跑就跳过抽取、也不去问 `~/.claude` 在哪；
+  到点的公司侧总结同样跳过，不算试过一次，之后每小时再看，页面上写明在等什么。手动点的一定去。WSL 那半失败不影响 Windows 这半。
+  只扫默认发行版。
 - 放弃了什么：WSL 文件只在大小变了时验指纹，被重写成恰好同样大小认不出来（transcript 只追加，可以接受）。
 
 ### 候选库
@@ -82,35 +84,42 @@ flowchart TD
   **`--no-session-persistence` 不能去掉**：否则这次调用在 WSL 留一份 transcript，「用户消息」就是整份提示词，
   下一轮抽取会把 150 条候选原话当成「我说过的话」抽回来。模型名 / 强度会拼进 shell，必须先过
   `work_briefing.normalize_model` / `normalize_effort`。现有记忆也在 WSL 里读（一次 `wsl.exe`）。
-- 送什么：上次蒸馏之后本侧的候选，最多 150 条（超了先丢「任务」再丢最老的）+ 全局 `CLAUDE.md` 全文 + 已落盘条目 +
-  涉及项目的 `MEMORY.md` 索引 + 拒过的标题。**超预算被丢的候选不会再送**（游标推到最新一条的时间）。
+- 送什么：上次蒸馏之后本侧的候选，最多 150 条（超了先丢「任务」再丢最老的）+ 全局 `CLAUDE.md` 和涉及项目的 `MEMORY.md` 索引
+  （每个文件最多送开头 4000 字）+ 已落盘条目 + 拒过的标题。**超预算被丢的候选不会再送**。候选标的项目是仓库（worktree 归主仓库）。
+- **哪些送过了**：状态里记最新一条的时间（`last_candidate_time`）和最近 30 天内送过的候选 id（`seen_ids`）。时间更新的一定送；
+  更早、但不在 id 表里的也送——那是晚抽到的（WSL 当时没在跑），只看时间就永远漏掉了。
 - `MAX_TOKENS=32000`、超时 300 s：high 强度下 16000 个输出 token 几乎全花在思考上，正文在第 6 项中间断掉过。
 - **输出到顶**（`stop_reason=max_tokens`）：留下已完整的项，结果标 `truncated`，游标只推到这批的一半，后一半下次重送。
 - **单项 JSON 坏了**（见过字符串里没转义的直引号）：整段解析失败时逐项 `raw_decode`，只丢坏的那一项，`dropped` 记数并显示
   在状态行；这批候选不推游标、下次整批重送**一次**（状态 `dropped_streak`），连着两次都丢就放行。只重送一次是因为同一批
   候选可能稳定诱发同样的坏输出，无限重送会永远卡住。不去猜哪个引号该转义（猜错会改内容）。一项都解不出 = 失败、游标不动。
 - 重送无害的前提：提案按 id（动作 + 作用域 + 项目 + 标题的哈希）去重。
-- 定时：`is_due` = 过了 `daily_at`、今天没做过、失败后歇 20 分钟、一天最多 3 次。检查挂在每小时一次的 `check()` 上，
-  所以实际触发最晚比设定时刻晚一小时。两侧各按各的时刻，可以同时跑。
+- 定时：`is_due` = 过了 `daily_at`、今天没做过、失败后歇 20 分钟、一天最多 3 次。每小时一次的 `check()` 先抽取，**抽完再看到没到点**
+  （总结要用刚抽到的），所以实际触发最晚比设定时刻晚一小时。两侧各按各的时刻，可以同时跑。
 
 ### 提案与审核
 
 - 提案是 JSON 数组的项：`add` / `change` / `retire` × `global` / `project`，带一句话、为什么、怎么用、原话证据、`replaces`。
   字段不合法的项直接丢（不算 `dropped`）；模型写的项目名对回候选里的完整路径。
-- **全人工审核，没有任何自动接受**；要改成自动时先提醒用户。接受 / 拒绝（标题进「别再提」）/ 跳过（下次还在）；
+- **全人工审核，没有任何自动接受**；要改成自动时先提醒用户。接受 / 拒绝（标题进「别再提」）/ 跳过（先收起来，这一侧下次总结时放回待审）；
   一句话 / 为什么 / 怎么用可改后再接受。
 - `change` / `retire` 按 `replaces or title` 在条目库里找旧条目。审核时改了标题而模型没写 `replaces`，`review()` 先把原标题记进
   `replaces` 再覆盖标题——这个信息只在标题被覆盖之前还在，所以修在服务层而不是落盘层。
 - 蒸馏只管自己写进去的条目：`retire` 指向手写的记忆 → 报错并留在待审；`change` 找不到旧条目 → 按新增处理，不改手写文件。
-- 落盘报错的提案状态回到待审，页面看得到原因。
+- 落盘报错的提案状态回到待审，条目库退回原样，页面看得到原因；再接受一次不会多出一条（条目 id = 提案 id，同 id 换掉）。
+- 正在改的那条提案，后台做完别的事（每小时的抽取、上一条的推送）时表单不重填；页面关着时不重摆，再打开时才刷新。
 
 ### 落盘
 
 - **条目库是唯一真相**：`entries.json`（个人侧）/ `entries-work.json`（公司侧）。受管块和知识库那篇都从它整体渲染，
   所以 `change` / `retire` 是真的改掉旧内容。两份必须分开：公司侧条目混进 `entries.json` 就会被渲染进个人侧文件。
+- **读不了的库不当成空的**（`json_store`）：`entries*.json` / `proposals.json` 在、却读不出来或不是认得的样子时，什么都不写（写了就是
+  拿空的盖掉它），另存一份 `<文件名>.corrupt-<时间>`，接受 / 总结当场停下，页面上说是哪个文件。
 - **`~/.claude/CLAUDE.md` 受管块**：起止标记 `<!-- big-fat-fish:memory-distill:start/end -->`，`splice_block` 原位替换，
-  找不到就追加到末尾；**块外逐字不动**；改前整文件备份到 `memory-distill/backups/CLAUDE.md.<时间>.bak`
-  （WSL 那份是 `CLAUDE.md.wsl.<时间>.bak`，也放本机）；内容没变不写。`backups/` 目前不清理。
+  找不到就追加到末尾；**块外逐字节不动**（换行也照文件原来的）；标记不成对、顺序不对或不止一对时**不猜**：拒写、报出来，由用户自己删掉
+  多余的那行再接受。条目正文里的 `<!--` 会被拆开，写不出第二对标记。不是 UTF-8 的文件不碰。改前整文件备份到 `memory-distill/backups/CLAUDE.md.<时间>.bak`
+  （WSL 那份是 `CLAUDE.md.wsl.<时间>.bak`，也放本机）；内容没变不写（块里的时间是最近一次改条目的时间，不是写的时间）。
+  `backups/` 目前不清理。
 - **项目 memory**：`~/.claude/projects/<编码>/memory/distill-<id>.md`（和手写记忆同一种 frontmatter）+ `MEMORY.md` 一行索引；
   只动 `distill-` 开头的文件和对应索引行。worktree（`<仓库>/.claude/worktrees/<名>`）的会话归主仓库。
 - **知识库镜像**（可关）：个人侧在个人知识库仓库里整篇重生成一篇笔记（`sink.VAULT_NOTE`），走 `personal_vault.sync_path`
@@ -121,9 +130,10 @@ flowchart TD
   发行版没起来时共享会卡；`wsl.exe` 的标准输入 / 输出实测逐字节保真。写 = 同目录临时文件 → `chmod --reference` → `mv`。
 - 公司侧的保险：路径白名单（只许 `$HOME/.claude/` 之下、限定字符、无 `..`——提案里的 `project` 来自模型输出）；读分清
   「不存在」（空串）与「问不到」（`None`，不能当空文件写回去）；读结果里有替代字符就拒收（`run_wsl` 解码会替换非法字节，
-  写回去就改了原文）；任一步失败把条目库退回（否则重试会多出重复条目），已写成的文件不回滚（下次整块重写）。
+  写回去就改了原文）；任一步失败把条目库退回（否则重试会多出重复条目），已写成的文件不回滚（下次整块重写）；几条接受排队一条一条做（同一把锁），
+  不会互相盖掉。
 - 个人侧接受在 GUI 线程写文件（约 14 ms），推送另起线程；公司侧接受要 2–3 次 `wsl.exe`，放后台线程，`review()` 立刻返回
-  `None`，结果从 `reviewed` 信号来。公司侧接受不碰个人侧的 `CLAUDE.md` / 项目 memory / 知识库 / Token。
+  `None`，结果从 `reviewed` 信号来。推送途中又接受了一条，推完再推一次。公司侧接受不碰个人侧的 `CLAUDE.md` / 项目 memory / 知识库 / Token。
 
 ### 后台任务与信号
 
@@ -182,7 +192,10 @@ flowchart TD
 | 状态行写「丢了 N 项」 | 模型某项 JSON 不合法；这批会重送一次，不用处理 |
 | 接受时报「没找到要作废 / 修改的条目」 | 提案指向的不是蒸馏写的条目（手写记忆），或 `replaces` 对不上条目库里的标题 |
 | 公司侧接受后镜像没推上去、原因是空的 | 知识库副本里有已跟踪文件的未提交修改，`pull --rebase` 拒绝；同步命令只并了最后一条 git 的 stderr。见 [公司侧](work-assistant.md) |
-| 流程页 WSL 入口灰着 | `wslpath` 没问到（没装 WSL / 发行版起不来）；开窗时 `probe_wsl()` 只问一次 |
+| 流程页 WSL 入口灰着 | `wslpath` 没问到（没装 WSL / 发行版起不来）；没问到的，再打开流程页会再问一次 |
+| 接受时报「大肥鱼那一段的起止标记不成对」 | `CLAUDE.md` 里起止标记被改过。文件没动；把多余的那行标记删掉（或整块删掉），再接受一次就会重写整块 |
+| 页面上说条目库 / 提案库读不了 | 文件坏了或被占着。坏了的已另存 `.corrupt-*`：修好原文件，或删掉它从空的开始（受管块会在下次接受时按新的条目库重写） |
+| 到点了公司侧没总结 | 发行版没在跑（页面上会写）；它起来后一小时内会做，也可以手动点 |
 | 「用 VS Code 打开」WSL 目录没反应 | 必须在 WSL 里跑 `code .`；Windows 侧 `code --remote wsl+<发行版> <路径>` 返回 0 却不开窗 |
 | 切英文后流程页还有中文 | 看到的是切换前缓存的窗口；候选原话和提案标题是数据本身的语言，不翻 |
 | 待审里有内容相近的公司侧提案 | 同一批候选被蒸馏了两次（游标被退回或重送），措辞不同所以没去重 |

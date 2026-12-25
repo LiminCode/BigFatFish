@@ -17,6 +17,7 @@ from collections import deque
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest
 from PySide6.QtCore import QObject, QPointF, QRect, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
@@ -917,7 +918,7 @@ def test_clamp_into_bounds_respects_body_box(monkeypatch):
     bounds = QRect(0, 0, 800, 600)
     c = BehaviorController(bounds, rng=ScriptedRng())
 
-    c._clamp_into_bounds(sprite)
+    c.tick([sprite], 0.016)
 
     assert sprite.pos == QPointF(600, 435)       # 合法贴边位不被拉回
     assert sprite.rect().right() > bounds.right()  # 画布透明边允许越界
@@ -933,9 +934,24 @@ def test_clamp_into_bounds_body_box_pulls_back_only_overflow(monkeypatch):
     bounds = QRect(0, 0, 800, 600)
     c = BehaviorController(bounds, rng=ScriptedRng())
 
-    c._clamp_into_bounds(sprite)
+    c.tick([sprite], 0.016)
 
     assert sprite.pos == QPointF(600, 435)       # 钳到身体框贴边即停
+
+
+def test_still_sprite_is_pulled_back_when_its_bounds_shrink():
+    """鱼没动、边界变了（分辨率 / 任务栏变化）：照样拉回界内。"""
+    lib = _make_library()
+    sprite = _make_sprite(lib, pos=(600, 400))
+    c = BehaviorController(QRect(0, 0, 1000, 1000), rng=ScriptedRng())
+    for _ in range(3):
+        c.tick([sprite], 0.016)
+    before = QPointF(sprite.pos)
+
+    c.bounds = QRect(0, 0, 500, 1000)
+    c.tick([sprite], 0.016)
+
+    assert before == QPointF(600, 400) and sprite.pos.x() == 500 - sprite.rect().width()
 
 
 # ---------------------------------------------------------------- D9：acts 随机动作池
@@ -994,6 +1010,35 @@ def test_prediction_made_in_lead_and_consumed():
     _run(c, sprite, 0.5)                            # 播完 → 消费
     assert st.predictor.counts["hit"] == 1
     assert c.state_of(sprite) == "acts"            # 0.5 ∈ acts 桶（预测产物）
+
+
+@pytest.mark.parametrize("first_call", [
+    lambda c, sprite: c.hold(sprite, ["act1"]) and not c.hold(sprite, ()),
+    lambda c, sprite: c.play_once(sprite, "act1"),
+    lambda c, sprite: c.on_sprite_clicked(sprite),
+    lambda c, sprite: c.play_move_once(sprite, "walk"),
+], ids=["hold", "play_once", "click", "play_move_once"])
+def test_prediction_works_when_the_first_call_is_not_a_tick(first_call):
+    """会话小鱼一生出来就 hold，之后才有第一个 tick：回到掷骰链后同样要提前预热下一段。"""
+    lib = _library_with_acts()
+    sprite = _make_sprite(lib)
+    c = BehaviorController(BOUNDS, rng=ScriptedRng(rolls=(0.5,) * 50))
+    assert first_call(c, sprite)
+    for _ in range(600):
+        c.tick([sprite], 0.016)
+    counts = c._states[sprite].predictor.counts
+    assert counts["made"] > 0 and counts["hit"] > 0
+
+
+def test_a_held_sprite_does_not_prewarm_clips_it_will_not_play():
+    """保持期间下一段是定好的，不掷骰——按骰子预热只是白解码。"""
+    lib = _library_with_acts()
+    sprite = _make_sprite(lib)
+    c = BehaviorController(BOUNDS, rng=ScriptedRng())
+    c.hold(sprite, ["act1"])
+    for _ in range(200):
+        c.tick([sprite], 0.016)
+    assert c._states[sprite].predictor.counts["made"] == 0
 
 
 def test_prediction_invalidated_by_intervening_bind():

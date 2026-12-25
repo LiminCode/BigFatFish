@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """会话记忆蒸馏的 Qt 侧服务：定时增量抽取（后台线程）、候选库统计、各个记忆库的入口。
 
-第一期只读不写：抽取 transcript 进本地候选库、给流程页报数字、打开目录 / Obsidian。蒸馏（模型调用）与审核是
-第二期，``daily_at`` 已存在配置里但这里还不用它。阻塞的事（读 transcript、起 wsl.exe 问路径）都在线程里；
-结果经 queued 信号回 GUI 线程。
+每小时一趟（``check``）：先抽取，抽完再看两侧各自到没到每日总结的时刻。还管审核（``review`` 落盘）、两侧知识库镜像的
+推送、流程页上的数字和入口。阻塞的事（读 transcript、调模型、起 wsl.exe、推送）都在线程里；结果经 queued 信号回 GUI 线程。
+定时做的事绝不叫醒没在跑的 WSL 发行版，手动点的可以。
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import logging
 import os
@@ -20,6 +21,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
 from . import claude_hooks
+from . import json_store
 from . import memory_distill as md
 from . import memory_distill_run as run
 from . import memory_distill_sink as sink
@@ -102,7 +104,7 @@ class MemoryDistillService(QObject):
     refreshed = Signal(int)
     changed = Signal()
     failed = Signal(str)
-    distilled = Signal(object, bool)         # RunResult, 手动?（第二期）
+    distilled = Signal(object, bool)         # RunResult, 手动?
     reviewed = Signal(str, object)           # 提案 id, Applied
     synced = Signal(bool, str)               # 知识库镜像推送的结果
     _done = Signal(int, int, str, str, str)  # generation, added, error, wsl_dir, WSL 那半的结果（线程 → GUI）
@@ -137,15 +139,17 @@ class MemoryDistillService(QObject):
         self._distilling: set[str] = set()   # 正在蒸馏的侧（两侧各走各的模型，可以同时跑）
         self._applying: set[str] = set()     # 正在往 WSL 里写的公司侧提案 id
         self._syncing = False
-        self._wsl_dir: str | None = None     # None = 还没问过
+        self._sync_again = False             # 推的过程中又写了一条：推完再推一次
+        self._distill_after_scan = False     # 定时那一趟：抽完再看要不要总结
+        self._work_asleep = False            # 公司侧到点了，但发行版没在跑，没去叫醒它
+        self._wsl_dir: str | None = None     # None = 还不知道（没问过，或那次没问到）
         self._probing_wsl = False
         self.last_error = ""
         self.wsl_scan_state = ""             # 上一趟抽取里 WSL 那半：""（还没抽过）/ ok / asleep / failed / off
-        self.last_refresh_at = ""
-        self.last_run: run.RunResult | None = None
         self.sync_state = ""                 # "" / pushing / pushed / failed
         self.sync_error = ""
         self._work_syncing = False
+        self._work_sync_again = False
         self.work_sync_state = ""            # 公司侧知识库副本那篇的推送：同上四种
         self.work_sync_error = ""
         self._timer = QTimer(self)
@@ -187,20 +191,25 @@ class MemoryDistillService(QObject):
         self._busy = False
         self._distilling.clear()
         self._applying.clear()
-        self._syncing = False
-        self._work_syncing = False
+        self._syncing = self._sync_again = False
+        self._work_syncing = self._work_sync_again = False
+        self._distill_after_scan = False
 
     def check(self) -> None:
-        """定时：开着才自动抽；到了每日时刻就蒸馏一次。"""
+        """定时：开着才做。先抽取，抽完（``_on_done``）再看到没到每日时刻——总结用的是刚抽到的，不是上一小时的。"""
+        if self.settings()["enabled"]:
+            self._distill_after_scan = True
+            self.refresh_now(manual=False)       # 正有一趟在抽：等那一趟抽完
+
+    def _distill_if_due(self) -> None:
         settings = self.settings()
-        if settings["enabled"]:
-            self.refresh_now(manual=False)
         for side in md.SIDES:                # 两侧各有各的时刻（公司侧还有自己的开关）
             if run.is_due(md.side_settings(settings, side), self.distill_state(side), self._now()):
                 self.distill_now(manual=False, side=side)
 
     def probe_wsl(self) -> bool:
-        """开流程页时单独问一次 WSL 里 ``~/.claude`` 在哪（抽取没开的话没人会顺便问）。问过 / 正在问就不再问。"""
+        """开流程页时单独问一次 WSL 里 ``~/.claude`` 在哪（抽取没开的话没人会顺便问）。已经知道 / 正在问就不再问；
+        上次没问到（发行版冷启动超时之类）的再问一次。"""
         if self._wsl_dir is not None or self._probing_wsl:
             return False
         self._probing_wsl = True
@@ -221,7 +230,7 @@ class MemoryDistillService(QObject):
 
     def _on_wsl_done(self, wsl_dir: str) -> None:
         self._probing_wsl = False
-        self._wsl_dir = wsl_dir
+        self._wsl_dir = wsl_dir or None
         self.changed.emit()                  # 入口按钮按新路径重摆
 
     # ---------------------------------------------------------- 抽取
@@ -256,7 +265,7 @@ class MemoryDistillService(QObject):
                         wsl_state = WSL_OK if remote is not None else WSL_FAILED
                 added = store.refresh(roots, work_roots=work_roots, remote=remote)
                 store.prune()
-                if need_wsl:
+                if need_wsl and (manual or wsl_state == WSL_OK):     # 问这个也会把没在跑的发行版拉起来
                     wsl_dir = wsl_claude_dir(runner)
             except Exception as exc:  # noqa: BLE001 - 报给页面，不让线程静默死掉
                 log.exception("会话记忆蒸馏：抽取失败")
@@ -275,16 +284,17 @@ class MemoryDistillService(QObject):
         self._busy = False
         self.wsl_scan_state = wsl_state
         if wsl_dir != "\0":
-            self._wsl_dir = wsl_dir
+            self._wsl_dir = wsl_dir or None
             self._probing_wsl = False
         self.last_error = error
-        if not error:
-            self.last_refresh_at = self._now().isoformat(timespec="seconds")
         self.changed.emit()                  # 先让页面重摆数字，再报这一次的结果（结果那行不被重摆盖掉）
         if error:
             self.failed.emit(error)
         else:
             self.refreshed.emit(added)
+        if self._distill_after_scan:
+            self._distill_after_scan = False
+            self._distill_if_due()
 
     # ---------------------------------------------------------- 给页面的数字
     def stats(self) -> dict:
@@ -295,22 +305,32 @@ class MemoryDistillService(QObject):
         stats["error"] = self.last_error
         stats["wsl"] = {"state": self.wsl_scan_state if self.settings()["scan_wsl"] else WSL_OFF,
                         "files": int(stats.get("files_remote", 0))}
-        entries = self.entries().load()
         for key, side in (("distill", md.SIDE_PERSONAL), ("distill_work", md.SIDE_WORK)):
             state = self.distill_state(side)
             stats[key] = {"busy": side in self._distilling, "last_run_at": state.get("last_run_at", ""),
                           "last_error": state.get("last_error", ""), "last_result": state.get("last_result") or {},
-                          "attempts": int(state.get("attempts") or 0)}
-        stats["proposals"] = self.proposals().counts()
-        for key, items in (("entries", entries), ("entries_work", self.entries(md.SIDE_WORK).load())):
+                          "attempts": int(state.get("attempts") or 0), "asleep": side == md.SIDE_WORK and self._work_asleep}
+        unreadable: list[str] = []
+
+        def read(load: Callable, default):
+            try:
+                return load()
+            except json_store.StoreUnreadable as exc:
+                unreadable.append(str(exc))
+                return default
+
+        stats["proposals"] = read(self.proposals().counts, {})
+        for key, side in (("entries", md.SIDE_PERSONAL), ("entries_work", md.SIDE_WORK)):
+            items = read(self.entries(side).load, [])
             stats[key] = {"global": sum(1 for e in items if not e.retired and e.scope == "global"),
                           "project": sum(1 for e in items if not e.retired and e.scope == "project"),
                           "retired": sum(1 for e in items if e.retired)}
+        stats["store_error"] = " ".join(unreadable)      # 条目库 / 提案库读不了：页面上说出来，数字按空的显示
         stats["vault"] = {"state": self.sync_state, "error": self.sync_error, "dir": self.vault_dir()}
         stats["vault_work"] = {"state": self.work_sync_state, "error": self.work_sync_error, "dir": self.work_vault_dir()}
         return stats
 
-    # ---------------------------------------------------------- 蒸馏（第二期）
+    # ---------------------------------------------------------- 蒸馏
     @property
     def root(self) -> Path:
         return md.store_root(self._config.dir)
@@ -320,6 +340,13 @@ class MemoryDistillService(QObject):
 
     def proposals(self) -> run.ProposalStore:
         return run.ProposalStore(self.root)
+
+    def pending(self) -> list[run.Proposal]:
+        """待审的提案；提案库读不了时是空的（原因在 ``stats()["store_error"]``）。"""
+        try:
+            return self.proposals().pending()
+        except json_store.StoreUnreadable:
+            return []
 
     def entries(self, side: str = md.SIDE_PERSONAL) -> sink.EntriesStore:
         return sink.EntriesStore(self.root, side)
@@ -356,22 +383,18 @@ class MemoryDistillService(QObject):
         """把上次之后这一侧的候选交给模型，提案进提案库。后台线程；这一侧忙着不叠加。
 
         两侧走的路完全分开：个人侧用「AI 对话」里的服务商（个人 key）；公司侧只经 ``wsl.exe`` 交给 WSL 里登录着
-        公司账号的 Claude Code，现有记忆也读 WSL 那份——公司会话的原话、公司侧的记忆与拒过的标题都不进个人 key。"""
+        公司账号的 Claude Code，现有记忆也读 WSL 那份——公司会话的原话、公司侧的记忆与拒过的标题都不进个人 key。
+        定时的公司侧总结遇到发行版没在跑就不做、也不算试过一次：之后每小时那趟再看，直到它起来。"""
         if side in self._distilling:
             return False
         now = self._now()
         settings = md.side_settings(self.settings(), side)
         state = self.distill_state(side)
         root, home = self.root, self._home
-        provider, memory_fn = None, None
-        entries_text = "\n".join(f"- [{e.scope}{' ' + e.project if e.project else ''}] {e.title} — {e.how or e.why}"
-                                 for e in self.entries(side).active())      # 只带这一侧已落盘的条目
+        provider = None
+        runner = self._wsl_runner
         if side == md.SIDE_WORK:
-            runner = self._wsl_runner
             complete = mdw.make_complete(runner)
-
-            def memory_fn(picked: list[dict]) -> str:
-                return mdw.memory_context(picked, runner=runner, entries_text=entries_text)
         else:
             try:
                 provider = self._resolve_provider()
@@ -380,24 +403,37 @@ class MemoryDistillService(QObject):
                 result = run.RunResult(error=str(exc) or type(exc).__name__, run_at=now.isoformat(timespec="seconds"),
                                        side=side)
                 run.save_state(root, {**run.mark_attempt(state, now), "last_error": result.error}, side)
-                self.last_run = result
                 self.distilled.emit(result, manual)
                 self.changed.emit()
                 return False
         self._distilling.add(side)
         generation = self._generation
-        rows = self.store.read_all()
-        store = self.proposals()
+        candidates, store, entries = self.store, self.proposals(), self.entries(side)
+
+        def attempt() -> run.RunResult | None:
+            if side == md.SIDE_WORK and not manual and not mdw.default_distro_running(runner):
+                return None
+            entries_text = "\n".join(f"- [{e.scope}{' ' + e.project if e.project else ''}] {e.title} — {e.how or e.why}"
+                                     for e in entries.active())      # 只带这一侧已落盘的条目
+
+            def work_memory(picked: list[dict]) -> str:
+                return mdw.memory_context(picked, runner=runner, entries_text=entries_text)
+
+            result, new_state = run.run_once(now, settings, candidates.read_all(), state, provider, store=store,
+                                             complete=complete, home=home, entries_text=entries_text, side=side,
+                                             memory_fn=work_memory if side == md.SIDE_WORK else None)
+            run.save_state(root, new_state, side)
+            return result
 
         def work() -> None:
             try:
-                result, new_state = run.run_once(now, settings, rows, state, provider, store=store, complete=complete,
-                                                 home=home, entries_text=entries_text, side=side, memory_fn=memory_fn)
-                run.save_state(root, new_state, side)
+                result = attempt()
             except Exception as exc:  # noqa: BLE001 - 不让线程静默死掉
                 log.exception("会话记忆蒸馏：蒸馏失败")
-                result = run.RunResult(error=f"{type(exc).__name__}: {exc}", run_at=now.isoformat(timespec="seconds"),
-                                       side=side)
+                reason = str(exc) if isinstance(exc, json_store.StoreUnreadable) else f"{type(exc).__name__}: {exc}"
+                result = run.RunResult(error=reason, run_at=now.isoformat(timespec="seconds"), side=side)
+                with contextlib.suppress(OSError):       # 也算试过一次：不然每小时都从头再来
+                    run.save_state(root, {**run.mark_attempt(state, now), "last_error": reason}, side)
             try:
                 self._distill_done.emit(generation, result, manual, side)
             except RuntimeError:
@@ -411,9 +447,11 @@ class MemoryDistillService(QObject):
         if generation != self._generation:
             return
         self._distilling.discard(side)
-        self.last_run = result
+        if side == md.SIDE_WORK:
+            self._work_asleep = result is None
         self.changed.emit()                  # 先重摆数字（会清状态行），再报这一次的结果
-        self.distilled.emit(result, manual)
+        if result is not None:
+            self.distilled.emit(result, manual)
 
     def review(self, pid: str, status: str, *, title: str | None = None, why: str | None = None,
                how: str | None = None) -> sink.Applied | None:
@@ -422,7 +460,10 @@ class MemoryDistillService(QObject):
         公司侧的提案接受后落在 WSL 里，要起几次 wsl.exe（发行版冷启动要几秒）：放后台线程，这里立刻返回 None，
         结果从 ``reviewed`` 信号回来。两侧的落点完全分开——公司侧不碰个人侧的 CLAUDE.md / 项目 memory / 知识库。"""
         store = self.proposals()
-        proposal = store.get(pid)
+        try:
+            proposal = store.get(pid)
+        except json_store.StoreUnreadable as exc:
+            return self._not_reviewed(pid, exc)
         if proposal is None or status not in run.STATUSES or pid in self._applying:
             return None
         if title is not None and title.strip():
@@ -449,11 +490,20 @@ class MemoryDistillService(QObject):
             proposal.applied = applied.to_dict()
             if applied.error:
                 proposal.status = run.STATUS_PENDING       # 没落成就还留在待审里
-        store.update(proposal)
+        try:
+            store.update(proposal)
+        except OSError as exc:                         # 条目已经落了、只是没记上「已接受」：留在待审里，再接受一次按 id 换掉
+            return self._not_reviewed(pid, exc)
         if applied is not None and applied.vault_written:
             self.sync_vault()
         self.reviewed.emit(pid, applied)
         self.changed.emit()
+        return applied
+
+    def _not_reviewed(self, pid: str, exc: OSError) -> sink.Applied:
+        applied = sink.Applied(error=str(exc))
+        self.changed.emit()
+        self.reviewed.emit(pid, applied)
         return applied
 
     def _apply_work(self, proposal: run.Proposal, now: dt.datetime) -> None:
@@ -483,7 +533,11 @@ class MemoryDistillService(QObject):
         self._applying.discard(proposal.id)
         proposal.applied = applied.to_dict()
         proposal.status = run.STATUS_PENDING if applied.error else run.STATUS_ACCEPTED
-        self.proposals().update(proposal)
+        try:
+            self.proposals().update(proposal)
+        except OSError as exc:
+            self._not_reviewed(proposal.id, exc)
+            return
         self.reviewed.emit(proposal.id, applied)
         self.changed.emit()
         if applied.vault_written:
@@ -493,6 +547,7 @@ class MemoryDistillService(QObject):
         """把公司侧知识库副本里那篇 commit + push：git 在 WSL 里跑（SSH 密钥、公司 GitHub 登录只在那边），
         只提交 ``memory/``。后台线程；和工作笔记共用一把锁。提交说明只写时间，不写条目内容。"""
         if self._work_syncing:
+            self._work_sync_again = True
             return False
         repo_dir = self.work_vault_dir()
         if not repo_dir or not Path(repo_dir).is_dir():
@@ -522,12 +577,16 @@ class MemoryDistillService(QObject):
         self._work_syncing = False
         self.work_sync_state = "pushed" if ok else "failed"
         self.work_sync_error = "" if ok else wn.describe_sync_failure(out)
+        again, self._work_sync_again = self._work_sync_again, False
+        if again:
+            self.sync_work_vault()
         self.synced.emit(ok, self.work_sync_error)
         self.changed.emit()
 
     def sync_vault(self) -> bool:
         """把知识库里那篇 commit + push（后台线程）。"""
         if self._syncing:
+            self._sync_again = True
             return False
         repo_dir = self.vault_dir()
         if not repo_dir or not Path(repo_dir).is_dir():
@@ -551,9 +610,14 @@ class MemoryDistillService(QObject):
         return True
 
     def _on_sync_done(self, generation: int, ok: bool, reason: str) -> None:
+        if generation != self._generation:
+            return
         self._syncing = False
         self.sync_state = "pushed" if ok else "failed"
         self.sync_error = "" if ok else reason
+        again, self._sync_again = self._sync_again, False
+        if again:
+            self.sync_vault()
         self.synced.emit(ok, reason)
         self.changed.emit()
 

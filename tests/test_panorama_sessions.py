@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import json
 import os
 import re
@@ -17,7 +18,8 @@ import pytest
 from PySide6.QtQml import QJSEngine
 from PySide6.QtWidgets import QApplication
 
-from pet import claude_session_jump, i18n
+from pet import claude_session_jump, i18n, session_reopen
+from pet.claude_session_jump import JumpResult
 from pet import session_board as sb
 from pet.panorama import actions, render, sessions
 from tests.test_panorama_page import FAKE_BROWSER, FAKE_DOM, _evaluate
@@ -250,6 +252,17 @@ def test_done_sticks_for_a_conversation_whose_transcript_sits_in_two_project_fol
     assert scanner.row((WIN, SID[0]))["last_prompt"] == "clean up merged worktrees"
 
 
+def test_an_unreadable_mark_file_is_reported_and_left_alone(board, tmp_path):
+    act, store, _scanner, log = board
+    path = tmp_path / sb.BOARD_FILE
+    path.write_bytes(b'{"sessions": [')
+    store.load()
+    for body in ({"op": "done", "keys": [f"{WSL}:{SID[0]}"]}, {"op": "note", "key": f"{WSL}:{SID[0]}", "text": "x"}):
+        assert act(body) == {"op": body["op"], "state": "unreadable"}
+    sessions.settle_decisions(lambda: store)([], [], [WSL])
+    assert path.read_bytes() == b'{"sessions": [' and log["dismissed"] == [] and log["after"] == 0
+
+
 def test_note_jump_rescan_and_refresh(board):
     act, store, scanner, log = board
     a = f"{WSL}:{SID[0]}"
@@ -335,18 +348,17 @@ def test_bad_requests_are_refused_before_anything_changes(board, tmp_path):
 # ───────────────────────── 「打开」 ─────────────────────────
 
 def _opener(log, *, pets=None, fish_actions=None):
-    def terminal_argv(entry):
-        log.append(("argv", entry.agent, entry.cwd))
-        return ["wt", "-d", entry.cwd]
+    def terminal_argv(detail):
+        log.append(("argv", detail.agent, detail.cwd))
+        return ["wt", "-d", detail.cwd]
 
-    class _Result:
-        ok = True
-
-    return sessions.opener(lambda: pets, lambda: fish_actions,
-                           find_workspace=lambda sid, **kw: log.append(("find", sid, kw)) or {"label": "multi", "target": "/w/m.code-workspace"},
-                           resume_vscode=lambda detail: log.append(("vscode", detail.session_id, detail.cwd, dict(detail.extra))) or _Result(),
-                           raise_desktop=lambda: log.append(("desktop",)), terminal_argv=terminal_argv,
-                           popen=lambda argv: log.append(("popen", argv)) or True, spawn=lambda work: work())
+    reopen = functools.partial(
+        session_reopen.reopen,
+        find_workspace=lambda sid, **kw: log.append(("find", sid, kw)) or {"label": "multi", "target": "/w/m.code-workspace"},
+        resume_vscode=lambda detail: log.append(("vscode", detail.session_id, detail.cwd, dict(detail.extra))) or JumpResult(True, ""),
+        raise_app=lambda: log.append(("desktop",)) or JumpResult(True, ""), terminal_argv=terminal_argv,
+        start=lambda argv: log.append(("popen", argv)) or True)
+    return sessions.opener(lambda: pets, lambda: fish_actions, reopen=reopen, spawn=lambda work: work())
 
 
 def test_a_session_the_fish_layer_knows_goes_through_its_own_jump():
@@ -685,7 +697,7 @@ def test_hierarchy_and_colour_topics_wear_a_stable_tone_and_the_prompt_is_labell
     strings = json.loads(render.report_payload(report, page="sessions"))["strings"]
     script = (render.bundle(render.SESSIONS_MODULES).split("(function () {\n  if (typeof document")[0] +
               f"\nvar S = {json.dumps(strings)}, row = {json.dumps(row)};"
-              "\nvar names = ['PROJ-12', 'BigFatFish', 'limin', 'oncall', 'ath-core', 'gateway', 'license', 'probe'];"
+              "\nvar names = ['PROJ-12', 'BigFatFish', 'alice', 'oncall', 'api-core', 'gateway', 'license', 'probe'];"
               "\nreturn JSON.stringify({html: rowHtml(row, S, {now: 0}), tone: topicTone(row.topic), again: topicTone(row.topic),"
               " tones: names.map(topicTone), blank: topicTone('')});")
     out = _evaluate(engine, script)

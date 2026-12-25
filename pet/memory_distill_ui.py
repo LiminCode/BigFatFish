@@ -4,9 +4,8 @@
 用户 2026-10-30 要的：一个单独页面，有功能说明和流程图、每个 Claude 环境的记忆库快捷入口、Obsidian 入口、
 「现在总结」入口、统计入口，设置也要看得见，原始候选库要有链接并注明（本地、不进 git、保留 N 天）。
 
-三页：「流程」（说明 + 六格流程图 + 入口磁贴 + 当前设置）、「候选」（最近抽到的原话，点一条看前后文）、
-「统计」。流程图六格里前三格是第一期（会话 → 抽取 → 候选库），后三格（蒸馏 → 审核 → 落盘）标「第二期」，
-数字在格子里实时写。点格子就打开它对应的目录。文案全部走 ``i18n.t``。
+四页：「流程」（说明 + 六格流程图 + 入口磁贴 + 当前设置）、「候选」（最近抽到的原话，点一条看前后文）、「提案」（逐条
+审核）、「统计」。流程图六格：会话 → 抽取 → 候选库 → 蒸馏 → 审核 → 落盘，数字在格子里实时写。点格子就打开它对应的目录。文案全部走 ``i18n.t``。
 """
 from __future__ import annotations
 
@@ -137,7 +136,7 @@ def _when(stamp: str, fmt: str = "%m-%d %H:%M") -> str:
 
 
 def stage_values(stats: dict) -> dict[str, str]:
-    """每格写什么数字：第一期三格来自候选库统计；第二期三格写「第二期」。"""
+    """每格写什么数字。"""
     today, total = int(stats.get("today", 0)), int(stats.get("total", 0))
     by_tag = stats.get("by_tag") or {}
     return {
@@ -191,10 +190,13 @@ def _sink_value(stats: dict) -> str:
 
 def run_lines(stats: dict) -> str:
     """提案页顶上：个人侧一行；公司侧跑过（或正在跑、失败过）就再多一行，前面写明「公司侧」。"""
-    lines = [run_line(stats)]
+    lines = [str(stats["store_error"])] if stats.get("store_error") else []
+    lines.append(run_line(stats))
     work = stats.get("distill_work") or {}
     if work.get("busy") or work.get("last_error") or work.get("last_run_at"):
         lines.append(t("distill.work.prefix") + run_line(stats, "distill_work"))
+    if work.get("asleep"):
+        lines.append(t("distill.work.prefix") + t("distill.work.asleep"))
     return "\n".join(lines)
 
 
@@ -229,7 +231,7 @@ def dropped_note(dropped: int, resend: bool) -> str:
 def proposal_label(item: run.Proposal) -> str:
     """提案列表里的一行。公司侧的前面标「公司」（它接受后写进 WSL，不是这台 Windows 的 CLAUDE.md）。"""
     scope = t("distill.scope.global") if item.scope == "global" else md.posix_home_label(item.project) or t("distill.scope.project")
-    side = f"{t(SIDE_KEYS[md.SIDE_WORK])} · " if getattr(item, "side", md.SIDE_PERSONAL) == md.SIDE_WORK else ""
+    side = f"{t(SIDE_KEYS[md.SIDE_WORK])} · " if item.side == md.SIDE_WORK else ""
     return f"{side}{t(f'distill.action.{item.action}')} · {scope} · {item.title}"
 
 
@@ -733,7 +735,7 @@ class MemoryDistillWindow(QWidget):
         stats.setContentsMargins(0, 8, 0, 0)
         stats.addWidget(self.stats_body, 1)
 
-        # ---- 提案页（第二期）：左边待审列表，右边可改的标题 / 为什么 / 怎么用 + 证据 + 接受 / 拒 / 跳过
+        # ---- 提案页：左边待审列表，右边可改的标题 / 为什么 / 怎么用 + 证据 + 接受 / 拒 / 跳过
         self.run_label = QLabel("", self)
         self.run_label.setObjectName("distillHead")
         self.run_label.setWordWrap(True)
@@ -853,7 +855,9 @@ class MemoryDistillWindow(QWidget):
         self.distill_btn.setEnabled(not (stats.get("distill") or {}).get("busy"))
         self.distill_work_btn.setEnabled(not (stats.get("distill_work") or {}).get("busy"))
         self.refresh_btn.setEnabled(not stats.get("busy"))
-        if stats.get("error"):
+        if stats.get("store_error"):
+            self.status_label.setText(str(stats["store_error"]))
+        elif stats.get("error"):
             self.status_label.setText(t("distill.status.error", error=str(stats["error"])[-160:]))
         elif stats.get("busy"):
             self.status_label.setText(t("distill.status.busy"))
@@ -875,6 +879,9 @@ class MemoryDistillWindow(QWidget):
                               t("distill.place.vscode_hint"))
 
     def show_candidates(self, rows: list[dict]) -> None:
+        """最近的候选；正看着的那条还在就留在那条上。"""
+        index = self.list.currentRow()
+        current = self._rows[index].get("id") if 0 <= index < len(self._rows) else None
         self._rows = list(rows)
         self.list.blockSignals(True)
         self.list.clear()
@@ -882,10 +889,12 @@ class MemoryDistillWindow(QWidget):
             item = QListWidgetItem(row_label(row, self._work_roots))
             item.setToolTip(" ".join(str(row.get("text") or "").split())[:300])
             self.list.addItem(item)
+        index = next((i for i, row in enumerate(self._rows) if row.get("id") == current), 0)
+        self.list.setCurrentRow(index)
         self.list.blockSignals(False)
         self.candidates_caption.setText(t("distill.candidates.caption", n=len(self._rows)))
         if self._rows:
-            self.list.setCurrentRow(0)
+            self._show_row(index)
         else:
             self.detail.setPlainText(t("distill.candidates.empty"))
 
@@ -904,20 +913,20 @@ class MemoryDistillWindow(QWidget):
             self.detail.setHtml(detail_html(self._rows[index], self._colors, self._work_roots))
 
     def show_proposals(self, items: list) -> None:
-        """待审的提案，新一轮的在前。"""
+        """待审的提案，新一轮的在前。正在改的那条还在就不重填表单：后台做完一件事（每小时的抽取、上一条的推送）也会走到
+        这里，重填会把打到一半的字换回原文。"""
         current = self.current_proposal_id()
         self._proposals = list(items)
         self.proposal_list.blockSignals(True)
         self.proposal_list.clear()
         for item in self._proposals:
             self.proposal_list.addItem(QListWidgetItem(proposal_label(item)))
+        kept = next((i for i, p in enumerate(self._proposals) if p.id == current), -1)
+        index = max(kept, 0) if self._proposals else -1
+        self.proposal_list.setCurrentRow(index)
         self.proposal_list.blockSignals(False)
-        index = next((i for i, p in enumerate(self._proposals) if p.id == current), 0)
-        if self._proposals:
-            self.proposal_list.setCurrentRow(index)
+        if kept < 0:
             self._show_proposal(index)
-        else:
-            self._show_proposal(-1)
         if self.tabs.count() > 2:
             self.tabs.setTabText(2, t("distill.tab.proposals_n", n=len(self._proposals)) if self._proposals else t("distill.tab.proposals"))
 
@@ -938,7 +947,7 @@ class MemoryDistillWindow(QWidget):
             return
         item = self._proposals[index]
         where = t("distill.scope.global") if item.scope == "global" else item.project or t("distill.scope.project")
-        side = t("distill.proposal.work_side") if getattr(item, "side", md.SIDE_PERSONAL) == md.SIDE_WORK else ""
+        side = t("distill.proposal.work_side") if item.side == md.SIDE_WORK else ""
         self.proposal_head.setText(side + t("distill.proposal.head", action=t(f"distill.action.{item.action}"), where=where,
                                      kind=item.type, when=_when(item.run_at or "", "%m-%d %H:%M"))
                                    + (f"  ·  {t('distill.proposal.replaces', title=item.replaces)}" if item.replaces else ""))
@@ -978,7 +987,7 @@ class MemoryDistillController(QObject):
         self.service = service
         self.window: MemoryDistillWindow | None = None
         self._window_language = ""              # 窗口是用哪种语言建的：切了语言就重建（文案在构造时定死）
-        service.changed.connect(self._refresh_window)
+        service.changed.connect(self._on_changed)
         service.refreshed.connect(self._on_refreshed)
         service.failed.connect(self._on_failed)
         service.distilled.connect(self._on_distilled)
@@ -1048,13 +1057,15 @@ class MemoryDistillController(QObject):
         self.window.activateWindow()
 
     # ---------------------------------------------------------- 回调
+    def _on_changed(self) -> None:
+        if self.window is not None and self.window.isVisible():      # 关着的页面不重摆（要读全部候选）；再打开时会先刷新
+            self._refresh_window()
+
     def _refresh_window(self) -> None:
-        if self.window is None:
-            return
         self.window.show_stats(self.service.stats(), self.service.settings())
         self.window.show_places(self.service.places())
         self.window.show_candidates(self.service.recent())
-        self.window.show_proposals(self.service.proposals().pending())
+        self.window.show_proposals(self.service.pending())
 
     def distill_now(self, side: str = md.SIDE_PERSONAL) -> None:
         if self.service.is_distilling(side):
@@ -1069,12 +1080,12 @@ class MemoryDistillController(QObject):
     def _on_distilled(self, result, manual: bool) -> None:
         if result.ok:
             text = t("distill.run.done", candidates=result.candidates, proposals=result.proposals, added=result.added)
-            if getattr(result, "truncated", False):
+            if result.truncated:
                 text += " " + t("distill.run.truncated")
-            text += dropped_note(getattr(result, "dropped", 0), getattr(result, "resend", False))
+            text += dropped_note(result.dropped, result.resend)
         else:
             text = t("distill.run.error", error=result.error[-160:])
-        prefix = _side_prefix(getattr(result, "side", md.SIDE_PERSONAL))
+        prefix = _side_prefix(result.side)
         if self.window is not None:
             self.window.show_status(prefix + text)
             if manual and result.ok and result.added:
@@ -1091,7 +1102,7 @@ class MemoryDistillController(QObject):
             self.window.show_review_status(t("distill.review.noted"))
         elif applied.error:
             self.window.show_review_status(t("distill.review.failed", error=applied.error[-160:]))
-        elif getattr(applied, "side", md.SIDE_PERSONAL) == md.SIDE_WORK:
+        elif applied.side == md.SIDE_WORK:
             targets = []
             if applied.claude_md:
                 targets.append(t("distill.review.to_wsl_claude_md"))

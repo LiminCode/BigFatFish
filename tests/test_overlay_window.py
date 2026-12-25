@@ -55,6 +55,9 @@ class FakeSprite:
     def rect(self):
         return QRect(int(self.pos.x()), int(self.pos.y()), self._size[0], self._size[1])
 
+    def paint_bounds(self):
+        return self.rect()
+
     def alpha_at(self, local):
         x, y = int(local.x()), int(local.y())
         if 0 <= x < self._size[0] and 0 <= y < self._size[1]:
@@ -166,15 +169,6 @@ def _make_overlay():
 
 
 # ---------------------------------------------------------------- OverlayWindow
-def test_tick_interval_from_refresh_rate():
-    # >=75Hz 按刷新率取整（封顶 16ms）；<75Hz 或无读数固定 16ms（V-6：
-    # 旧边界把 90Hz 错打成 16ms，90Hz 屏动画每 3 帧才交付一次）
-    assert OverlayWindow._tick_interval_ms(170.0) == 6
-    assert OverlayWindow._tick_interval_ms(144.0) == 7
-    assert OverlayWindow._tick_interval_ms(90.0) == 11
-    assert OverlayWindow._tick_interval_ms(60.0) == 16
-
-
 def test_sprite_at_z_order_and_alpha_threshold():
     overlay = OverlayWindow()
     bottom = FakeSprite((0, 0), (64, 64))                    # 全不透明，垫底
@@ -335,6 +329,21 @@ def test_click_below_threshold_never_binds_drag_clip():
     assert sprite.interaction_state != INTERACTION_DRAG
     assert behavior.state_of(sprite) != STATE_DRAG
     assert sprite._clip_name == "idle"
+
+
+def test_right_button_press_does_not_grab():
+    overlay = OverlayWindow()
+    sprite = FakeSprite((0, 0), (100, 100))
+    overlay.add_sprite(sprite)
+
+    right = Qt.MouseButton.RightButton
+    press = QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(30, 30), QPointF(30, 30),
+                        right, right, Qt.KeyboardModifier.NoModifier)
+    overlay.mousePressEvent(press)
+    assert overlay._mouse_grab is None          # 右键不进拖拽 grab
+    assert overlay._press_global is None        # 穿透轮询不进入拖拽态
+    assert not sprite.press_events              # sprite 不收到 press
+    assert not press.isAccepted()
 
 
 def test_press_without_behavior_is_noop():

@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import replace
-from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -28,7 +27,8 @@ from pet import claude_session_history as hist
 from pet import claude_session_info as si
 from pet import claude_session_jump as sj
 from pet.claude_session_jump import OpenWorkspace, Window
-from pet.session_history_service import SessionHistoryActions, SessionHistoryService
+from pet import session_reopen
+from pet.session_history_service import SessionHistoryService
 from tests.test_session_jump_workspaces import (
     CODE, PLUGIN_KEY, SID, TAB_KEY, URI, WINDOWS, WORKSPACE_FILE, WSL, _Desk, _detail, _known, _read, _state_db)
 
@@ -37,7 +37,7 @@ DEPLOY = OpenWorkspace("deploy", ("/home/u/Github/charts", "/home/u/Github/shop_
                        wsl=True, multi_root=True)
 DEPLOY_WINDOW = Window(6, 10, "deploy (Workspace) [WSL: Ubuntu-24.04] - values.yaml", CODE)
 UNTITLED_FILE = "c:/Users/me/AppData/Roaming/Code/Workspaces/1793934561968/workspace.json"
-UNTITLED_ROOTS = ["/home/u/Github-2/ath-core", "/home/u/Github/shop_cloud"]
+UNTITLED_ROOTS = ["/home/u/Github-2/api-core", "/home/u/Github/shop_cloud"]
 
 
 def _record(owner: OpenWorkspace) -> dict:
@@ -222,7 +222,7 @@ def test_loading_a_frozen_card_backfills_the_workspace_from_vscodes_state(monkey
 
 # ---------------------------------------------------------------- 未命名的 WSL 工作区
 
-UNTITLED_JSON = json.dumps({"folders": [{"uri": WSL + "/home/u/Github-2/ath-core"},
+UNTITLED_JSON = json.dumps({"folders": [{"uri": WSL + "/home/u/Github-2/api-core"},
                                         {"uri": "vscode-remote://wsl+ubuntu-24.04/home/u/Github/shop_cloud"}],
                             "remoteAuthority": "wsl+ubuntu-24.04", "settings": {}})
 
@@ -353,17 +353,15 @@ def test_a_resolver_that_finds_nothing_or_fails_leaves_the_row_alone():
     assert entry.workspace == {}
 
 
-# ---------------------------------------------------------------- 接线：最近的对话里点一行
+# ---------------------------------------------------------------- 重开一条记录
 
-def _actions(**over):
-    log = SimpleNamespace(vscode=[], found=[], noted=[])
-    acts = SessionHistoryActions(
-        popen=lambda argv: True, open_vscode=lambda detail: log.vscode.append(dict(detail.extra.get("workspace") or {})) or True,
-        open_path=lambda p: True, which=lambda name: None, wsl=None,
-        find_workspace=lambda sid, **kw: log.found.append((sid, kw)) or over.get("found", {}),
-        note_workspace=lambda key, ws: log.noted.append((key, ws)))
-    acts.log = log
-    return acts
+def _reopen(entry, found=None):
+    """重开它；返回（交给 VS Code 的工作区, 去状态库找过谁, 那份详情）。"""
+    handed, looked = [], []
+    detail = session_reopen.detail_of(entry)
+    session_reopen.reopen(detail, resume_vscode=lambda d: handed.append(dict(d.extra.get("workspace") or {})),
+                          find_workspace=lambda sid, **kw: looked.append((sid, kw)) or found or {})
+    return handed[0], looked, detail
 
 
 def _entry(**fields):
@@ -373,19 +371,13 @@ def _entry(**fields):
     return store.entries()[0]
 
 
-def test_clicking_a_row_hands_the_recorded_workspace_to_the_code_command():
-    acts = _actions()
-    message = acts.activate(_entry(workspace=_record(DEPLOY)))
-    assert acts.log.vscode[0]["target"] == DEPLOY_FILE and acts.log.found == [] and "deploy" in message
+def test_reopening_a_row_uses_its_recorded_workspace():
+    handed, looked, _detail = _reopen(_entry(workspace=_record(DEPLOY)))
+    assert handed["target"] == DEPLOY_FILE and looked == []
 
 
-def test_clicking_an_old_row_without_a_record_looks_in_vscodes_state_and_notes_what_it_finds():
-    acts = _actions(found=_record(DEPLOY))
-    acts.activate(_entry())
-    assert acts.log.found == [(SID, {"wsl": True, "distro": "Ubuntu-24.04"})]
-    assert acts.log.vscode[0]["target"] == DEPLOY_FILE
-    assert acts.log.noted == [(("claude_wsl", SID), _record(DEPLOY))]
-
-    acts = _actions(found={})
-    acts.activate(_entry())
-    assert acts.log.vscode == [{}] and acts.log.noted == [], "找不到就照旧，别编一个"
+def test_reopening_an_old_row_without_a_record_looks_in_vscodes_state():
+    handed, looked, detail = _reopen(_entry(), found=_record(DEPLOY))
+    assert looked == [(SID, {"wsl": True, "distro": "Ubuntu-24.04"})]
+    assert handed["target"] == DEPLOY_FILE and detail.extra["workspace"] == _record(DEPLOY), "调用方拿得到，好记进历史"
+    assert _reopen(_entry())[0] == {}, "找不到就照旧，别编一个"

@@ -219,9 +219,9 @@ def test_move_final_loop_finished_before_expiry_never_replays():
     runner.run_until(lambda: st.elapsed > 0.2 and c.state_of(sprite) == STATE_MOVE)
 
     walk.reach_loop_end()                              # 末圈 finished 提前到达
-    assert st.move_clip_finished is True               # 只登记
+    assert st.clip_finished is True               # 只登记
     assert walk.start_count == 1, "末圈 finished 提前到达就重播了整圈"
-    assert st.move_tail_grace is None                  # 未到点：等待窗口不提前开
+    assert st.tail_grace is None                  # 未到点：等待窗口不提前开
 
     x_before = sprite.pos.x()
     for _ in range(10):                                # 到点之前照常按墙钟推进
@@ -248,11 +248,11 @@ def test_multi_loop_final_finished_early_does_not_replay_last_loop():
     runner.run_until(lambda: st.elapsed >= lib.duration("walk"), limit=1200)
     walk.reach_loop_end()                              # 第 1 圈（中间圈）
     assert walk.start_count == 2, "中间圈没续圈（第 2 圈起动画会冻结在末帧）"
-    assert st.move_clip_finished is False
+    assert st.clip_finished is False
 
     runner.run_until(lambda: st.elapsed >= 1.2 * lib.duration("walk"), limit=600)
     walk.reach_loop_end()                              # 第 2 圈（末圈）提前到达
-    assert st.move_clip_finished is True
+    assert st.clip_finished is True
     assert walk.start_count == 2, "末圈 finished 提前到达就重播了末圈"
 
     runner.run_until(lambda: c.state_of(sprite) != STATE_MOVE, limit=2000)
@@ -271,7 +271,7 @@ def test_move_tail_finished_late_still_closes_on_registration():
     runner.run_until(lambda: st.elapsed >= st.duration
                      or c.state_of(sprite) != STATE_MOVE)
     assert c.state_of(sprite) == STATE_MOVE
-    assert st.move_tail_grace is not None              # 窗口已开
+    assert st.tail_grace is not None              # 窗口已开
     runner.run_until(lambda: runner.feed.delivered(walk) >= walk.frames - 1)
 
     t_final = runner.t
@@ -279,10 +279,10 @@ def test_move_tail_finished_late_still_closes_on_registration():
                      limit=200)
     assert c.state_of(sprite) == STATE_MOVE, "末帧到了就抢先切走（finished 还没登记）"
     assert runner.feed.delivered(walk) == walk.frames - 1   # 末帧已在，但契约只认 finished
-    assert st.move_clip_finished is False
+    assert st.clip_finished is False
 
     walk.reach_loop_end()                              # 迟到的 finished
-    assert st.move_clip_finished is True
+    assert st.clip_finished is True
     before = runner.ticks
     runner.run_until(lambda: c.state_of(sprite) != STATE_MOVE, limit=50)
     assert runner.ticks - before <= 2                  # 登记后下一个 tick 内收口
@@ -326,7 +326,7 @@ def test_move_without_frame_api_keeps_wallclock_switch():
     runner.run_until(lambda: st.elapsed >= st.duration
                      or c.state_of(sprite) != STATE_MOVE, limit=1200)
     assert c.state_of(sprite) != STATE_MOVE             # 到点即收口
-    assert st.move_tail_grace is None                   # 从未开等待窗口
+    assert st.tail_grace is None                   # 从未开等待窗口
     assert st.elapsed <= TICK_S                         # 同一 tick 内完成切换
     assert walk.duration() > 0.0                        # 前提：计划确实建立过
     assert sprite.pos.x() - START_X == pytest.approx(MOVE_DISTANCE_PX, abs=0.5)
@@ -345,7 +345,7 @@ def test_move_stalled_clip_exits_on_bounded_grace():
                      or c.state_of(sprite) != STATE_MOVE, limit=1200)
     assert c.state_of(sprite) == STATE_MOVE             # 到点不切（帧号证据 > 0）
     t_open = runner.t
-    assert st.move_tail_grace is not None
+    assert st.tail_grace is not None
 
     runner.run_until(lambda: c.state_of(sprite) != STATE_MOVE, limit=400)
     waited = runner.t - t_open
@@ -382,17 +382,17 @@ def test_move_tail_interrupted_by_click_never_switches_late():
     runner.run_until(lambda: st.elapsed >= st.duration
                      or c.state_of(sprite) != STATE_MOVE)
     assert c.state_of(sprite) == STATE_MOVE
-    assert st.move_tail_grace is not None               # 等待窗口已开
+    assert st.tail_grace is not None               # 等待窗口已开
 
     assert c.on_sprite_clicked(sprite) is True
     assert c.state_of(sprite) == STATE_CLICK            # 即时打断
-    assert st.move_tail_grace is None                   # 窗口随换绑作废
-    assert st.move_clip_finished is False
-    assert st.move_loops_done == 0
+    assert st.tail_grace is None                   # 窗口随换绑作废
+    assert st.clip_finished is False
+    assert st.loops_done == 0
     assert sprite._clip_name == "click1"
 
     walk.reach_loop_end()                               # 旧 clip 的圈末信号（已断开）
-    assert st.move_clip_finished is False               # 旧 finished 绝不落进新绑定
+    assert st.clip_finished is False               # 旧 finished 绝不落进新绑定
     assert c.state_of(sprite) == STATE_CLICK            # 也不提前收口
 
     runner.run_until(lambda: c.state_of(sprite) != STATE_CLICK, limit=400)
@@ -412,7 +412,7 @@ def test_move_tail_interrupted_by_drag_never_snaps_back_to_target():
     runner.run_until(lambda: st.elapsed >= st.duration
                      or c.state_of(sprite) != STATE_MOVE)
     assert c.state_of(sprite) == STATE_MOVE
-    assert st.move_tail_grace is not None
+    assert st.tail_grace is not None
 
     press = QPointF(sprite.pos)
     sprite.on_press(press)                              # overlay 接线点：按下
@@ -420,8 +420,8 @@ def test_move_tail_interrupted_by_drag_never_snaps_back_to_target():
     c.on_drag_started(sprite)
     assert c.state_of(sprite) == STATE_DRAG             # 即时打断
     assert st.move_target is None                       # 计划作废：不会有到点 snap
-    assert st.move_tail_grace is None
-    assert st.move_clip_finished is False
+    assert st.tail_grace is None
+    assert st.clip_finished is False
     assert sprite._clip_name == "hang"
 
     sprite.on_move(press + QPointF(-300, 0))            # 拖到旧终点左侧 300px
@@ -430,7 +430,7 @@ def test_move_tail_interrupted_by_drag_never_snaps_back_to_target():
         assert c.state_of(sprite) == STATE_DRAG
 
     walk.reach_loop_end()                               # 旧 clip 的圈末信号（已断开）
-    assert st.move_clip_finished is False
+    assert st.clip_finished is False
 
     sprite.on_release(press + QPointF(-300, 0))         # 原地放下
     dropped = QPointF(sprite.pos)

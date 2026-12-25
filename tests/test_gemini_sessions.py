@@ -197,7 +197,7 @@ def test_every_client_can_be_opened_and_never_offers_a_claude_command(monkeypatc
     assert claude_session_history.default_action(entry) == "client"
     monkeypatch.setitem(client_chats.CLIENTS, "gemini", client_chats.Client("Gemini", lambda sid: JumpResult(True, sid), None))
     opened = []
-    run = page.opener(lambda: None, lambda: None, open_client=lambda *key: opened.append(key), spawn=lambda work: work())
+    run = page.opener(lambda: None, lambda: None, reopen=lambda detail: opened.append((detail.agent, detail.session_id)) or JumpResult(True, ""), spawn=lambda work: work())
     assert run(("gemini", A), {"cwd": ""}) == "started" and opened == [("gemini", A)]
 
 

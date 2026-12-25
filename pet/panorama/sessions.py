@@ -27,12 +27,11 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import shutil
-import subprocess
 import threading
 import time
 from typing import Callable
 
-from .. import claude_hooks, claude_launchers, claude_session_history, claude_session_info, claude_session_jump
+from .. import claude_hooks, claude_launchers, claude_session_history, claude_session_info, claude_session_jump, json_store, session_reopen
 from .. import session_board as sb
 from ..client_chats import CLIENTS
 from ..gemini_sessions import SWITCH as GEMINI_SWITCH
@@ -264,8 +263,11 @@ def settle_decisions(decisions_of: Callable[[], sb.BoardDecisions | None]) -> Ca
         decisions = decisions_of()
         if decisions is None:
             return
-        decisions.clear(reopened)
-        decisions.prune(keep, asked)
+        try:
+            decisions.clear(reopened)
+            decisions.prune(keep, asked)
+        except json_store.StoreUnreadable:
+            pass                                     # 记号那份文件读不了：这一轮不清；用户点按钮时页面会说（``board_action``）
     return run
 
 
@@ -275,16 +277,6 @@ def park_until(now: float, days: int) -> float:
     """搁置 ``days`` 天：到期在那一天早上 ``PARK_HOUR`` 点（「明天」是明天早上，不是整整 24 小时后）。"""
     day = dt.datetime.fromtimestamp(now).replace(hour=PARK_HOUR, minute=0, second=0, microsecond=0) + dt.timedelta(days=days)
     return day.timestamp()
-
-
-def _popen(argv: list[str]) -> bool:
-    try:
-        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,  # noqa: S603
-                         stderr=subprocess.DEVNULL, close_fds=True)
-        return True
-    except OSError:
-        log.warning("会话看板：启动 %s 失败", argv[:1], exc_info=True)
-        return False
 
 
 def _spawn(work: Callable[[], None]) -> None:
@@ -299,52 +291,35 @@ def _agy_argv(session_id: str, distro: str) -> list[str] | None:
 
 
 def opener(pets_of: Callable[[], object | None], actions_of: Callable[[], object | None], *,
-           find_workspace: Callable = claude_session_jump.workspace_from_storage,
-           resume_vscode: Callable = claude_session_jump.resume_in_vscode,
-           raise_desktop: Callable = claude_session_jump.raise_desktop,
-           terminal_argv: Callable = claude_session_history.terminal_resume_argv,
-           open_client: Callable = lambda agent, session_id: CLIENTS[agent].open(session_id),
-           popen: Callable[[list], bool] = _popen, spawn: Callable = _spawn) -> Callable[[tuple, dict | None], str]:
+           reopen: Callable = session_reopen.reopen, popen: Callable[[list], bool] = session_reopen.popen,
+           spawn: Callable = _spawn) -> Callable[[tuple, dict | None], str]:
     """「打开」：会话小鱼认识的会话（活着的、冻结的）走它自己的跳转——调对窗口、切到那个对话、「等你回复」落回休息；
-    更早的对话按扫描到的那一行重开：VS Code 里开的先从状态库找回当时的工作区再发插件链接，桌面版开的把桌面版调出来
-    （不落到终端），其余在那个目录开终端 ``claude --resume``。回 ``started`` / ``missing``（不知道它在哪个目录）。
+    更早的对话按扫描到的那一行重开（``session_reopen``）。回 ``started`` / ``missing``（不知道它在哪个目录、终端没开成）。
     慢的那几步（读 VS Code 的记录、等窗口）在后台线程里，结果只记日志。"""
     def run(key, row) -> str:
         pets, actions = pets_of(), actions_of()
         if pets is not None and actions is not None and pets.describe(key) is not None:
             return "started" if actions.jump_key(key) else "missing"
-        if key[0] in CLIENTS:
-            spawn(lambda: open_client(*key))
-            return "started"
+        row = row or {}
         if key[0] == sb.ANTIGRAVITY_WSL:                 # WSL 里的命令行对话：开个终端接着聊，不挑目录
-            argv = _agy_argv(key[1], str((row or {}).get("distro") or ""))
+            argv = _agy_argv(key[1], str(row.get("distro") or ""))
             return "started" if argv and popen(argv) else "missing"
-        if not row or not row.get("cwd"):
+        if key[0] not in CLIENTS and not row.get("cwd"):
             return "missing"
-        entrypoint = str(row.get("entrypoint") or "")
-        if entrypoint == claude_session_info.ENTRY_DESKTOP:
-            spawn(lambda: raise_desktop())
-            return "started"
-        if entrypoint == claude_session_info.ENTRY_VSCODE:
-            detail = claude_session_info.SessionDetail(agent=key[0], session_id=key[1], title=str(row.get("title") or ""),
-                                                       cwd=row["cwd"], entrypoint=entrypoint, distro=str(row.get("distro") or ""))
+        detail = claude_session_info.SessionDetail(agent=key[0], session_id=key[1], title=str(row.get("title") or ""),
+                                                   cwd=str(row.get("cwd") or ""), entrypoint=str(row.get("entrypoint") or ""),
+                                                   distro=str(row.get("distro") or ""))
+        if claude_session_history.default_action(detail) == "terminal":
+            return "started" if reopen(detail).ok else "missing"
 
-            def work() -> None:
-                try:
-                    found = find_workspace(detail.session_id, wsl=detail.is_wsl, distro=detail.distro)
-                    if found:
-                        detail.extra["workspace"] = found
-                    result = resume_vscode(detail)
-                    log.info("会话看板：在 VS Code 里重开 session=%s ok=%s", key[1][:8], getattr(result, "ok", None))
-                except Exception:  # noqa: BLE001 - 后台线程：记下来，不带倒别的
-                    log.exception("会话看板：在 VS Code 里重开会话失败")
+        def work() -> None:
+            try:
+                log.info("会话看板：重开 session=%s ok=%s", key[1][:8], reopen(detail).ok)
+            except Exception:  # noqa: BLE001 - 后台线程：记下来，不带倒别的
+                log.exception("会话看板：重开会话失败")
 
-            spawn(work)
-            return "started"
-        entry = claude_session_history.HistoryEntry(agent=key[0], session_id=key[1], cwd=row["cwd"], entrypoint=entrypoint,
-                                                    distro=str(row.get("distro") or ""))
-        argv = terminal_argv(entry)
-        return "started" if argv and popen(argv) else "missing"
+        spawn(work)
+        return "started"
     return run
 
 
@@ -360,8 +335,16 @@ def board_action(decisions_of: Callable[[], sb.BoardDecisions | None], scanner: 
     - ``jump``：打开 ``key`` 那个对话。回 ``started`` / ``missing``；
     - ``rescan``：重新扫对话记录、重做这一页。回 ``started``；``refresh``：只重做这一页（扫描的缓存还新就不重扫）。回 ``refreshed``。
 
+    记号那份文件读不了（``json_store.StoreUnreadable``）：什么都不改，回 ``unreadable``，页面说出来。
+
     改完叫 ``after()``（应用在后台线程里重做这一页，开着的页面立刻拿到）。不认识的动作 / 行键 400，没接决定 503。"""
     def run(body) -> dict:
+        try:
+            return change(body)
+        except json_store.StoreUnreadable:           # 原因（哪个文件、怎么办）``BoardDecisions.load`` 记进日志了
+            return {"op": body["op"], "state": "unreadable"}
+
+    def change(body) -> dict:
         body = body if isinstance(body, dict) else {}
         op = body.get("op")
         if op not in OPS:

@@ -31,7 +31,7 @@ import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Callable, Iterable
 
-from . import antigravity_records, claude_hooks, claude_session_info
+from . import antigravity_records, claude_hooks, claude_session_info, json_store
 from .claude_session_history import WSL_AGENT, normalize_cwd, parse_transcript_head
 
 log = logging.getLogger(__name__)
@@ -238,7 +238,7 @@ def parse_wsl_scan(text: str) -> list[dict]:
         if item is not None:
             found.append(item)
 
-    for line in text.splitlines():
+    for line in text.replace("\r\n", "\n").split("\n"):        # 不用 splitlines：正文里的 U+2028 也会被它当成换行
         if line.startswith("@@distro "):
             distro = line[len("@@distro "):].strip()
         elif line.startswith("@@file "):
@@ -271,7 +271,7 @@ def last_reply(text: str) -> str:
     """一段记录尾部里 Claude 在**主对话**里说的最后一段文字（一条记录只放一个内容块，取最靠后的文字块）。
     子代理的（``isSidechain``）、出错提示（``isApiErrorMessage``）、Claude Code 自己补位的（模型 ``<synthetic>``）不算。
     没有就是空。"""
-    for line in reversed(text.splitlines()):
+    for line in reversed(text.split("\n")):
         if '"assistant"' not in line or not line.startswith("{"):
             continue
         try:
@@ -431,12 +431,16 @@ class BoardDecisions:
     ``sig``：做决定时那个对话最后一句提问的摘要——之后摘要变了就是它又被用了，决定作废（见 ``build``）。
     ``fav``：用户收藏了这个对话。只在收藏时有这一项（``True``），没收藏的行记下来的样子和以前一样。它不是决定：
     对话又被用了、标完成 / 搁置、放回「继续」、删掉下一步都不动它，只有 ``set_fav(key, False)`` 去掉。
+
+    盘上那份读不了时（``load``）页面照样能看，只是没有记号；每个「改」都会先再读一次，还是不行就抛
+    ``json_store.StoreUnreadable``，不拿手上这份空的去盖它——这些记号只在这一个文件里。
     """
 
     def __init__(self, path: Path | str | None = None, *, clock: Callable[[], float] = time.time) -> None:
         self._path = Path(path) if path else None
         self._clock = clock
         self._entries: dict[Key, dict] = {}
+        self._unreadable: json_store.StoreUnreadable | None = None
 
     # ---------------------------------------------------------------- 读
     def get(self, key) -> dict:
@@ -449,8 +453,15 @@ class BoardDecisions:
         return len(self._entries)
 
     # ---------------------------------------------------------------- 改
+    def _ready(self) -> None:
+        if self._unreadable is not None:
+            self.load()
+        if self._unreadable is not None:
+            raise self._unreadable
+
     def mark(self, key, state: str, *, until: float = 0.0, sig: str = "") -> bool:
         """标成完成 / 搁置。返回有没有变化。"""
+        self._ready()
         key = tuple(key)
         if state not in (STATE_DONE, STATE_PARKED) or len(key) != 2 or not all(key):
             return False
@@ -467,6 +478,7 @@ class BoardDecisions:
 
     def clear(self, keys: Iterable) -> int:
         """把这些对话放回「继续」：决定去掉，写过的「下一步」和收藏留着。返回改了几条。"""
+        self._ready()
         changed = 0
         for key in (tuple(key) for key in keys):
             entry = self._entries.get(key)
@@ -485,6 +497,7 @@ class BoardDecisions:
         return changed
 
     def set_note(self, key, text: str) -> bool:
+        self._ready()
         key = tuple(key)
         if len(key) != 2 or not all(key):
             return False
@@ -504,6 +517,7 @@ class BoardDecisions:
 
     def set_fav(self, key, on: bool) -> bool:
         """收藏 / 取消收藏。返回有没有变化。取消后这一条要是什么都不剩（没有决定、没有下一步）就整条去掉。"""
+        self._ready()
         key = tuple(key)
         if len(key) != 2 or not all(key):
             return False
@@ -525,6 +539,7 @@ class BoardDecisions:
         """只留还扫得到的对话的决定。``agents``：这一次**问到了**的通道——没问到的那一侧（WSL 没回话）一条都不动。
         收藏的不清：扫描只看最近 ``SCAN_DAYS`` 天、最多 ``SCAN_LIMIT`` 份，收藏的对话掉出这个范围时表上没有它，
         但记号留着——它再被用到、重新扫得到时还是收藏。"""
+        self._ready()
         wanted = {tuple(key) for key in keep}
         asked = set(agents)
         stale = [key for key, entry in self._entries.items() if key[0] in asked and key not in wanted and not entry.get("fav")]
@@ -537,16 +552,16 @@ class BoardDecisions:
     # ---------------------------------------------------------------- 盘
     def load(self) -> None:
         self._entries.clear()
+        self._unreadable = None
         if self._path is None:
             return
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            rows = json_store.load_rows(self._path, "sessions")
+        except json_store.StoreUnreadable as exc:
+            log.warning("会话看板：%s", exc)
+            self._unreadable = exc
             return
-        rows = data.get("sessions") if isinstance(data, dict) else None
-        for row in rows if isinstance(rows, list) else []:
-            if not isinstance(row, dict):
-                continue
+        for row in rows:
             key = parse_key(f"{row.get('agent')}:{row.get('session_id')}")
             state = row.get("state") if row.get("state") in (STATE_DONE, STATE_PARKED) else ""
             note = _clean(row.get("note"), NOTE_MAX)
@@ -566,11 +581,8 @@ class BoardDecisions:
         if self._path is None:
             return False
         rows = [{"agent": agent, "session_id": sid, **entry} for (agent, sid), entry in self._entries.items()]
-        temp = self._path.with_name(self._path.name + ".tmp")
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            temp.write_text(json.dumps({"version": 1, "sessions": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
-            os.replace(temp, self._path)
+            json_store.save(self._path, {"version": 1, "sessions": rows})
             return True
         except OSError:
             log.warning("会话看板：写入 %s 失败", self._path, exc_info=True)

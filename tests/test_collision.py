@@ -1,18 +1,6 @@
 # -*- coding: utf-8 -*-
-"""针对 pet/collision.py (Phase 1) 物理模型与协议编解码的完整单元测试。
-
-覆盖 plan4 §0-§4 及 §8 Phase 1 验收标准：
-1. 3 种半轴（圆、扁宽椭圆、高瘦椭圆）
-2. 3 种速度方向（正碰、斜碰擦边、相背分离）
-3. 重合中心（两 ID 稳定哈希方向，绝不随机）
-4. 零质量与无限质量（拖拽/锁定/普通）
-5. 两两碰撞与三体及以上多体碰撞（最深重叠优先、迭代分离）
-6. 动量守恒（误差 < 1e-6）
-7. 分离后不重叠或残余重叠量 < 0.5px
-8. 协议帧流式解析（4 字节大端长度前缀、有界大快照、粘包/半包、超长帧丢弃、空帧、坏 JSON）
-9. 水位去重（重复 tick 拒绝、低于水位拒绝、epoch 切换整体重置）
-10. 合速度 9000+9000 施加冲量后，经 physics.soft_clamp_speed 钳制后严格不超过 cap
-"""
+"""pet/collision.py（纯几何 / 冲量 / 分离）单元测试：圆链与扫掠、质量、三种速度方向、
+无限质量、动量守恒、多体分离收敛、重合圆心的稳定方向、合速度软上限。"""
 
 from __future__ import annotations
 
@@ -23,90 +11,10 @@ from pet import collision
 from pet import physics
 
 
-class TestCollisionEllipseDetection:
-    """椭圆检测 (Broad-phase + Narrow-phase) 与半轴几何特性测试。"""
-
-    def test_three_different_semi_axes_configurations(self):
-        """测试 3 种半轴配置：圆形、扁宽椭圆、高瘦椭圆。"""
-        # 1. 圆形 (rx=ry=50) 对撞
-        c1, nx1, ny1, ov1, cx1, cy1 = collision.check_collision_ellipse(
-            x1=0.0, y1=0.0, rx1=50.0, ry1=50.0,
-            x2=80.0, y2=0.0, rx2=50.0, ry2=50.0,
-            id1="pet-1", id2="pet-2",
-        )
-        assert c1 is True
-        assert nx1 == pytest.approx(1.0, abs=1e-5)
-        assert ny1 == pytest.approx(0.0, abs=1e-5)
-        assert ov1 == pytest.approx(20.0, abs=1e-3)
-        assert cx1 == pytest.approx(50.0, abs=1e-3)
-        assert cy1 == pytest.approx(0.0, abs=1e-3)
-
-        # 2. 扁宽椭圆 (rx=100, ry=40)
-        c2, nx2, ny2, ov2, _, _ = collision.check_collision_ellipse(
-            x1=0.0, y1=0.0, rx1=100.0, ry1=40.0,
-            x2=150.0, y2=0.0, rx2=100.0, ry2=40.0,
-            id1="pet-1", id2="pet-2",
-        )
-        assert c2 is True
-        assert ov2 == pytest.approx(50.0, abs=1e-3)
-
-        # 扁宽椭圆在 y 轴方向距离 70px (ry1+ry2=80, 应该碰撞)
-        c2_y, _, _, ov2_y, _, _ = collision.check_collision_ellipse(
-            x1=0.0, y1=0.0, rx1=100.0, ry1=40.0,
-            x2=0.0, y2=70.0, rx2=100.0, ry2=40.0,
-            id1="pet-1", id2="pet-2",
-        )
-        assert c2_y is True
-        assert ov2_y == pytest.approx(10.0, abs=1e-3)
-
-        # 3. 高瘦椭圆 (rx=30, ry=120)
-        c3, _, _, ov3, _, _ = collision.check_collision_ellipse(
-            x1=0.0, y1=0.0, rx1=30.0, ry1=120.0,
-            x2=0.0, y2=200.0, rx2=30.0, ry2=120.0,
-            id1="pet-1", id2="pet-2",
-        )
-        assert c3 is True
-        assert ov3 == pytest.approx(40.0, abs=1e-3)
-
-        # 高瘦椭圆在 x 轴方向距离 70px (rx1+rx2=60, 应该不碰撞，Broad-phase 排除)
-        c3_x, _, _, _, _, _ = collision.check_collision_ellipse(
-            x1=0.0, y1=0.0, rx1=30.0, ry1=120.0,
-            x2=70.0, y2=0.0, rx2=30.0, ry2=120.0,
-            id1="pet-1", id2="pet-2",
-        )
-        assert c3_x is False
-
-    def test_concentric_centers_uses_stable_hash_direction(self):
-        """测试重合中心：完全重合时使用稳定哈希方向，绝不随机且对称。"""
-        id_a = "slot-0-pid100-alpha"
-        id_b = "slot-1-pid200-beta"
-
-        # 顺向检测
-        c1, nx1, ny1, ov1, _, _ = collision.check_collision_ellipse(
-            x1=100.0, y1=100.0, rx1=50.0, ry1=50.0,
-            x2=100.0, y2=100.0, rx2=50.0, ry2=50.0,
-            id1=id_a, id2=id_b,
-        )
-        # 反向检测
-        c2, nx2, ny2, ov2, _, _ = collision.check_collision_ellipse(
-            x1=100.0, y1=100.0, rx1=50.0, ry1=50.0,
-            x2=100.0, y2=100.0, rx2=50.0, ry2=50.0,
-            id1=id_b, id2=id_a,
-        )
-
-        assert c1 is True and c2 is True
-        assert ov1 > 0 and ov2 > 0
-        # 向量长度为 1
-        assert math.hypot(nx1, ny1) == pytest.approx(1.0, abs=1e-5)
-        assert math.hypot(nx2, ny2) == pytest.approx(1.0, abs=1e-5)
-        # 严格互为反向
-        assert nx1 == pytest.approx(-nx2, abs=1e-5)
-        assert ny1 == pytest.approx(-ny2, abs=1e-5)
-
-        # 多次调用结果完全一致（确定性，非随机）
-        dir_a1, dir_a2 = collision.stable_hash_direction(id_a, id_b)
-        dir_b1, dir_b2 = collision.stable_hash_direction(id_a, id_b)
-        assert dir_a1 == dir_b1 and dir_a2 == dir_b2
+def _member(runtime_id, x, y=0.0, radius=50.0, **kw) -> collision.MemberState:
+    """圆形成员。"""
+    return collision.MemberState(runtime_id=runtime_id, x=x, y=y, radius_x=radius,
+                                 radius_y=radius, circles=[[x, y, radius]], **kw)
 
 
 class TestCollisionCircleChain:
@@ -128,16 +36,19 @@ class TestCollisionCircleChain:
         b[0][0] = 21.0
         assert collision.check_collision_circles(a, b)[0] is False
 
-    def test_diagonal_chain_collision_can_trigger_when_ellipse_does_not(self):
+    def test_concentric_circles_use_a_stable_direction(self):
+        """圆心完全重合：方向由两 ID 决定，交换顺序恰好反向，重复调用不变。"""
+        circle = [[100.0, 100.0, 50.0]]
+        hit, nx, ny, overlap, _, _ = collision.check_collision_circles(circle, circle, "a", "b")
+        back = collision.check_collision_circles(circle, circle, "b", "a")
+        assert hit and overlap == 100.0 and math.hypot(nx, ny) == pytest.approx(1.0)
+        assert (back[1], back[2]) == (-nx, -ny)
+        assert collision.check_collision_circles(circle, circle, "a", "b")[1:3] == (nx, ny)
+
+    def test_diagonal_chain_collision(self):
         circles_a = collision.circles_from_rect(-50, -20, 100, 40)
         circles_b = collision.circles_from_rect(35, 5, 40, 100)
-        assert collision.check_collision_ellipse(0, 0, 50, 20, 55, 55, 20, 50)[0] is False
         assert collision.check_collision_circles(circles_a, circles_b)[0] is True
-
-    def test_member_without_circles_uses_ellipse_fallback(self):
-        a = collision.MemberState(runtime_id="a", x=0.0, y=0.0, radius_x=50.0, radius_y=20.0)
-        b = collision.MemberState(runtime_id="b", x=55.0, y=55.0, radius_x=20.0, radius_y=50.0)
-        assert collision.check_collision_members(a, b)[0] is False
 
     def test_swept_circle_chain_detects_fast_crossing(self):
         result = collision.swept_circle_chain_collision(
@@ -154,7 +65,7 @@ class TestCollisionCircleChain:
             [[0.0, 0.0, 10.0]], [[5.0, 0.0, 10.0]],
             [[100.0, 0.0, 10.0]], [[100.0, 0.0, 10.0]],
         )
-        assert result[0] is False
+        assert result is None
 
     def test_swept_circle_chain_tangent_path_triggers(self):
         result = collision.swept_circle_chain_collision(
@@ -171,40 +82,14 @@ class TestCollisionCircleChain:
             [[0.0, 0.0, 10.0]], [[-100.0, 0.0, 10.0]],
             [[30.0, 0.0, 10.0]], [[30.0, 0.0, 10.0]],
         )
-        assert result[0] is False
+        assert result is None
 
 
-class TestCollisionMassCalculation:
-    """质量计算规则与 fallback 测试。"""
-
-    def test_calculate_mass_with_base_and_clamping(self):
-        """有基准半轴时的面积比加权与 clamp 0.5~2.5。"""
-        # 基准: 100 * 80 = 8000
-        # 当前: 100 * 80 = 8000 -> mass = 1.0
-        m1 = collision.calculate_mass(100.0, 80.0, base_radius_x=100.0, base_radius_y=80.0)
-        assert m1 == pytest.approx(1.0, abs=1e-5)
-
-        # 极小面积：20 * 20 / 8000 = 0.05 -> clamp 0.5
-        m_small = collision.calculate_mass(20.0, 20.0, base_radius_x=100.0, base_radius_y=80.0)
-        assert m_small == 0.5
-
-        # 极大面积：400 * 300 / 8000 = 15.0 -> clamp 2.5
-        m_large = collision.calculate_mass(400.0, 300.0, base_radius_x=100.0, base_radius_y=80.0)
-        assert m_large == 2.5
-
-    def test_calculate_mass_scale_squared_fallback(self):
-        """无基准半轴时按 scale^2 估算（clamp 0.5~2.5）。"""
-        # scale = 0.72 (基准) -> 1.0
-        m_base = collision.calculate_mass(50.0, 50.0, scale=0.72)
-        assert m_base == pytest.approx(1.0, abs=1e-5)
-
-        # scale = 1.44 (2倍) -> 2^2 = 4.0 -> clamp 2.5
-        m_big = collision.calculate_mass(50.0, 50.0, scale=1.44)
-        assert m_big == 2.5
-
-        # scale = 0.36 (0.5倍) -> 0.5^2 = 0.25 -> clamp 0.5
-        m_tiny = collision.calculate_mass(50.0, 50.0, scale=0.36)
-        assert m_tiny == 0.5
+def test_mass_follows_the_square_of_the_scale_within_limits():
+    assert collision.calculate_mass(0.72) == pytest.approx(1.0)      # 基准
+    assert collision.calculate_mass(1.44) == 2.5                     # 2² = 4 → 上限
+    assert collision.calculate_mass(0.36) == 0.5                     # 0.5² = 0.25 → 下限
+    assert collision.calculate_mass(0.72, 1.5) == pytest.approx(1.5)  # 用户的全局倍率
 
 
 class TestCollisionImpulseAndMomentum:
@@ -213,8 +98,8 @@ class TestCollisionImpulseAndMomentum:
     def test_three_velocity_directions(self):
         """测试 3 种速度方向：正碰、斜碰擦边、相背分离。"""
         # 1. 正碰 (Head-on)
-        m1 = collision.MemberState(runtime_id="p1", x=0.0, y=0.0, radius_x=50.0, radius_y=50.0, vx=200.0, vy=0.0, mass=1.0)
-        m2 = collision.MemberState(runtime_id="p2", x=80.0, y=0.0, radius_x=50.0, radius_y=50.0, vx=-200.0, vy=0.0, mass=1.0)
+        m1 = _member("p1", 0.0, 0.0, vx=200.0, vy=0.0, mass=1.0)
+        m2 = _member("p2", 80.0, 0.0, vx=-200.0, vy=0.0, mass=1.0)
         nx, ny = 1.0, 0.0  # p1 指向 p2
         j1, dvx_a1, dvy_a1, dvx_b1, dvy_b1 = collision.solve_collision_impulse(m1, m2, nx, ny, restitution=0.82)
         assert j1 > 0.0
@@ -222,16 +107,16 @@ class TestCollisionImpulseAndMomentum:
         assert dvx_b1 > 0.0  # p2 向右反弹
 
         # 2. 斜碰擦边 (Glancing with friction)
-        m3 = collision.MemberState(runtime_id="p3", x=0.0, y=0.0, radius_x=50.0, radius_y=50.0, vx=200.0, vy=150.0, mass=1.0)
-        m4 = collision.MemberState(runtime_id="p4", x=80.0, y=0.0, radius_x=50.0, radius_y=50.0, vx=-200.0, vy=-50.0, mass=1.0)
+        m3 = _member("p3", 0.0, 0.0, vx=200.0, vy=150.0, mass=1.0)
+        m4 = _member("p4", 80.0, 0.0, vx=-200.0, vy=-50.0, mass=1.0)
         j2, dvx_a2, dvy_a2, dvx_b2, dvy_b2 = collision.solve_collision_impulse(m3, m4, nx, ny, restitution=0.82, friction=0.08)
         assert j2 > 0.0
         assert dvy_a2 != 0.0  # 摩擦导致 y 轴速度产生反向调整
         assert dvy_b2 != 0.0
 
         # 3. 相背分离 (Moving apart) -> 不施加冲量
-        m5 = collision.MemberState(runtime_id="p5", x=0.0, y=0.0, radius_x=50.0, radius_y=50.0, vx=-200.0, vy=0.0, mass=1.0)
-        m6 = collision.MemberState(runtime_id="p6", x=80.0, y=0.0, radius_x=50.0, radius_y=50.0, vx=200.0, vy=0.0, mass=1.0)
+        m5 = _member("p5", 0.0, 0.0, vx=-200.0, vy=0.0, mass=1.0)
+        m6 = _member("p6", 80.0, 0.0, vx=200.0, vy=0.0, mass=1.0)
         j3, dvx_a3, dvy_a3, dvx_b3, dvy_b3 = collision.solve_collision_impulse(m5, m6, nx, ny, restitution=0.82)
         assert j3 == 0.0
         assert dvx_a3 == 0.0 and dvy_a3 == 0.0
@@ -241,8 +126,8 @@ class TestCollisionImpulseAndMomentum:
         """验证弹性+摩擦碰撞下系统的总动量严格守恒（误差 < 1e-6）。"""
         m_a_val = 1.25
         m_b_val = 2.40
-        m1 = collision.MemberState(runtime_id="p1", x=0.0, y=0.0, radius_x=60.0, radius_y=40.0, vx=350.0, vy=-120.0, mass=m_a_val)
-        m2 = collision.MemberState(runtime_id="p2", x=70.0, y=30.0, radius_x=50.0, radius_y=50.0, vx=-180.0, vy=260.0, mass=m_b_val)
+        m1 = _member("p1", 0.0, 0.0, vx=350.0, vy=-120.0, mass=m_a_val)
+        m2 = _member("p2", 70.0, 30.0, vx=-180.0, vy=260.0, mass=m_b_val)
 
         # 计算法线
         dist = math.hypot(70.0, 30.0)
@@ -274,14 +159,8 @@ class TestCollisionImpulseAndMomentum:
     def test_zero_and_infinite_mass_interactions(self):
         """测试零质量与无限质量（如拖拽、锁定状态）。"""
         # Case A: 一个无限质量 (如被锁定的肥鱼)，一个普通质量
-        m_fixed = collision.MemberState(
-            runtime_id="fixed", x=100.0, y=0.0, radius_x=50.0, radius_y=50.0,
-            vx=0.0, vy=0.0, mass=1.0, is_infinite_mass=True, flags=collision.FLAG_DRAGGING,
-        )
-        m_dynamic = collision.MemberState(
-            runtime_id="dyn", x=20.0, y=0.0, radius_x=50.0, radius_y=50.0,
-            vx=400.0, vy=0.0, mass=1.5,
-        )
+        m_fixed = _member("fixed", 100.0, 0.0, vx=0.0, vy=0.0, mass=1.0, is_infinite_mass=True)
+        m_dynamic = _member("dyn", 20.0, 0.0, vx=400.0, vy=0.0, mass=1.5)
 
         _, dvx_dyn, dvy_dyn, dvx_fix, dvy_fix = collision.solve_collision_impulse(
             m_dynamic, m_fixed, 1.0, 0.0, restitution=0.82,
@@ -292,10 +171,7 @@ class TestCollisionImpulseAndMomentum:
         assert dvx_dyn == pytest.approx(-400.0, abs=1e-3)
 
         # Case B: 两个都无限质量 -> 无速度冲量
-        m_fixed2 = collision.MemberState(
-            runtime_id="fixed2", x=60.0, y=0.0, radius_x=50.0, radius_y=50.0,
-            vx=100.0, vy=0.0, is_infinite_mass=True,
-        )
+        m_fixed2 = _member("fixed2", 60.0, 0.0, vx=100.0, vy=0.0, is_infinite_mass=True)
         j, dvx_a, dvy_a, dvx_b, dvy_b = collision.solve_collision_impulse(
             m_fixed, m_fixed2, 1.0, 0.0,
         )
@@ -303,14 +179,8 @@ class TestCollisionImpulseAndMomentum:
         assert dvx_a == 0.0 and dvx_b == 0.0
 
     def test_infinite_mass_pushes_target_at_drag_speed_without_amplification(self):
-        dragging = collision.MemberState(
-            runtime_id="drag", x=0.0, y=0.0, radius_x=50.0, radius_y=50.0,
-            vx=500.0, vy=0.0, is_infinite_mass=True,
-        )
-        target = collision.MemberState(
-            runtime_id="target", x=80.0, y=0.0, radius_x=50.0, radius_y=50.0,
-            vx=0.0, vy=0.0, mass=1.0,
-        )
+        dragging = _member("drag", 0.0, 0.0, vx=500.0, vy=0.0, is_infinite_mass=True)
+        target = _member("target", 80.0, 0.0, vx=0.0, vy=0.0, mass=1.0)
         _, dvx_drag, _, dvx_target, _ = collision.solve_collision_impulse(
             dragging, target, 1.0, 0.0, restitution=0.82,
         )
@@ -318,14 +188,8 @@ class TestCollisionImpulseAndMomentum:
         assert dvx_target == pytest.approx(500.0)
 
     def test_finite_mass_collision_keeps_configured_restitution(self):
-        moving = collision.MemberState(
-            runtime_id="moving", x=0.0, y=0.0, radius_x=50.0, radius_y=50.0,
-            vx=500.0, vy=0.0, mass=1.0,
-        )
-        target = collision.MemberState(
-            runtime_id="target", x=80.0, y=0.0, radius_x=50.0, radius_y=50.0,
-            vx=0.0, vy=0.0, mass=1.0,
-        )
+        moving = _member("moving", 0.0, 0.0, vx=500.0, vy=0.0, mass=1.0)
+        target = _member("target", 80.0, 0.0, vx=0.0, vy=0.0, mass=1.0)
         _, dvx_moving, _, dvx_target, _ = collision.solve_collision_impulse(
             moving, target, 1.0, 0.0, restitution=0.82,
         )
@@ -334,14 +198,8 @@ class TestCollisionImpulseAndMomentum:
 
     def test_low_speed_contact_uses_inelastic_impulse(self):
         """低于 80px/s 的接近用 e=0 非弹性冲量：只挡不弹，低速接触有实体感。"""
-        slow_a = collision.MemberState(
-            runtime_id="slow-a", x=0.0, y=0.0, radius_x=50.0, radius_y=50.0,
-            vx=0.0, vy=0.0,
-        )
-        slow_b = collision.MemberState(
-            runtime_id="slow-b", x=80.0, y=0.0, radius_x=50.0, radius_y=50.0,
-            vx=-50.0, vy=0.0,
-        )
+        slow_a = _member("slow-a", 0.0, 0.0, vx=0.0, vy=0.0)
+        slow_b = _member("slow-b", 80.0, 0.0, vx=-50.0, vy=0.0)
         j, dvx_a, dvy_a, dvx_b, dvy_b = collision.solve_collision_impulse(
             slow_a, slow_b, 1.0, 0.0,
         )
@@ -352,10 +210,7 @@ class TestCollisionImpulseAndMomentum:
         vn_after = ((-50.0 + dvx_b) - (0.0 + dvx_a)) * 1.0
         assert vn_after == pytest.approx(0.0)  # 完全非弹性，接近速度归零
 
-        fast_b = collision.MemberState(
-            runtime_id="fast-b", x=80.0, y=0.0, radius_x=50.0, radius_y=50.0,
-            vx=-500.0, vy=0.0,
-        )
+        fast_b = _member("fast-b", 80.0, 0.0, vx=-500.0, vy=0.0)
         j, dvx_a, dvy_a, dvx_b, dvy_b = collision.solve_collision_impulse(
             slow_a, fast_b, 1.0, 0.0,
         )
@@ -407,9 +262,9 @@ class TestPositionSeparationAndMultiBody:
         单 tick 最多 4 轮迭代，残余重叠由后续 tick 继续修正，绝不死循环）。"""
         # 构造三只肥鱼紧密排列在一条线上 (A, B, C)
         # 半径均为 50px，A 在 x=0, B 在 x=70 (与 A 重叠 30), C 在 x=140 (与 B 重叠 30)
-        mA = collision.MemberState(runtime_id="A", x=0.0, y=0.0, radius_x=50.0, radius_y=50.0, vx=100.0, vy=0.0)
-        mB = collision.MemberState(runtime_id="B", x=70.0, y=0.0, radius_x=50.0, radius_y=50.0, vx=0.0, vy=0.0)
-        mC = collision.MemberState(runtime_id="C", x=140.0, y=0.0, radius_x=50.0, radius_y=50.0, vx=-100.0, vy=0.0)
+        mA = _member("A", 0.0, 0.0, vx=100.0, vy=0.0)
+        mB = _member("B", 70.0, 0.0, vx=0.0, vy=0.0)
+        mC = _member("C", 140.0, 0.0, vx=-100.0, vy=0.0)
 
         # 连续重叠历史，让其触发 force_full 以彻底推开
         history = {"A|B": 3, "B|C": 3}
@@ -427,12 +282,7 @@ class TestPositionSeparationAndMultiBody:
         pos = {k: [m.x + combined[k][2], m.y + combined[k][3]] for k, m in members.items()}
 
         def overlap_of(id1, id2):
-            _, _, _, ov, _, _ = collision.check_collision_ellipse(
-                pos[id1][0], pos[id1][1], members[id1].radius_x, members[id1].radius_y,
-                pos[id2][0], pos[id2][1], members[id2].radius_x, members[id2].radius_y,
-                id1=id1, id2=id2,
-            )
-            return ov
+            return max(0.0, 100.0 - math.dist(pos[id1], pos[id2]))
 
         # 首 tick 后必须有实质进展（重叠显著下降）
         assert overlap_of("A", "B") < 30.0
@@ -441,9 +291,7 @@ class TestPositionSeparationAndMultiBody:
         # 模拟后续 tick：速度清零只测分离收敛（静止堆叠场景）
         for tick in range(2, 9):
             cur = [
-                collision.MemberState(runtime_id=k, x=pos[k][0], y=pos[k][1],
-                                      radius_x=members[k].radius_x, radius_y=members[k].radius_y,
-                                      vx=0.0, vy=0.0)
+                _member(k, pos[k][0], pos[k][1], vx=0.0, vy=0.0)
                 for k in ("A", "B", "C")
             ]
             _, combined, history = collision.solve_multi_body_collision(
@@ -464,10 +312,8 @@ class TestPositionSeparationAndMultiBody:
         plan4 §4.2：连续 3 个 tick 仍重叠时强制完整分离一次并把法向接近速度置零。
         只清相向分量、不动切向：分离后下一 tick 不再产生反弹冲量。
         """
-        m1 = collision.MemberState(runtime_id="A", x=0.0, y=0.0, radius_x=50.0, radius_y=50.0,
-                                   vx=80.0, vy=30.0, mass=1.0)
-        m2 = collision.MemberState(runtime_id="B", x=60.0, y=0.0, radius_x=50.0, radius_y=50.0,
-                                   vx=-80.0, vy=-10.0, mass=1.0)
+        m1 = _member("A", 0.0, 0.0, vx=80.0, vy=30.0, mass=1.0)
+        m2 = _member("B", 60.0, 0.0, vx=-80.0, vy=-10.0, mass=1.0)
         history = {"A|B": 2}  # 前两 tick 已连续重叠，本次为第 3 tick
         impulses, combined, new_history = collision.solve_multi_body_collision(
             [m1, m2], tick=3, overlap_history=history, restitution=0.82,
@@ -490,12 +336,8 @@ class TestPositionSeparationAndMultiBody:
         pos_a = m1.x + combined["A"][2]
         pos_b = m2.x + combined["B"][2]
         assert pos_b - pos_a == pytest.approx(100.0, abs=1e-6)
-        settled_a = collision.MemberState(runtime_id="A", x=pos_a, y=0.0,
-                                          radius_x=50.0, radius_y=50.0,
-                                          vx=0.0, vy=30.0, mass=1.0)
-        settled_b = collision.MemberState(runtime_id="B", x=pos_b, y=0.0,
-                                          radius_x=50.0, radius_y=50.0,
-                                          vx=0.0, vy=-10.0, mass=1.0)
+        settled_a = _member("A", pos_a, 0.0, vx=0.0, vy=30.0, mass=1.0)
+        settled_b = _member("B", pos_b, 0.0, vx=0.0, vy=-10.0, mass=1.0)
         impulses4, _, _ = collision.solve_multi_body_collision(
             [settled_a, settled_b], tick=4, overlap_history=new_history,
         )
@@ -507,14 +349,8 @@ class TestPositionSeparationAndMultiBody:
         history = {}
         max_dv = 0.0
         for tick in range(10):
-            a = collision.MemberState(
-                runtime_id="A", x=a_x, y=0.0, radius_x=50.0, radius_y=50.0,
-                vx=0.0, vy=0.0,
-            )
-            b = collision.MemberState(
-                runtime_id="B", x=b_x, y=0.0, radius_x=50.0, radius_y=50.0,
-                vx=-1.0, vy=0.0,
-            )
+            a = _member("A", a_x, 0.0, vx=0.0, vy=0.0)
+            b = _member("B", b_x, 0.0, vx=-1.0, vy=0.0)
             impulses, combined, history = collision.solve_multi_body_collision(
                 [a, b], tick=tick, overlap_history=history,
             )
@@ -525,9 +361,7 @@ class TestPositionSeparationAndMultiBody:
             b_x += combined["B"][2]
 
         assert max_dv <= 1.0 + 1e-6  # 只挡不弹
-        assert collision.check_collision_ellipse(
-            a_x, 0.0, 50.0, 50.0, b_x, 0.0, 50.0, 50.0, "A", "B",
-        )[3] < 0.5
+        assert 100.0 - (b_x - a_x) < 0.5
 
 
 class TestPhysicsSoftClampSpeedIntegration:

@@ -2,6 +2,8 @@
 """桌面布局的纯逻辑：规则归一化、匹配、分配、计划、保存布局、提醒、启动后的监视。"""
 from __future__ import annotations
 
+import pytest
+
 from pet import desktop_layout as dl
 
 IDS = ["d1", "d2", "d3", "d4"]
@@ -109,12 +111,16 @@ def test_vscode_workspaces_come_from_storage_json():
         "lastActiveWindow": {"folder": "vscode-remote://wsl%2Bubuntu-24.04/home/dev/Github/acme-core"},
         "openedWindows": [
             {"folder": "vscode-remote://wsl%2Bubuntu-24.04/home/dev/Github/acme-core"},
-            {"workspace": {"id": "x", "configPath": "vscode-remote://wsl%2Bubuntu-24.04/home/dev/team-tools.code-workspace"}},
+            {"workspaceIdentifier": {"id": "x", "configURIPath": "vscode-remote://wsl%2Bubuntu-24.04/home/dev/team-tools.code-workspace"}},
+            {"workspaceIdentifier": {"id": "y", "configURIPath": "file:///c%3A/Users/dev/AppData/Roaming/Code/Workspaces/1/workspace.json"}},
             {"folder": "file:///c%3A/Users/dev/my%20notes"},
+            {"folder": "vscode-remote://ssh-remote%2Bbox/srv/lab"},
             {"backupPath": "nothing"},
         ]}}
     got = dl.vscode_workspaces(storage)
-    assert [(w.label, w.workspace) for w in got] == [("acme-core", False), ("team-tools (Workspace)", True), ("my notes", False)]
+    assert [w.label for w in got] == ["acme-core", "team-tools (Workspace)", "my notes", "lab"], "没存过的工作区关掉就没了：记了也开不回来"
+    window = _w(1, "Code", "team-tools (Workspace) [WSL: Ubuntu-24.04] - a.py")
+    assert dl.draft(window, "Ops", got)["vscode_uri"].endswith("/team-tools.code-workspace"), "「启动没出现的」靠这个地址"
     assert dl.vscode_workspaces({"junk": 1}) == [] and dl.vscode_workspaces(None) == []
 
 
@@ -123,6 +129,19 @@ def test_vscode_label_reads_the_folder_part_of_the_title():
     assert dl.vscode_label("team-tools (Workspace) [WSL: Ubuntu-24.04] - a.py") == "team-tools (Workspace)"
     assert dl.vscode_label("notes - todo.md") == "notes"
     assert dl.vscode_label("Welcome") == "" and dl.vscode_label("Welcome - Visual Studio Code") == ""
+
+
+def test_a_local_folder_window_without_an_open_editor_is_drafted_from_vscodes_own_list():
+    known = [dl.Workspace("file:///c%3A/notes", "notes"), dl.Workspace("file:///c%3A/a%20-%20b", "a - b")]
+    assert dl.draft(_w(1, "Code", "notes"), "Ops", known)["vscode_uri"] == "file:///c%3A/notes"
+    assert dl.draft(_w(1, "Code", "a - b - x.py"), "Ops", known)["title"] == "a - b", "名字里带分隔符的按清单里的名字"
+    assert dl.draft(_w(1, "Code", "Welcome"), "Ops", known) is None
+
+
+@pytest.mark.parametrize("title", ["Re: budget (Q4) - Mail", "re: budget (Q4) - Mail"])
+def test_a_drafted_rule_for_a_reply_title_recognises_its_own_window(title):
+    window = _w(1, "outlook", title)
+    assert dl.matches(dl.draft(window, "Ops", []), window)
 
 
 def test_open_args_pick_folder_or_workspace_flag():
@@ -181,6 +200,15 @@ def test_save_updates_where_known_windows_live_but_keeps_your_edits():
     added = dl.save(edited, windows, ["主桌面", "Ops", "Lab", ""], IDS, workspaces, lambda n: f"桌面 {n}", update=False)
     assert added.settings["rules"][0]["desktop"] == "Lab" and added.updated == 0, "「从当前窗口添加」不动已有的规则"
     assert added.settings["desktops"] == NAMES, "添加时桌面名字表照旧"
+
+
+def test_saving_after_a_desktop_was_renamed_carries_the_rules_of_closed_programs_along():
+    old = _settings([{"desktop": "Ops", "process": "Termius"}, {"desktop": "Lab", "process": "notepad"}])
+    renamed = dl.save(old, [], ["主桌面", "Ops 2", "Lab", ""], IDS, [], lambda n: f"桌面 {n}")
+    assert [r["desktop"] for r in renamed.settings["rules"]] == ["Ops 2", "Lab"] and renamed.updated == 1
+    assert dl.warnings(renamed.settings) == []
+    removed = dl.save(old, [], ["主桌面", "Lab", "Docs"], IDS[:3], [], lambda n: f"桌面 {n}")
+    assert [r["desktop"] for r in removed.settings["rules"]] == ["Ops", "Lab"], "删掉一个桌面、后面的往前挪，不是改名"
 
 
 def test_warnings_flag_same_folder_names_unknown_desktops_and_browser_titles():

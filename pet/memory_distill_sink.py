@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""会话记忆蒸馏·第二期——落盘：接受了的提案写到以后的 Claude 一定会读的地方，并镜像进知识库。
+"""会话记忆蒸馏——落盘：接受了的提案写到以后的 Claude 一定会读的地方，并镜像进知识库。
 
 三个落点（用户 2026-10-30 拍板）：
 
@@ -14,15 +14,14 @@
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime as dt
-import json
-import os
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
+from . import json_store
 from . import memory_distill as md
 from . import memory_distill_run as run
 from .i18n import t
@@ -42,7 +41,10 @@ WORK_VAULT_INTRO = ("这些是公司侧的条目：同一份内容写在 WSL 里
 INDEX_FILE = "MEMORY.md"
 FILE_PREFIX = "distill-"
 MAX_DESCRIPTION = 120
-_INDEX_LINE_RE = re.compile(r"^- \[[^\]]*\]\((distill-[0-9a-f]+)\.md\).*$", re.MULTILINE)
+
+
+class Refused(ValueError):
+    """这个文件不敢动（受管块的标记不成对、不是 UTF-8）：一个字节都没写；消息是给人看的原因。"""
 
 
 @dataclass
@@ -95,18 +97,11 @@ class EntriesStore:
         self.path = Path(root) / (WORK_ENTRIES_FILE if side == md.SIDE_WORK else ENTRIES_FILE)
 
     def load(self) -> list[Entry]:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return []
-        items = data.get("items") if isinstance(data, dict) else data
-        return [Entry.from_dict(i) for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+        """文件不存在是空表；在但读不了抛 ``json_store.StoreUnreadable``——当成空的，下一次保存就把整份条目清了。"""
+        return [Entry.from_dict(i) for i in json_store.load_rows(self.path, "items", bare_list=True)]
 
     def save(self, items: Iterable[Entry]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"items": [e.to_dict() for e in items]}, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        json_store.save(self.path, {"items": [e.to_dict() for e in items]})
 
     def active(self, scope: str | None = None, project: str | None = None) -> list[Entry]:
         items = [e for e in self.load() if not e.retired]
@@ -153,6 +148,11 @@ class EntriesStore:
         entry = Entry(id=proposal.id, scope=proposal.scope, project=run.repo_root(proposal.project), type=proposal.type,
                       title=proposal.title, why=proposal.why, how=proposal.how, evidence=list(proposal.evidence),
                       accepted_at=stamp, updated_at=stamp, history=[proposal.id])
+        for index, old in enumerate(items):
+            if old.id == entry.id:                   # 同一条再接受一次（上次只落成一半，或作废过又提出来）：换掉，不多出一条
+                items[index] = dataclasses.replace(entry, history=[*old.history, proposal.id])
+                self.save(items)
+                return items[index], old
         items.append(entry)
         self.save(items)
         return entry, None
@@ -161,59 +161,93 @@ class EntriesStore:
 # ---------------------------------------------------------------- 全局 CLAUDE.md 受管块
 
 
-def render_block(entries: Iterable[Entry], now: dt.datetime | None = None) -> str:
-    """受管块全文（含起止标记）。没有条目也留着空块，这样下次知道往哪写。"""
+def _one_line(text: str) -> str:
+    """放进受管块里的字：收成一行，注释起头拆开——条目里引用了起止标记时，块不会在半路被当成结束。"""
+    return " ".join(str(text or "").split()).replace("<!--", "<! --")
+
+
+def render_block(entries: Iterable[Entry]) -> str:
+    """受管块全文（含起止标记）。没有条目也留着空块，这样下次知道往哪写。
+
+    末尾的「更新」写的是条目最后一次变化的时刻，不是写文件的时刻：内容没变，渲染出来就逐字相同，不必再写一次。"""
     lines = [BLOCK_START,
              "## 会话里定下的规矩（大肥鱼「会话记忆蒸馏」维护，每条经本人审核；要改请在肥鱼里改，别直接编辑这一段）"]
+    changed = ""
     for entry in entries:
-        if entry.retired or entry.scope != "global":
+        if entry.scope != "global":
             continue
-        line = f"- **{entry.title}**"
+        changed = max(changed, entry.updated_at, entry.retired_at)
+        if entry.retired:
+            continue
+        line = f"- **{_one_line(entry.title)}**"
         if entry.how:
-            line += f" — {entry.how}"
+            line += f" — {_one_line(entry.how)}"
         tail = []
         if entry.why:
-            tail.append(entry.why)
+            tail.append(_one_line(entry.why))
         if entry.evidence:
-            tail.append(f"依据：{entry.evidence[0]}")
+            tail.append(f"依据：{_one_line(entry.evidence[0])}")
         if tail:
             line += f"（{'；'.join(tail)}）"
         lines.append(line)
-    if now is not None:
-        lines.append(f"<!-- 更新：{now:%Y-%m-%d %H:%M} -->")
+    if changed:
+        lines.append(f"<!-- 更新：{changed[:16].replace('T', ' ')} -->")
     lines.append(BLOCK_END)
     return "\n".join(lines)
 
 
+def _newline(text: str) -> str:
+    """这个文件用的换行：多数是 CRLF 就跟着用 CRLF。"""
+    return "\r\n" if text.count("\r\n") * 2 > text.count("\n") else "\n"
+
+
 def splice_block(original: str, block: str) -> str:
-    """把受管块放进 CLAUDE.md：已有就原位替换，没有就追加到末尾（空一行）。块外一个字不动。"""
+    """把受管块放进 CLAUDE.md：已有就原位替换，没有就追加到末尾（空一行）。块外一个字不动。
+
+    标记只认「一个起、后面一个止」或「一个都没有」。别的样子（少一个、反了、有两块）说不清哪些字是用户写的，
+    抛 ``Refused``：猜错就会删掉用户自己的内容。"""
+    newline = _newline(original)
+    block = block.replace("\n", newline)
     start, end = original.find(BLOCK_START), original.find(BLOCK_END)
-    if start >= 0 and end > start:
-        return original[:start] + block + original[end + len(BLOCK_END):]
-    body = original.rstrip("\n")
-    return (body + "\n\n" if body else "") + block + "\n"
+    if start < 0 and end < 0:
+        gap = "" if not original or original.endswith(newline * 2) else newline if original.endswith("\n") else newline * 2
+        return original + gap + block + newline
+    if original.count(BLOCK_START) != 1 or original.count(BLOCK_END) != 1 or end < start:
+        raise Refused(t("distill.sink.block_damaged"))
+    return original[:start] + block + original[end + len(BLOCK_END):]
+
+
+def _read_exact(path: Path) -> str:
+    """文件全文，换行原样保留；不存在是空串。不是 UTF-8 就抛 ``Refused``：解不出的字节写回去会变样。"""
+    try:
+        return path.read_bytes().decode("utf-8")
+    except FileNotFoundError:
+        return ""
+    except UnicodeDecodeError as exc:
+        raise Refused(t("distill.sink.not_utf8", path=path)) from exc
+
+
+def back_up(folder: Path | str | None, prefix: str, original: str, now: dt.datetime) -> None:
+    """改之前把整个文件逐字节留一份。同一秒里的第二次改动：留着更早的那份。"""
+    if folder is None or not original:
+        return
+    backup = Path(folder) / f"{prefix}{now:%Y%m%d-%H%M%S}.bak"
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    if not backup.exists():
+        backup.write_bytes(original.encode("utf-8"))
 
 
 def write_claude_md(path: Path | str, entries: Iterable[Entry], *, backup_dir: Path | str | None = None,
                     now: dt.datetime | None = None) -> bool:
     """改之前整文件备份到 ``backup_dir``；内容没变就不写。返回写没写。"""
     path = Path(path)
-    now = now or dt.datetime.now()
-    try:
-        original = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        original = ""
-    updated = splice_block(original, render_block(entries, now))
+    original = _read_exact(path)
+    updated = splice_block(original, render_block(entries))
     if updated == original:
         return False
-    if backup_dir is not None and original:
-        folder = Path(backup_dir)
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / f"CLAUDE.md.{now:%Y%m%d-%H%M%S}.bak").write_text(original, encoding="utf-8")
+    back_up(backup_dir, "CLAUDE.md.", original, now or dt.datetime.now())
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(updated, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    json_store.replace_bytes(path, updated.encode("utf-8"))
     return True
 
 
@@ -238,39 +272,49 @@ def render_memory_file(entry: Entry) -> str:
 def write_project_entry(memory_dir: Path | str, entry: Entry) -> Path:
     """写（或重写）``distill-<id>.md``，并在 MEMORY.md 里放一行索引（已有就替换那行）。"""
     folder = Path(memory_dir)
+    index = _read_exact(folder / INDEX_FILE)             # 先读：读不了就什么都不写
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / entry.file_name
-    path.write_text(render_memory_file(entry), encoding="utf-8", newline="\n")
-    _update_index(folder, entry, remove=False)
+    json_store.replace_bytes(path, render_memory_file(entry).encode("utf-8"))
+    _update_index(folder, index, entry, remove=False)
     return path
 
 
 def remove_project_entry(memory_dir: Path | str, entry: Entry) -> bool:
     folder = Path(memory_dir)
+    index = _read_exact(folder / INDEX_FILE)
     path = folder / entry.file_name
     existed = path.exists()
     if existed:
         path.unlink()
-    _update_index(folder, entry, remove=True)
+    _update_index(folder, index, entry, remove=True)
     return existed
 
 
 def index_text(text: str, entry: Entry, *, remove: bool) -> str:
-    """MEMORY.md 的新全文：拿掉这条条目原来的那行索引，``remove`` 为假时在末尾补上现在的。别的行不动。"""
-    stem = entry.file_name[:-3]
-    lines = [line for line in text.splitlines() if not (_INDEX_LINE_RE.match(line) and f"({stem}.md)" in line)]
-    if not remove:
-        lines.append(f"- [{entry.title}]({entry.file_name}) — {entry.description}")
-    return "\n".join(lines).rstrip("\n") + "\n"
+    """MEMORY.md 的新全文：这条条目的那行索引原位换掉（没有就加在末尾），``remove`` 时拿掉。别的行逐字节不动。"""
+    newline = _newline(text)
+    mark = f"]({entry.file_name})"
+    wanted = f"- [{entry.title}]({entry.file_name}) — {entry.description}"
+    out: list[str] = []
+    placed = remove
+    for line in text.split("\n"):
+        if line.startswith("- [") and mark in line:
+            if not placed:
+                out.append(wanted + ("\r" if line.endswith("\r") else ""))
+                placed = True
+            continue
+        out.append(line)
+    updated = "\n".join(out)
+    if placed:
+        return updated
+    return updated + ("" if not updated or updated.endswith("\n") else newline) + wanted + newline
 
 
-def _update_index(folder: Path, entry: Entry, *, remove: bool) -> None:
-    index = folder / INDEX_FILE
-    try:
-        text = index.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        text = ""
-    index.write_text(index_text(text, entry, remove=remove), encoding="utf-8", newline="\n")
+def _update_index(folder: Path, text: str, entry: Entry, *, remove: bool) -> None:
+    updated = index_text(text, entry, remove=remove)
+    if updated != text:
+        json_store.replace_bytes(folder / INDEX_FILE, updated.encode("utf-8"))
 
 
 # ---------------------------------------------------------------- 知识库镜像
@@ -338,22 +382,50 @@ class Applied:
         return dataclasses.asdict(self)
 
 
+def accept(proposal: run.Proposal, now: dt.datetime, entries: EntriesStore,
+           outcome: Applied) -> tuple[Entry | None, Entry | None, list[Entry]]:
+    """（两侧共用）把提案并进条目库。返回 (现在这条, 之前那条, 并进去之前的整份条目)；没并成时第一项是 None，
+    原因写在 ``outcome.error``，条目库没动。"""
+    if proposal.scope == "project" and proposal.action != "retire" and not run.is_project_path(proposal.project):
+        outcome.error = t("distill.sink.unknown_project", project=proposal.project)     # 编不出 Claude Code 会读的目录
+        return None, None, []
+    try:
+        before = entries.load()
+        entry, previous = entries.apply(proposal, now)
+    except OSError as exc:
+        outcome.error = str(exc)
+        return None, None, []
+    if entry is None:
+        outcome.error = t("distill.sink.no_previous", title=proposal.replaces or proposal.title)
+        return None, None, before
+    outcome.entry_id = entry.id
+    return entry, previous, before
+
+
+def undo(entries: EntriesStore, before: list[Entry], outcome: Applied, exc: Exception) -> None:
+    """（两侧共用）某一步没写成：报原因、条目库退回这次之前。已经写成的文件不回滚——它们从条目库渲染，下次整块重写。"""
+    with contextlib.suppress(OSError):          # 连退回都写不了：同一条再接受时按 id 换掉，也不会多出一条
+        entries.save(before)
+    outcome.error = str(exc) or type(exc).__name__
+    outcome.claude_md = outcome.vault_written = False
+
+
 def apply_proposal(proposal: run.Proposal, now: dt.datetime, *, entries: EntriesStore, home: Path | None = None,
                    projects_root: Path | None = None, claude_md: Path | None = None, backup_dir: Path | None = None,
                    vault_dir: str | Path = "", mirror: bool = True,
                    project_dir_for: Callable[[str], Path] | None = None) -> Applied:
-    """接受了的提案 → 条目库 → CLAUDE.md 受管块 / 项目 memory 文件 → 知识库那篇（只写文件；推送另起线程）。"""
+    """接受了的提案 → 条目库 → CLAUDE.md 受管块 / 项目 memory 文件 → 知识库那篇（只写文件；推送另起线程）。
+
+    任何一步没成：报原因、条目库退回这次之前的样子，提案由调用方留在待审里。"""
     home = home or Path.home()
     projects_root = projects_root or (home / ".claude" / "projects")
     claude_md = claude_md or (home / ".claude" / "CLAUDE.md")
     outcome = Applied()
-    entry, previous = entries.apply(proposal, now)
+    entry, previous, before = accept(proposal, now, entries, outcome)
     if entry is None:
-        outcome.error = t("distill.sink.no_previous", title=proposal.replaces or proposal.title)
         return outcome
-    outcome.entry_id = entry.id
-    all_entries = entries.load()
     try:
+        all_entries = entries.load()
         if entry.scope == "global" or (previous is not None and previous.scope == "global"):
             outcome.claude_md = write_claude_md(claude_md, all_entries, backup_dir=backup_dir, now=now)
         if entry.scope == "project":
@@ -366,6 +438,6 @@ def apply_proposal(proposal: run.Proposal, now: dt.datetime, *, entries: Entries
         if mirror and vault_dir and Path(vault_dir).is_dir():
             write_vault_note(vault_dir, all_entries, now)
             outcome.vault_written = True
-    except OSError as exc:
-        outcome.error = f"{type(exc).__name__}: {exc}"
+    except (OSError, ValueError) as exc:
+        undo(entries, before, outcome, exc)
     return outcome

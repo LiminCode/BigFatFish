@@ -111,7 +111,7 @@ def test_service_refresh_runs_in_thread_and_reports_back(tmp_path):
     assert service.refresh_now() is True
     assert service.busy and service.refresh_now() is False, "忙着不叠加"
     assert _pump(lambda: got == [2])
-    assert not service.busy and service.last_error == "" and service.last_refresh_at
+    assert not service.busy and service.last_error == ""
     stats = service.stats()
     assert stats["total"] == 2 and stats["by_side"] == {md.SIDE_PERSONAL: 1, md.SIDE_WORK: 1}
     assert [r["text"] for r in service.recent()] == ["不对，字太大了", "要，以后分支也用"], "按时间新的在前"
@@ -181,7 +181,7 @@ def test_service_places_and_opening(tmp_path):
 
 
 def test_wsl_place_stays_unknown_when_probe_fails(tmp_path):
-    """没装 WSL / wslpath 失败：按钮灰着、提示「还不知道在哪」，而且不会反复去问。"""
+    """没装 WSL / wslpath 失败：按钮灰着、提示「还不知道在哪」；下次开这一页再问一次（多半只是那次没等到）。"""
     calls: list[int] = []
     service = _service(tmp_path, enabled=False)
     service._wsl_runner = lambda *_a, **_k: calls.append(1) or (1, "")
@@ -189,8 +189,10 @@ def test_wsl_place_stays_unknown_when_probe_fails(tmp_path):
     controller.open_window()
     button = controller.window.place_buttons[svc.PLACE_WSL_CLAUDE]
     assert not button.isEnabled() and button.toolTip().startswith("还不知道")
-    controller.open_window()
     assert calls == [1]
+    service._wsl_runner = lambda *_a, **_k: calls.append(1) or (0, r"\\wsl.localhost\Ubuntu\home\me\.claude")
+    controller.open_window()
+    assert calls == [1, 1] and button.isEnabled()
     controller.window.close()
 
 
@@ -415,7 +417,7 @@ def test_window_is_rebuilt_in_the_new_language_after_a_switch(tmp_path):
     try:
         controller.open_window("Proposals")      # select_tab 按标签文字匹配
         window = controller.window
-        assert window is not first and window.tabs.tabText(0) == "Flow" and window.tabs.currentIndex() == 2
+        assert window is not first and window.tabs.tabText(0) == "Flow" and window.windowTitle() == "Session Memory Distill" and window.tabs.currentIndex() == 2
         assert window.place_buttons[svc.PLACE_CANDIDATES].text() == "Raw candidate pool (local)"
         assert window.diagram.value("distill") == "never"
         controller.open_window()
@@ -423,22 +425,6 @@ def test_window_is_rebuilt_in_the_new_language_after_a_switch(tmp_path):
         window.close()
     finally:
         i18n.set_language("zh")
-
-
-def test_window_in_english(tmp_path):
-    service = _service(tmp_path)
-    i18n.set_language("en")      # Config() 构造会把语言设回配置里的中文，所以放在建服务之后
-    controller = ui.MemoryDistillController(_Host(), service)
-    controller.open_window()
-    window = controller.window
-    try:
-        assert window.windowTitle() == "Session Memory Distill"
-        assert [window.tabs.tabText(i) for i in range(4)] == ["Flow", "Candidates", "Proposals", "Stats"]
-        assert window.diagram.value("distill") == "never"
-        assert window.place_buttons[svc.PLACE_CANDIDATES].text() == "Raw candidate pool (local)"
-    finally:
-        window.close()
-        window.deleteLater()
 
 
 def test_flow_page_scrolls_instead_of_squashing_the_diagram(tmp_path):

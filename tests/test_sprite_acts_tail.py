@@ -451,7 +451,7 @@ def test_acts_tail_covers_late_first_frame_beyond_min_grace(
     # 前提：到点那一刻缺得比常数下限能覆盖的更多（实机两轮缺 11 / 18 帧）
     assert frames - 1 - feed.delivered > min_deficit
     # 宽限按实测缺口放大到下限之上、硬上限之内（旧实现恒为下限）
-    assert _ACTS_TAIL_GRACE_MIN_S < st.acts_tail_grace <= _ACTS_TAIL_GRACE_MAX_S
+    assert _ACTS_TAIL_GRACE_MIN_S < st.tail_grace <= _ACTS_TAIL_GRACE_MAX_S
 
     t_open = runner.t
     runner.run_until(lambda: c.state_of(sprite) != STATE_ACTS)
@@ -471,8 +471,8 @@ def test_acts_tail_budget_is_deficit_driven_not_a_constant():
     _, _, _, _, _, _, st_small = _window_at_open(2 * INTERVAL_24)
     _, _, _, _, _, _, st_large = _window_at_open(8 * INTERVAL_24)
 
-    assert st_small.acts_tail_grace == _ACTS_TAIL_GRACE_MIN_S
-    assert st_large.acts_tail_grace == _ACTS_TAIL_GRACE_MAX_S
+    assert st_small.tail_grace == _ACTS_TAIL_GRACE_MIN_S
+    assert st_large.tail_grace == _ACTS_TAIL_GRACE_MAX_S
 
 
 def test_acts_tail_beyond_ceiling_fails_bounded_not_hanging():
@@ -487,7 +487,7 @@ def test_acts_tail_beyond_ceiling_fails_bounded_not_hanging():
     runner.run_to_acts_end(st, lib.duration(ACT))
     t_open = runner.t
 
-    assert st.acts_tail_grace == _ACTS_TAIL_GRACE_MAX_S   # 缺口大 → 顶到硬上限
+    assert st.tail_grace == _ACTS_TAIL_GRACE_MAX_S   # 缺口大 → 顶到硬上限
 
     runner.run_until(lambda: c.state_of(sprite) != STATE_ACTS)
     assert runner.t - t_open <= _ACTS_TAIL_GRACE_MAX_S + 3 * TICK_S   # 有界
@@ -524,7 +524,7 @@ def test_acts_tail_interrupted_by_click_never_rebinds_late():
 
     assert c.on_sprite_clicked(sprite) is True
     assert c.state_of(sprite) == STATE_CLICK
-    assert st.acts_tail_grace is None                # 待收口窗口已作废
+    assert st.tail_grace is None                # 待收口窗口已作废
     assert lib.clip("click1").start_count == 1
 
     runner.run_until(lambda: c.state_of(sprite) != STATE_CLICK)
@@ -545,7 +545,7 @@ def test_acts_tail_interrupted_by_drag_never_rebinds_late():
     sprite.begin_drag()                              # 过阈值升级（真拖拽序列）
     c.on_drag_started(sprite)
     assert c.state_of(sprite) == STATE_DRAG
-    assert st.acts_tail_grace is None
+    assert st.tail_grace is None
 
     for _ in range(40):                              # 越过原宽限窗口
         runner.step()
@@ -594,7 +594,7 @@ def test_acts_premature_finished_never_restarts_clip():
     window_tick = None
     while c.state_of(sprite) == STATE_ACTS and runner.ticks < 3000:
         runner.step()
-        if window_tick is None and st.acts_tail_grace is not None:
+        if window_tick is None and st.tail_grace is not None:
             window_tick = runner.ticks
     assert c.state_of(sprite) == STATE_IDLE
     assert window_tick is not None, "到点后未开启末帧等待窗口（状态机挂起）"
@@ -625,12 +625,12 @@ def test_acts_premature_finished_evidence_cleared_on_interrupt():
     lib, sprite, c, clip, feed, runner, st = _finished_before_duration()
     clip.finish()
     assert clip.start_count == 1
-    assert st.acts_clip_finished is True             # 证据已登记（待 tick 收口）
+    assert st.clip_finished is True             # 证据已登记（待 tick 收口）
 
     assert c.on_sprite_clicked(sprite) is True       # 点击打断
 
-    assert st.acts_clip_finished is False            # 证据随绑定作废
-    assert st.acts_tail_grace is None
+    assert st.clip_finished is False            # 证据随绑定作废
+    assert st.tail_grace is None
     runner.run_until(lambda: c.state_of(sprite) != STATE_CLICK)
     assert c.state_of(sprite) == STATE_IDLE          # 点击链照常收口
     for _ in range(40):                              # 越过原到点/宽限窗口

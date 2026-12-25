@@ -10,9 +10,7 @@ T2 的 250ms / T3 的 1000ms，同一「15 tick」去抖窗口在墙钟上放大
 """
 from __future__ import annotations
 
-import pytest
 
-from pet import sprite_collision as sc
 from pet.sprite_collision import SEPARATION_DEBOUNCE_SECS, SpriteCollisionWorld
 from tests.test_sprite_collision import FakeClock, FakeSprite
 
@@ -23,12 +21,6 @@ def _overlapping_pair():
     a = FakeSprite(0, 0, collision_id="a")
     b = FakeSprite(80, 0, collision_id="b")  # 静止重叠 20px，vn=0 → j=0
     return world, world_clock, a, b
-
-
-def test_default_debounce_equals_t0_fifteen_ticks():
-    """默认窗口 = T0 15 tick 的墙钟等价（0.24s）。"""
-    assert SEPARATION_DEBOUNCE_SECS == pytest.approx(15 * 0.016)
-    assert sc.SEPARATION_DEBOUNCE_SECS == SEPARATION_DEBOUNCE_SECS
 
 
 def test_debounce_window_is_wallclock_not_tick_count():

@@ -662,6 +662,29 @@ def test_recent_conversations_without_a_process_become_frozen_fish(shell, persis
     assert _session_pets(shell) == []
 
 
+def test_a_frozen_fish_stays_still_after_unlock_and_after_hide_and_show(shell, persistent, monkeypatch):
+    """锁屏再解锁、整窗隐藏再显示，都只解除它们自己的暂停：没有「冻结」素材的冻结鱼照旧停着，别的鱼续播。"""
+    monkeypatch.setattr(shell.overlay, "isVisible", lambda: True)
+    playing = {}
+    from tests.test_sprite_menu_facade import FakeClip
+    monkeypatch.setattr(FakeClip, "pause", lambda clip: playing.__setitem__(clip, False), raising=False)
+    monkeypatch.setattr(FakeClip, "resume", lambda clip: playing.__setitem__(clip, True), raising=False)
+    persistent.history_store.record("claude", "old-1111-aaaa", seen=NOW - 86400, cwd=r"C:\Users\me\Pet", title="旧对话")
+    persistent.reconcile()
+    frozen, live = _session_pets(shell)[0], shell.spawn_session_pet()
+    live.bind_clip("idle1")
+    assert playing[frozen._clip] is False and playing[live._clip] is True
+
+    shell.driver.set_suspended(True)
+    assert playing[live._clip] is False
+    shell.driver.set_suspended(False)
+    assert playing[live._clip] is True and playing[frozen._clip] is False, "解锁后"
+
+    shell._set_all_clips_paused(True)
+    shell._set_all_clips_paused(False)
+    assert playing[live._clip] is True and playing[frozen._clip] is False, "隐藏再显示后"
+
+
 def test_a_frozen_conversation_that_comes_back_alive_thaws(shell, persistent):
     persistent.history_store.record("claude", "old-1111-aaaa", seen=NOW - 3600, cwd=r"C:\Users\me\Pet")
     persistent.reconcile()
@@ -1008,7 +1031,7 @@ def test_frozen_fish_menu_offers_resume_instead_of_jump(shell, persistent, monke
     menu.deleteLater()
 
 
-def test_a_frozen_desktop_fish_without_its_host_id_brings_up_claude_desktop_not_a_terminal(shell, persistent):
+def test_a_frozen_desktop_fish_without_its_host_id_brings_up_claude_desktop_not_a_terminal(shell, persistent, monkeypatch):
     """User 2026-11-14: 「跳到对话」 on a Claude desktop conversation opened a cmd window. The history row came
     from a transcript scan, which knows the entrypoint but not the desktop-side id, so the resume fell through
     to ``claude --resume`` in a terminal. A desktop conversation lives in the desktop app: bring that up."""
@@ -1020,21 +1043,14 @@ def test_a_frozen_desktop_fish_without_its_host_id_brings_up_claude_desktop_not_
     persistent.reconcile()
     sprite = _session_pets(shell)[0]
     actions = SessionPetActions(shell, persistent, anchor_factory=lambda s: None)
-    opened, ran, raised = [], [], []
+    opened, raised = [], []
     actions.uri_opener = lambda uri: opened.append(uri) or True
-
-    class _Runner:
-        def run(self, action, entry):
-            ran.append(action)
-            return "opened a terminal"
-
-    actions._history_actions = _Runner()
+    monkeypatch.setattr("pet.session_reopen.subprocess.Popen", lambda *a, **k: pytest.fail("never a terminal for a desktop conversation"))
     actions.desktop_raiser = lambda: raised.append(True) or JumpResult(True, "switched to Claude desktop")
     menu = build_session_pet_menu(shell, sprite, actions)
     labels = [a.text() for a in menu.actions() if not a.isSeparator()]
     assert "在 Claude 桌面版重开这个对话" in labels and "在终端里恢复这个对话" not in labels
     assert actions.jump(sprite) is True
-    assert ran == [], "never a terminal for a desktop conversation"
     assert raised == [True] and opened == []
     menu.deleteLater()
 

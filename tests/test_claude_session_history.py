@@ -417,6 +417,7 @@ def test_terminal_resume_for_wsl_enters_the_distro_in_that_folder():
 def test_default_action_follows_how_the_session_was_opened():
     assert hist.default_action(_entry(cwd="C:\\a", entrypoint="cli")) == "terminal"
     assert hist.default_action(_entry(cwd="C:\\a", entrypoint="claude-vscode")) == "vscode"
+    assert hist.default_action(_entry(cwd="C:\\a", entrypoint="claude-desktop")) == "desktop"
     assert hist.default_action(_entry(cwd="C:\\a")) == "terminal", "不知道从哪开的：按终端"
 
 

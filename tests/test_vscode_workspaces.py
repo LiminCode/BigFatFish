@@ -220,10 +220,9 @@ def test_every_configured_directory_is_scanned(monkeypatch):
     assert calls == [("D:\\ws", ""), ("/home/u/ws", "Ubuntu-24.04"), ("/srv", "Debian")]
 
 
-def test_an_open_window_learns_its_distro_from_the_recent_record():
-    opened = [_entry("core", "/home/u/Github/core", open=True, distro="")]
-    recent = [_entry("core", "/home/u/Github/core", distro="Ubuntu-24.04", last_used=NOW)]
-    (entry,) = vw.list_workspaces({}, opened=opened, recent=recent, scanned=[])
+def test_an_open_wsl_window_knows_its_distro_without_a_recent_record():
+    item = jump.OpenWorkspace("core", ("/home/u/core",), "/home/u/core", wsl=True, distro="Ubuntu-24.04")
+    (entry,) = vw.list_workspaces({}, opened=vw.open_entries([item]), recent=[], scanned=[])
     assert entry.open and entry.distro == "Ubuntu-24.04"
 
 
@@ -251,6 +250,15 @@ def test_an_open_workspace_is_brought_to_the_front():
     desk = Desk()
     assert vw.activate(_entry("BigFatFish", r"c:/Users/me/Github/BigFatFish", open=True), **desk.kwargs)[0]
     assert desk.log == [("focus", 1)]
+
+
+def test_an_open_window_is_found_by_its_own_name_even_when_the_menu_tells_it_apart():
+    """菜单上写的是「BigFatFish · Github」，窗口标题里只有 ``BigFatFish``。"""
+    listed = vw.list_workspaces({}, opened=[_entry("BigFatFish", r"c:/Users/me/Github/BigFatFish", open=True)],
+                                recent=[_entry("BigFatFish", r"d:/old/BigFatFish")], scanned=[])
+    desk = Desk()
+    ok, message = vw.activate(listed[0], **desk.kwargs)
+    assert ok and desk.log == [("focus", 1)] and "BigFatFish · Github" in message
 
 
 def test_when_the_window_cannot_be_told_apart_the_code_command_focuses_it_by_path():

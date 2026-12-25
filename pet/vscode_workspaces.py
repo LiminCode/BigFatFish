@@ -30,13 +30,14 @@ from pathlib import Path
 from typing import Callable
 
 from . import claude_session_jump as jump
+from . import vscode_state
 from .claude_session_info import SessionDetail
 from .i18n import t
 
 CONFIG_KEY = "vscode_workspaces"
 DEFAULT_LIMIT = 12
 LIMIT_RANGE = (3, 30)
-WORKSPACE_SUFFIX = ".code-workspace"
+WORKSPACE_SUFFIX = vscode_state.WORKSPACE_SUFFIX
 #: 「最近」只看这么久以内动过的状态目录；再久远的通常已经不在了
 RECENT_WINDOW_S = 60 * 24 * 3600
 
@@ -52,6 +53,7 @@ class WorkspaceEntry:
     multi_root: bool = False
     open: bool = False         # 现在就开着一个窗口
     last_used: float = 0.0     # 最后活动时间（时间戳）；来自目录扫描的为 0
+    window_name: str = ""      # 同名的在菜单上加了后缀时：窗口标题里的那个名字（空 = 就是 ``label``）
 
     @property
     def key(self) -> tuple[bool, str]:
@@ -138,20 +140,8 @@ def _registry_distros() -> list[tuple[str, bool]]:
 # ---------------------------------------------------------------- 用户目录里的工作区文件
 
 def default_wsl_distro() -> str:
-    """默认 WSL 发行版的名字（注册表里记着，读一次不到 0.1 ms）；没有 WSL / 不是 Windows 返回空。"""
-    import sys
-
-    if sys.platform != "win32":
-        return ""
-    try:
-        import winreg
-
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Lxss") as lxss:
-            guid = winreg.QueryValueEx(lxss, "DefaultDistribution")[0]
-            with winreg.OpenKey(lxss, str(guid)) as distro:
-                return str(winreg.QueryValueEx(distro, "DistributionName")[0] or "")
-    except (ImportError, OSError, ValueError, TypeError):
-        return ""
+    """默认 WSL 发行版的名字（注册表里记着）；没有 WSL / 不是 Windows 返回空。"""
+    return next((name for name, is_default in _registry_distros() if is_default), "")
 
 
 def parse_directory(path: str, *, default_distro: Callable[[], str] = default_wsl_distro) -> tuple[bool, str, str]:
@@ -225,16 +215,9 @@ def scan_workspace_dir(path: str, *, distro: str = "", listdir: Callable[[str], 
 
 def open_entries(workspaces: list[jump.OpenWorkspace] | None = None) -> list[WorkspaceEntry]:
     """开着的窗口（顺序 = VS Code 清单里的顺序）。"""
-    found = []
-    for item in (jump.opened_workspaces() if workspaces is None else workspaces):
-        distro = _distro_of(item)
-        found.append(WorkspaceEntry(item.label, item.target, wsl=item.wsl, distro=distro,
-                                    multi_root=item.multi_root, open=True, last_used=time.time()))
-    return found
-
-
-def _distro_of(item: jump.OpenWorkspace) -> str:
-    return getattr(item, "distro", "") or ""
+    return [WorkspaceEntry(item.label, item.target, wsl=item.wsl, distro=item.distro, multi_root=item.multi_root,
+                           open=True, last_used=time.time())
+            for item in (jump.opened_workspaces() if workspaces is None else workspaces)]
 
 
 def recent_entries(appdata: str | os.PathLike | None = None, *, now: float | None = None) -> list[WorkspaceEntry]:
@@ -244,7 +227,7 @@ def recent_entries(appdata: str | os.PathLike | None = None, *, now: float | Non
         return []
     now = time.time() if now is None else now
     found: dict[tuple[bool, str], WorkspaceEntry] = {}
-    for name in jump._VSCODE_DATA_DIRS:
+    for name in vscode_state.DATA_DIRS:
         root = Path(base) / name / "User" / "workspaceStorage"
         try:
             folders = list(root.iterdir())
@@ -261,27 +244,19 @@ def recent_entries(appdata: str | os.PathLike | None = None, *, now: float | Non
 
 
 def _entry_from_storage(folder: Path, now: float) -> WorkspaceEntry | None:
-    import json
-
     try:
-        meta = json.loads((folder / "workspace.json").read_text(encoding="utf-8"))
         stamp = max(((folder / child).stat().st_mtime for child in ("state.vscdb", "workspace.json")
                      if (folder / child).exists()), default=0.0)
-    except (OSError, ValueError):
+    except OSError:
         return None
-    if not isinstance(meta, dict) or not stamp or now - stamp > RECENT_WINDOW_S:
+    if not stamp or now - stamp > RECENT_WINDOW_S:
         return None
-    uri = meta.get("folder")
-    multi_root = False
-    if not isinstance(uri, str):
-        workspace = meta.get("workspace")
-        uri = workspace.get("configPath") if isinstance(workspace, dict) else workspace
-        multi_root = True
-    parsed = jump._split_uri(uri) if isinstance(uri, str) else None
+    opened = vscode_state.storage_target(folder)
+    parsed = vscode_state.split_uri(opened.uri) if opened is not None else None
     if parsed is None:
         return None
     kind, distro, path = parsed
-    target = jump._norm(path)
+    target, multi_root = vscode_state.norm(path), opened.multi_root
     name = posixpath.basename(target)
     label = name[:-len(WORKSPACE_SUFFIX)] if multi_root and name.endswith(WORKSPACE_SUFFIX) else name
     if not label:
@@ -308,12 +283,7 @@ def list_workspaces(settings, *, opened: list[WorkspaceEntry] | None = None,
     for entry in opened:
         merged.setdefault(entry.key, entry)
     for entry in recent:
-        kept = merged.get(entry.key)
-        if kept is None:
-            merged[entry.key] = entry
-        elif kept.open and kept.distro == "" and entry.distro:
-            merged[entry.key] = WorkspaceEntry(kept.label, kept.target, kept.wsl, entry.distro,
-                                               kept.multi_root, True, kept.last_used)
+        merged.setdefault(entry.key, entry)
     configured = {entry.key for entry in scanned}
     for entry in scanned:
         merged.setdefault(entry.key, entry)
@@ -406,8 +376,8 @@ def disambiguate(entries: list[WorkspaceEntry]) -> list[WorkspaceEntry]:
         if entry.multi_root:
             suffix = t("vscode.ui.workspace")
         else:
-            suffix = posixpath.basename(posixpath.dirname(jump._norm(entry.target))) or entry.target
-        out.append(replace(entry, label=f"{entry.label} · {suffix}"))
+            suffix = posixpath.basename(posixpath.dirname(vscode_state.norm(entry.target))) or entry.target
+        out.append(replace(entry, label=f"{entry.label} · {suffix}", window_name=entry.label))
     return out
 
 
@@ -418,7 +388,7 @@ def activate(entry: WorkspaceEntry, *, windows: Callable[[], list[jump.Window]] 
              launch: Callable[..., bool] = jump.open_in_vscode) -> tuple[bool, str]:
     """开着的调到前台，没开的用 code 命令打开。返回 (成功?, 给用户看的一句话)。阻塞几百毫秒。"""
     if entry.open:
-        owner = jump.OpenWorkspace(entry.label, (entry.target,), entry.target, wsl=entry.wsl,
+        owner = jump.OpenWorkspace(entry.window_name or entry.label, (entry.target,), entry.target, wsl=entry.wsl,
                                    multi_root=entry.multi_root)
         found = jump.vscode_candidates(windows(), entry.target, wsl=entry.wsl, owner=owner)
         if len(found) == 1 and focus(found[0].hwnd):

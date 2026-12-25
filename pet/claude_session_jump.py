@@ -57,10 +57,11 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Callable
-from urllib.parse import unquote, urlsplit
 
+from . import vscode_state
 from .claude_session_info import ENTRY_DESKTOP, ENTRY_VSCODE, SessionDetail
 from .i18n import t
+from .vscode_state import norm as _norm, split_uri as _split_uri
 
 log = logging.getLogger(__name__)
 
@@ -75,9 +76,6 @@ _DESKTOP_URI = "claude://claude.ai/epitaxy/{session}"
 #: 窗口调到前台后等这么久再发链接：链接由「最后活跃的 VS Code 窗口」处理
 _URI_DELAY_S = 0.35
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
-#: 各家 VS Code 系编辑器在 %APPDATA% 下的数据目录（里面的 storage.json 记着打开的窗口）
-_VSCODE_DATA_DIRS = ("Code", "Code - Insiders", "Cursor", "Windsurf", "VSCodium")
-_WORKSPACE_SUFFIX = ".code-workspace"
 #: 窗口状态库里会提到会话 ID 的两项：打开着的标签页；Claude Code 插件自己的状态
 _STATE_KEYS = ("memento/workbench.parts.editor", "Anthropic.claude-code")
 #: 当前标签页的标题被截断成「前缀…」时，前缀至少这么长才拿来认对话
@@ -111,6 +109,7 @@ class OpenWorkspace:
     wsl: bool = False
     multi_root: bool = False
     storage: tuple[str, ...] = ()  # 它的状态库所在的目录（workspaceStorage/<id>），可能不止一个
+    distro: str = ""              # WSL 窗口：哪个发行版
 
 
 # ---------------------------------------------------------------- 纯逻辑：挑窗口
@@ -186,9 +185,9 @@ def _shows_session(window: Window, title: str) -> bool:
     title = str(title or "").strip()
     if len(title) < _MIN_TAB_PREFIX:
         return False
+    if f" - {title} - " in f" - {window.title} - ":      # 标题自己可能就带着分隔符
+        return True
     for segment in _title_segments(window.title):
-        if segment == title:
-            return True
         if segment.endswith("…"):
             prefix = segment[:-1].rstrip()
             if len(prefix) >= _MIN_TAB_PREFIX and title.startswith(prefix):
@@ -233,28 +232,6 @@ def _strip_jsonc(text: str) -> str:
     return "".join(out)
 
 
-def _split_uri(uri: str) -> tuple[str, str, str] | None:
-    """窗口记录里的地址 → (``local`` / ``wsl``, 发行版, 路径)；别的远程（SSH 等）返回 None。"""
-    try:
-        parts = urlsplit(str(uri))
-    except ValueError:
-        return None
-    path = unquote(parts.path)
-    if parts.scheme == "file":
-        if parts.netloc:                                   # file://server/share：UNC
-            return "local", "", "//" + unquote(parts.netloc) + path
-        return "local", "", path[1:] if len(path) > 2 and path[0] == "/" and path[2] == ":" else path
-    if parts.scheme == "vscode-remote":
-        kind, _plus, name = unquote(parts.netloc).partition("+")
-        if kind == "wsl" and name:
-            return "wsl", name, path
-    return None
-
-
-def _norm(path: str) -> str:
-    return posixpath.normpath(str(path).replace("\\", "/"))
-
-
 def _workspace_roots(text: str, config_path: str, distro: str) -> tuple[str, ...]:
     """工作区文件里的文件夹（相对路径相对工作区文件所在目录）。"""
     try:
@@ -279,45 +256,32 @@ def _workspace_roots(text: str, config_path: str, distro: str) -> tuple[str, ...
 
 def workspaces_from_state(state: dict, read_text: Callable[[str, str], str | None]) -> list[OpenWorkspace]:
     """``storage.json`` 的内容 → 打开着的窗口。``read_text(路径, 发行版)`` 读工作区文件。"""
-    windows_state = state.get("windowsState") if isinstance(state, dict) else None
-    if not isinstance(windows_state, dict):
-        return []
-    entries = [windows_state.get("lastActiveWindow"), *(windows_state.get("openedWindows") or [])]
+    return _open_workspaces(vscode_state.opened_windows(state), read_text)
+
+
+def _open_workspaces(windows: list[vscode_state.Opened],
+                     read_text: Callable[[str, str], str | None]) -> list[OpenWorkspace]:
     found: dict[tuple, OpenWorkspace] = {}
-    for entry in entries:
-        if not isinstance(entry, dict):
+    for window in windows:
+        parsed = _split_uri(window.uri)
+        if parsed is None:
             continue
-        identifier = entry.get("workspaceIdentifier")
-        config = identifier.get("configURIPath") if isinstance(identifier, dict) else None
-        folder = entry.get("folder")
-        if isinstance(config, str):
-            parsed = _split_uri(config)
-            if parsed is None:
-                continue
-            kind, distro, path = parsed
-            authority = str(entry.get("remoteAuthority") or "")
-            if kind == "local" and authority.lower().startswith("wsl+"):
+        kind, distro, path = parsed
+        target = _norm(path)
+        if window.multi_root:
+            file_distro = distro
+            if kind == "local" and window.authority.lower().startswith("wsl+"):
                 # 未命名的 WSL 工作区：工作区文件在 Windows 这边（Code/Workspaces/<id>/workspace.json），
                 # 里面的文件夹是 vscode-remote://wsl+<发行版>/… 的地址
-                kind, distro = "wsl", authority[4:]
-                text = read_text(path, "")
-            else:
-                text = read_text(path, distro)
+                kind, distro = "wsl", window.authority[4:]
+            text = read_text(path, file_distro)
             roots = _workspace_roots(text, path, distro) if text else ()
             if not roots:
                 continue
-            name = posixpath.basename(_norm(path))
-            label = name[:-len(_WORKSPACE_SUFFIX)] if name.endswith(_WORKSPACE_SUFFIX) else "Untitled"
-            item = OpenWorkspace(label, roots, _norm(path), wsl=kind == "wsl", multi_root=True)
-        elif isinstance(folder, str):
-            parsed = _split_uri(folder)
-            if parsed is None:
-                continue
-            kind, _distro, path = parsed
-            root = _norm(path)
-            item = OpenWorkspace(posixpath.basename(root), (root,), root, wsl=kind == "wsl")
+            label = vscode_state.workspace_name(path)
         else:
-            continue
+            roots, label = (target,), posixpath.basename(target)
+        item = OpenWorkspace(label, roots, target, wsl=kind == "wsl", multi_root=window.multi_root, distro=distro)
         found.setdefault((item.wsl, item.target.lower()), item)
     return list(found.values())
 
@@ -339,16 +303,15 @@ def opened_workspaces(appdata: str | os.PathLike | None = None,
     if not base:
         return []
     found: list[OpenWorkspace] = []
-    for name in _VSCODE_DATA_DIRS:
+    for name in vscode_state.DATA_DIRS:
         user = Path(base) / name / "User"
-        try:
-            state = json.loads((user / "globalStorage" / "storage.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        windows = vscode_state.read_opened_windows(user)
+        if not windows:
             continue
         index = _storage_index(user)
         found.extend(replace(item, storage=tuple(index.get((item.wsl, item.target.lower()))
                                                  or index.get((False, item.target.lower()), ())))
-                     for item in workspaces_from_state(state, read_text))
+                     for item in _open_workspaces(windows, read_text))
     return found
 
 
@@ -361,14 +324,8 @@ def _storage_index(user_dir: Path) -> dict[tuple[bool, str], list[str]]:
     except OSError:
         return index
     for folder in folders:
-        try:
-            meta = json.loads((folder / "workspace.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        uri = (meta.get("folder") or meta.get("workspace")) if isinstance(meta, dict) else None
-        if isinstance(uri, dict):
-            uri = uri.get("configPath")
-        parsed = _split_uri(uri) if isinstance(uri, str) else None
+        target = vscode_state.storage_target(folder)
+        parsed = _split_uri(target.uri) if target is not None else None
         if parsed is not None:
             index.setdefault((parsed[0] == "wsl", _norm(parsed[2]).lower()), []).append(str(folder))
     return index
@@ -414,7 +371,7 @@ def workspace_from_storage(session_id: str, *, wsl: bool, distro: str = "",
         return {}
     now = time.time() if now is None else now
     candidates: list[tuple[int, float, Path]] = []
-    for name in _VSCODE_DATA_DIRS:
+    for name in vscode_state.DATA_DIRS:
         try:
             folders = list((Path(base) / name / "User" / "workspaceStorage").iterdir())
         except OSError:
@@ -443,20 +400,11 @@ _STATE_SESSION_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}
 def _storage_label(folder: Path) -> str:
     """一个状态库目录是哪个窗口的：文件夹名，或工作区文件名（去掉后缀）；未命名的工作区是 ``Untitled``；认不出是空。
     只看 ``workspace.json`` 里的地址，不去读工作区文件（WSL 里的要碰共享）。"""
-    try:
-        meta = json.loads((folder / "workspace.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return ""
-    uri = (meta.get("folder") or meta.get("workspace")) if isinstance(meta, dict) else None
-    if isinstance(uri, dict):
-        uri = uri.get("configPath")
-    parsed = _split_uri(uri) if isinstance(uri, str) else None
+    target = vscode_state.storage_target(folder)
+    parsed = _split_uri(target.uri) if target is not None else None
     if parsed is None:
         return ""
-    name = posixpath.basename(_norm(parsed[2]))
-    if name.endswith(_WORKSPACE_SUFFIX):
-        return name[:-len(_WORKSPACE_SUFFIX)]
-    return "Untitled" if name == "workspace.json" else name
+    return vscode_state.workspace_name(parsed[2]) if target.multi_root else posixpath.basename(_norm(parsed[2]))
 
 
 def storage_sessions(*, appdata: str | os.PathLike | None = None, now: float | None = None,
@@ -471,7 +419,7 @@ def storage_sessions(*, appdata: str | os.PathLike | None = None, now: float | N
         return {}
     now = time.time() if now is None else now
     found: dict[str, dict] = {}
-    for name in _VSCODE_DATA_DIRS:
+    for name in vscode_state.DATA_DIRS:
         try:
             folders = list((Path(base) / name / "User" / "workspaceStorage").iterdir())
         except OSError:
@@ -511,22 +459,13 @@ def _storage_workspace(folder: Path, *, wsl: bool, distro: str,
                        read_text: Callable[[str, str], str | None]) -> dict:
     """一个状态库目录的 ``workspace.json`` → 它那个窗口开的工作区（``workspace_record`` 的形状）；
     不是这一侧（本机 / WSL）的、发行版对不上的、工作区文件已经没了的都是空。"""
-    try:
-        meta = json.loads((folder / "workspace.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(meta, dict):
-        return {}
-    uri, multi_root = meta.get("folder"), False
-    if not isinstance(uri, str):
-        workspace = meta.get("workspace")
-        uri, multi_root = (workspace.get("configPath") if isinstance(workspace, dict) else workspace), True
-    parsed = _split_uri(uri) if isinstance(uri, str) else None
+    opened = vscode_state.storage_target(folder)
+    parsed = _split_uri(opened.uri) if opened is not None else None
     if parsed is None:
         return {}
     kind, found_distro, path = parsed
     target = _norm(path)
-    if not multi_root:
+    if not opened.multi_root:
         if (kind == "wsl") != wsl or (wsl and distro and found_distro.lower() != distro.lower()):
             return {}
         return workspace_record(OpenWorkspace(posixpath.basename(target), (target,), target, wsl=wsl))
@@ -541,9 +480,7 @@ def _storage_workspace(folder: Path, *, wsl: bool, distro: str,
     roots = _workspace_roots(text, target, roots_distro) if text else ()
     if not roots:
         return {}
-    name = posixpath.basename(target)
-    label = name[:-len(_WORKSPACE_SUFFIX)] if name.endswith(_WORKSPACE_SUFFIX) else "Untitled"
-    return workspace_record(OpenWorkspace(label, roots, target, wsl=wsl, multi_root=True))
+    return workspace_record(OpenWorkspace(vscode_state.workspace_name(target), roots, target, wsl=wsl, multi_root=True))
 
 
 def session_windows(workspaces: list[OpenWorkspace], session_id: str,
@@ -748,7 +685,8 @@ def pick_tab(names: list[str], hints: tuple[str, ...]) -> int | None:
     """终端标签页里哪个是这个对话：去掉 Claude Code 加的状态符号后，名字等于线索的优先，
     其次是含线索的；线索按给的顺序（会话标题、会话名）试。都对不上返回 None。"""
     bare = [_TAB_STATUS_RE.sub("", str(name or "")).strip() for name in names]
-    usable = [h.strip() for h in hints if len(str(h or "").strip()) >= _MIN_TAB_HINT]
+    stripped = [_TAB_STATUS_RE.sub("", str(h or "")).strip() for h in hints]      # 标题自己以符号开头时，标签页名里那段也被去掉了
+    usable = [h for h in stripped if len(h) >= _MIN_TAB_HINT]
     for hint in usable:
         if hint in bare:
             return bare.index(hint)
@@ -793,6 +731,10 @@ def select_terminal_tab(hwnd: int, hints: tuple[str, ...]) -> bool:
 
 def session_uri(session_id: str) -> str:
     return _URI.format(session=session_id)
+
+
+def desktop_uri(host_session: str) -> str:
+    return _DESKTOP_URI.format(session=host_session)
 
 
 def explorer_path(detail: SessionDetail) -> str:
@@ -985,7 +927,7 @@ def jump(detail: SessionDetail, *, wsl_env: dict[str, str] | None = None,
     if detail.alive is False:
         return JumpResult(False, t("session_jump.ui.session_process_gone_reopen_resume"))
     host = str(detail.extra.get("host_session") or "")
-    if detail.entrypoint == ENTRY_DESKTOP and host and uri(_DESKTOP_URI.format(session=host)):
+    if detail.entrypoint == ENTRY_DESKTOP and host and uri(desktop_uri(host)):
         return JumpResult(True, t("session_jump.ui.jumped_conversation_claude_desktop"))
     all_windows = windows()
     try:

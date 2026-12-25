@@ -10,6 +10,7 @@ import datetime as dt
 import json
 import os
 import re
+import threading
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -165,6 +166,40 @@ def test_a_wsl_failure_writes_nothing_and_rolls_the_entry_back(tmp_path, broken)
                                    backup_dir=tmp_path / "backups")
     assert applied.error and not applied.claude_md and fs.files[CLAUDE_MD] == ORIGINAL
     assert entries.load() == [], "没落成就不留条目：再接受一次不会多出一条重复的"
+
+
+def test_two_accepts_at_once_do_not_undo_each_other(tmp_path):
+    """写 WSL 要几秒，用户会接着点下一条：先开始的那次没写成、退回条目库时，不能把另一次的条目一起退掉。"""
+    fs = _WslFs({CLAUDE_MD: ORIGINAL})
+    entries = sink.EntriesStore(tmp_path, md.SIDE_WORK)
+    guard, overlap, inside, results = threading.Lock(), threading.Event(), [], {}
+
+    def runner(args, *, input_text=None, timeout=30.0):
+        with guard:
+            inside.append(threading.get_ident())
+            if len(set(inside)) > 1:
+                overlap.set()
+        overlap.wait(0.2)                        # 给另一次一个挤进来的机会（排着队的话它进不来，等满就走）
+        try:
+            if input_text is not None and "失败的那条" in input_text and "另一条" not in input_text:
+                return 1, ""
+            return fs(args, input_text=input_text, timeout=timeout)
+        finally:
+            with guard:
+                inside.remove(threading.get_ident())
+
+    def accept(title):
+        results[title] = wsink.apply_proposal(_proposal("add", "global", title), NOW, entries=entries, runner=runner)
+
+    threads = [threading.Thread(target=accept, args=(title,)) for title in ("失败的那条", "另一条")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert not overlap.is_set(), "两次接受不交叠"
+    accepted = {title for title, applied in results.items() if not applied.error}
+    assert "另一条" in accepted and {e.title for e in entries.load()} == accepted
+    assert all(f"**{title}**" in fs.files[CLAUDE_MD] for title in accepted)
 
 
 # ---------------------------------------------------------------- 服务与页面

@@ -16,15 +16,13 @@ class ShellOverlayWindow(OverlayWindow):
 
     仿真段不再经本类（M-2：驱动器独立持有控制器，tick 顺序协议在
     tick_driver.TickDriver.tick_sim 固化）；overlay 只把 advance+paint 段
-    与鼠标路由做完。behavior 属性由壳层挂载，contextMenuEvent（基类）查表
-    读它。点击 vs 拖拽的阈值判定口径同 run_overlay_demo.py：按下位移小于
+    与鼠标路由做完。点击 vs 拖拽的阈值判定口径同 run_overlay_demo.py：按下位移小于
     DRAG_THRESHOLD*scale 视为单击。
     """
 
     def __init__(self, screen, *, driver: TickDriver | None = None) -> None:
         super().__init__(screen=screen, driver=driver)
         self._press_pos = None
-        self.behavior = None  # OverlayShell 挂载；contextMenuEvent 查表读它
         self.edge_probe = None  # OverlayShell 挂载；拖拽/点击事件接线
         # 真拖拽升级（过 DRAG_THRESHOLD）才通知探头取消会话（按下只是点击候选，探头会话的点击拉直因此才有机会生效——按下即
         # 取消会让 on_sprite_clicked 永远遇到 mode==OFF）。
@@ -107,7 +105,7 @@ class ShellOverlayWindow(OverlayWindow):
             event.ignore()
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802 (Qt 命名)
-        """4.1c：有全量菜单建造器（产品壳）走 facade 菜单，否则基类最小集。
+        """4.1c：用壳层挂上的全量菜单建造器弹菜单；没挂就不弹。
 
         D13：把**被点中的 sprite** 透传给建造器——菜单里的设置入口要按它自己的
         config 身份打开（否则右击子肥鱼的「肥鱼设置」会静默打开主宠配置）。

@@ -79,7 +79,7 @@ _MAX_ISLAND_SPEED = 1500.0
 # 碰撞世界成员质量下界（px/s 换算用）：直接向 collision.calculate_mass 要下钳值
 # （scale→0 时返回它的钳制下界 0.5），质量区间调整时桥侧的冲量门自动跟随，
 # 不复制魔数。见 _impulse_floor。
-_MIN_MEMBER_MASS = collision.calculate_mass(0.0, 0.0, scale=0.0)
+_MIN_MEMBER_MASS = collision.calculate_mass(scale=0.0)
 
 
 def _validated_geometry(left, top, width, height):

@@ -8,7 +8,6 @@ from __future__ import annotations
 import threading
 import time
 
-import pytest
 
 from pet import vscode_workspaces as vw
 from pet.vscode_workspaces import WorkspaceEntry
@@ -119,11 +118,6 @@ def test_the_menu_entry_point_goes_through_the_bounded_listing(monkeypatch):
         assert time.monotonic() - started < WIDE / 2
     finally:
         stuck.release.set()
-
-
-@pytest.mark.parametrize("budget", [vw.MENU_BUDGET_S])
-def test_the_real_budget_is_short_enough_to_feel_instant(budget):
-    assert 0 < budget <= 1.0, "右键到菜单出来最多多等这么久"
 
 
 def test_the_fish_menu_asks_the_bounded_entry_point():

@@ -6,8 +6,6 @@
   全部已挂载 overlay（多 overlay 预留；单 overlay 时等价于该 overlay.sprites）；
 - advance+paint 段：驱动器逐个 overlay 调 ``tick_advance``，advance/脏矩形/
   位置监听 fanout/update 仍在 overlay 侧（V-3/V-4 语义不变）；
-- 驱动器独立持有控制器：已挂控制器时**不再**调 ``overlay.before_sprites_advance``
-  （无双份仿真）；未挂控制器时走兼容分支（demo/裸 overlay 旧装配）；
 - 生命周期：attach 幂等；detach 最后一个成员停表（V-12），多成员时其余成员
   继续被驱动；overlay.start() 在 stop() 后能重新挂回；
 - 时间基：首 tick 取档位间隔、显式 dt 直通、T3 心跳不跑仿真；
@@ -75,21 +73,17 @@ class FakeSprite:
 
 
 class FakeOverlay:
-    """鸭式 overlay：记录驱动器要求的两段调用（仿真钩子 + 推进段）。"""
+    """鸭式 overlay：记录驱动器的推进段调用。"""
 
     def __init__(self, sprites=None, *, screen=None, visible=True):
         self.sprites = list(sprites or [])
         self.screen = screen
         self._visible = visible
-        self.hook_calls: list[float] = []
         self.advance_calls: list[float] = []
         self.stale_checks = 0
 
     def isVisible(self):
         return self._visible
-
-    def before_sprites_advance(self, dt):
-        self.hook_calls.append(dt)
 
     def tick_advance(self, dt):
         self.advance_calls.append(dt)
@@ -175,24 +169,7 @@ def test_tick_sim_order_and_members_aggregate_across_overlays():
     assert (first.stale_checks, second.stale_checks) == (1, 1)
 
 
-def test_controllers_attached_means_no_compat_hook_call():
-    """M-2：已挂控制器 = 仿真段唯一入口在驱动器，钩子不得再被调用（无双份）。"""
-    driver = TickDriver()
-    overlay = FakeOverlay(screen=FakeScreen(60.0))
-    driver.attach(overlay)
-    calls: list = []
-    driver.set_controllers(Recorder("behavior", calls), Recorder("collision", calls),
-                           Recorder("physics", calls))
-
-    driver.on_tick(dt=0.016)
-
-    assert overlay.hook_calls == []
-    assert [c[0] for c in calls] == ["behavior", "collision", "physics"]
-    assert overlay.advance_calls == [0.016]
-
-
-def test_partial_controllers_also_skip_compat_hook():
-    """只挂一个控制器（测试/子集装配）也不算兼容分支：不回调钩子。"""
+def test_a_driver_with_only_some_controllers_runs_those():
     driver = TickDriver()
     overlay = FakeOverlay(screen=FakeScreen(60.0))
     driver.attach(overlay)
@@ -201,19 +178,7 @@ def test_partial_controllers_also_skip_compat_hook():
 
     driver.on_tick(dt=0.016)
 
-    assert overlay.hook_calls == []
     assert [c[0] for c in calls] == ["behavior"]
-
-
-def test_no_controllers_uses_deprecated_hook_compat_path():
-    """兼容期（deprecation）：裸 overlay / demo 旧装配仍走钩子作仿真段。"""
-    driver = TickDriver()
-    overlay = FakeOverlay(screen=FakeScreen(60.0))
-    driver.attach(overlay)
-
-    driver.on_tick(dt=0.016)
-
-    assert overlay.hook_calls == [0.016]
     assert overlay.advance_calls == [0.016]
 
 
@@ -279,23 +244,27 @@ def test_first_tick_uses_tier_interval_and_explicit_dt_passes_through():
     driver = TickDriver()
     overlay = FakeOverlay(screen=FakeScreen(60.0))
     driver.attach(overlay)
+    calls: list = []
+    driver.set_controllers(Recorder("behavior", calls))
 
     driver.on_tick()                          # 首 tick：dt = 档位间隔（16ms）
-    assert overlay.hook_calls == [pytest.approx(driver.timer.interval() / 1000.0)]
+    assert [c[2] for c in calls] == [pytest.approx(driver.timer.interval() / 1000.0)]
 
     driver.on_tick(dt=0.5)                    # 显式 dt 直通（测试同步驱动口）
-    assert overlay.hook_calls[-1] == 0.5
+    assert calls[-1][2] == 0.5
 
 
 def test_occluded_heartbeat_runs_no_simulation():
     driver = TickDriver()
     overlay = FakeOverlay(screen=FakeScreen(60.0), visible=False)
     driver.attach(overlay)
+    calls: list = []
+    driver.set_controllers(Recorder("behavior", calls))
     driver._apply_tier(TIER_OCCLUDED)         # T3 心跳档
 
     driver.on_tick(dt=0.016)
 
-    assert overlay.hook_calls == []
+    assert calls == []
     assert overlay.advance_calls == []
 
 
@@ -359,14 +328,6 @@ def test_refresh_does_not_clobber_downgraded_interval():
     assert driver.timer.interval() == TIER_INTERVAL_MS[TIER_IDLE_STILL]
 
 
-def test_tick_interval_boundaries_shared_with_overlay():
-    assert TickDriver.tick_interval_ms(170.0) == 6
-    assert TickDriver.tick_interval_ms(90.0) == 11
-    assert TickDriver.tick_interval_ms(60.0) == 16
-    assert TickDriver.tick_interval_ms(None) == 16
-    assert OverlayWindow._tick_interval_ms(144.0) == TickDriver.tick_interval_ms(144.0)
-
-
 # ---------------------------------------------------------------- 真实 overlay 端到端
 class RecordingOverlay(OverlayWindow):
     """把 update() 的累加区域记下来，不做真实绘制调度。"""
@@ -400,7 +361,6 @@ def test_driver_tick_advances_real_overlay_with_dirty_rect_and_fanout():
     assert QRegion(old).subtracted(overlay.updated).isEmpty()
     assert QRegion(new).subtracted(overlay.updated).isEmpty()
     assert seen == [sprite]                   # 位置 fanout 在推进段之后
-    # 未挂控制器的兼容分支：推进段照跑（无仿真也推进画面）
     assert overlay._timer is driver.timer
 
 
@@ -461,6 +421,36 @@ def test_one_visible_sprite_keeps_simulation_running():
 
     _hide_and_settle(driver, clock, second)
     assert driver.applied_tier == TIER_OCCLUDED
+
+
+def test_a_hidden_sprite_that_walks_does_not_keep_full_speed():
+    """藏起来的那只照样掷骰走动，但没有像素要上屏：不能让整组 tick 停在 T0。"""
+    clock = FakeClock()
+    shown, hidden = PausableSprite(), PausableSprite(velocity=(120.0, 0.0))
+    driver, _overlay = _pause_driver_with(clock, [shown, hidden])
+    hidden.set_visible(False)
+    driver._sync_tier()                       # 起降档静默计时
+    clock.advance(1.0)
+    driver._sync_tier()
+    assert driver.applied_tier == TIER_IDLE_STILL
+
+
+def test_moving_a_hidden_pet_sprite_is_not_a_reason_for_full_speed():
+    from tests.test_sprite_slingshot import _make_sprite
+
+    overlay = OverlayWindow()
+    shown, hidden = _make_sprite((100, 100)), _make_sprite((600, 100))
+    overlay.add_sprite(shown)
+    overlay.add_sprite(hidden)
+    hidden.set_visible(False)
+    calls: list = []
+    overlay.tick_driver.note_kinetic = lambda: calls.append(1)
+    hidden.set_velocity(QPointF(120, 0))
+    hidden.set_pos(QPointF(700, 100))
+    assert calls == []
+    shown.set_pos(QPointF(200, 100))
+    assert calls == [1]
+    overlay.close()
 
 
 def test_window_invisible_is_still_occluded_with_visible_sprites():

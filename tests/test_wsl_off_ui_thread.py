@@ -8,7 +8,6 @@
 """
 from __future__ import annotations
 
-import inspect
 import threading
 import time
 
@@ -16,6 +15,7 @@ import shiboken6
 from PySide6.QtWidgets import QApplication, QLineEdit
 
 from pet.claude_session_history import SessionHistory
+from pet.claude_session_jump import JumpResult
 from pet.off_ui import OffUi
 from pet.session_history_service import SessionHistoryActions
 
@@ -106,96 +106,36 @@ def _entry(agent="claude", **fields):
     return store.entries()[0]
 
 
-def _actions(**over):
-    wiring = dict(
-        popen=lambda argv: True, open_vscode=lambda detail: True, open_path=lambda path: True,
-        which=lambda name: "C:\\wt.exe" if name == "wt" else None, wsl="C:\\wsl.exe",
-        find_workspace=lambda *a, **k: {})
-    acts = SessionHistoryActions(**{**wiring, **over})
-    return acts
+def _click(acts, entry, said):
+    acts.activate_later(entry, said.append)
 
 
-def test_opening_a_wsl_folder_from_the_list_does_not_wait_for_the_share():
-    stuck, said = _Stuck(True), []
-    acts = _actions(open_path=stuck)
+def test_reopening_in_vscode_from_the_message_log_does_not_wait_for_the_share():
+    stuck, said = _Stuck(JumpResult(True, "重开了")), []
+    acts = SessionHistoryActions(stuck)
     try:
-        acts.run_later("folder", _entry("claude_wsl", cwd="/home/u/work", distro="Ubuntu"), said.append)
+        _click(acts, _entry("claude_wsl", cwd="/home/u/work", distro="Ubuntu", entrypoint="claude-vscode"), said)
         assert stuck.entered.wait(WIDE), "确实去开了"
-        assert stuck.threads[0] != MAIN and said == [], "界面线程已经回来了，共享还没回话"
-        assert stuck.calls == [("\\\\wsl.localhost\\Ubuntu\\home\\u\\work",)]
+        assert stuck.threads[0] != MAIN and said == [], "界面线程已经回来了，那边还没回话"
     finally:
         stuck.release.set()
-    assert _pump(lambda: said == [""]), "打开了：没有要说的"
+    assert _pump(lambda: said == ["重开了"])
 
 
-def test_opening_in_vscode_from_the_list_does_not_wait_either_and_the_fallback_message_still_arrives():
-    stuck, said = _Stuck(False), []                 # code 命令没开成：读 VS Code 的窗口记录那一步卡着
-    acts = _actions(open_vscode=stuck)
+def test_another_slow_action_while_one_is_stuck_says_so_and_a_terminal_still_opens_at_once():
+    stuck, said = _Stuck(JumpResult(True, "重开了")), []
+    acts = SessionHistoryActions(lambda detail: stuck(detail) if detail.entrypoint == "claude-vscode" else JumpResult(True, "终端"))
+    slow = _entry("claude_wsl", cwd="/home/u/work", distro="Ubuntu", entrypoint="claude-vscode")
     try:
-        acts.activate_later(_entry(cwd="C:\\work\\api", entrypoint="claude-vscode"), said.append)
-        assert stuck.entered.wait(WIDE) and stuck.threads[0] != MAIN and said == []
-    finally:
-        stuck.release.set()
-    assert _pump(lambda: bool(said)) and "code" in said[0], "退到打开文件夹，并说清楚为什么"
-
-
-def test_another_slow_action_while_one_is_stuck_says_so_instead_of_queueing():
-    stuck, said = _Stuck(True), []
-    acts = _actions(open_path=stuck)
-    entry = _entry("claude_wsl", cwd="/home/u/work", distro="Ubuntu")
-    try:
-        acts.run_later("folder", entry, said.append)
+        _click(acts, slow, said)
         assert stuck.entered.wait(WIDE)
-        acts.run_later("folder", entry, said.append)
-        acts.run_later("vscode", entry, said.append)
-        assert len(said) == 2 and said[0] == said[1] and "WSL" in said[0], "当场说明，不攒着等它回话时一起发作"
-        assert len(stuck.calls) == 1
+        _click(acts, slow, said)
+        assert len(said) == 1 and "WSL" in said[0], "当场说明，不攒着等它回话时一起发作"
+        _click(acts, _entry(cwd="C:\\work\\api", entrypoint="cli"), said)
+        assert said[1:] == ["终端"] and len(stuck.calls) == 1
     finally:
         stuck.release.set()
     assert _pump(lambda: len(said) == 3)
-
-
-def test_quick_actions_still_answer_at_once_even_while_a_slow_one_is_stuck():
-    stuck, said = _Stuck(True), []
-    acts = _actions(open_path=stuck)
-    entry = _entry("claude_wsl", cwd="/home/u/work", distro="Ubuntu")
-    try:
-        acts.run_later("folder", entry, lambda text: None)
-        assert stuck.entered.wait(WIDE)
-        acts.run_later("terminal", entry, said.append)
-        assert len(said) == 1 and "终端" in said[0]
-    finally:
-        stuck.release.set()
-        assert stuck.left.wait(WIDE)
-
-
-def test_a_workspace_found_on_the_way_is_noted_back_on_the_ui_thread():
-    """老会话没记工作区：从 VS Code 的状态库找回来的那份要记进历史——历史只能在界面线程上改。"""
-    noted, said, where = [], [], []
-    found = {"target": "C:\\work\\api", "label": "api"}
-
-    def find(session_id, **kw):
-        where.append(threading.get_ident())
-        return dict(found)
-
-    acts = _actions(find_workspace=find, note_workspace=lambda key, ws: noted.append((key, ws, threading.get_ident())))
-    acts.run_later("vscode", _entry(cwd="C:\\work\\api", entrypoint="claude-vscode"), said.append)
-    assert _pump(lambda: bool(said))
-    assert where and where[0] != MAIN, "找是在后台找的"
-    assert noted == [(("claude", SID), found, MAIN)]
-    assert "api" in said[0]
-
-
-def test_the_message_log_and_the_frozen_fish_use_the_non_blocking_entry_points():
-    """界面上的两个调用点不许再直接调 ``run`` / ``activate``：那两个是会等的。"""
-    from pet import app as app_mod
-    from pet import session_pet_ui
-
-    shell = inspect.getsource(app_mod)
-    assert "_history_actions().activate(" not in shell and "_history_actions().run(" not in shell
-    assert shell.count("_history_actions().activate_later(") == 1
-    fish = inspect.getsource(session_pet_ui)
-    assert "_history_runner().run(" not in fish and "_history_runner().run_later(" in fish
 
 
 # ---------------------------------------------------------------- 设置页的目录提示

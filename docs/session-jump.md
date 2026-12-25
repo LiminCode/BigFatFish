@@ -8,9 +8,11 @@
 |---|---|
 | `pet/claude_session_jump.py` | 找窗口、跳转、重开的全部逻辑（零 Qt）：`jump`、`resume_in_vscode`、`raise_desktop`、`opened_workspaces`、`workspace_from_storage`、`select_terminal_tab` |
 | `pet/claude_session_info.py` | 读运行清单 / transcript，给出 `SessionDetail`（`entrypoint`、`extra["start_cwd"]`、`extra["host_session"]`） |
-| `pet/claude_session_history.py` | 「最近的对话」的记录：`HistoryEntry.workspace` / `host_session`，`terminal_resume_argv` |
-| `pet/session_history_service.py` | 活着时后台认工作区（`WORKSPACE_RECHECK_S`）、`note_workspace`；`SessionHistoryActions`（列表里点一行；界面上只用 `run_later` / `activate_later`） |
-| `pet/session_pet_ui.py` | `SessionPetActions.resume_key`：冻结鱼按入口分流；`resume_label` 菜单文案 |
+| `pet/session_reopen.py` | `reopen`：进程已不在的对话怎么重开（零 Qt），冻结的小鱼、消息记录、会话看板三个入口都走它 |
+| `pet/vscode_state.py` | VS Code 自己记的两样东西怎么读：`storage.json`（开着的窗口）、`workspaceStorage/*/workspace.json`；桌面布局也用它 |
+| `pet/claude_session_history.py` | 「最近的对话」的记录：`HistoryEntry.workspace` / `host_session`，`default_action`（去哪重开）、`terminal_resume_argv` |
+| `pet/session_history_service.py` | 活着时后台认工作区（`WORKSPACE_RECHECK_S`）、`note_workspace`；`SessionHistoryActions.activate_later`（消息记录里点一条：慢的放后台线程） |
+| `pet/session_pet_ui.py` | `SessionPetActions.resume_key`：冻结鱼的重开；`resume_label` 菜单文案 |
 | `pet/off_ui.py` | `OffUi`：会碰 WSL 共享的界面动作放后台线程、结果回界面线程，一次只做一件（为什么见 [排障](troubleshooting.md) 的 WSL 一节） |
 | `pet/vscode_workspaces.py` | 菜单「VS Code 工作区」：三个来源、合并排序、`activate`；WSL 发行版列表 |
 | `pet/settings_vscode.py` | 设置页「VS Code 工作区」一节（本机目录 + 每个发行版一行 + 条数） |
@@ -24,7 +26,7 @@
 
 入口取自运行清单 / transcript 的 `entrypoint`。
 
-| 入口 | 活着：`jump()` | 进程已不在：`resume_key()` |
+| 入口 | 活着：`jump()` | 进程已不在：`session_reopen.reopen()` |
 |---|---|---|
 | `claude-vscode` | 调对窗口，再发 `vscode://anthropic.claude-code/open?session=<id>` | `resume_in_vscode()`：聚焦 / 重开记住的工作区，再发同一条链接（插件对已关的对话也认，会重开它） |
 | `claude-desktop` | 有 `host_session` 就开 `claude://claude.ai/epitaxy/<id>`；没有或打不开，顺进程链调桌面版窗口 | 有 id 同左；没有 id 走 `raise_desktop()` 抬窗 |
@@ -59,8 +61,8 @@ VS Code 所有窗口同属一个主进程，窗口只能靠标题分辨；而标
 ### VS Code：进程已不在的会话重开
 
 - **活着时记下工作区**：`HistoryEntry.workspace = {label, target, multi_root, roots}`。`target` 是交给 `code` 就能聚焦的路径；`roots` 是它包含的文件夹，**必须记**，因为未命名的多文件夹工作区一关，VS Code 就删掉它的工作区文件，只剩这份列表能重建（`code 目录1 目录2 …` 开成一个未命名多文件夹窗口）。
-- 三处写入、一个入口：详情卡 / 跳转读详情时认出的、历史服务每会话每 10 分钟后台认一次的、从状态库回填的，都经 `SessionHistoryService.note_workspace`。它只改工作区、不动 `last_seen`，补记老会话不会把它顶到列表最前。
-- **重开先认记录**（`resume_in_vscode`，列表点一行的 `vscode_target` 同理）：记录的工作区开着（`open_workspace_matching`：按 `target` 对；未命名的重开后文件名会变，按文件夹集合对）→ 只在那个窗口里找（`pinned`）；没开 → `reopen_targets`：工作区文件还在开文件，没了开文件夹列表，单文件夹开那个文件夹。状态库的唯一记录仍可压过 `pinned`。
+- 三处写入、一个入口：详情卡 / 跳转读详情时认出的、历史服务每会话每 10 分钟后台认一次的、从状态库回填的（冻结的小鱼重开时），都经 `SessionHistoryService.note_workspace`。它只改工作区、不动 `last_seen`，补记老会话不会把它顶到列表最前。
+- **重开先认记录**（`resume_in_vscode`）：记录的工作区开着（`open_workspace_matching`：按 `target` 对；未命名的重开后文件名会变，按文件夹集合对）→ 只在那个窗口里找（`pinned`）；没开 → `reopen_targets`：工作区文件还在开文件，没了开文件夹列表，单文件夹开那个文件夹。状态库的唯一记录仍可压过 `pinned`。
 - **老会话回填**（`workspace_from_storage`）：VS Code 关掉的窗口也留着状态库。翻 30 天内动过的、提到过这个会话 ID 的，按（标签页 > 插件状态，落盘时间新 → 旧）排序，头一个还原得出文件夹的算数并记进历史。扫一遍约 23 ms，有记录后不再扫。
 - **不借别的工作区**（红线）：进程已不在的会话，「现在开着的窗口里谁包含这个目录」说明不了它当时在哪。`attach_workspace` 对 `alive is False` 或 `phase == "frozen"` 的会话只认状态库，不按目录猜；否则卡片会显示借来的工作区，还会把它记进历史、盖掉正确的记录。按目录只剩最后一步：既没记录、状态库也回填不到时。
 - 未命名的 WSL 工作区在窗口清单里是本机路径的 `workspace.json` 加 `remoteAuthority: wsl+<发行版>`；`workspaces_from_state` 靠 `remoteAuthority` 把它认成 WSL 窗口，否则整个窗口是隐形的。
@@ -74,7 +76,7 @@ VS Code 所有窗口同属一个主进程，窗口只能靠标题分辨；而标
 ### 终端
 
 - 本机会话：顺进程链往上，第一个有可见窗口的祖先（`find_host_window`）。WSL 会话的进程链在发行版里，改看它的环境变量 `TERM_PROGRAM`（`vscode` = VS Code 内置终端）/ `WT_SESSION`。
-- Windows Terminal：调到前台后用 UI 自动化找 `TabItem`，`pick_tab` 去掉标题前的状态符号后先找等于线索的、再找包含线索的，线索依次是会话标题、会话名，至少 3 个字。**WSL 发行版名不当线索**：它会对上随便哪个同发行版的标签页。
+- Windows Terminal：调到前台后用 UI 自动化找 `TabItem`，`pick_tab` 去掉标题和线索前面的符号后先找等于线索的、再找包含线索的，线索依次是会话标题、会话名，至少 3 个字。**WSL 发行版名不当线索**：它会对上随便哪个同发行版的标签页。
 - UI 自动化出任何错都退回「自己选标签页」，不影响窗口已经到前台。别的终端和 VS Code 内置终端的标签页从外面够不着。
 - `focus_window` 逐级加码（`SetForegroundWindow` → 借前台线程输入队列 → 按一下 Alt → `SwitchToThisWindow`），成败一律看前台窗口是不是它：被拒绝时返回值也可能是真。
 
