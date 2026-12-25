@@ -251,7 +251,7 @@ STORES: tuple[Store, ...] = (
     Store("agent_events", "mixed", "data", ("agent-events/*.jsonl", "agent-events/*"), "log", ("claude_code", "agent_link"),
           _DISPOSABLE),
     Store("runtime_markers", "personal", "data",
-          ("overlay-instance.lock", "settings.lock", "overlay-active-pets.json", "overlay-settings-command.json",
+          ("overlay-instance.lock", "settings.lock", "config*.json.lock", "overlay-active-pets.json", "overlay-settings-command.json",
            "migration-spawns.done", "agent-hooks-refresh.pending", "pet-runtime-*.json", "runtime-*.json", ".migration_staging/*"),
           "marker", ("overlay_instance_gate", "slot_manager", "overlay_spawn_state", "overlay_settings_command", "config"),
           _DISPOSABLE, code_names=("{}{}-slot-{}.json",)),

@@ -352,7 +352,7 @@ def fetch(repo: str, path: str, token: str, *, request: Request | None = None,
 
 def restore(config_path, repo: str, path: str, token: str, *, request: Request | None = None) -> Path | None:
     """用 GitHub 上的备份替换盘上的配置。返回替换前那份的留底路径（原来没有文件就是 None）。"""
-    from .config import _write_durably
+    from .config import _write_durably, write_lock
 
     config_path = Path(config_path)
     data = fetch(repo, path, token, request=request)
@@ -364,7 +364,8 @@ def restore(config_path, repo: str, path: str, token: str, *, request: Request |
         except OSError as exc:
             raise ConfigBackupError(t("config_backup.local_unreadable", error=exc)) from exc
     try:
-        _write_durably(config_path, data)
+        with write_lock(config_path):
+            _write_durably(config_path, data)
     except OSError as exc:
         raise ConfigBackupError(t("config_backup.write_failed", error=exc)) from exc
     state = load_state(config_path.parent)

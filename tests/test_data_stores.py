@@ -141,6 +141,7 @@ def test_not_stores_entries_are_all_still_in_the_code_and_explained():
     ("config.json.before-restore", "config_local_copies"), ("config-slot-2.json", "config_slots"),
     ("pet-12345.log", "logs"), ("pet-overlay-gate.log", "logs"), ("pet-runtime-v2-12345-slot-0.json", "runtime_markers"),
     ("overlay-instance.lock", "runtime_markers"), ("settings.lock", "runtime_markers"),
+    ("config.json.lock", "runtime_markers"), ("config-slot-3.json.lock", "runtime_markers"),
     ("memory-distill/entries.json", "distill_entries"), ("memory-distill/entries-work.json", "distill_entries_work"),
     ("memory-distill/proposals.json", "distill_proposals"), ("memory-distill/candidates/2026-01-02.jsonl", "distill_candidates"),
     ("sessions/abc123.json", "chat_sessions"), ("message-log.json", "message_log"),

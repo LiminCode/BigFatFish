@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -144,6 +146,50 @@ def test_a_write_landing_during_the_flush_is_merged_too(tmp_path, monkeypatch):
     main.set("no_move", True)
     assert main.save()
     assert (_disk(main)["pet_opacity"], _disk(main)["no_move"]) == (55, True)
+
+
+_WRITER = """
+import sys
+from pet.config import Config
+cfg, who, count = Config(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+print("ready", flush=True)
+sys.stdin.readline()
+for i in range(count):
+    cfg.get("character_aliases")[who + str(i)] = "x"
+    assert cfg.save()
+"""
+
+
+def test_two_real_processes_saving_at_the_same_moment_lose_nothing(tmp_path):
+    """替换前再看一眼不够：看完到换上去之间（Windows 上替换还会重试几十毫秒）另一个进程照样写得进来。"""
+    count = 40
+    _saved(tmp_path)
+    writers = [subprocess.Popen([sys.executable, "-c", _WRITER, str(tmp_path), who, str(count)],
+                                cwd=Path(config_mod.__file__).parents[1], text=True,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+               for who in ("a", "b")]
+    try:
+        for writer in writers:
+            assert writer.stdout.readline().strip() == "ready"
+        for writer in writers:
+            writer.stdin.write("go\n")
+            writer.stdin.flush()
+        assert [writer.wait(timeout=120) for writer in writers] == [0, 0]
+    finally:
+        for writer in writers:
+            writer.kill()
+            writer.communicate()
+    kept = Config(base=tmp_path).get("character_aliases")
+    assert [key for key in (f"{who}{i}" for who in "ab" for i in range(count)) if key not in kept] == []
+
+
+def test_a_stuck_lock_does_not_stop_saving(tmp_path, monkeypatch):
+    main = _saved(tmp_path)
+    monkeypatch.setattr(config_mod, "_LOCK_WAIT_SECONDS", 0.05)
+    main.set("no_move", True)
+    with config_mod.write_lock(main.path):
+        assert main.save()
+    assert _disk(main)["no_move"] is True
 
 
 # ---------------------------------------------------------------- 重读

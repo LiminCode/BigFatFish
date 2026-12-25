@@ -12,6 +12,7 @@ import re
 import shutil
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -833,6 +834,52 @@ def merge_changes(base: dict, mine: dict, theirs: dict) -> dict:
         else:
             merged[key] = now
     return merged
+
+
+#: 等别的进程写完最多等这么久；一次保存占着锁几毫秒，等到这么久说明那边卡住了
+_LOCK_WAIT_SECONDS = 2.0
+
+
+@contextmanager
+def write_lock(path: Path):
+    """「读盘上的 → 合并 → 写回去」这一段同一时刻只许一个进程做，不然两边同时存盘会丢掉其中一边的改动。
+
+    锁的是旁边的 ``<name>.lock``（配置文件自己会被整个换掉，锁不住）。用系统的文件锁：进程崩了锁自动没，不会有残留。
+    等不到、建不了锁文件就不锁照常写：宁可冒一点丢改动的险，也不能让用户存不了盘。
+    """
+    try:
+        fh = open(path.with_name(f"{path.name}.lock"), "ab")
+    except OSError:
+        yield
+        return
+    with fh:
+        deadline = time.monotonic() + _LOCK_WAIT_SECONDS
+        while not (held := _lock_file(fh, True)) and time.monotonic() < deadline:
+            time.sleep(0.002)
+        if not held:
+            _LOG.warning("等配置文件的锁超时，不等了直接写: %s", path)
+        try:
+            yield
+        finally:
+            if held:
+                _lock_file(fh, False)
+
+
+def _lock_file(fh, on: bool) -> bool:
+    """给打开的文件上锁 / 解锁，不等待；锁在别人手里返回 False。"""
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK if on else msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB if on else fcntl.LOCK_UN)
+        return True
+    except OSError:
+        return False
 
 
 def _write_durably(path: Path, data: bytes, *, unless=None):
@@ -1750,7 +1797,7 @@ class Config:
 
         写盘使用 _redacted_data() 的副本，self.data 本身不动，保证运行期
         key 在内存可见而不会明文落盘。
-        盘上那份被别的进程写过就先并进来（``_pull``），读不到就不写。先把盘上那份完好配置
+        全程拿着 ``write_lock``。盘上那份被别的进程写过就先并进来（``_pull``），读不到就不写。先把盘上那份完好配置
         留作 ``.bak``（``keep_last_good_copy``），再由 ``_write_durably`` 写临时文件、刷盘、
         替换（``atomic_replace_with_retry`` 骑过 Windows 读句柄造成的瞬时共享冲突；临时文件名
         带 PID，任何出口都清掉）。
@@ -1762,19 +1809,21 @@ class Config:
             self._normalize_pet_settings()
             self.dir.mkdir(parents=True, exist_ok=True)
             written = None
-            for unless in (self.disk_changed, self.disk_changed, None):
-                if self.disk_changed() and not self._pull():
-                    return False
-                snapshot = copy.deepcopy(self.data)
-                text = json.dumps({**self._redacted_data(), **self._foreign}, ensure_ascii=False, indent=2)
-                if self._disk_intact:
-                    keep_last_good_copy(self.path)
-                # 与旧的 write_text 字节一致：文本模式按平台换行。半个 emoji 编不成 UTF-8：换成问号，
-                # 不能让一个字符挡住所有设置
-                payload = text.replace("\n", os.linesep).encode("utf-8", errors="replace")
-                written = _write_durably(self.path, payload, unless=unless)
-                if written is not None:
-                    break
+            with write_lock(self.path):
+                # 锁只管得住肥鱼自己的进程；手改配置的编辑器不认它，所以替换前还是再看一眼
+                for unless in (self.disk_changed, self.disk_changed, None):
+                    if self.disk_changed() and not self._pull():
+                        return False
+                    snapshot = copy.deepcopy(self.data)
+                    text = json.dumps({**self._redacted_data(), **self._foreign}, ensure_ascii=False, indent=2)
+                    if self._disk_intact:
+                        keep_last_good_copy(self.path)
+                    # 与旧的 write_text 字节一致：文本模式按平台换行。半个 emoji 编不成 UTF-8：换成问号，
+                    # 不能让一个字符挡住所有设置
+                    payload = text.replace("\n", os.linesep).encode("utf-8", errors="replace")
+                    written = _write_durably(self.path, payload, unless=unless)
+                    if written is not None:
+                        break
             self._disk_signature, self._synced = written, snapshot
             self._disk_intact = self._loaded = True
             self.refresh_due = self.refresh_due or refresh
