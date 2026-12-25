@@ -175,7 +175,61 @@ def test_corrupt_file_still_quarantined(store):
     bad.mkdir(parents=True)
     (bad / "bad.json").write_text("{oops", encoding="utf-8")
     assert st.load("bad", "shenshen") is None
-    assert list(bad.glob("*.corrupt-*.json"))
+    quarantined = [p.name for p in bad.iterdir()]
+    assert len(quarantined) == 1 and ".corrupt-" in quarantined[0]
+
+    # 隔离过的文件不再当会话读，也不会每列一次就又改一次名
+    assert st.list("shenshen") == [] == st.list("shenshen")
+    assert [p.name for p in bad.iterdir()] == quarantined
+
+
+def test_a_file_that_cannot_be_read_right_now_is_left_alone(store, monkeypatch):
+    """杀毒 / 备份软件占着文件：读不到不等于坏了，不许把好端端的会话改名隔离掉。"""
+    st, tmp = store
+    st.save(_make_session(st))
+    assert st.flush()
+    path = tmp / "sessions" / "shenshen" / "s1.json"
+    fresh = ss.SessionStore(tmp)
+    real_read, locked = ss.Path.read_bytes, [True]
+
+    def read_bytes(self):
+        if locked[0] and self == path:
+            raise PermissionError(13, "in use")
+        return real_read(self)
+
+    monkeypatch.setattr(ss.Path, "read_bytes", read_bytes)
+    assert fresh.load("s1", "shenshen") is None and fresh.list("shenshen") == []
+    assert [p.name for p in path.parent.iterdir()] == ["s1.json"]
+    locked[0] = False
+    assert fresh.load("s1", "shenshen").messages[0].content == "你好"
+
+
+def test_listing_again_reads_only_what_changed(store, monkeypatch):
+    """列会话在 GUI 线程上：没动过的文件不重读；拿到的对象随便改，不影响下一次读到的内容。"""
+    st, tmp = store
+    for sid in ("s1", "s2", "s3"):
+        st.save(_make_session(st, sid=sid))
+    assert st.flush()
+    read: list[str] = []
+    real_read = ss.Path.read_bytes
+    monkeypatch.setattr(ss.Path, "read_bytes", lambda self: (read.append(self.stem), real_read(self))[1])
+
+    first = {s.session_id: s for s in st.list("shenshen")}
+    assert sorted(read) == ["s1", "s2", "s3"]
+    read.clear()
+    first["s1"].messages.clear()
+    first["s1"].custom_title = "没保存的改动"
+    again = st.load("s1", "shenshen")
+    assert len(st.list("shenshen")) == 3 and read == []
+    assert (len(again.messages), again.custom_title) == (1, "")
+
+    other = ss.SessionStore(tmp)      # 别的入口往 s2 里写了一条
+    other.append_message(first["s2"], ChatMessage("assistant", "在的"))
+    assert other.flush()
+    read.clear()
+    assert [m.content for m in st.load("s2", "shenshen").messages] == ["你好", "在的"]
+    st.list("shenshen")
+    assert read == ["s2"]
 
 
 def test_close_drains_accepted_ops_before_shutdown(store):

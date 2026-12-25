@@ -249,6 +249,7 @@ class PetInstance:
                 pet_window=host,
                 notifier=self.shell.system_notify,
                 auth_callback=self.open_chat_settings,
+                reopen_callback=self.open_chat,
             )
             self._own_chat_window(self.chat_window)
         else:
@@ -269,7 +270,7 @@ class PetInstance:
     def _own_chat_window(self, window) -> None:
         """把新造的聊天窗挂进本实例的收口链：窗口一收起就清掉缓存槽。
 
-        关窗即销毁（``pet/chat/lifecycle.py``）之后，槽位必须跟着窗口走——否则下次打开会去
+        关窗即销毁（``ChatWindow.done``），槽位必须跟着窗口走——否则下次打开会去
         show 一个已排队删除的对象，而 ``self.chat_window`` 这类裸引用会在死对象上抛
         "Internal C++ object already deleted"（设置页刷新等都读它）。
         """
@@ -349,7 +350,7 @@ class PetInstance:
             self.shell.open_config_panorama(focus=group_id(self.config.chat_settings().active_provider))
 
     def _refresh_chat_windows(self) -> None:
-        """Refresh both independently styled chat windows after shared settings change."""
+        """设置改过之后，让开着的聊天窗跟上。"""
         if self.chat_window is not None:
             self.chat_window.refresh_settings()
 
@@ -1427,15 +1428,14 @@ class AppShell:
                 _ChatService.unregister_global_finished(self._on_global_chat_finished)
             except Exception:
                 logging.exception("退出时注销全局聊天订阅失败")
-        # 岛对话气泡（进程级）：**不再**在退出时整份保存会话（上游 e3807027 H1）——
-        # 完整聊天窗与岛聊天共享同一会话对象，岛聊天的内存快照可能是旧的；退出时整份覆盖
-        # 会丢掉已在完整窗口里落盘的新消息。岛聊天的流式回复在 _finished 回调里通过
-        # append_message 即时落盘（quick_chat.py），退出时无需、也不应再覆盖保存。
-        # 代价：退出时正在流式输出的岛回复会丢失。
+        # 岛对话气泡：**不**整份保存会话——它和完整聊天窗写同一个文件，手里的可能是旧快照，
+        # 整份覆盖会丢掉聊天窗里已落盘的消息。还在生成的回答由 stop 存下已收到的部分，
+        # 所以要赶在下面关写盘之前。
         bubble = getattr(self, "island_chat", None)
         if bubble is not None:
             try:
                 bubble.close()
+                bubble.service.stop()       # 点过「去聊天窗」的那一轮在后台跑，close() 不停它
             except Exception:
                 logging.exception("退出时关闭灵动岛对话气泡失败")
             self.island_chat = None

@@ -26,6 +26,7 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from .models import ChatSession, utc_now
@@ -257,10 +258,6 @@ class _WriterRegistry:
         # 关完前」并发 save() 看到空注册表、新建同 root writer 与旧 writer
         # 并发写同一 tmp/互相 os.replace——破坏「同一 root 单写盘线程」前提。
         self._closing = False
-        # 批5.2 P1-7：per-root 关闭屏障——close_root 只把正在关闭的 root 加入
-        # _closing_roots，该 root 的 writer_for 被拒绝，其它窗的 writer 照常
-        # 可建（旧实现用全局 _closing，关 A 窗 writer 期间 B 窗 save 也被拒）。
-        self._closing_roots: set[Path] = set()
         # 重叠 close_all 防护（B9 复审 P2）：_closing 是布尔，两个线程重叠
         # 进入 close_all 时，后进入者在自己的 finally 里复位标志会提前放行
         # 新 writer（第一个仍在锁外关闭旧 writer）。用关闭深度计数：最后一个
@@ -278,16 +275,9 @@ class _WriterRegistry:
         self._permanent_epoch = 0
 
     def writer_for(self, root: Path) -> _AsyncWriter | None:
-        """返回 root 的共享 writer；全局或该 root 关闭中返回 None（调用方按拒绝处理）。
-
-        批5.2 P1-7：全局关闭（_shutdown/_closing，来自 close_all）拒绝全部；
-        per-root 关闭（_closing_roots，来自 close_root）只拒绝该 root——
-        关 A 窗 writer 期间 B 窗的 save() 不被拒（与文档承诺"不影响其它窗"一致）。
-        """
+        """返回 root 的共享 writer；关闭中 / 已永久关闭返回 None（调用方按拒绝处理）。"""
         with self._lock:
             if self._shutdown or self._closing:
-                return None
-            if root in self._closing_roots:
                 return None
             w = self._writers.get(root)
             # 不复活正在关闭的 writer：让 submit 走「拒绝可观测」路径；
@@ -391,7 +381,6 @@ class _WriterRegistry:
                 if self._closing_depth <= 0:
                     self._closing_depth = 0
                     self._closing = False
-                self._closing_roots.clear()
 
 
 # 模块级单例：共享 writer 注册表与永久关闭屏障的唯一所有权对象。
@@ -414,7 +403,7 @@ def _io_lock_for(root: Path) -> threading.Lock:
 
 
 def _writer_for(root: Path) -> _AsyncWriter | None:
-    """返回 root 的共享 writer；全局或局部关闭中返回 None（调用方按拒绝处理）。"""
+    """返回 root 的共享 writer；关闭中返回 None（调用方按拒绝处理）。"""
     return _registry.writer_for(root)
 
 
@@ -435,12 +424,17 @@ def reset_writers_for_tests() -> None:
     _registry.reset_for_tests()
 
 
+_CORRUPT_MARK = '.corrupt-'    # 内容坏掉的会话文件改成 <会话号>.corrupt-<时间>.json
+
+
 class SessionStore:
     def __init__(self, config_dir, instance_id=''):
         # 多开隔离：带实例 ID 时使用独立会话目录，避免多实例互覆同一会话；
         # 不传实例 ID 时保持原目录，历史会话无缝沿用。
         suffix = f'-{instance_id}' if str(instance_id or '').strip() else ''
         self.root = Path(config_dir) / f'sessions{suffix}'
+        # 路径 → (修改时间, 大小, 解析好的会话)。见 _read
+        self._parsed: dict[Path, tuple[int, int, ChatSession]] = {}
 
     def _path(self, character_id, session_id):
         return self.root / character_id / f'{session_id}.json'
@@ -485,6 +479,22 @@ class SessionStore:
                 log.warning("会话追加未落盘（写盘已关闭）: %s", session.session_id)
             return fresh, absorbed
 
+    def append_or_start(self, session, message):
+        """追加一条；原会话已经被删掉时另开一个，不让删掉的会话复活。
+
+        落进新会话的若是回答，把它对应的那句提问一起带上，不然新会话只有半截对话。
+        返回 (此后该用的会话, 界面上的消息是否需要重画)。
+        """
+        synced, absorbed = self.append_message(session, message)
+        if synced is not None:
+            return synced, absorbed
+        fresh = self.create(session.character_id, session.provider_id, session.system_prompt)
+        if message.role == "assistant":
+            fresh.messages.extend([m for m in session.messages if m.role == "user"][-1:])
+        fresh.messages.append(message)
+        self.save(fresh)
+        return fresh, True
+
     def flush(self, timeout: float = 10.0) -> bool:
         """等待本目录所有已提交写盘完成；有失败/超时返回 False。"""
         w = _registry.get_writer(self.root)
@@ -508,15 +518,31 @@ class SessionStore:
             else list(self.root.glob(f'*/{session_id}.json'))
         if not paths:
             return None
-        path = paths[0]
+        return self._read(paths[0])
+
+    def _read(self, path: Path):
+        """读一份会话文件；没动过的直接用上次解析好的——列会话在 GUI 线程上，每次都把几百个文件
+        重读一遍会让鱼停住。返回的是副本，调用方可以随便改。
+
+        读不到（不存在，或正被杀毒 / 备份软件占着）返回 None、不动文件；内容坏了才改名隔离。
+        """
         try:
-            return ChatSession.from_dict(json.loads(path.read_text(encoding='utf-8')))
-        except (OSError, ValueError, KeyError, TypeError):
+            stat = path.stat()
+            cached = self._parsed.get(path)
+            if cached is None or cached[:2] != (stat.st_mtime_ns, stat.st_size):
+                session = ChatSession.from_dict(json.loads(path.read_bytes()))
+                cached = self._parsed[path] = (stat.st_mtime_ns, stat.st_size, session)
+        except OSError:
+            self._parsed.pop(path, None)
+            return None
+        except (ValueError, KeyError, TypeError):
+            log.warning("会话文件已损坏，改名隔离: %s", path.name)
             try:
-                os.replace(path, path.with_name(f'{path.stem}.corrupt-{int(time.time())}{path.suffix}'))
+                os.replace(path, path.with_name(f'{path.stem}{_CORRUPT_MARK}{int(time.time())}{path.suffix}'))
             except OSError:
                 pass
             return None
+        return replace(cached[2], messages=list(cached[2].messages))
 
     def list(self, character_id):
         folder = self.root / character_id
@@ -524,7 +550,8 @@ class SessionStore:
         result = {}
         if folder.is_dir():
             for path in folder.glob('*.json'):
-                result[path.stem] = path
+                if _CORRUPT_MARK not in path.name:
+                    result[path.stem] = path
         for path, payload in pending.items():
             if payload is None:
                 result.pop(path.stem, None)  # 未落盘的删除：列表里直接移除
@@ -536,7 +563,7 @@ class SessionStore:
         sessions = []
         for key, item in result.items():
             if isinstance(item, Path):
-                x = self.load(item.stem, character_id)
+                x = self._read(item)
                 if x:
                     sessions.append(x)
             else:
