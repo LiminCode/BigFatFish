@@ -124,10 +124,10 @@ class Note:
 
     @property
     def remind_dt(self) -> dt.datetime | None:
-        return _parse_iso(self.remind_at)
+        return parse_iso(self.remind_at)
 
 
-def _parse_iso(value: str) -> dt.datetime | None:
+def parse_iso(value: str) -> dt.datetime | None:
     """本地时间。带时区的（手写的、模型给的 ``Z`` / ``+00:00``）换算成本地时间，才能和 ``now()`` 比。"""
     try:
         when = dt.datetime.fromisoformat(str(value or "").strip())
@@ -371,7 +371,7 @@ def parse(text: str, name: str) -> Note:
     return Note(name=name, created=str(data.get("created") or ""), title=title, original=original,
                 kind=str(data.get("kind") or "text"), links=_fm_list(data.get("links")), tags=_fm_list(data.get("tags")),
                 status=STATUS_DONE if data.get("status") == STATUS_DONE else STATUS_OPEN,
-                remind_at=remind_at if _parse_iso(remind_at) else "", reason=str(data.get("remind_reason") or ""),
+                remind_at=remind_at if parse_iso(remind_at) else "", reason=str(data.get("remind_reason") or ""),
                 summary=summary, details=details, summarized_at=str(data.get("summarized_at") or ""),
                 model=str(data.get("model") or ""), tokens_in=_int(data.get("tokens_in")),
                 tokens_out=_int(data.get("tokens_out")), cost_usd=_float(data.get("cost_usd")),
@@ -580,7 +580,7 @@ def _clean_tags(raw) -> list[str]:
 
 
 def _clean_remind_at(raw, now: dt.datetime) -> str:
-    when = _parse_iso(str(raw or ""))
+    when = parse_iso(str(raw or ""))
     if when is None or when <= now:
         return ""
     return _iso(when)
