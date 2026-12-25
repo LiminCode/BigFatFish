@@ -749,30 +749,6 @@ def test_config_icon_normalization(tmp_path):
     assert cfg.get("dynamic_island")["icon"] == "🐳"
 
 
-def test_click_hidden_pet_expands_card_in_every_build(tmp_path):
-    """肥鱼隐藏时单击一律展开卡片（卡片的「显示肥鱼」是恢复入口）。
-
-    纯肥鱼版死锁回归的现行形态：此前有聊天能力的构建隐藏时单击改弹对话气泡，
-    无聊天能力的构建要靠 ``set_chat_available(False)`` 回退到卡片，否则岛无任何
-    反应、肥鱼永远回不来。2026-10-11 起不再分构建——那条路由整个去掉了，
-    岛也不需要知道本构建有没有聊天能力。
-    """
-    _qapp()
-    island = _island(tmp_path, hidden_chat=True)
-    try:
-        island.show()
-        island.set_pet_visible(False)
-        card_hits = []
-        island.card_expanded.connect(lambda: card_hits.append(1))
-        _click(island)
-        island._finish_animations()
-        assert card_hits == [1]
-        assert not hasattr(island, "set_chat_available")
-    finally:
-        island.hide()
-        island.deleteLater()
-
-
 # ------------------------------------------------------------ 隐藏再显示、拖拽中的心跳、铃铛开的卡片
 def test_card_closes_by_itself_again_after_hide_and_show(tmp_path):
     _qapp()

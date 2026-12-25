@@ -5,8 +5,7 @@
 
 起因：Windows 的横幅一次只显示一条，后面的排队；停留时间又是系统全局设置，设长了后面的要等几分钟才出来。
 
-灵动岛卡片里原来铺这些通知的「通知」折叠框已换成**消息记录**（肥鱼自己冒过的气泡，见 [灵动岛](island.md)），铃铛是消息记录的入口。
-现在通知服务**只给弹窗供数**：`NotificationService` 上的未读数 / `dismiss` / `clear` / `mark_all_seen` / `changed` 是那个折叠框留下的，已没有调用方。
+灵动岛上不铺这些通知，岛上的铃铛是[消息记录](island.md)（肥鱼自己冒过的气泡）的入口。通知服务只给弹窗供数。
 
 ## 模块
 
@@ -14,7 +13,7 @@
 |---|---|
 | `pet/notification_center.py` | 不碰 Qt：配置归一化、`Notice`、`merge`、WinRT 读取、从通知库副本查启动参数、`source_key`（归组键）、`activate`（跳转链） |
 | `pet/notification_service.py` | `NotificationService`：定时器 + daemon 线程轮询，结果经排队信号回 GUI 线程合并；发 `arrived`；`activate(uid 或 Notice)` |
-| `pet/notification_toast.py` | `ToastCard`（一条或一摞）、`ToastStack`（摆位、排队、并组、限高、置顶看门狗）；排版纯函数 `stack_positions` / `wrap_full` / `message_blocks` |
+| `pet/notification_toast.py` | `ToastCard`（一条或一摞）、`ToastStack`（摆位、排队、并组、限高、置顶看门狗）；排版纯函数 `stack_positions` / `message_blocks`（折行用公共的 `pet/text_wrap.py`） |
 | `pet/platform_win.py` | `quiet_hours_profile()`（勿扰）、`_fs_user_busy_state()`（真全屏）、`_set_windows_topmost()` |
 | `pet/app.py` | `_sync_notification_center` / `_sync_notification_toasts`（接线）、`_on_notifications_arrived`（什么时候不弹） |
 | `pet/settings_table.py` 的 `notifications` 组 | 设置（2026-12-22 从设置窗口搬到配置全景；那里只剩一行跳转）。「弹在哪块屏」的选项由 `notification_toast.screen_choices` 现问；应用名由 `notification_center.clean_apps` 理顺 |
@@ -22,7 +21,7 @@
 | `tools/notification_toast_demo.py` | 不开肥鱼单独看弹窗：`--sample N`、`--replay N`、`--live` |
 
 配置都在顶层键 `notifications` 下，归一化只有一处（`notification_center.normalize`，缺键补默认，所以加键不用迁移）：
-`enabled`、`poll_seconds`（2–60，默认 3）、`keep`（名单留几条，默认 50）、`apps`（应用名 / AUMID 片段，默认只有 `slack`，`*` = 所有应用）、
+`enabled`、`poll_seconds`（2–60，默认 3）、`keep`（名单留几条，默认 50；只裁已经离开通知中心的，还在里面的都记着，不然每轮都当新的重读）、`apps`（应用名 / AUMID 片段，默认只有 `slack`，`*` = 所有应用）、
 `toast.{enabled, corner, screen, seconds, max_visible}`、`stack.{slack, chrome, other}`。
 
 ## 机制与不变量
@@ -48,6 +47,10 @@ flowchart LR
 - **只能轮询**：没有包身份的进程订阅 `NotificationChanged` 直接报 `Element not found`。做了包身份（MSIX / sparse package）才可能改事件驱动。
 - 每轮把上一轮的 `Notice` 传回去按 id 复用：列表本身几十毫秒，贵的是逐条取应用信息（约 10 ms 一条）。20 条冷读约 220 ms、全部复用约 50 ms，所以 3 秒一轮可以接受。
 - 读取开关和弹窗开关**都开着**才建服务、才轮询；关掉就停表，不白读。非 Windows / 没装 `winrt-*` 包时 `available()` 为假，什么都不建。
+- 启动后等满一个间隔才读第一次，不和启动抢时间；改了设置立刻读一次。
+- **读取出错 ≠ 通知中心空了**：`read_toasts` 出错就抛，服务接住、这一轮作废——名单不动，也不算「第一轮」。当成空的话，
+  所有通知会被标成已离开，或者把积压当成新到的全弹出来。
+- 应用没有图标也记一笔（空字节），只问一次；不记的话每轮都为它多读一遍。
 - 停表 / 改配置后轮次号 `_generation` 加一，晚到的旧结果作废；上一轮没回来就跳过这一轮。
 - **通知内容只在进程内存里**：不落盘、不进日志（日志只有条数和跳转结果）、不进任何网络请求。
 - 采集不截断正文。网页通知常在约 178 字处以「…」结尾，那是发通知的网站自己截的，这边没有更多可取。
@@ -86,6 +89,8 @@ flowchart LR
 - **限高**：卡片最高到「所在屏可用区高度 − 上下各 `MARGIN`」，再多就标题区固定、下面用滚轮滚；视口外的点不到。上限由 `ToastStack._height_limit` 在每次 `_reflow` 开头交给卡片（卡片自己不知道在哪块屏）。
 - 不变量：`message_blocks` 是展开态排版的唯一来源，卡片高度、点击命中、绘制都读它；`_reflow` 摆位读卡片**实际高度** `card.height()`，不另算一遍；`set_max_height` 不发 `resized`（否则重排里再触发重排）。
 
+- **屏幕拔掉 / 断电**：在场的卡片按设置重新挑一块屏（设置里那块没了就退回主屏）挪过去；接的是 `QGuiApplication.screenRemoved`。
+
 ### 置顶要自己守
 
 Qt 只在建窗时写一次 `WS_EX_TOPMOST`，置顶带内的先后由「谁最近被激活 / 显示」决定。卡片从不激活，被激活的最大化窗口压下去之后**不会自己回来**：窗口在、位置对、内容也画了，屏幕上就是缺一块，而且缺哪几张看起来是随机的。
@@ -96,7 +101,7 @@ Qt 只在建窗时写一次 `WS_EX_TOPMOST`，置顶带内的先后由「谁最�
 
 ### 点击跳转（`notification_center.activate`）
 
-卡片点击把 **`Notice` 本体**交给 `service.activate`，不查名单：名单只留最近 `keep` 条，卡片却可以一直留着，只带 uid 的话旧卡片点了就没反应。只给 uid 而名单里没有时返回 False 并记一行 `通知跳转：名单里已经没有这条`。
+卡片点击把 **`Notice` 本体**交给 `service.activate`，不查名单：离开通知中心的只留最近几条，卡片却可以一直留着，只带 uid 的话旧卡片点了就没反应。只给 uid 而名单里没有时返回 False 并记一行 `通知跳转：名单里已经没有这条`。
 
 启动参数在新通知到的那一轮查好、记在 `Notice.launch` / `.activation` 上（查不到记 `none`，不再查），所以通知中心里没了也还能跳。跳转链按顺序：
 

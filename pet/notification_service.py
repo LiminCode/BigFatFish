@@ -153,7 +153,7 @@ class NotificationService(QObject):
     def activate(self, target) -> bool:
         """跳到这条对应的消息（工作线程里跑；结果走 ``activation_done``）。
 
-        ``target`` 是 uid 或 ``Notice`` 本体。名单只留最近 ``keep`` 条，自家弹窗的卡片却可以一直留着
+        ``target`` 是 uid 或 ``Notice`` 本体。离开通知中心的只留最近几条，自家弹窗的卡片却可以一直留着
         （``toast.seconds`` = 0），卡片点了时那条可能早被挤出名单：卡片手里有本体，直接带本体来就照样跳。
         只给 uid 而名单里没有的返回 False 并记一行日志（以前是静默丢掉，用户看到的就是「点了没反应」）。
         """

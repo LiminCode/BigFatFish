@@ -312,8 +312,10 @@ class UsageDashboard(QObject):
         if self.is_open():
             self.window.hide()
             return
+        from .window_theme import theme_preference
+
         window = self._ensure_window()
-        window.apply_theme(self._theme())
+        window.apply_theme(theme_preference(self.config))
         self._render()
         window.adjustSize()
         window.setGeometry(place_above(anchor, window.sizeHint(), available))
@@ -321,10 +323,6 @@ class UsageDashboard(QObject):
         window.raise_()
         window.activateWindow()                 # 激活了才能「点别处就收起」
         self.refresh()
-
-    def _theme(self) -> str:
-        appearance = self.config.get("context_menu_appearance") if self.config is not None else None
-        return str((appearance or {}).get("theme") or "system") if isinstance(appearance, dict) else "system"
 
     def refresh(self) -> None:
         """后台读一次对话记录（在途时不重复发起）；活动记录随结果一起重画。"""

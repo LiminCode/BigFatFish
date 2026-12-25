@@ -54,7 +54,7 @@ def test_an_unbroken_run_is_broken_anywhere():
     """QLabel 自带换行只在词边界断：一长串路径 / 英文照样溢出。"""
     font = _font()
     metrics = QFontMetrics(font)
-    lines = wrap_lines("C:/Users/limin/Github/" + "x" * 120, font, 200, 4)
+    lines = wrap_lines("C:/Users/someone/Github/" + "x" * 120, font, 200, 4)
     assert len(lines) > 1
     assert all(metrics.horizontalAdvance(line) <= 200 for line in lines)
 
