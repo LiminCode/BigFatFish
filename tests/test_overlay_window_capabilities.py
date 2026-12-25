@@ -138,7 +138,7 @@ class CapConfig:
     def set(self, key, value):
         self._values[key] = value
 
-    def save(self):
+    def save(self, *, refresh=True):
         self.saved += 1
 
 

@@ -12,7 +12,7 @@ run.bat                                  # 或 .venv\Scripts\python.exe -m pet
 
 - 只从源码运行，没有安装包和发版（见 [ADR 0001](adr/0001-run-from-source-only.md)）。
 - 数据目录是 `%APPDATA%\big-fat-fish\`：`config.json`、日志 `pet-<pid>.log`、各功能的缓存与状态文件。
-  运行中的进程不会热加载手改的 `config.json`，要么重启，要么经设置窗口保存。
+  手改 `config.json` 存盘后约 0.3 秒，运行中的肥鱼就会读进来并应用。
 - Windows 控制台默认 GBK，`Get-Content` 读 UTF-8 源码会显示乱码（文件没坏），加 `-Encoding UTF8`。
 
 ## 测试
@@ -37,7 +37,7 @@ $env:APPDATA = "$env:TEMP\bff-test-appdata"           # 别让测试碰真实配
   `processEvents()` 来清理）。它会把别的测试留下的删除任务引爆在当前测试里。自己创建的对象定向销毁。
 - 测试不能真的启动外部程序（`wsl.exe`、`claude`、`gh`、浏览器）；这些边界在 `conftest.py` 里已经被换掉，
   新增的外部调用照此打桩。
-- **只跑受影响的测试时，把扫全仓库的守卫带上**：`tests/test_architecture.py`、`tests/test_config_schema.py`、
+- **只跑受影响的测试时，把扫全仓库的守卫带上**：`tests/test_architecture.py`、
   `tests/test_pr_report_discipline.py`、`tests/test_settings_english.py`、
   `tests/test_desktop_pet_features.py::test_product_copy_has_no_external_brand_reference`。新增目录名、文案、配置键、
   设置行最容易撞上它们，而且失败落在别的测试族里。改共享配置的默认值要跑全量：有测试靠旧默认值才不碰真机。

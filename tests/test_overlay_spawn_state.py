@@ -103,14 +103,14 @@ def test_allocate_slot_raises_when_exhausted(tmp_path):
 # ---------------------------------------------------------------- 每身份几何
 def test_slot_geometry_roundtrip_preserves_other_keys(tmp_path):
     _write(tmp_path / "config-slot-1.json",
-           json.dumps({"version": 4, "character": "nova", "user_customized": True}))
+           json.dumps({"version": 4, "character": "nova", "scale": 1.5}))
     assert ovs.write_slot_geometry(
         tmp_path, 1, {"rx": 0.25, "ry": 0.5, "facing": "right", "scale": 0.9}) is True
     assert ovs.read_slot_geometry(tmp_path, 1) == {
         "rx": 0.25, "ry": 0.5, "facing": "right", "scale": 0.9}
     raw = json.loads((tmp_path / "config-slot-1.json").read_text(encoding="utf-8"))
     assert raw["character"] == "nova"              # 身份其它键一个不丢
-    assert raw["user_customized"] is True
+    assert raw["version"] == 4
 
 
 def test_slot_geometry_missing_or_corrupt_is_empty(tmp_path):
@@ -169,23 +169,6 @@ def test_write_slot_setting_missing_file_creates_it(tmp_path):
     raw = json.loads((tmp_path / "config-slot-3.json").read_text(encoding="utf-8"))
     assert raw["drag_physics"] is True
     assert raw["version"] == 4
-
-
-def test_write_slot_setting_user_customized_flag(tmp_path):
-    """``user_customized=True`` 置位（旧契约：用户主动设置过的 slot 不再被主设置刷新）。"""
-    assert ovs.write_slot_setting(tmp_path, 1, "scale", 1.5,
-                                  user_customized=True) is True
-    raw = json.loads((tmp_path / "config-slot-1.json").read_text(encoding="utf-8"))
-    assert raw["user_customized"] is True
-    # 不传 = 保持原值（后台自存写盘不置位）
-    assert ovs.write_slot_setting(tmp_path, 1, "scale", 1.6) is True
-    raw = json.loads((tmp_path / "config-slot-1.json").read_text(encoding="utf-8"))
-    assert raw["user_customized"] is True
-
-    _write(tmp_path / "config-slot-2.json", json.dumps({"version": 4}))
-    assert ovs.write_slot_setting(tmp_path, 2, "scale", 1.2) is True
-    raw = json.loads((tmp_path / "config-slot-2.json").read_text(encoding="utf-8"))
-    assert "user_customized" not in raw
 
 
 def test_write_slot_setting_rejects_empty_key(tmp_path):
@@ -343,3 +326,22 @@ def test_the_129th_fish_still_gets_an_identity(tmp_path):
     for slot in range(1, 129):
         _write(tmp_path / f"config-slot-{slot}.json", "{}")
     assert ovs.allocate_slot(tmp_path) == 129
+
+
+def test_writing_a_little_fish_waits_for_the_settings_window(tmp_path):
+    """设置窗口（另一个进程）写的是同一个文件：它写到一半时，这边要等它写完再合并。"""
+    import threading
+
+    from pet.config import write_lock
+
+    path = tmp_path / "config-slot-1.json"
+    _write(path, json.dumps({"version": 4, "scale": 1.0}))
+    writer = threading.Thread(target=ovs.write_slot_setting, args=(tmp_path, 1, "playback_speed", 0.5))
+    with write_lock(path):
+        writer.start()
+        writer.join(0.2)
+        assert writer.is_alive(), "锁在别人手里就不该写"
+        _write(path, json.dumps({"version": 4, "scale": 2.0}))
+    writer.join(10)
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["scale"] == 2.0 and raw["playback_speed"] == 0.5

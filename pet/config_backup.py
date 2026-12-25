@@ -37,6 +37,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime
+from http.client import HTTPException
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
@@ -193,7 +194,7 @@ def mark_rebuilt(config_dir, now: float | None = None) -> bool:
 def fingerprint(data: bytes) -> str:
     """配置内容的指纹：去掉位置类易变键、键排序后求 sha256。"""
     try:
-        raw = json.loads(data.decode("utf-8"))
+        raw = json.loads(data.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError):
         return ""
     if not isinstance(raw, dict):
@@ -267,7 +268,7 @@ def _call(method: str, repo: str, path: str, token: str, body: dict | None, *, r
         headers["Content-Type"] = "application/json"
     try:
         status, raw = (request or _default_request)(method, _contents_url(repo, path), headers, data, timeout)
-    except (urllib.error.URLError, OSError) as exc:
+    except (urllib.error.URLError, HTTPException, OSError) as exc:
         raise ConfigBackupError(t("config_backup.network_error", error=getattr(exc, "reason", exc))) from exc
     if status in (401, 403):
         raise ConfigBackupError(t("config_backup.denied", code=status, repo=repo))
@@ -294,7 +295,7 @@ def _get(repo: str, path: str, token: str, *, request, timeout) -> tuple[bytes, 
 
 def _as_config(data: bytes) -> dict | None:
     try:
-        raw = json.loads(data.decode("utf-8"))
+        raw = json.loads(data.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError):
         return None
     return raw if isinstance(raw, dict) else None
@@ -351,7 +352,7 @@ def fetch(repo: str, path: str, token: str, *, request: Request | None = None,
 
 def restore(config_path, repo: str, path: str, token: str, *, request: Request | None = None) -> Path | None:
     """用 GitHub 上的备份替换盘上的配置。返回替换前那份的留底路径（原来没有文件就是 None）。"""
-    from .config import _write_durably
+    from .config import _write_durably, write_lock
 
     config_path = Path(config_path)
     data = fetch(repo, path, token, request=request)
@@ -363,7 +364,8 @@ def restore(config_path, repo: str, path: str, token: str, *, request: Request |
         except OSError as exc:
             raise ConfigBackupError(t("config_backup.local_unreadable", error=exc)) from exc
     try:
-        _write_durably(config_path, data)
+        with write_lock(config_path):
+            _write_durably(config_path, data)
     except OSError as exc:
         raise ConfigBackupError(t("config_backup.write_failed", error=exc)) from exc
     state = load_state(config_path.parent)

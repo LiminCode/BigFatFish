@@ -36,7 +36,6 @@ from . import catalog
 from . import overlay_instance_gate as overlay_gate_mod
 from . import self_talk_voice
 from . import tts_settings
-from . import slot_manager as slot_manager_mod
 from . import webm_clip as webm_clip_mod
 from .config import APP_DIR_NAME, Config, _default_base
 from .desktop_notify import DesktopNotification, position_stack
@@ -176,31 +175,17 @@ def _cleanup_stale_runtime_dirs() -> None:
 class PetInstance:
     """聊天窗、设置窗与素材库创建的归属点；持 backref 到所属 ``AppShell``。"""
 
-    def __init__(self, shell: "AppShell", config: Config, enable_chat: bool = True) -> None:
+    def __init__(self, shell: "AppShell", config: Config) -> None:
         self.shell: AppShell = shell
         self.config = config
         self.chat_window = None
         self.modern_settings_dialog = None
         self._pending_dialog_opens: set[str] = set()
-        # enable_chat 单源在 AppShell（进程级），本类只读转发。
-        self.enable_chat = bool(enable_chat)
 
     @property
     def enable_chat(self) -> bool:
-        """单源：转发到 AppShell（进程级），批5.2 消除双源漂移（REVIEW_batch51 E2）。
-
-        无 shell（__new__ 测试桩/最小替代）时回退到本地 _enable_chat 兜底。
-        """
-        shell = getattr(self, "shell", None)
-        if shell is not None:
-            return shell.enable_chat
-        return bool(getattr(self, "_enable_chat", True))
-
-    @enable_chat.setter
-    def enable_chat(self, value):
-        # P2-4：setter 仅缓存构造值作无 shell 兜底，**从不改写进程级 shell**
-        #（只读转发——读取走 getter 的 shell.enable_chat 权威源）。
-        self._enable_chat = bool(value)
+        """单源在 AppShell（进程级），这里只读转发。"""
+        return self.shell.enable_chat
 
     # ------------------------------------------------------------ 素材库
     def _create_library(self, character_id: str) -> MovieLibrary:
@@ -227,8 +212,6 @@ class PetInstance:
         lib.maybe_provision_frameseq()
         logging.info('素材加载完成：%s %d 段动画', character_id, len(lib.names()))
         return lib
-
-    # ------------------------------------------------------------ 角色切换
 
     # ------------------------------------------------------------ 聊天窗
 
@@ -404,11 +387,7 @@ class PetInstance:
         if not callable(opener):
             return False
         try:
-            try:
-                return bool(opener(self, page=initial_page))
-            except TypeError:
-                # 兼容旧测试桩/宿主：老 opener 只接受 instance。
-                return bool(opener(self))
+            return bool(opener(self, page=initial_page))
         except Exception:
             logging.exception("独立设置进程链路异常，回退进程内设置页")
             return False
@@ -559,8 +538,7 @@ class AppShell:
         self._config_watcher = None
         self._config_reload_timer = None
         self._settings_watch_timer = None
-        self._last_config_signature = None
-        self.instance = PetInstance(self, config, enable_chat=self.enable_chat)
+        self.instance = PetInstance(self, config)
         from .agent_link_shared import SharedSubsystems
 
         self._shared = SharedSubsystems(self)
@@ -942,6 +920,7 @@ class AppShell:
 
         进程内设置对话框保存后走的也是这里。
         """
+        self.config.refresh_due = False         # 这一趟就把内存里的改动全应用了，监视器不用再来一遍
         overlay_shell = self.win
         if overlay_shell is not None:
             overlay_shell.refresh_settings()
@@ -1160,8 +1139,8 @@ class AppShell:
         QFileSystemWatcher 对消失的路径会停止监视，只盯文件必丢后续事件。
         目录信号不带文件名，故 basename 过滤交给 fileChanged（带路径），
         目录信号负责换 inode 后重新 addPath、以及 settings.lock 出现/消失。
-        300ms 去抖：一次保存可能伴随目录多次变动。进程内保存同样触发——
-        去抖窗口内合并即可；finished 路径不改成走 watcher，保持原时序语义。
+        300ms 去抖：一次保存可能伴随目录多次变动。本进程自己存的盘不重读，
+        只在 ``Config.refresh_due`` 说有改动要应用时跑应用链。
         """
         if getattr(self, "_config_watcher", None) is not None:
             return
@@ -1181,15 +1160,15 @@ class AppShell:
             logging.warning("无法监视配置目录：%s", self.config.dir)
             return
         self._config_watcher = watcher
-        self._last_config_signature = self._config_signature()
         self._config_reload_timer = QTimer()
         self._config_reload_timer.setSingleShot(True)
-        self._config_reload_timer.setInterval(300)
         self._config_reload_timer.timeout.connect(self._on_config_change_debounced)
         self._settings_watch_timer = QTimer()
         self._settings_watch_timer.setInterval(3000)
         self._settings_watch_timer.timeout.connect(self._poll_settings_process)
         self._watch_config_file()
+        if self.config.disk_changed():
+            self._arm_config_reload()       # 启动时没读成（文件被占着），或启动这一阵里别处又存过
 
     def _watch_config_file(self) -> None:
         """确保 config.json 在监视列表里（os.replace 换 inode 后被 Qt 自动移除）。"""
@@ -1203,19 +1182,11 @@ class AppShell:
         except OSError:
             pass
 
-    def _config_signature(self):
-        """(mtime_ns, size) 签名：目录信号不带文件名，用它兜底判断 config 是否变了。"""
-        try:
-            stat = self.config.path.stat()
-        except OSError:
-            return None
-        return (stat.st_mtime_ns, stat.st_size)
-
-    def _arm_config_reload(self) -> None:
+    def _arm_config_reload(self, delay_ms: int = 300) -> None:
         """重启去抖窗口：窗口内的多次变动合并成一次 reload+应用。"""
         timer = getattr(self, "_config_reload_timer", None)
         if timer is not None:
-            timer.start()
+            timer.start(delay_ms)
 
     def _on_config_file_changed(self, path: str) -> None:
         if Path(path).name != self.config.path.name:
@@ -1225,7 +1196,7 @@ class AppShell:
 
     def _on_config_dir_changed(self, path: str) -> None:
         self._watch_config_file()
-        if self._config_signature() != getattr(self, "_last_config_signature", None):
+        if self.config.disk_changed():      # 目录信号不带文件名：看盘上那份是不是本进程认识的
             self._arm_config_reload()
         # 锁文件出现 = 设置进程已起来（启动窗口结束）；锁文件消失 = 设置进程
         # 退出（QLockFile 解锁即删文件）→ 立即解除气泡抑制。
@@ -1237,13 +1208,16 @@ class AppShell:
             self._mark_settings_child(False)
 
     def _on_config_change_debounced(self) -> None:
-        self.config.reload()
+        """盘上变了就并进内存，有要应用的改动才跑应用链（自己存的、说了不用应用的盘不跑）。"""
+        if self.config.disk_changed() and not self.config.reload():
+            self._arm_config_reload(3000)       # 文件还被别的程序占着：过会儿再试
+            return
+        if not self.config.refresh_due:
+            return
         try:
             self._apply_external_config_change()
         except Exception:
             logging.exception("应用外部配置变更失败")
-        finally:
-            self._last_config_signature = self._config_signature()
 
     def _teardown_config_watcher(self) -> None:
         """释放 watcher 与两个定时器（退出/测试收口共用）。"""
@@ -2890,23 +2864,6 @@ def main(argv: list[str] | None = None, enable_chat: bool = True) -> int:
     # 必须在 QApplication 构造前设置，Qt 才会按随包 Fcitx 插件创建输入法上下文。
     _configure_linux_fcitx_input_method()
     argv = list(argv if argv is not None else sys.argv)
-    preferred_slot = None
-
-    if "--slot" in argv:
-        index = argv.index("--slot")
-        if index + 1 < len(argv):
-            try:
-                preferred_slot = int(argv[index + 1])
-                if preferred_slot < 0 or preferred_slot > 127:
-                    logging.error("无效的 --slot 参数 (必须在 0~127 范围内): %s", argv[index + 1])
-                    return 1
-            except ValueError:
-                logging.error("无效的 --slot 参数: %s", argv[index + 1])
-                return 1
-        else:
-            logging.error("缺少 --slot 参数值")
-            return 1
-
     # 系统里的身份（任务栏分组与图标）：要在创建任何窗口之前声明
     from . import app_identity
     app_identity.set_process_identity()
@@ -2933,31 +2890,18 @@ def main(argv: list[str] | None = None, enable_chat: bool = True) -> int:
         )
         return overlay_gate_mod.DUPLICATE_EXIT_CODE
 
-    # ``--slot`` 兼容保留：旧快捷方式 / 自启项仍按它选择 config-slot-N.json 身份；缺省即主身份（slot 0）。
-    slot_id = preferred_slot if preferred_slot is not None else 0
-
     from . import shuffle_bag
     try:
         # 洗牌式抽取（彩蛋弹窗的图 / 自言自语的配图与台词）的进度记在配置目录里：
         # 重启后接着上一轮往下出。过了单实例门才接上——被拒的第二实例不碰它。
         shuffle_bag.STORE.attach(config_dir / shuffle_bag.STATE_FILE_NAME)
-        instance_id = slot_manager_mod.slot_to_instance_id(slot_id)
-        os.environ["DSH_PET_INSTANCE"] = instance_id
-
-        # 迁移旧 spawn 实例（主槽或无并发运行旧实例时触发）
-        if slot_id == 0:
-            slot_manager_mod.migrate_legacy_spawns(config_dir)
-
-        # 新 slot 落种：走共享落种函数。无存档 slot 按主设置落种；存在但未在该
-        # 子肥鱼设置界面自定义过的 slot 按主设置刷新；已自定义（user_customized）
-        # 的 slot 一个键都不碰。落种/刷新永不写位置键。
-        slot_manager_mod.seed_slot_config_from_main(config_dir, slot_id)
-
-        config = Config(instance_id=instance_id)
+        # 主进程总是主肥鱼。开机自启的命令里带着 --slot 0，旧快捷方式也可能带：认这个参数，不看它的值
+        os.environ["DSH_PET_INSTANCE"] = ""
+        config = Config(instance_id="")
         _mac_set_dock_icon_visible(bool(config.get("show_dock_icon", True)))
         _setup_logging(config)
 
-        logging.info("big-fat-fish 启动 (slot: %s, instance: %s)", slot_id, instance_id)
+        logging.info("big-fat-fish 启动")
         if migrated_data_dir:
             logging.info("已把改名前的数据目录迁移到 %s", config_dir)
         _cleanup_stale_runtime_dirs()

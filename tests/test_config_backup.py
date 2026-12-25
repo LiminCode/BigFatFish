@@ -13,6 +13,7 @@ timeout) -> (status, body)``); repos and paths here are fictional.
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 
 import pytest
@@ -220,6 +221,20 @@ def test_a_failed_backup_retries_after_a_short_wait(tmp_path):
         cb.backup(cfg.path, REPO, cb.DEFAULT_PATH, "tok", request=FakeGitHub(fail=500), now=0.0)
     assert not cb.needs_backup(cfg.dir, cfg.path, now=60.0)
     assert cb.needs_backup(cfg.dir, cfg.path, now=cb.RETRY_AFTER_FAILURE_S + 1)
+
+
+@pytest.mark.parametrize("error", [http.client.IncompleteRead(b"{"), http.client.BadStatusLine("")])
+def test_a_connection_cut_in_the_middle_counts_as_a_failed_backup(tmp_path, error):
+    """These are neither URLError nor OSError: unrecorded, they were retried every check with no error shown."""
+    cfg = _saved(tmp_path)
+
+    def cut(*_args):
+        raise error
+
+    with pytest.raises(cb.ConfigBackupError):
+        cb.backup(cfg.path, REPO, cb.DEFAULT_PATH, "tok", request=cut, now=0.0)
+    assert cb.load_state(cfg.dir).error
+    assert not cb.needs_backup(cfg.dir, cfg.path, now=60.0)
 
 
 # ---------------------------------------------------------------- startup fallback

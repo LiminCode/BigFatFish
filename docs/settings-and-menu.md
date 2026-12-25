@@ -24,7 +24,7 @@
 | `pet/context_menus/shared.py`、`legacy.py` | 各条目的建造器；旧版菜单的写死顺序 |
 | `pet/context_menus/menu_styles/modern.py`、`common.py` | 新版样式（圆角、阴影、描边、勾选层）；两版共用的响应与「点了不关」行为 |
 | `pet/settings_menu_layout_editor.py` | 设置 → 菜单 里的编排编辑器 |
-| `pet/config.py` | `reload()` 键白名单、`_MENU_LAYOUT_DROPPED_ACTIONS` / `_MENU_LAYOUT_DROPPED_SUBMENUS` |
+| `pet/config.py` | 默认值字典（读盘认哪些键）、`_MENU_LAYOUT_DROPPED_ACTIONS` / `_MENU_LAYOUT_DROPPED_SUBMENUS` |
 
 ## 机制与不变量
 
@@ -66,12 +66,13 @@
 - 侧栏域名的中文是内部标识（测试、`select_page`、`--settings-page` 都按它认），显示时才翻译；`select_page` 中英文域名都认。
 - `modern_settings_dialog.py` 超行数预算时把新内容拆到 `settings_<主题>.py`，不要压行。
 
-### `Config.reload()` 是键白名单
+### 读盘只认默认值里有的键
 
-- `reload()` 不是把磁盘上的键全读进来，而是按写死的键列表逐个取。**新增顶层键必须同时加进默认值表和白名单**；
-  漏了的表现是 `set` + `save` 都成功、磁盘上也有，下一个 `Config()` 读出来却是默认值。`tests/test_config_schema.py` 的快照守着两处。
-- 反过来，把键移出白名单就是迁移：旧值下次加载时丢掉、保存后从文件里消失（`music_player_paths` 就是这样删的）。
-- 设置页保存只写自己管的键。
+- **新增顶层键必须加进默认值字典**；漏了的表现是 `set` + `save` 都成功、磁盘上也有，下一个 `Config()` 读出来却是空的。
+- 反过来，把键从默认值里去掉就是迁移：旧值下次加载时丢掉、保存后从文件里消失（`music_player_paths` 就是这样删的）。
+- **设置窗口保存只写这扇窗里动过的项**（`pet/settings_form.py`）。窗口开着时右键菜单、配置全景也在改设置，控件还停在旧值上；
+  直接关窗也会保存，整张表写回去就把那些改动撤销了。做法：窗口建好、每次存成之后各收一次表单当底，保存时和现在的表单、
+  刚重读的配置做三方合并。新加的设置行要在 `settings_form.collect` 里加一行，不加就存不下来。
 - 其余读写、备份、损坏恢复见 [配置读写](config-and-data.md)。
 
 ### 模型服务列表与 API Key
@@ -297,7 +298,7 @@
     （设置窗口是另一个进程，它刚存的别的键不会被盖掉）。别处不用知道一组是哪种存法：`settings_api` 和动作只调这两个函数。
   - 它的 `normalize` 收、给的都是「顶层键 → 存下去的值」，要单独写一个（`voice_chime.normalize_settings`、`general_settings.normalize_settings`），不要拿运行时那个把值解析成集合 / 元组的读法来充数。
   - 功能磁贴要写明 `Feature.settings_group`（没有「那一个配置键」可以按键找）。
-  - 守卫：`tests/test_settings_flat_groups.py`——每个平铺的键都是 `Config` 白名单里的键、表里的默认值等于配置的默认值；
+  - 守卫：`tests/test_settings_flat_groups.py`——每个平铺的键都是 `Config` 默认值里的键、表里的默认值等于配置的默认值；
     没有哪个顶层键在两组里都能改；写入只动改了的键。
   - `depends_on` 只能指一个开关，或一个有空串选项的下拉（空串 = 没有，对话背景的「纯色」就是）。别的下拉不行：「自定义时间点只在频率选了自定义时才用」这种依赖下拉的关系表达不了，写在那一项的说明里。
   **一组在设置窗口里本来就没有控件、只在右键菜单里的**（会话小鱼那几项），搬的是菜单：开关留在菜单，选值的子菜单换成一条
@@ -372,7 +373,8 @@
 |---|---|
 | 改了设置页代码，窗口还是旧样子 | 旧的设置进程还开着（它跑的是拉起时的代码），关掉重开；重启肥鱼时别顺手杀掉带 `--settings` 的进程，里面可能有没保存的改动。肥鱼启动时发现设置窗口已经开着会弹通知提醒这件事 |
 | 设置窗口里有一节只剩「到配置全景里改」 | 那一组搬到配置全景了（ADR 0014），只在页面上改；按钮打开配置全景并翻到那一组 |
-| 新设置项存得进、读不回 | 键没进 `Config.reload()` 白名单；跑 `tests/test_config_schema.py` |
+| 新设置项存得进、读不回 | 键没进 `pet/config.py` 的默认值字典 |
+| 设置窗口里改了某一项，存了却没变 | 那一行没进 `settings_form.collect` |
 | 新加的行出现在「自动化与联动 → 待分类」 | `_rebuild_domain_navigation` 里没 `claim` |
 | 用户说「API Key 没存上」 | 先查钥匙串条目 `provider/<id>` 在不在：Key 不进配置文件，清空输入框也不会删它 |
 | 菜单圆角外四个黑角 | 窗口在淡入后不是分层窗口了：查 `windowFlags()` 有没有 `FramelessWindowHint`。**要等淡入结束（≥ 200ms）再抓屏**，刚弹出时永远看不到；关淡入动画、DWM 圆角偏好都没用 |

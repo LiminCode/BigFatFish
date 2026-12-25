@@ -334,8 +334,6 @@
   "settings.dlg.collisions": "碰撞开关",
   "settings.dlg.close_every_spawned_little_fish": "收起所有小肥鱼（手动生的和会话小鱼）。它们的设置和数据都留着，菜单里的「召回子肥鱼」可以叫回来。",
   "settings.dlg.close_all_little_fish": "收起子肥鱼",
-  "settings.dlg.off_by_default_new_little": "默认关闭：新生成的小肥鱼不打开自己的灵动岛。开启后小肥鱼继承主肥鱼的灵动岛设置。",
-  "settings.dlg.little_fish_inherit_dynamic_island": "生小肥鱼继承灵动岛",
   "settings.dlg.desktop_size_new_little_fish": "关闭“继承大小”时，新生成小肥鱼使用的桌面尺寸。",
   "settings.dlg.little_fish_size": "小肥鱼大小",
   "settings.dlg.when_inheriting_size_new_little": "继承大小时，新生成的小肥鱼比主肥鱼小一档；主肥鱼已是最小档时取一半大小。",

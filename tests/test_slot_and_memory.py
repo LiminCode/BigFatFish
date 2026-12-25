@@ -1,22 +1,9 @@
 # -*- coding: utf-8 -*-
-"""槽位机制与个体记忆的全面测试。
-
-覆盖 plan5 §7 的规范测试场景：
-1. 真实子进程竞争同一临时配置根目录，依次获得 slot-0/1/2；指定槽竞争失败不降级，锁文件残留可复用。
-2. 子进程持有 slot-1 后 exit 或被终止，新子进程重新加锁 slot-1，读取个体配置与 sessions，不删 lock 文件。
-3. 真实子进程并发首次创建 slot 配置，最终 JSON 完整，PID 后缀 .tmp 不撞名。
-4. 主配置变更后，新 slot 首次创建继承主配置（位置独立、自启仅主槽有效）；已有 slot 保持个体修改记忆。
-5. 损坏配置唯一备份名，连续恢复不覆盖旧备份。
-6. 旧 config.json 无槽位元数据仍作为 slot-0；旧 spawn 原子迁移到 slot-1/2，中断回滚与标记。
-7. slot-0 被占用时自启失败不拿 slot-1。
-8. 手动启动与菜单 spawn 顺序与 offset index 独立测试。
-9. 位置避让与 spawn offset 独立生效测试。
-"""
+"""每只小肥鱼自己的配置：第一次从主配置抄一份、之后各管各的；坏文件留底；运行标记的读写。"""
 from __future__ import annotations
 
 import json
 import os
-import shutil
 import time
 from pathlib import Path
 
@@ -76,30 +63,7 @@ def test_field_default_factory_and_individual_memory(tmp_path):
     assert slot2.get("click_sound_volume") == 0.99
 
 
-def test_spawn_reuse_keeps_existing_slot_config(tmp_path, monkeypatch):
-    """「生小肥鱼」复用已有存档的 slot 时不再顶掉原槽设置（回归：旧版
-    DSH_PET_SPAWN_FRESH 强制重播种会把 slot-N 个体配置覆盖成主配置）。"""
-    master = Config(base=tmp_path)
-    master.set("character", "shenshen")
-    master.set("playback_speed", 2.0)
-    master.set("click_sound_volume", 0.8)
-    master.save()
-
-    old_slot = Config(base=tmp_path, instance_id="slot-1")
-    old_slot.set("character", "dundun")
-    old_slot.set("playback_speed", 0.5)
-    old_slot.set("click_sound_volume", 0.2)
-    old_slot.save()
-
-    # 旧版孵化进程环境可能仍带着 SPAWN_FRESH 标记，须被完全忽略
-    monkeypatch.setenv("DSH_PET_SPAWN_FRESH", "1")
-    reused_slot = Config(base=tmp_path, instance_id="slot-1")
-    assert reused_slot.get("character") == "dundun"
-    assert reused_slot.get("playback_speed") == 0.5
-    assert reused_slot.get("click_sound_volume") == 0.2
-
-
-def test_normal_reopen_keeps_existing_slot_config(tmp_path, monkeypatch):
+def test_normal_reopen_keeps_existing_slot_config(tmp_path):
     """普通重启/复用 slot 时，已有个体配置不被主配置覆盖。"""
     master = Config(base=tmp_path)
     master.set("character", "shenshen")
@@ -124,25 +88,17 @@ def test_spawn_seed_respects_inherit_size_switch(tmp_path):
     master.set("spawn_inherit_size", True)
     master.set("spawn_smaller_than_main", False)
     master.set("spawn_scale", 0.5)
-    master.set("spawn_inherit_dynamic_island", True)
-    island = dict(master.get("dynamic_island"))
-    island["enabled"] = True
-    master.set("dynamic_island", island)
     master.save()
     slot_inherit = Config(base=tmp_path, instance_id="slot-1")
     assert slot_inherit.get("scale") == 1.0
-    assert slot_inherit.get("dynamic_island", {}).get("enabled") is True
 
-    # 关闭继承：主鱼仍是 1.0，但新鱼应使用 spawn_scale=0.5，且灵动岛不开启
+    # 关闭继承：主鱼仍是 1.0，但新鱼应使用 spawn_scale=0.5
     master.set("spawn_inherit_size", False)
-    master.set("spawn_inherit_dynamic_island", False)
     master.save()
     slot_custom = Config(base=tmp_path, instance_id="slot-2")
     assert slot_custom.get("scale") == 0.5
     assert slot_custom.get("spawn_inherit_size") is False
     assert slot_custom.get("spawn_scale") == 0.5
-    assert slot_custom.get("spawn_inherit_dynamic_island") is False
-    assert slot_custom.get("dynamic_island", {}).get("enabled") is False
 
 
 @pytest.mark.parametrize("main_scale, expected", [
@@ -194,46 +150,8 @@ def test_corrupt_config_backup_unique_timestamp(tmp_path):
     assert b1 != b2
 
 
-def test_migrate_legacy_spawns_atomic_and_rollback(tmp_path):
-    """场景 7：旧 spawn 原子迁移到 slot-1/2，旧 config.json 仍为 slot-0，孤儿文件保留。"""
-    config_dir = tmp_path / APP_DIR_NAME
-    config_dir.mkdir(parents=True, exist_ok=True)
-
-    # 创建旧 config.json（无槽位元数据）
-    (config_dir / "config.json").write_text(json.dumps({"version": 4, "character": "master"}), encoding="utf-8")
-
-    # 创建两个旧 spawn 配置文件和会话
-    (config_dir / "config-spawn100x1.json").write_text(json.dumps({"character": "spawn1"}), encoding="utf-8")
-    s1_dir = config_dir / "sessions-spawn100x1" / "shenshen"
-    s1_dir.mkdir(parents=True, exist_ok=True)
-    (s1_dir / "s1.json").write_text(json.dumps({"session_id": "s1"}), encoding="utf-8")
-
-    # 人工给第二个 spawn 一个稍晚的 mtime
-    spawn2_file = config_dir / "config-spawn200x1.json"
-    spawn2_file.write_text(json.dumps({"character": "spawn2"}), encoding="utf-8")
-    os.utime(spawn2_file, (time.time() + 10, time.time() + 10))
-
-    # 执行迁移
-    assert sm.migrate_legacy_spawns(config_dir) is True
-
-    # 验证映射到 slot-1 和 slot-2
-    cfg1 = json.loads((config_dir / "config-slot-1.json").read_text(encoding="utf-8"))
-    assert cfg1.get("character") == "spawn1"
-    assert (config_dir / "sessions-slot-1" / "shenshen" / "s1.json").exists()
-
-    cfg2 = json.loads((config_dir / "config-slot-2.json").read_text(encoding="utf-8"))
-    assert cfg2.get("character") == "spawn2"
-
-    # 主配置不受影响
-    master_cfg = json.loads((config_dir / "config.json").read_text(encoding="utf-8"))
-    assert master_cfg.get("character") == "master"
-
-    # 迁移标记文件写入
-    assert (config_dir / "migration-spawns.done").exists()
-
-
 def test_corrupt_config_backup_and_wiring_in_config_load(tmp_path):
-    """测试 Config._load 对损坏的 slot 配置及主配置调用 backup_corrupt_config 备份而不静默覆盖。"""
+    """测试 Config 对损坏的 slot 配置及主配置调用 backup_corrupt_config 备份而不静默覆盖。"""
     config_dir = tmp_path / APP_DIR_NAME
     config_dir.mkdir(parents=True, exist_ok=True)
 
@@ -260,112 +178,6 @@ def test_corrupt_config_backup_and_wiring_in_config_load(tmp_path):
     assert cfg_master.get("character") is not None
 
 
-def test_migrate_legacy_spawns_rollback_on_sessions_move_failure(tmp_path, monkeypatch):
-    """测试旧 spawn 迁移时，若 config 移动成功但 sessions 移动失败，完整回滚三方状态。"""
-    config_dir = tmp_path / APP_DIR_NAME
-    config_dir.mkdir(parents=True, exist_ok=True)
-
-    old_cfg = config_dir / "config-spawn999x1.json"
-    old_cfg.write_text(json.dumps({"character": "spawn_fail"}), encoding="utf-8")
-    old_sessions = config_dir / "sessions-spawn999x1"
-    old_sessions.mkdir(parents=True, exist_ok=True)
-    (old_sessions / "session.json").write_text("{}", encoding="utf-8")
-
-    # 模拟在 move staged_sessions -> target_sessions 时抛异常
-    orig_move = shutil.move
-
-    def mock_move(src, dst, **kwargs):
-        if "sessions-slot-1" in str(dst):
-            raise OSError("Injected sessions move failure")
-        return orig_move(src, dst, **kwargs)
-
-    monkeypatch.setattr(shutil, "move", mock_move)
-
-    result = sm.migrate_legacy_spawns(config_dir)
-    assert result is False
-
-    # 验证完整回滚：原文件存在，目标文件不存在
-    assert old_cfg.exists()
-    assert old_sessions.exists()
-    assert (old_sessions / "session.json").exists()
-    assert not (config_dir / "config-slot-1.json").exists()
-    assert not (config_dir / "sessions-slot-1").exists()
-    assert not (config_dir / ".migration_staging").exists()
-
-
-def test_migrate_legacy_spawns_recovers_staged_remnants(tmp_path):
-    """测试启动迁移时若存在非空 .migration_staging 残留，能够恢复完成或清理。"""
-    config_dir = tmp_path / APP_DIR_NAME
-    config_dir.mkdir(parents=True, exist_ok=True)
-
-    staging_dir = config_dir / ".migration_staging"
-    staging_dir.mkdir(parents=True, exist_ok=True)
-    (staging_dir / "config-slot-1.json").write_text(json.dumps({"character": "staged_pet"}), encoding="utf-8")
-
-    assert sm.migrate_legacy_spawns(config_dir) is True
-    # 验证已从 staging 恢复到目标位置
-    assert (config_dir / "config-slot-1.json").exists()
-    assert json.loads((config_dir / "config-slot-1.json").read_text(encoding="utf-8"))["character"] == "staged_pet"
-    assert not staging_dir.exists()
-
-
-def test_migration_staging_remnant_is_kept_when_target_already_exists(tmp_path):
-    config_dir = tmp_path / APP_DIR_NAME
-    config_dir.mkdir(parents=True, exist_ok=True)
-    target = config_dir / "config-slot-1.json"
-    target.write_text(json.dumps({"character": "current"}), encoding="utf-8")
-    staging_dir = config_dir / ".migration_staging"
-    staging_dir.mkdir()
-    staged = staging_dir / "config-slot-1.json"
-    staged.write_text(json.dumps({"character": "staged"}), encoding="utf-8")
-
-    assert sm.migrate_legacy_spawns(config_dir) is False
-    assert staged.exists()
-    assert json.loads(target.read_text(encoding="utf-8"))["character"] == "current"
-
-
-def test_list_runtime_marker_files_returns_legacy_and_v2(tmp_path):
-    """批 B：list_runtime_marker_files 同时认旧名与版本化新名 runtime 标记。"""
-    config_dir = tmp_path / APP_DIR_NAME
-    config_dir.mkdir(parents=True, exist_ok=True)
-
-    (config_dir / "runtime-111.json").write_text("{}", encoding="utf-8")
-    (config_dir / "pet-runtime-v2-222-slot-1.json").write_text("{}", encoding="utf-8")
-    (config_dir / "pet-runtime-v2-333-slot-2.json").write_text("{}", encoding="utf-8")
-    (config_dir / "config-slot-1.json").write_text("{}", encoding="utf-8")
-    (config_dir / "sessions-slot-1").mkdir()
-
-    names = {p.name for p in sm.list_runtime_marker_files(config_dir)}
-    # 新旧两种命名都被列出
-    assert {"runtime-111.json",
-            "pet-runtime-v2-222-slot-1.json",
-            "pet-runtime-v2-333-slot-2.json"} <= names
-    # 非 runtime 标记文件不得被误列
-    assert "config-slot-1.json" not in names
-    assert "sessions-slot-1" not in names
-
-
-def test_migrate_legacy_spawns_skips_when_v2_marker_alive(tmp_path):
-    """批 B：migrate_legacy_spawns 检测 v2 版本化 runtime 标记（多进程模式只写
-    新名），发现存活实例时跳过迁移。旧 glob 只认 runtime-*.json 会误放行。"""
-    config_dir = tmp_path / APP_DIR_NAME
-    config_dir.mkdir(parents=True, exist_ok=True)
-
-    old_cfg = config_dir / "config-spawn100x1.json"
-    old_cfg.write_text(json.dumps({"character": "spawn1"}), encoding="utf-8")
-    (config_dir / "sessions-spawn100x1").mkdir(parents=True, exist_ok=True)
-
-    # v2 标记用当前（必然存活）进程 pid
-    v2 = config_dir / f"pet-runtime-v2-{os.getpid()}-slot-1.json"
-    v2.write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
-
-    assert sm.migrate_legacy_spawns(config_dir) is False
-    # 旧配置未被迁移（检测到存活实例跳过）
-    assert old_cfg.exists()
-    assert not (config_dir / "config-slot-1.json").exists()
-    assert not (config_dir / "migration-spawns.done").exists()
-
-
 # --------------------------------------------------------------------------
 # 缺陷 18：runtime 标记 / slot 落种的写侧非原子 + 读侧把解析失败一律当陈旧删除
 # --------------------------------------------------------------------------
@@ -384,7 +196,7 @@ def test_runtime_marker_write_goes_through_atomic_replace(tmp_path, monkeypatch)
         real(temp, target, attempts)
 
     monkeypatch.setattr(sm, "atomic_replace_with_retry", spy)
-    path = sm.write_runtime_marker(config_dir, "", 10, 20, 30, 40, versioned=True)
+    path = sm.write_runtime_marker(config_dir, "", 10, 20, 30, 40)
 
     assert seen, "标记写入必须经原子替换（不得直写最终路径）"
     temp, target = seen[0]
@@ -399,7 +211,7 @@ def test_runtime_marker_write_failure_keeps_old_file_and_no_tmp(tmp_path, monkey
     """缺陷 18（写侧）：替换失败不得留下半写内容，且 .tmp 必须清掉。"""
     config_dir = tmp_path / APP_DIR_NAME
     config_dir.mkdir(parents=True, exist_ok=True)
-    path = sm.runtime_marker_path(config_dir, "", versioned=True)
+    path = sm.runtime_marker_path(config_dir, "")
     path.write_text(json.dumps({"pid": os.getpid(), "x": 1, "y": 1, "w": 5, "h": 5}),
                     encoding="utf-8")
 
@@ -407,7 +219,7 @@ def test_runtime_marker_write_failure_keeps_old_file_and_no_tmp(tmp_path, monkey
         raise OSError("replace denied")
 
     monkeypatch.setattr(sm, "atomic_replace_with_retry", deny)
-    sm.write_runtime_marker(config_dir, "", 99, 99, 99, 99, versioned=True)
+    sm.write_runtime_marker(config_dir, "", 99, 99, 99, 99)
 
     assert json.loads(path.read_text(encoding="utf-8"))["x"] == 1, \
         "替换失败时旧内容必须完整保留（不得半写/覆盖）"
@@ -510,16 +322,28 @@ def test_read_live_instances_reclaims_confirmed_dead_pid(tmp_path):
     assert alive.exists(), "活 pid 的标记必须保留"
 
 
-def test_app_main_validates_slot_arg():
-    """测试 app.main 校验 --slot 参数范围（0~127）及非法值。"""
+@pytest.mark.parametrize("extra", [[], ["--slot", "0"], ["--slot", "3"], ["--slot", "abc"], ["--slot"]])
+def test_the_main_program_is_always_the_main_fish(tmp_path, monkeypatch, extra):
+    """开机自启的命令里带着 ``--slot 0``，旧快捷方式可能带别的：都照常启动，用的都是主配置。"""
+    from PySide6.QtWidgets import QApplication
+
     from pet import app as app_mod
 
-    # 负数
-    assert app_mod.main(["dsh-pet", "--slot", "-1"]) == 1
-    # 超大值
-    assert app_mod.main(["dsh-pet", "--slot", "128"]) == 1
-    # 非法字符串
-    assert app_mod.main(["dsh-pet", "--slot", "abc"]) == 1
-    # 缺少值
-    assert app_mod.main(["dsh-pet", "--slot"]) == 1
+    class Started(Exception):
+        pass
+
+    opened = []
+
+    def config(*_args, **kwargs):
+        opened.append((kwargs.get("instance_id"), os.environ["DSH_PET_INSTANCE"]))
+        raise Started
+
+    monkeypatch.setenv("DSH_PET_INSTANCE", "slot-9")
+    monkeypatch.setattr(app_mod, "_default_base", lambda: tmp_path)
+    monkeypatch.setattr(app_mod, "QApplication", lambda _argv: QApplication.instance() or QApplication([]))
+    monkeypatch.setattr(app_mod, "Config", config)
+    with pytest.raises(Started):
+        app_mod.main(["pet", *extra])
+    assert opened == [("", "")]
+    assert not list((tmp_path / APP_DIR_NAME).glob("config-slot-*.json"))
 

@@ -1842,10 +1842,10 @@ class DynamicIsland(QWidget):
             self._emit_geometry_changed()
 
     def _save_fields(self, **fields) -> None:
-        """把停靠边 / 位置写回配置（一次写盘）。"""
+        """把停靠边 / 位置写回配置（一次写盘）：只动这几项，岛的别的设置以配置里现在的为准（可能刚在别处改过）。"""
         self._cfg = {**self._cfg, **fields}
-        self.config.set("dynamic_island", dict(self._cfg))
-        self.config.save()
+        self.config.set("dynamic_island", {**(self.config.get("dynamic_island") or self._cfg), **fields})
+        self.config.save(refresh=False)      # 位置只有岛自己读，已经生效
 
     # ------------------------------------------------------------ 绘制
     def _style_palette(self):

@@ -158,25 +158,24 @@ def foreground_window_info() -> dict | None:
         return None
 
 
-def get_system_idle_seconds() -> float:
-    """通过 GetLastInputInfo 获取系统键盘鼠标闲置秒数；非 Windows 恒返回 0.0。"""
+def get_system_idle_seconds() -> float | None:
+    """距最后一次键鼠输入多少秒（``GetLastInputInfo``）；非 Windows、探测失败返回 None。"""
     if sys.platform != 'win32':
-        return 0.0
+        return None
     try:
         class LASTINPUTINFO(ctypes.Structure):
             _fields_ = [
                 ('cbSize', ctypes.c_uint),
-                ('dwTime', ctypes.c_ulong),
+                ('dwTime', ctypes.c_uint32),
             ]
 
         info = LASTINPUTINFO()
         info.cbSize = ctypes.sizeof(LASTINPUTINFO)
-        if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
-            uptime_ms = ctypes.windll.kernel32.GetTickCount()
-            idle_ms = uptime_ms - info.dwTime
-            return max(0.0, idle_ms / 1000.0)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+            return None
+        # 两个都是开机毫秒数的低 32 位：开机 24.9 天起 ctypes 把它读成负数，49.7 天回绕。按 32 位无符号相减才对
+        return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
     except Exception:
-        pass
-    return 0.0
+        return None
 
 

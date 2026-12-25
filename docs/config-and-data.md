@@ -8,9 +8,10 @@
 
 | 文件 | 职责 |
 |---|---|
-| `pet/config.py` | `Config`（加载 / 归一化 / 保存）；`_write_durably`、`keep_last_good_copy`、`atomic_replace_with_retry`；名字常量 `APP_DIR_BASE` / `LEGACY_APP_DIR_BASE`；`migrate_legacy_app_dir` |
-| `pet/slot_manager.py` | `backup_corrupt_config`：把损坏的文件另存为 `config.json.corrupt-<毫秒>-<pid>` |
+| `pet/config.py` | `Config`（加载 / 归一化 / 合并 / 保存）；`merge_changes`、`_write_durably`、`keep_last_good_copy`、`atomic_replace_with_retry`；名字常量 `APP_DIR_BASE` / `LEGACY_APP_DIR_BASE`；`migrate_legacy_app_dir` |
+| `pet/slot_manager.py` | 小肥鱼的身份与它的配置文件 `config-slot-N.json`：第一次出现时从主配置抄一份（`seed_slot_config_from_main`）；`backup_corrupt_config` 把损坏的文件另存为 `config.json.corrupt-<毫秒>-<pid>`；运行标记 `pet-runtime-v2-*.json`（肥鱼现在在哪，设置窗口读了好避开） |
 | `pet/config_backup.py` | 不依赖 Qt 的备份核心：`backup` / `fetch` / `restore`、状态文件、`fingerprint`、`needs_backup`、`recover_at_startup` |
+| `pet/settings_form.py` | 设置窗口的表单 ↔ 配置：保存时只写这扇窗里动过的项 |
 | `pet/config_backup_sync.py` | 主进程定时器 `ConfigBackupSync`：到点在 daemon 线程上传 |
 | `pet/settings_config_backup.py` | 设置「常规 → 配置备份」这一节：开关、仓库、路径、「立即备份」「从 GitHub 恢复…」 |
 | `pet/data_stores.py` | 存储表 `STORES`：每种落盘数据在哪、谁写、从哪恢复；`match` / `unregistered` / `gaps` / `validate` |
@@ -22,17 +23,40 @@
 
 ## 机制与不变量
 
+### 几个进程写同一个文件：合并，不整份覆盖
+
+主进程和设置进程各有一个 `Config`，写的是同一个 `config.json`。每个 `Config` 记着最近一次读到或写下的完整内容
+（`_synced`，深拷贝）和那份文件的签名（修改时间、大小、文件号）。
+
+- `save()` 先看签名：盘上还是自己认识的那份就直接写；别的进程写过就先读进来，按 `merge_changes(上次的, 内存里的, 盘上的)`
+  逐键合并——本进程动过的（改、加、删）留自己的，其余用盘上的，字典逐层往下合。两边改了同一个键，后存的赢。
+- 比的是深拷贝，不靠 `set()` 记账：`cfg.get("dynamic_island")["x"] = …` 这样就地改的也认得出来。
+- 「读 → 合并 → 写」全程拿着 `write_lock`（旁边 `config.json.lock` 上的系统文件锁，进程崩了自动没；「从 GitHub 恢复」也拿它）。
+  **不能只靠替换前再看一眼**：看完到换上去之间另一个进程照样写得进来，Windows 上替换撞到共享冲突还会重试几十毫秒，
+  两个真进程连着存，没有锁时一半的改动会丢。等锁最多 2 秒，等不到就不锁照常写，不能让用户存不了盘。
+- 手改配置的编辑器不认这把锁，所以替换之前仍再看一眼签名，这期间有人写过就重来（最多三轮）。
+- **盘上有、本进程不认识的键**：运行中冒出来的原样保留（肥鱼没重启、设置窗口已经是新代码）；启动时就在的是退役的旧键，下次保存时去掉。
+- `reload()` 走同一套合并，再归一化一遍：改了还没存的不会被冲掉，手改的脏值也不会带进内存。
+- **读不到就不写**：文件被别的程序占着时重试几次（共约 0.1 秒），还不行 `save()` 返回 `False`，盘上那份不动，改动留在内存里等下次。
+- 盘上的内容变了，或者本进程自己存了盘，`Config.refresh_due` 为真，主进程的配置监视器据此跑一遍应用链。改动已经当场生效、
+  别处也不读的（岛的位置、肥鱼的位置、聊天窗置顶），用 `save(refresh=False)` 免掉这一遍。
+- **小肥鱼的文件同理**：主进程只改一两个键（`overlay_spawn_state._update_slot_config`），设置进程整份存，两边都拿那个文件的
+  `write_lock`。
+- **肥鱼的位置**：拖完两秒记一次、退出时再记一次（`OverlayShell._position_timer`）；没挪过不写盘。自己走动、被撞开的不记，
+  所以断电后回到的是最后一次拖放附近。
+
 ### 写盘：刷盘后再原子替换
 
-`Config.save()` = （盘上那份完好时）先留 `.bak` → `_write_durably`：写带 PID 的临时文件 → `flush` + `os.fsync`
+`Config.save()` = 合并（上一节）→（盘上那份完好时）先留 `.bak` → `_write_durably`：写带 PID 的临时文件 → `flush` + `os.fsync`
 → `atomic_replace_with_retry`；POSIX 上再 fsync 一次目录。任何出口都清临时文件。
 
 - **不能去掉 fsync**。只「写临时文件 → `os.replace`」时，NTFS 把改名记进日志而数据还在缓存里，这时蓝屏 / 断电
   会留下**长度对、内容全零**的 `config.json`。刷盘后崩溃只会留下旧文件或新文件之一。
 - 写盘内容是 `_redacted_data()`（剥掉 `api_key`，密钥只在钥匙串），文本按平台换行。
 - `atomic_replace_with_retry` 只重试共享冲突（WinError 5 / 32 等）：主进程的配置 watcher 和独立的设置进程会
-  撞在同一个文件上。其它 `OSError` 立即上抛，`save()` 返回 `False`。
-- 保存全是事件触发（拖拽落点、开关、换形象、退出），没有定时或逐帧保存；不要加。
+  撞在同一个文件上。其它 `OSError` 立即上抛，`save()` 返回 `False`；某个值写不成 JSON 也返回 `False`。
+  半个 emoji 编不成 UTF-8，换成问号，不挡住别的设置。
+- 保存全是事件触发（开关、换形象、岛的落点、退出……），没有定时或逐帧保存；不要加。
 
 ### `config.json.bak`：上一份已知完好的配置
 
@@ -50,26 +74,36 @@
 
 ```mermaid
 flowchart TD
-    R["Config.reload()"] --> O{"读得出来？"}
-    O -- "OSError（共享冲突等）" --> K["另存 .corrupt-*，保留内存里的值<br/>_disk_intact = False，不退回 .bak"]
-    O -- 是 --> P{"是 JSON 对象？"}
-    P -- 是 --> OK["采用；_disk_intact = True"]
-    P -- 否 --> C["另存 config.json.corrupt-*"] --> B{".bak 是 JSON 对象？"}
+    R["读 config.json"] --> O{"读得出来？"}
+    O -- "被占着，重试几次仍不行" --> K{"启动时？"}
+    K -- 是 --> K1["先用 .bak 的内容跑着，不写盘"]
+    K -- 否 --> K2["内存不动"]
+    K1 --> K3["读到之前 save() 一律返回 False"]
+    K2 --> K3
+    O -- "是 UTF-8 的 JSON 对象" --> OK["合并进内存；_disk_intact = True"]
+    O -- "坏了" --> C["另存 config.json.corrupt-*"] --> M{"内存里已经是真的设置？"}
+    M -- "是（运行中坏的）" --> W2["用内存里的写回去"]
+    M -- "否（启动时）" --> B{".bak 是 JSON 对象？"}
+    O -- "没有这个文件，且是启动、主配置" --> B2{".bak 是 JSON 对象？"}
+    B2 -- 是 --> W
+    B2 -- 否 --> N["当作第一次运行：默认值"]
     B -- 是 --> W["采用，并立刻刷盘写回 config.json<br/>记 recovered_from"]
-    B -- 否 --> S{"是构造时那次加载<br/>且是主配置？"}
+    B -- 否 --> S{"是主配置？"}
     S -- 是 --> G{"状态文件记着仓库、钥匙串有 Token、<br/>8 s 内拉到配置对象？"}
     G -- 是 --> W
-    S -- 否 --> D
+    S -- 否 --> D2["用默认值"]
     G -- 否 --> D["用默认值；mark_rebuilt 记 rebuilt_at"]
     D --> A["自动备份暂停，<br/>手动备份或恢复成功才解除"]
 ```
 
-- 读文件时的 `OSError` **不**触发退回：文件可能是好的，只是暂时打不开。
+- 读文件时的 `OSError` **不**把 `.bak` 写回去：文件可能是好的，只是暂时打不开。也绝不拿默认值当内存里的设置去存盘。
+- 不是 UTF-8 算坏文件；带 BOM 的 UTF-8（PowerShell 5 存的）照常读。
+- 运行中发现文件坏了，用内存里的写回去，不退回 `.bak`：内存里的更新，`.bak` 少最后一次改动。
 - `.bak` 优先于 GitHub：`.bak` 能用就不发请求。
 - 运行期的 `reload()`（GUI 线程上的配置 watcher）**绝不碰网络**；只有 `Config.__init__` 里那一次
   （`_startup_load` 包住）允许拉 GitHub，且只管主配置，`config-slot-*.json` 不参与。
 - 启动兜底只认**成功备份过**的仓库：失败的备份不往状态文件写 `repo`；没配过备份时不碰网络也不碰钥匙串。
-- 退回后立刻写回 `config.json`：免得下次重载又判一次损坏，也免得之后的保存把默认值写上去。
+- 退回后立刻写回 `config.json`：免得下次重载又判一次损坏。
 - **`rebuilt_at` 不能省**：网络不通 → 按默认值启动 → 第二天联网，没有这个标记自动备份就会把一份默认配置
   推上去顶掉好备份。
 
@@ -96,7 +130,7 @@ Token 与知识库同步 / GitHub 连接器共用（钥匙串 `connector/github`
 - **自动备份**：`ConfigBackupSync` 启动后 60 秒查第一次，之后每 10 分钟查一次；`needs_backup` 要求距上次成功
   满 24 小时**且**指纹变了，失败后 30 分钟内不重试。开关关着时什么都不做。
 - **只挪位置不算变化**：指纹先去掉 `VOLATILE_KEYS`（`rx` / `ry` / `screen_name` / `facing`）再求 sha256。
-  这些键每次拖动都存盘，不排除就等于每天往用户知识库的 git log 里塞一次提交。
+  不排除就等于每天往用户知识库的 git log 里塞一次提交。
 - **恢复**：确认框 → 拉回并校验是 JSON 对象 → 当前文件留作 `config.json.before-restore` → 刷盘写回。
   成功后设置窗口置 `_saved_via_button` **不保存直接关闭**：表单里还是恢复前的值，照常保存会把恢复冲回去；
   主进程的配置 watcher 自己应用。
@@ -219,9 +253,9 @@ Token 与知识库同步 / GitHub 连接器共用（钥匙串 `connector/github`
 
 - **fsync 已经够防全零，仍然留 `.bak`**：防御纵深，别的原因弄坏的文件（磁盘、外部程序、今后哪处写法回退）
   也能退回，而不是静默落回默认值。
-- **保存时不读盘校验 `config.json` 是否完好**。试过：保存从 0.7 ms 涨到 7 ms——在 Windows 上「先读目标文件、
-  紧接着替换它」，替换要多等约 4 ms（读别的文件或只 `stat` 没有这个代价）。所以用内存标志；真实的损坏都会
-  经过一次重载，标志覆盖得到。现在一次保存约 1.6 ms。
+- **签名没变就不读盘校验 `config.json` 是否完好**。试过：保存从 0.7 ms 涨到 7 ms——在 Windows 上「先读目标文件、
+  紧接着替换它」，替换要多等约 4 ms（读别的文件或只 `stat` 没有这个代价）。所以用内存标志；文件被人动过
+  签名就会变，那时才读。现在一次保存约 1.6 ms。
 - **只给用户配置刷盘**。其它状态文件（`overlay_spawn_state`、会话历史等）仍是
   「写临时文件 → replace」不刷盘：丢了能自愈或代价小。
 - **完整备份进私有仓库，而不是往公开仓库放脱敏默认值**：真实配置里有个人路径，用户要的是能直接拉回来的整份。
@@ -252,13 +286,13 @@ Token 与知识库同步 / GitHub 连接器共用（钥匙串 `connector/github`
 
 | 症状 | 原因 / 先查什么 |
 |---|---|
-| 「界面回到最初版本」「设置全丢」「灵动岛样式变回去了」「小鱼全冻结」 | 多半不是代码回退，而是配置被按默认值重建（`agent_link.claude` 也跟着回默认）。先看数据目录有没有 `config.json.corrupt-*`（全零 = 崩溃时没落盘），再看 `pet-<pid>.log` 开头有没有「配置文件损坏，已退回…」（有 = 已自动退回，只丢最后一次改动）。没有这条就是 `.bak` 和 GitHub 兜底都没用上、落到了默认值：用设置「常规 → 配置备份 → 从 GitHub 恢复…」拉回 |
+| 「界面回到最初版本」「设置全丢」「灵动岛样式变回去了」「小鱼全冻结」 | 多半不是代码回退，而是配置被按默认值重建（`agent_link.claude` 也跟着回默认）。先看数据目录有没有 `config.json.corrupt-*`（全零 = 崩溃时没落盘），再看 `pet-<pid>.log` 开头有没有「配置文件损坏或丢失，已退回…」（有 = 已自动退回，只丢最后一次改动）。没有这条就是 `.bak` 和 GitHub 兜底都没用上、落到了默认值：用设置「常规 → 配置备份 → 从 GitHub 恢复…」拉回 |
 | 设置页显示自动备份已暂停 | 状态文件里 `rebuilt_at` 非零：配置曾按默认值重建。确认当前设置是想要的之后点「立即备份」，或直接「恢复」 |
 | `test_every_filename_literal_in_the_code_is_accounted_for` 红了 | 代码里新出现了一个数据文件名：是肥鱼落盘的数据就在 `pet/data_stores.py` 的 `STORES` 登记并回答从哪恢复；不是就加进 `NOT_STORES` 写一句它是什么 |
 | 备份 / 恢复报 HTTP 401 / 403 | Token 失效或没有该仓库的 Contents 读写权限；知识库同步用的是同一个 Token，会一起失败。404 = 仓库名不对或 Token 看不到这个私有仓库 |
 | 配置坏了但启动时没去 GitHub 拉 | 从没成功备份过（状态文件没有 `repo`）、钥匙串没 Token，或坏的是运行期重载 / slot 配置——这几种按设计都不拉 |
 | `pet-<pid>.log` 一直 0 字节 | 有代码在 `_setup_logging` 之前调了根 logger，`basicConfig` 成了空操作。查 `Config` 构造路径上新加的 `logging.xxx(...)` |
-| 恢复之后设置又变回恢复前 | 恢复后有人保存了旧表单。设置窗口是独立进程、持有自己的快照；另一个还开着的旧设置窗口点保存同样会盖掉 |
+| 恢复之后设置又变回恢复前 | 设置窗口保存时只写这扇窗里动过的项，没动过的不会盖回去。先看配置全景的改动记录和设置窗口里是不是真有人改过这一项 |
 | 升级后像全新安装（设置、会话都没了） | 迁移没发生，旧目录 `dsh-pet-standalone` 还在、数据没丢。常见原因：新目录里先有了 `config.json` |
 | 改名后对话 401、GitHub Token 读不到 | 新服务名下没有、旧服务名下也读不到（钥匙串后端不可用或旧条目被删）；正常情况读一次就抄过来了 |
 | 改名后会话小鱼收不到事件 | 钩子还指着旧目录。看数据目录里 `agent-hooks-refresh.pending` 还在不在（WSL 那份没改成会留着，下次启动再试） |

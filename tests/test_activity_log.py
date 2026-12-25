@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+from types import SimpleNamespace
 
+import pytest
 from PySide6.QtWidgets import QApplication
 
 from pet import activity_log
@@ -131,3 +133,32 @@ def test_tracker_marks_the_minute_of_the_last_input_and_throttles_saves(tmp_path
     assert tracker.log.summary(DAY).active_minutes == 2
     tracker.stop()
     assert ActivityLog(path).summary(DAY).start == _at(9, 0)
+
+
+@pytest.mark.parametrize("uptime_days", [1, 24.855, 25, 49.7103, 50])
+def test_idle_time_is_right_however_long_the_machine_has_been_up(monkeypatch, uptime_days):
+    """开机毫秒数是 32 位的：24.9 天起 ctypes 读成负数，49.7 天回绕到 0。闲置始终是 90 秒。"""
+    import ctypes
+
+    from pet import slack_watch, vision
+
+    now = int(uptime_days * 86_400_000)
+    last_input = now - 90_000
+
+    class User32:
+        @staticmethod
+        def GetLastInputInfo(ref):
+            ref._obj.dwTime = last_input & 0xFFFFFFFF
+            return 1
+
+    class Kernel32:
+        @staticmethod
+        def GetTickCount():
+            return ctypes.c_int32(now & 0xFFFFFFFF).value
+
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=User32, kernel32=Kernel32), raising=False)
+    monkeypatch.setattr(vision.sys, "platform", "win32")
+    monkeypatch.setattr(slack_watch, "input_desktop_name", lambda: "Default")
+
+    assert slack_watch.idle_seconds() == pytest.approx(90)
+    assert activity_log.last_input_age() == pytest.approx(90)

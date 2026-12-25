@@ -40,7 +40,7 @@ class _Bridge(QObject):
     done = Signal(str, bool, str)
 
 
-def _form_settings(dialog) -> dict:
+def form_settings(dialog) -> dict:
     return cb.normalize({
         "auto": dialog.config_backup_auto.isChecked(),
         "repo": dialog.config_backup_repo.text(),
@@ -87,15 +87,8 @@ def config_backup_section(dialog, parent=None) -> SettingsSection:
     ], parent)
 
 
-def save_config_backup(dialog) -> None:
-    """保存时写回 ``config_backup``（随对话框统一落盘）。"""
-    if getattr(dialog, "config_backup_auto", None) is None:
-        return
-    dialog.config.set("config_backup", _form_settings(dialog))
-
-
 def _target(dialog) -> tuple[str, str]:
-    settings = _form_settings(dialog)
+    settings = form_settings(dialog)
     return cb.target_repo(settings, cb.default_repo(dialog.config)), settings["path"]
 
 

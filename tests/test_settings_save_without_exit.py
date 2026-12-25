@@ -83,6 +83,65 @@ def test_later_edits_are_still_saved_on_exit(dialog):
     assert dialog.finished_results != []
 
 
+def _change_elsewhere(dialog, change) -> None:
+    """设置窗口开着的时候，右键菜单 / 配置全景改了设置（另一个 Config、同一个文件）。"""
+    other = Config(dialog.base)
+    change(other)
+    assert other.save()
+
+
+def test_closing_untouched_settings_keeps_changes_made_elsewhere(dialog):
+    """直接关窗也会保存：什么都没动过，就不许把控件上的旧值写回去。"""
+    def change(cfg):
+        cfg.set("no_move", True)
+        cfg.set("pet_opacity", 55)
+        cfg.get("context_menu_appearance")["theme"] = "dark"
+        cfg.set("dialogue_phrases", {"approval": ["等你批准"]})
+        cfg.set("vscode_workspaces", {"workspace_dir": "", "wsl_dirs": {"Gone-Distro": "/home/x/ws"}, "menu_limit": 5})
+
+    _change_elsewhere(dialog, change)
+    dialog.close()
+
+    after = Config(dialog.base)
+    assert (after.get("no_move"), after.get("pet_opacity")) == (True, 55)
+    assert after.get("context_menu_appearance")["theme"] == "dark"
+    assert after.get("dialogue_phrases") == {"approval": ["等你批准"]}
+    assert after.get("vscode_workspaces")["wsl_dirs"] == {"Gone-Distro": "/home/x/ws"}, "本机没列出来的发行版不丢"
+    assert after.get("vscode_workspaces")["menu_limit"] == 5
+
+
+def test_only_the_edited_part_of_a_nested_setting_is_written(dialog):
+    _change_elsewhere(dialog, lambda cfg: cfg.get("context_menu_appearance").update(theme="dark"))
+    dialog.menu_opacity_spin.setValue(0.75)
+    dialog.save_button.click()
+
+    look = _on_disk(dialog, "context_menu_appearance")
+    assert (look["theme"], look["opacity"]) == ("dark", 0.75)
+
+
+def test_a_setting_edited_here_wins_and_can_be_changed_back(dialog):
+    before = dialog.pet_opacity_spin.value()
+    dialog.pet_opacity_spin.setValue(60)
+    _change_elsewhere(dialog, lambda cfg: cfg.set("pet_opacity", 80))
+    dialog.save_button.click()
+    assert _on_disk(dialog, "pet_opacity") == 60
+
+    dialog.pet_opacity_spin.setValue(before)        # 和打开窗口时一样，但和上次保存的不一样
+    dialog.save_button.click()
+    assert _on_disk(dialog, "pet_opacity") == before
+
+
+def test_an_edit_is_still_pending_after_a_failed_save(dialog, monkeypatch):
+    monkeypatch.setattr(settings_mod.QMessageBox, "warning", lambda *_a, **_k: None)
+    real = dialog.config.save
+    monkeypatch.setattr(dialog.config, "save", lambda **_k: False)
+    dialog.pet_opacity_spin.setValue(60)
+    dialog.save_button.click()
+    monkeypatch.setattr(dialog.config, "save", real)
+    dialog.save_button.click()
+    assert _on_disk(dialog, "pet_opacity") == 60
+
+
 def test_ctrl_s_saves(dialog):
     shortcuts = [s for s in dialog.findChildren(QShortcut)
                  if s.key() == QKeySequence(QKeySequence.StandardKey.Save)]
