@@ -238,13 +238,12 @@ def _close_qt_top_level_widgets():
         BaseAgentMonitor._shutdown_live_for_tests()
     except Exception:
         pass
-    # AppShell / 多窗共享子系统：待办服务的无主 QTimer 与共享全屏 watcher 的
-    # timer/bridge 从 Qt C++ 侧强引用住整个 shell 对象图（Python gc 回收不掉），
+    # AppShell / 共享子系统：待办服务的无主 QTimer 从 Qt C++ 侧强引用住整个 shell 对象图（Python gc 回收不掉），
     # 解释器退出 GC 才最终化 → 原生访问违规（test_single_process_shared 的
     # flag_on 族逐用例单独跑亦复现，崩溃点 "Garbage-collecting / no Python
     # frame"）。按同族防线逐对象停表 + 过继 QApplication。
     try:
-        from pet.multi_window_shared import SharedSubsystems
+        from pet.agent_link_shared import SharedSubsystems
         SharedSubsystems._shutdown_live_for_tests()
     except Exception:
         pass

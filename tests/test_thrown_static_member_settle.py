@@ -177,7 +177,7 @@ def test_thrown_static_bounce_does_not_amplify_speed():
 
 
 def test_non_thrown_entry_keeps_jelly_trampoline():
-    """对照（legacy 语义保留）：未抛掷的 sprite 撞岛的入场那一次仍是 1.3 弹床。
+    """对照：未抛掷的 sprite 撞岛的入场那一次仍是 1.3 弹床。
 
     对齐 ``island_collision._clamp_body`` 的非 throw 分支：撞岛像撞弹床、
     并把肥鱼切进抛掷物理；只有"已在抛掷中"的触岛才退化成 ≤1 的普通反弹。

@@ -1,8 +1,8 @@
 import os
-import types
+import sys
+from datetime import datetime, timezone
 
 import pytest
-from datetime import datetime, timezone
 
 
 def test_the_message_card_opacity_reaches_the_stylesheet():
@@ -531,37 +531,6 @@ def test_windows_ojingjing_children_do_not_intercept_hover():
     app.processEvents()
 
 
-def test_macos_hide_pet_respects_dock_icon_hidden_preference(tmp_path, monkeypatch):
-    """macOS 关闭「显示 Dock 图标」后，隐藏肥鱼不得再临时唤回 Dock 图标。
-
-    issue #74：托盘（菜单栏）菜单已承担恢复入口（显示/隐藏、鼠标穿透、
-    肥鱼设置），因此隐藏肥鱼应尊重用户关闭 Dock 图标的偏好，不再把
-    activation policy 临时改回 Regular，也不写回配置。
-    """
-    import sys
-
-    from unittest import mock
-
-    from PySide6.QtWidgets import QWidget
-
-    import pet.app
-    from pet.config import Config
-    from pet.window import PetWindow
-
-    monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(pet.app, "_mac_set_dock_icon_visible", mock.Mock())
-
-    for pref in (False, True):
-        with mock.patch.object(QWidget, "hide") as mock_hide:
-            win = PetWindow.__new__(PetWindow)
-            win.cfg = Config(tmp_path)
-            win.cfg.set("show_dock_icon", pref)
-            PetWindow.hide(win, notify=False)
-            mock_hide.assert_called_once()
-            assert win.cfg.get("show_dock_icon") is pref
-            pet.app._mac_set_dock_icon_visible.assert_not_called()
-
-
 def test_windows_settings_has_no_orphan_macos_dock_toggle(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
@@ -569,7 +538,7 @@ def test_windows_settings_has_no_orphan_macos_dock_toggle(tmp_path, monkeypatch)
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.sys, "platform", "win32")
+    monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     config = Config(tmp_path)
     config.set("show_dock_icon", False)
@@ -593,7 +562,7 @@ def test_linux_settings_has_no_orphan_windows_cursor_passthrough_toggle(tmp_path
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=False)
 
@@ -604,74 +573,6 @@ def test_linux_settings_has_no_orphan_windows_cursor_passthrough_toggle(tmp_path
 
     dialog.close()
     app.processEvents()
-
-
-def test_hide_pet_notifies_and_dock_click_restores(tmp_path, monkeypatch):
-    """用户主动隐藏：弹托盘提示 + macOS 点击 Dock 图标恢复肥鱼。"""
-    import sys
-
-    from unittest import mock
-
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication, QWidget
-
-    import pet.window as window_mod
-    from pet.config import Config
-
-    monkeypatch.setattr(sys, "platform", "darwin")
-    app = QApplication.instance() or QApplication([])
-    win = window_mod.PetWindow.__new__(window_mod.PetWindow)
-    win.cfg = Config(tmp_path)
-    notified = []
-    win.on_hidden = lambda: notified.append(True)
-
-    with mock.patch.object(QWidget, "hide"), mock.patch.object(
-        window_mod.PetWindow, "show"
-    ) as mock_show, mock.patch.object(app, "applicationStateChanged") as m_sig:
-        window_mod.PetWindow.hide(win)
-        assert notified, "用户主动隐藏应触发托盘提示回调"
-        # 隐藏后 arm Dock 点击恢复监听
-        m_sig.connect.assert_called_once()
-        # 点击 Dock 图标 → 应用激活 → 自动恢复肥鱼
-        window_mod.PetWindow._restore_on_dock_reactivate(
-            win, Qt.ApplicationState.ApplicationActive
-        )
-        mock_show.assert_called_once()
-        # 一次性监听：再次激活不再恢复
-        mock_show.reset_mock()
-        window_mod.PetWindow._restore_on_dock_reactivate(
-            win, Qt.ApplicationState.ApplicationActive
-        )
-        mock_show.assert_not_called()
-
-
-def test_hide_pet_internal_replacement_skips_notify(tmp_path, monkeypatch):
-    """角色切换等内部替换隐藏：不弹提示、不 arm Dock 恢复监听。"""
-    import sys
-
-    from unittest import mock
-
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication, QWidget
-
-    import pet.window as window_mod
-    from pet.config import Config
-
-    monkeypatch.setattr(sys, "platform", "darwin")
-    app = QApplication.instance() or QApplication([])
-    win = window_mod.PetWindow.__new__(window_mod.PetWindow)
-    win.cfg = Config(tmp_path)
-    win.on_hidden = lambda: pytest.fail("内部替换不应弹提示")
-
-    with mock.patch.object(QWidget, "hide"), mock.patch.object(
-        window_mod.PetWindow, "show"
-    ) as mock_show, mock.patch.object(app, "applicationStateChanged") as m_sig:
-        window_mod.PetWindow.hide(win, notify=False)
-        m_sig.connect.assert_not_called()
-        window_mod.PetWindow._restore_on_dock_reactivate(
-            win, Qt.ApplicationState.ApplicationActive
-        )
-        mock_show.assert_not_called()
 
 
 def test_animation_icon_applier_updates_action_and_cleans_worker():
@@ -946,15 +847,15 @@ def test_modern_settings_finished_refreshes_even_on_rejected(tmp_path, monkeypat
     refreshed = []
 
     class FakeWin:
-        def refresh_pet_settings(self):
+        def refresh_settings(self):
             refreshed.append(1)
 
         def set_bubble_suppressed(self, _suppressed):
             pass
 
-    owner.win = FakeWin()
-    owner.config = Config(tmp_path)
-    owner.shell._apply_balance_timer = lambda: None
+    owner.shell._overlay_shell = FakeWin()
+    owner.shell.instance = owner
+    owner.config = owner.shell.config = Config(tmp_path)
     owner.shell._sync_dynamic_island = lambda: None
     # Phase 1 门控后 todo 服务走 _sync_todo_service（懒启停）；测试只测肥鱼刷新
     owner.shell._sync_todo_service = lambda: None

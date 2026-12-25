@@ -17,7 +17,7 @@ from collections import deque
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QObject, QPointF, QRect, Qt, Signal
+from PySide6.QtCore import QObject, QPointF, QRect, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
@@ -431,7 +431,7 @@ def test_probe_session_degrades_acts_bucket_to_idle():
 
 
 def test_probe_session_freezes_turn_facing():
-    """F7：探头会话冻结朝向（window_optional_services.py:349-350）。
+    """F7：探头会话冻结朝向。
 
     转向仍允许播（会话只放行 idle/turn），但播完绝不翻 facing；排定的
     移动计划随之作废（探头期间位置归探头控制器）。
@@ -492,7 +492,7 @@ def test_bind_failure_builds_no_move_plan():
 
 
 def test_bind_failure_falls_back_to_acts_pool():
-    """F6：开播失败走旧机同款回退链（window.py:2740 _switch 失败 → acts 池）。"""
+    """F6：开播失败走旧机同款回退链。"""
     lib = _library_with_acts()
     sprite = _make_sprite(lib, facing="right")
     c = BehaviorController(BOUNDS, rng=ScriptedRng(rolls=(0.99,), ints=(100, 0), choices=(1,)))
@@ -747,7 +747,7 @@ def test_anim_of_reports_bound_clip_without_changing_click_contract():
 
 
 def test_play_once_rejects_name_outside_library():
-    """``play_once`` 入口守卫（旧 window.py:1624-1629）：动画名不在素材库
+    """``play_once`` 入口守卫：动画名不在素材库
     → 直接失败，绝不置 ACTS。
 
     缺这道守卫时 ``library.movie()`` 抛的 KeyError 虽被壳吞掉，但

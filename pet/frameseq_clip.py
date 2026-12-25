@@ -31,8 +31,7 @@ worker 常驻下一帧预取。内存只驻留当前帧 + 1~2 帧预取（+OS �
 无 reader 线程级队列。jumpToFrame/warm_first_frame 这类低频同步路径
 允许一次 ~2.5ms 的同步加载（调用方期望立即生效）。
 
-显示槽只存 QImage：QPixmap 由 ``currentPixmap()`` 的消费者（托盘/灵动岛
-图标、legacy 窗口）惰性构建并按帧缓存。overlay 渲染链（PetSprite →
+显示槽只存 QImage：QPixmap 由 ``currentPixmap()`` 的消费者惰性构建并按帧缓存。overlay 渲染链（PetSprite →
 ``library.clip_current_image``）只读 ``currentImage()``，每帧 QPixmap 是纯
 浪费；预热跑在后台线程，在那里构建 QPixmap 本身也不合法（Qt 要求 GUI 线程）。
 
@@ -323,8 +322,7 @@ class FrameSeqClip(QObject):
         """当前帧的 QPixmap（惰性构建、按帧缓存；无帧返回 ``None``）。
 
         接口语义与改前逐位一致：返回值仍是**当前显示帧**那一张、非空；只是
-        构建时机从"每帧上屏时"挪到"消费者第一次要"（托盘/灵动岛图标、
-        legacy 窗口）。同一帧重复请求复用同一对象，新帧到货即失效。
+        构建时机从"每帧上屏时"挪到"消费者第一次要"。同一帧重复请求复用同一对象，新帧到货即失效。
         """
         if self._img is None:
             return None
@@ -546,22 +544,6 @@ class FrameSeqClip(QObject):
         self._pending[0] = img
 
     def cancel_first_frame_warm(self) -> None:
-        return
-
-    @property
-    def decode_throttle_divisor(self) -> int:
-        """与 WebMClip 同形的只读属性——window/decode_fanout 按属性读
-        （普通方法会在该路径 TypeError，4.4b 评审实测 484~546 次/45s）。"""
-        return 1
-
-    @property
-    def decode_pace_external(self) -> bool:
-        return False
-
-    def set_decode_pace_external(self, _value: bool) -> None:
-        return
-
-    def set_decode_throttle(self, _divisor: int) -> None:
         return
 
     def set_recycle_minutes(self, _minutes: int) -> None:

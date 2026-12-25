@@ -46,7 +46,7 @@ from PySide6.QtCore import QObject
 from pet import music_detect, now_playing, window_alerts
 
 # import 期有平台分支，必须在下面 _win32 夹具改 sys.platform 之前完成导入。
-from pet.window import SING_ANIM
+from pet.catalog import SING_ANIM
 
 # Windows.Media.MediaPlaybackType
 UNKNOWN = 0

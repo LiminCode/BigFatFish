@@ -8,6 +8,7 @@ IslandChatBubble 锚定定位与预览态、AppShell 接线（可用性判定、
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from PySide6.QtWidgets import QApplication
 
@@ -36,7 +37,7 @@ def _island(tmp_path: Path, **overrides) -> DynamicIsland:
 
 
 def _click(widget) -> None:
-    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtCore import QEvent, QPointF, Qt
     from PySide6.QtGui import QMouseEvent
 
     center = widget.geometry().center()
@@ -206,30 +207,31 @@ def _make_shell(tmp_path: Path, **island_cfg) -> AppShell:
     shell = AppShell.__new__(AppShell)
     shell.config = cfg
     shell.island = None
-    shell.island_collision = None
     shell.island_chat = None
     shell.instance = None
-    shell._instances = []
+    shell._overlay_shell = None
     return shell
 
 
+def _overlay(*, visible: bool) -> SimpleNamespace:
+    """``OverlayShell`` 替身：可见性 + 显隐 + 岛墙挂接。"""
+    window = SimpleNamespace(visible=visible)
+    window.isVisible = lambda: window.visible
+    return SimpleNamespace(overlay=window, isVisible=window.isVisible, attach_island=lambda island: None,
+                           set_pet_visible=lambda on: setattr(window, "visible", bool(on)))
+
+
 def _teardown_shell(shell) -> None:
-    try:
-        body = getattr(shell, "island_collision", None)
-        if body is not None:
-            body.stop()
-    finally:
-        island = getattr(shell, "island", None)
-        if island is not None:
-            island.hide()
-            island.deleteLater()
-        bubble = getattr(shell, "island_chat", None)
-        if bubble is not None:
-            bubble.close()
-            bubble.deleteLater()
-        ChatService.unregister_global_finished(shell._on_global_chat_finished)
-        # 4.4b：collision_ipc 会话已随退役层删除，无需再收口
-        QApplication.processEvents()
+    island = getattr(shell, "island", None)
+    if island is not None:
+        island.hide()
+        island.deleteLater()
+    bubble = getattr(shell, "island_chat", None)
+    if bubble is not None:
+        bubble.close()
+        bubble.deleteLater()
+    ChatService.unregister_global_finished(shell._on_global_chat_finished)
+    QApplication.processEvents()
 
 
 def test_island_chat_availability_gates(tmp_path):
@@ -277,9 +279,11 @@ def test_shell_show_pets_from_island_chat(tmp_path):
     """气泡内「显示肥鱼」：调 set_pet_visible(True) 并收起气泡（无实例时不出错）。"""
     _qapp()
     shell = _make_shell(tmp_path)
+    shell._overlay_shell = _overlay(visible=False)
     try:
         shell._sync_dynamic_island()
         shell.island.set_pet_visible(False)
+        shell._overlay_shell.set_pet_visible = shell.island.set_pet_visible  # 真壳自己同步岛
         shell._show_island_chat(activate=True)
         bubble = shell.island_chat
         assert bubble is not None and bubble.isVisible()
@@ -316,15 +320,7 @@ def test_shell_no_auto_pop_when_pet_visible(tmp_path):
     _qapp()
     shell = _make_shell(tmp_path)
 
-    class _Win:
-        @staticmethod
-        def isVisible():
-            return True
-
-    class _Inst:
-        win = _Win()
-
-    shell._instances = [_Inst()]
+    shell._overlay_shell = _overlay(visible=True)
     try:
         shell._sync_dynamic_island()
         shell.island.set_pet_visible(True)
@@ -339,21 +335,12 @@ def test_shell_no_auto_pop_when_full_chat_window_open(tmp_path):
     _qapp()
     shell = _make_shell(tmp_path)
 
-    class _Win:
-        @staticmethod
-        def isVisible():
-            return False  # 肥鱼隐藏
-
     class _ChatWin:
         @staticmethod
         def isVisible():
             return True  # 聊天窗开着
 
-    class _Inst:
-        win = _Win()
-        chat_window = _ChatWin()
-
-    shell._instances = [_Inst()]
+    shell.instance = SimpleNamespace(chat_window=_ChatWin())
     try:
         shell._sync_dynamic_island()
         shell.island.set_pet_visible(False)
@@ -423,47 +410,6 @@ def test_island_feedback_disabled_when_hidden_chat_off(tmp_path):
 
 
 # ------------------------------------------------------ 隐藏期联动暂停决策
-
-
-def test_pause_agent_link_for_hide_decision(tmp_path):
-    """隐藏期联动暂停决策：反馈面可用 → 不暂停；不可用/未注入/探针炸 → 照旧暂停。"""
-    _qapp()
-    from PySide6.QtWidgets import QWidget
-
-    from pet.window_optional_services import WindowFeatureGateMixin
-
-    class _Win(QWidget, WindowFeatureGateMixin):
-        pass
-
-    win = _Win()
-    pauses = []
-
-    class _Mgr:
-        def pause(self):
-            pauses.append("pause")
-
-    win.agent_link_manager = _Mgr()
-
-    # 未注入探针（no-chat / 旧接线）：照旧暂停（原省电行为）
-    win.pause_agent_link_for_hide()
-    assert pauses == ["pause"]
-
-    # 反馈面可用：跳过暂停——隐藏期间岛继续收 DSH 事件驱动反馈气泡
-    win.island_feedback_available = lambda: True
-    win.pause_agent_link_for_hide()
-    assert pauses == ["pause"]
-
-    # 反馈面不可用 / 探针异常：照旧暂停
-    win.island_feedback_available = lambda: False
-    win.pause_agent_link_for_hide()
-    assert pauses == ["pause", "pause"]
-
-    def _boom():
-        raise RuntimeError("probe boom")
-
-    win.island_feedback_available = _boom
-    win.pause_agent_link_for_hide()
-    assert pauses == ["pause", "pause", "pause"]
 
 
 def test_appshell_island_feedback_available(tmp_path):

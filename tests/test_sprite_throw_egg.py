@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 """throw_egg 彩蛋 sprite 版 offscreen 单测（overlay/sprite 架构移植）。
 
-语义蓝本是旧窗口机 pet/throw_egg.py（只读参考，不 import 其控制器；只
-import 两个阈值常量做「单一来源」对拍）。本文件覆盖：
+本文件覆盖：
 
-- arm 条件严格对齐旧机：只有「探头会话存在且被真撞击 cancel」才 arm，
+- arm 条件：只有「探头会话存在且被真撞击 cancel」才 arm，
   普通抛掷（非探头状态被击飞）不 arm（批 A 现状）；
 - 角度跟随：屏幕坐标 y 朝下口径（右 90/下 180/上 0/左 270），触界 780 /
   空中 150 双阈值分档，低速冻结角度但会话继续（不设飞行时间硬上限）；
@@ -45,7 +44,7 @@ from pet.sprite_throw_egg import (
     create_throw_egg_world,
     touching_boundary,
 )
-from pet.throw_egg import THROW_EGG_AIR_FOLLOW_SPEED, THROW_EGG_RECOVER_SPEED
+from pet.sprite_throw_egg import THROW_EGG_AIR_FOLLOW_SPEED, THROW_EGG_RECOVER_SPEED
 from pet.window_effects import rotated_region_bounds
 
 app = QApplication.instance() or QApplication([])
@@ -218,15 +217,6 @@ def _forward_rotate(point: QPointF, rect: QRect, angle_deg: float) -> QPointF:
     dx, dy = point.x() - center.x(), point.y() - center.y()
     return QPointF(center.x() + dx * math.cos(rad) - dy * math.sin(rad),
                    center.y() + dx * math.sin(rad) + dy * math.cos(rad))
-
-
-# ---------------------------------------------------------------- 阈值单一来源
-def test_thresholds_come_from_the_old_controller_not_copied():
-    """阈值常量必须是 pet.throw_egg 的同一对象（禁止复制数值）。"""
-    from pet import sprite_throw_egg, throw_egg
-
-    assert sprite_throw_egg.THROW_EGG_RECOVER_SPEED is throw_egg.THROW_EGG_RECOVER_SPEED
-    assert sprite_throw_egg.THROW_EGG_AIR_FOLLOW_SPEED is throw_egg.THROW_EGG_AIR_FOLLOW_SPEED
 
 
 # ---------------------------------------------------------------- arm 条件

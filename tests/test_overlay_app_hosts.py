@@ -1,10 +1,5 @@
 # -*- coding: utf-8 -*-
-"""overlay 拓扑下的 app 级宿主回退（批 B3）聚焦测试。
-
-背景：overlay 拓扑不建 ``PetWindow``（``PetInstance.win`` / ``AppShell.win`` 恒
-None），而一批 app 级服务仍只认 ``win``：完整聊天窗打不开、报时/待办落到
-系统通知、定时余额直接 return、省电开关保存后不生效、隐藏提示读不到托盘、设置页
-已开时静默无反应。
+"""app 级服务的宿主就是 ``OverlayShell``。
 
 装配口径：**真 AppShell + 真 PetInstance + 真 OverlayShell 最小构造**（屏/sprite
 工厂替身，同 ``tests/test_overlay_*.py`` 的 ``_make_shell``）；只有素材库
@@ -24,7 +19,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QLockFile
 from PySide6.QtWidgets import QApplication
 
-import pet.app as app_mod
 import tests.test_overlay_window_capabilities as cap
 import tests.test_sprite_menu_facade as fac
 from pet.app import AppShell, PetInstance
@@ -75,7 +69,6 @@ def _make_overlay_app(tmp_path):
     shell = AppShell(app, config)
     inst = _HostInstance(shell, config)
     shell.instance = inst
-    shell._instances = [inst]
     overlay = OverlayShell(
         app, inst, screen=cap.FakeScreen((0, 0, 1920, 1080), (0, 0, 1920, 1040)),
         sprite_factory=lambda lib, pos, scale: PetSprite(lib, pos=pos, scale=scale),
@@ -98,7 +91,6 @@ def test_full_chat_opens_with_overlay_host(tmp_path):
     overlay 拓扑下必须真开出聊天窗，且以壳为 pet 形锚点。"""
     shell, inst, overlay = _make_overlay_app(tmp_path)
     try:
-        assert inst.win is None, "overlay 拓扑不建 PetWindow（前置不成立）"
         overlay.overlay.show()
 
         overlay.open_full_chat()
@@ -289,58 +281,6 @@ def test_win_consumers_stay_safe_with_overlay_host(tmp_path):
         _teardown(overlay)
 
 
-def test_legacy_topology_hosts_unchanged(tmp_path):
-    """无 overlay 壳时 ``win`` / ``tray`` 逐位不变（legacy 逃生门路径）。"""
-    shell = AppShell(app, Config(base=tmp_path))
-    sentinel = object()
-    try:
-        shell.instance.win = sentinel
-        assert shell.win is sentinel
-        marking = object()
-        shell.tray = marking
-        assert shell.tray is marking
-    finally:
-        shell.instance.win = None
-
-
-# ---------------------------------------------------------------- O5 指令通道归属
-def test_settings_command_belongs_to_overlay_host_not_app(tmp_path):
-    """overlay 拓扑下「退出子肥鱼」指令由壳独占消费，AppShell 不得抢先摘走。
-
-    两条 watcher 盯同一个配置目录，都调 ``consume_command``（**消费即删**）。
-    AppShell 侧的 ``clear_spawned_pets`` / slot 身份在 overlay 下都没有目标
-    （子宠是 sprite，不在 ``_instances`` 里），谁先跑谁把指令摘走 → 设置页
-    「一键退出子肥鱼」静默失效。故 app 侧在 overlay 拓扑下必须让路。
-    """
-    from pet import overlay_settings_command as cmd
-
-    shell, inst, overlay = _make_overlay_app(tmp_path)
-    try:
-        shell._install_config_watcher()          # app 侧 watcher（真装、真盯同一目录）
-        overlay.spawn_pet()
-        assert overlay._spawned, "用例前置：有子宠才谈得上退出"
-        config_dir = overlay._config.dir
-        # 两条 watcher 并存且职责不同：app 侧 = 主配置外部修改 → 应用链，
-        # 壳侧 = 设置指令 + per-slot 签名。两者都保留（去重的是指令消费，不是 watcher）。
-        assert shell._config_watcher is not None
-        assert overlay._command_watcher is not None
-        assert str(config_dir) in shell._config_watcher.directories()
-        assert str(config_dir) in overlay._command_watcher.directories()
-        assert cmd.write_command(config_dir, cmd.CMD_EXIT_SPAWNED_PETS)
-        # app 侧 watcher 槽（QFileSystemWatcher.directoryChanged 的真实接线点）
-        shell._on_config_dir_changed(str(config_dir))
-        assert cmd.command_path(config_dir).exists(), \
-            "AppShell 把指令摘走了：壳侧再也消费不到（overlay 下它没有目标可执行）"
-        shell._poll_settings_process()          # 3s 轮询兜底同样不得摘走
-        assert cmd.command_path(config_dir).exists(), "轮询兜底路径也摘走了指令"
-        # 壳侧照常消费并真的退出那只子肥鱼
-        overlay._on_settings_command_dir_changed(str(config_dir))
-        assert overlay._spawned == []
-    finally:
-        shell._teardown_config_watcher()
-        _teardown(overlay)
-
-
 def test_open_panorama_command_opens_it_at_the_group_from_the_overlay_host(tmp_path):
     """设置窗口里「到配置全景里改」：设置进程写指令 → 壳消费 → 应用打开配置全景并翻到那一组。"""
     from pet import overlay_settings_command as cmd
@@ -356,16 +296,3 @@ def test_open_panorama_command_opens_it_at_the_group_from_the_overlay_host(tmp_p
         assert opened == ["work_briefing"] and not cmd.command_path(overlay._config.dir).exists()
     finally:
         _teardown(overlay)
-
-
-def test_open_panorama_command_is_handled_by_the_app_in_the_legacy_topology(tmp_path):
-    from types import SimpleNamespace
-
-    from pet import overlay_settings_command as cmd
-
-    opened = []
-    fake = SimpleNamespace(_overlay_shell=None, config=SimpleNamespace(dir=tmp_path),
-                           open_config_panorama=lambda focus="": opened.append(focus))
-    assert cmd.write_command(tmp_path, cmd.CMD_OPEN_PANORAMA, focus="work_briefing")
-    AppShell._consume_settings_command(fake)
-    assert opened == ["work_briefing"]

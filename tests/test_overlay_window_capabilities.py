@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Phase 4.1b 窗口能力 parity offscreen 单测（QT_QPA_PLATFORM=offscreen 可跑）。
 
-每条对应一条「旧语义 = 新行为」（pet/window.py / pet/window_screen.py）：
+每条对应一条「旧语义 = 新行为」：
 - FullscreenCursorWatcher：全屏探测翻转、配置门关停即恢复、光标 HIDDEN
   0.2s 去抖、探针异常不翻转；
 - OverlayShell：on_top 应用与持久化、有效穿透 = 用户 OR 光标自动、
@@ -326,9 +326,9 @@ def test_runtime_marker_lifecycle(tmp_path):
 def test_tray_toggle_visibility(tmp_path):
     shell = _make_shell(tmp_path)
     shell.overlay.show()
-    shell._toggle_pet_visible()
+    shell.toggle_pet_visible()
     assert not shell.overlay.isVisible()
-    shell._toggle_pet_visible()
+    shell.toggle_pet_visible()
     assert shell.overlay.isVisible()
     shell.overlay.close()
     shell._delete_runtime_marker()

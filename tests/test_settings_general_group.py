@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """「常规」域的语言、窗口与系统搬到配置全景（2026-12-20，设置表里的 ``general`` 组，平铺）。
 
-这一组第一次碰到「同一项设置在这台机器上有没有」：全屏时隐藏、光标隐藏时穿透只有 Windows 有，Dock 图标只有 macOS 有，
-直播捕获兼容在单窗口渲染（overlay）下没有任何消费者。所以设置表给单项加了 ``available``。这里守：
+这一组第一次碰到「同一项设置在这台机器上有没有」：全屏时隐藏、光标隐藏时穿透只有 Windows 有，Dock 图标只有 macOS 有。
+所以设置表给单项加了 ``available``。这里守：
 
 1. 声明：哪几项、什么控件、默认值就是配置的默认值；
-2. 没有的项：页面上不画，硬写也拒（``unavailable``），别的平台 / 拓扑下又会出现；
+2. 没有的项：页面上不画，硬写也拒（``unavailable``），别的平台下又会出现；
 3. 经 ``settings_api`` 用真的 ``Config`` 写：只动改了的顶层键，重新读盘读得回来；语言只认 zh / en；
 4. 页面存了语言之后，进程里的界面语言跟着换；存不上退回时也退回。
 """
@@ -23,8 +23,7 @@ from pet import settings_table as st
 from pet.config import Config
 from pet.panorama import settings_api as api
 
-KEYS = ["ui_language", "on_top", "auto_hide_fullscreen", "cursor_hidden_passthrough", "stream_capture_mode",
-        "show_dock_icon", "tray_icon"]
+KEYS = ["ui_language", "on_top", "auto_hide_fullscreen", "cursor_hidden_passthrough", "show_dock_icon", "tray_icon"]
 
 
 @pytest.fixture(autouse=True)
@@ -34,9 +33,8 @@ def _language():
     i18n.set_language("zh")
 
 
-def _machine(monkeypatch, platform: str, topology: str = "overlay") -> None:
+def _machine(monkeypatch, platform: str) -> None:
     monkeypatch.setattr(sys, "platform", platform)
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", topology)
 
 
 def _audit(tmp_path):
@@ -56,8 +54,7 @@ def test_general_is_one_flat_group_with_the_features_own_defaults(tmp_path):
     assert [s.id for s in group.settings] == KEYS and list(group.normalize({})) == KEYS
     controls = {s.id: s.control for s in group.settings}
     assert controls == {"ui_language": "choice", "on_top": "toggle", "auto_hide_fullscreen": "toggle",
-                        "cursor_hidden_passthrough": "toggle", "stream_capture_mode": "toggle", "show_dock_icon": "toggle",
-                        "tray_icon": "text"}
+                        "cursor_hidden_passthrough": "toggle", "show_dock_icon": "toggle", "tray_icon": "text"}
     language = group.settings[0]
     assert language.choices == i18n.LANGUAGES and [value for value, _key in language.labels] == list(i18n.LANGUAGES)
     config = Config(tmp_path)
@@ -67,25 +64,23 @@ def test_general_is_one_flat_group_with_the_features_own_defaults(tmp_path):
 def test_normalize_keeps_what_is_stored_and_falls_back_only_when_it_cannot_be_read():
     assert gs.normalize_settings(None) == gs.normalize_settings({}) == {
         "ui_language": "zh", "on_top": True, "auto_hide_fullscreen": True, "cursor_hidden_passthrough": True,
-        "stream_capture_mode": False, "show_dock_icon": True, "tray_icon": ""}
-    out = gs.normalize_settings({"ui_language": "EN", "on_top": False, "auto_hide_fullscreen": None, "stream_capture_mode": 1,
+        "show_dock_icon": True, "tray_icon": ""}
+    out = gs.normalize_settings({"ui_language": "EN", "on_top": False, "auto_hide_fullscreen": None, "show_dock_icon": 0,
                                  "tray_icon": "  C:/icons/fish.png  ", "something_else": 7})
     assert out["ui_language"] == "en" and out["on_top"] is False and out["auto_hide_fullscreen"] is True
-    assert out["stream_capture_mode"] is True and out["tray_icon"] == "C:/icons/fish.png" and "something_else" not in out
+    assert out["show_dock_icon"] is False and out["tray_icon"] == "C:/icons/fish.png" and "something_else" not in out
     assert gs.normalize_settings({"ui_language": "fr"})["ui_language"] == "zh"
 
 
 # ───────────────────────── 2. 这台机器上没有的项 ─────────────────────────
 
-@pytest.mark.parametrize("platform, topology, shown", [
-    ("win32", "overlay", ["ui_language", "on_top", "auto_hide_fullscreen", "cursor_hidden_passthrough", "tray_icon"]),
-    ("win32", "legacy", ["ui_language", "on_top", "auto_hide_fullscreen", "cursor_hidden_passthrough", "stream_capture_mode",
-                         "tray_icon"]),
-    ("darwin", "overlay", ["ui_language", "on_top", "show_dock_icon", "tray_icon"]),
-    ("linux", "legacy", ["ui_language", "on_top", "tray_icon"]),
+@pytest.mark.parametrize("platform, shown", [
+    ("win32", ["ui_language", "on_top", "auto_hide_fullscreen", "cursor_hidden_passthrough", "tray_icon"]),
+    ("darwin", ["ui_language", "on_top", "show_dock_icon", "tray_icon"]),
+    ("linux", ["ui_language", "on_top", "tray_icon"]),
 ])
-def test_the_page_draws_only_what_this_machine_has(tmp_path, monkeypatch, platform, topology, shown):
-    _machine(monkeypatch, platform, topology)
+def test_the_page_draws_only_what_this_machine_has(tmp_path, monkeypatch, platform, shown):
+    _machine(monkeypatch, platform)
     described = api.read(Config(tmp_path), "general")
     assert _ids(described) == shown
     assert [s.id for s in st.shown(st.group("general"))] == shown
@@ -104,17 +99,18 @@ def test_the_version_does_not_depend_on_which_items_are_shown(tmp_path, monkeypa
 
 
 def test_writing_an_item_this_machine_does_not_have_is_refused_by_name(tmp_path, monkeypatch):
-    _machine(monkeypatch, "win32", "overlay")
+    _machine(monkeypatch, "win32")
     config = Config(tmp_path)
     base = api.read(config, "general")["version"]
-    for key, value in (("show_dock_icon", False), ("stream_capture_mode", True)):
-        with pytest.raises(api.SettingsError) as refused:
-            api.write(config, "general", {"base": base, "changes": {key: value, "on_top": False}}, audit=_audit(tmp_path))
-        assert refused.value.status == 422 and refused.value.detail["errors"] == [{"id": key, "code": "unavailable"}]
-    assert config.get("on_top") is True and config.get("stream_capture_mode") is False, "有一项不行，整次都不存"
-    _machine(monkeypatch, "win32", "legacy")
-    out = api.write(config, "general", {"base": base, "changes": {"stream_capture_mode": True}}, audit=_audit(tmp_path))
-    assert out["changed"] == ["stream_capture_mode"] and config.get("stream_capture_mode") is True
+    changes = {"show_dock_icon": False, "on_top": False}
+    with pytest.raises(api.SettingsError) as refused:
+        api.write(config, "general", {"base": base, "changes": changes}, audit=_audit(tmp_path))
+    assert refused.value.status == 422
+    assert refused.value.detail["errors"] == [{"id": "show_dock_icon", "code": "unavailable"}]
+    assert config.get("on_top") is True and config.get("show_dock_icon") is True, "有一项不行，整次都不存"
+    _machine(monkeypatch, "darwin")
+    out = api.write(config, "general", {"base": base, "changes": changes}, audit=_audit(tmp_path))
+    assert sorted(out["changed"]) == ["on_top", "show_dock_icon"] and config.get("show_dock_icon") is False
 
 
 def test_an_availability_check_that_blows_up_counts_as_not_available():
@@ -148,10 +144,10 @@ def test_a_page_write_touches_only_the_changed_top_level_keys(tmp_path, monkeypa
     assert fresh.get("cursor_hidden_passthrough") is True and fresh.get("auto_hide_fullscreen") is True
 
 
-@pytest.mark.parametrize("key", ["auto_hide_fullscreen", "cursor_hidden_passthrough", "stream_capture_mode", "show_dock_icon"])
+@pytest.mark.parametrize("key", ["auto_hide_fullscreen", "cursor_hidden_passthrough", "show_dock_icon"])
 def test_every_switch_survives_a_restart(tmp_path, monkeypatch, key):
     """这几个键页面存得进、下次启动也读得回（键要在 ``Config`` 读盘的名单里）。"""
-    _machine(monkeypatch, "darwin" if key == "show_dock_icon" else "win32", "legacy")
+    _machine(monkeypatch, "darwin" if key == "show_dock_icon" else "win32")
     config = Config(tmp_path)
     flipped = not config.get(key)
     api.write(config, "general", {"base": api.read(config, "general")["version"], "changes": {key: flipped}}, audit=_audit(tmp_path))

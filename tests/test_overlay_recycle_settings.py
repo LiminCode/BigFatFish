@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """ffmpeg 圈边界回收阈值（``ffmpeg_recycle_minutes``）在新架构的接线回归（G5）。
 
-旧契约（base-2786c15/pet/window.py）：`:2757-2759 _recycle_minutes_from`
+旧契约：`:2757-2759 _recycle_minutes_from`
 （``0`` = 关闭回收，正值 [2,120] 分钟）+ `:2790-2793 _push_recycle`
 （``hasattr(movie, 'set_recycle_minutes')`` 才推）。推送时机 = build（`:435`）、
 每次动画切换（`:1558`）、回退 idle（`:1661`）、不经 ``_switch`` 的重启（`:1818`）、

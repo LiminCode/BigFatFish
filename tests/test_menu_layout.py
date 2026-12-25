@@ -1,4 +1,3 @@
-import pytest
 
 from pet.menu_layout import (
     load_default_menu_layout,
@@ -466,7 +465,6 @@ def test_unknown_schema_uses_safe_fallback_with_migration_diagnostic():
 
 
 def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
-    import sys
     from PySide6.QtGui import QPixmap
     from PySide6.QtWidgets import QApplication, QMenu
 
@@ -1291,11 +1289,8 @@ def test_advanced_setting_groups_use_single_collapsed_disclosure_layer(tmp_path,
 
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
-    from pet.modern_settings_dialog import (
-        ModernSettingsDialog,
-        SettingsDisclosureHeader,
-        SettingsSection,
-    )
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingsDisclosureHeader, SettingsSection
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -2265,7 +2260,8 @@ def test_action_menu_button_matches_selector_popup_geometry_and_anchor():
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QApplication, QWidgetAction
 
-    from pet.modern_settings_dialog import MenuLayoutEditor, ModernSelect, SettingsMenuButton
+    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_widgets import ModernSelect, SettingsMenuButton
 
     app = QApplication.instance() or QApplication([])
     select = ModernSelect(width=240)
@@ -2375,10 +2371,10 @@ def test_custom_file_icon_is_validated_persisted_and_supports_fit_modes(tmp_path
     from PIL import Image
     from PySide6.QtWidgets import QApplication, QMenu
 
-    from pet.context_menus.icons import custom_file_menu_icon
+    from pet.context_menus.icons import custom_file_menu_icon, custom_icon_file_error
     from pet.context_menus.registry import MENU_ACTIONS
     from pet.menu_layout import resolve_menu_layout
-    from pet.modern_settings_dialog import MenuLayoutEditor, custom_icon_file_error
+    from pet.modern_settings_dialog import MenuLayoutEditor
 
     icon_path = tmp_path / "wide icon.png"
     Image.new("RGBA", (80, 32), (20, 120, 220, 255)).save(icon_path)

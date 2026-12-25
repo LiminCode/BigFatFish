@@ -15,16 +15,11 @@ import json
 import os
 import queue as queue_mod
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap, QRegion
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication
 
-from pet import catalog
 from pet import perfstats
-from pet import window as window_mod
 from pet.webm_clip import WebMClip
 
 
@@ -151,7 +146,7 @@ class TestWebmClipInstrumentation:
 
         q = _FullThenRoom()
         WebMClip._stamp_source_indices(
-            iter([b"f0", b"f1"]), q, lambda: False, throttled=lambda: True,
+            iter([b"f0", b"f1"]), q, lambda: False, blocking=lambda: True,
         )
         snap = perfstats.snapshot()
         assert [item[0] for item in q.items] == [b"f0", b"f1"]
@@ -196,173 +191,3 @@ class TestWebmClipInstrumentation:
             perfstats.disable()
             clip.cleanup()
         assert perfstats.snapshot()["webm.poll_empty"]["count"] == 2
-
-
-# ================================================================ window 打点
-class _FrameClip:
-    """每帧内容可不同的极简 clip（含 frame 切换），记录 currentPixmap 次数。"""
-
-    def __init__(self, images, frame_number: int = 0):
-        self._images = list(images)
-        self._frame_number = frame_number
-        self.pixmap_requests = 0
-
-    def currentPixmap(self):
-        self.pixmap_requests += 1
-        return QPixmap.fromImage(self._images[self._frame_number])
-
-    def currentFrameNumber(self):
-        return self._frame_number
-
-    def jumpToFrame(self, n):
-        self._frame_number = max(0, min(n, len(self._images) - 1))
-        return self._frame_number <= 0
-
-    def stop(self):
-        pass
-
-    def start(self):
-        pass
-
-    def set_playback_speed(self, speed):
-        pass
-
-    def frameCount(self):
-        return len(self._images)
-
-    def duration(self):
-        return 1.0
-
-    def currentTimeSeconds(self):
-        return 0.0
-
-
-class _CacheLibrary:
-    def __init__(self, clips):
-        self._clips = dict(clips)
-        self.no_mirror = set()
-
-    def movie(self, name):
-        return self._clips[name]
-
-    def clip_path(self, name):
-        return None
-
-    def names(self):
-        return list(self._clips)
-
-
-class _RebuildPet:
-    """只挂载 _rebuild_frame 的假窗口。"""
-
-    _rebuild_frame = window_mod.PetWindow._rebuild_frame
-    _frame_signature = window_mod.PetWindow._frame_signature
-    _frame_content_fingerprint = window_mod.PetWindow._frame_content_fingerprint
-
-    def __init__(self, movie, lib, scale=0.5, anim="idle", dpr=1.0):
-        self.movie = movie
-        self.lib = lib
-        self.facing = "left"
-        self.scale = scale
-        self.anim = anim
-        self._w = max(1, int(round(catalog.CANVAS_W * scale)))
-        self._h = max(1, int(round((catalog.CANVAS_H + catalog.PAD) * scale)))
-        self._frame_pixmap = None
-        self._hit_alpha_image = None
-        self._frame_key = None
-        self._screen_dpr = dpr
-        self._squash_active = False
-        self._squash_progress = 1.0
-
-    def _screen_available(self):
-        return SimpleNamespace(devicePixelRatio=lambda: self._screen_dpr)
-
-    def _sync_mask(self):
-        pass  # mask 段单独用真实 _sync_mask 测（见 test_sync_mask_timing）
-
-
-def _frame_image(variant: int) -> QImage:
-    img = QImage(64, 36, QImage.Format.Format_ARGB32)
-    img.fill(Qt.GlobalColor.transparent)
-    p = QPainter(img)
-    p.fillRect(variant * 30, 0, 10, 10, QColor(255, 0, 0, 255))
-    p.end()
-    return img
-
-
-class TestWindowInstrumentation:
-    def _pet(self, n_frames: int = 2):
-        _qapp()
-        clip = _FrameClip([_frame_image(i) for i in range(n_frames)])
-        lib = _CacheLibrary({"idle": clip})
-        return clip, _RebuildPet(clip, lib)
-
-    def test_rebuild_frame_disabled_records_nothing(self):
-        clip, pet = self._pet()
-        window_mod.PetWindow._rebuild_frame(pet)
-        window_mod.PetWindow._rebuild_frame(pet)
-        assert pet._frame_pixmap is not None  # 重建路径照常工作
-        assert perfstats.snapshot() == {}
-
-    def test_rebuild_frame_records_rebuild_skip_and_scale(self):
-        clip, pet = self._pet()
-        perfstats.enable()
-        try:
-            window_mod.PetWindow._rebuild_frame(pet)  # 帧0：重建
-            clip._frame_number = 1
-            window_mod.PetWindow._rebuild_frame(pet)  # 帧1：重建
-            clip._frame_number = 0
-            window_mod.PetWindow._rebuild_frame(pet)  # 帧0：签名不同，直接重建
-            window_mod.PetWindow._rebuild_frame(pet)  # 同帧：快路径跳过
-        finally:
-            perfstats.disable()
-        snap = perfstats.snapshot()
-        assert snap["rebuild.calls"]["count"] == 4
-        assert snap["rebuild.skip"]["count"] == 1
-        assert snap["rebuild.scale"]["count"] == 3  # 每次签名变化都走整条转换链
-        assert snap["rebuild.total"]["count"] == 4
-
-    def test_sync_mask_timing_records_mask_segment(self, monkeypatch):
-        """真实 _sync_mask（mask 段计时）挂在带最少属性的假窗口上运行。"""
-        _qapp()
-        fake = SimpleNamespace()
-        fake.scale = 0.1
-        fake._w = 64
-        fake._h = 36
-        fake._frame_pixmap = None
-        fake._mask_bounds = None
-        fake._collision_local_bounds = None
-        fake.setMask = lambda mask: None
-        fake.clearMask = lambda: None
-        fake.mask = lambda: QRegion()
-        monkeypatch.setattr(window_mod, "os", SimpleNamespace(name="posix"))
-        perfstats.enable()
-        try:
-            window_mod.PetWindow._sync_mask(fake)
-            window_mod.PetWindow._sync_mask(fake)
-        finally:
-            perfstats.disable()
-        snap = perfstats.snapshot()
-        assert snap["rebuild.mask"]["count"] == 2
-        assert snap["rebuild.mask"]["total"] >= 0
-
-    def test_paint_event_records_draw(self):
-        _qapp()
-
-        class _PaintWidget(QWidget):
-            paintEvent = window_mod.PetWindow.paintEvent  # noqa: N802
-
-        w = _PaintWidget()
-        w.scale = 0.5
-        w._w = 64
-        w._h = 36
-        w._frame_pixmap = None
-        perfstats.enable()
-        try:
-            w.grab()  # 同步触发 paintEvent
-            w.grab()
-        finally:
-            perfstats.disable()
-            w.close()
-        snap = perfstats.snapshot()
-        assert snap["paint.draw"]["count"] == 2

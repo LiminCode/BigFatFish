@@ -31,8 +31,6 @@ def _load(label: str) -> dict | None:
         'label': label,
         'kind': meta.get('kind', 'source'),
         'seconds': meta.get('seconds'),
-        'topology': next((e for e in meta.get('env_extra', [])
-                          if e.startswith('PET_RENDER_TOPOLOGY')), ''),
         'overrides': '; '.join(meta.get('overrides', [])) or '-',
         't15': data.get('ws_t15_mb'),
         'late_avg': data.get('ws_late_avg_mb') or data.get('ws_late_max_mb'),
@@ -65,19 +63,18 @@ def main() -> int:
         print('没有可用产物：先跑 tools/mem_run.py / tools/ext_ws_probe.py')
         return 1
 
-    head = ('| label | 口径 | 秒 | 拓扑/覆盖 | t=15s | 稳态均值 | 稳态峰值 | 总峰值 '
+    head = ('| label | 口径 | 秒 | 覆盖 | t=15s | 稳态均值 | 稳态峰值 | 总峰值 '
             '| 私有字节 | 子进程 | 线程 | clip | 残留帧 | 残留帧MB | 首帧MB '
             '| QImage MB | QPixmap |')
     print(head)
     print('|' + '---|' * 16)
     for row in rows:
-        print('| {label} | {kind} | {seconds} | {topology}{overrides} | {t15} | '
+        print('| {label} | {kind} | {seconds} | {overrides} | {t15} | '
               '{late_avg} | {late_max} | {peak} | {private} | {children} | {threads} | '
               '{clips} | {qframes} | {qmb} | {first_mb} | {qimage_mb} | {qpixmap_n} |'.format(
-                  topology=row['topology'] or 'overlay(默认)',
                   overrides=row['overrides'],
                   **{k: ('' if row[k] is None else row[k]) for k in row
-                     if k not in ('topology', 'overrides')}))
+                     if k != 'overrides'}))
     return 0
 
 

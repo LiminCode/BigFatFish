@@ -466,7 +466,7 @@ def test_flow_diagram_layout_is_two_rows_of_three_and_paints():
     assert rects["source"].left() == rects["distill"].left()
     diagram.set_values({"store": "x", "bogus": "y"})
     assert diagram.value("store") == "x"
-    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtGui import QImage
     image = QImage(diagram.size(), QImage.Format.Format_ARGB32)
     image.fill(0)
     diagram.render(image)

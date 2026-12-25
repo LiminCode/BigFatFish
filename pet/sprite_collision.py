@@ -23,8 +23,7 @@ before_sprites_advance 钩子里调用 tick(sprites, dt)，无 IPC、无选举�
 - 位移分离按求解器的 per-sprite **累计**记账一次写回（``combined`` 的
   total_dx/total_dy），不透支到下一 tick，每只 sprite 只 set_pos 一次；
 - 真撞击阈值：普通对 dv >= 300px/s、撞静态成员放宽到 60px/s、已 thrown
-  成员继续吸收冲量的下限 50px/s（对齐 window.py 的 COLLISION_HIT_MIN_DV /
-  COLLISION_CONTACT_DV_FLOOR 与旧实现的静态放宽分支）；
+  成员继续吸收冲量的下限 50px/s；
 - 速度写回过 soft_clamp_speed 软上限（对齐旧实现的限速分支）。
 
 简化（进程内直调后自然消亡）：
@@ -58,14 +57,13 @@ INTERACTION_NORMAL = "normal"
 INTERACTION_DRAG = "drag"
 INTERACTION_THROWN = "thrown"
 
-# 岛胶囊视觉高度（口径源 island_collision._CAPSULE_HEIGHT=44，两边必须同步——
-# 体育场碰撞体的高度上限：展开卡片时只覆盖胶囊本体，卡片区域不设幽灵墙）
+# 岛胶囊视觉高度（体育场碰撞体的高度上限：展开卡片时只覆盖胶囊本体，卡片区域不设幽灵墙）
 ISLAND_CAPSULE_HEIGHT = 44
 
 
 def capsule_circles(left: float, top: float, width: float, height: float,
                     *, height_cap: float = ISLAND_CAPSULE_HEIGHT) -> list[list[float]]:
-    """体育场（胶囊）等效圆链：对齐旧架构 island_collision._island_stadium。
+    """体育场（胶囊）等效圆链。
 
     高度先按 height_cap 截断（展开卡片时卡片区域不设墙），半径 r=h/2，
     轴线 y=top+r、x∈[left+r, left+width-r]，圆沿轴线以 ≤r 间距铺满——
@@ -85,7 +83,7 @@ def capsule_circles(left: float, top: float, width: float, height: float,
     step = span / (n - 1)
     return [[x0 + i * step, axis_y, r] for i in range(n)]
 
-# 真撞击阈值（语义对齐 window.py:147-150 与已退役碰撞客户端的判定分支）
+# 真撞击阈值
 HIT_MIN_DV = 300.0          # COLLISION_HIT_MIN_DV：普通对 |dv| 阈值 (px/s)
 STATIC_HIT_MIN_DV = 60.0    # 撞静态布景放宽（岛的语义就是"撞上去会弹"）
 CONTACT_DV_FLOOR = 50.0     # 已 thrown 成员继续吸收冲量的下限 (px/s)

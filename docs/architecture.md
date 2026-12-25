@@ -1,6 +1,6 @@
 # 架构与红线
 
-> 进程里有哪些对象、两种渲染拓扑、多屏怎么分工，见 [`AGENTS.md`](../AGENTS.md) 的 Project shape（那是唯一的一份）。
+> 进程里有哪些对象、多屏怎么分工，见 [`AGENTS.md`](../AGENTS.md) 的 Project shape（那是唯一的一份）。
 > 本文记的是它没写的部分：分层、由测试守着的红线、Qt 生命周期规则、Windows 关机时的派生闸门。
 
 ## 分层与依赖方向
@@ -19,26 +19,14 @@
 | 红线 | 违反时怎么办 |
 |---|---|
 | 纯逻辑模块源码里不出现 `PySide6` | 把 Qt 相关的部分挪到服务层 |
-| `decode_fanout.py` 不反向 import `pet.window` / `pet.webm_clip` | 钩子经属性注入 |
-| 已退役的多进程多宠模块不存在、不被 import | 不要复活；多宠是进程内的 |
-| `app.py` / `agent_link.py` / `context_menus/` 不访问 `win._xxx` | 在窗口上加公开 seam |
+| 已退役的模块（多进程多宠、一鱼一窗）不存在、不被 import | 不要复活；所有肥鱼都是合成窗里的 sprite |
+| `app.py` / `agent_link.py` / `context_menus/` 不访问 `win._xxx` | 在 `OverlayShell` 上加公开方法 |
 | `modern_settings_dialog.py` 模块顶层不 import `pet.chat.*` | 延迟到函数里 import（为无聊天变体留的，见 [上游](upstream.md)） |
 | `settings_widgets.py`、`settings_styles*.qss` 不能存在却没人引用 | 删掉或接上 |
-| `window.py`、`modern_settings_dialog.py` 行数不超预算 | 见下 |
+| `modern_settings_dialog.py` 行数只降不涨 | 新设置进配置全景（[ADR 0014](adr/0014-panorama-becomes-the-console.md)），不进这个文件 |
 
-**行数预算是绊线，不是目标。** 超了：先把新内容拆到独立模块；实在拆不动，把预算常量校准到实测值，
-写上日期和理由。不要靠压行宽、合并语句、删注释塞回去。预算是**组合性质**：两个各自合规的 PR 合到一起
-可能越线，合并前先算一遍（见 [开发指南](development.md) 的合并一节）。
-
-## `window.py`：只修崩溃
-
-`PetWindow` 只为推流（capture）界面和单宠旧路径保留，**新功能不加在这里**，加在 overlay 这一侧
-（`PetSprite` / `OverlayShell` 和各控制器）。必须动它时：
-
-- 拆分只做机械搬移，不夹带行为修改，回归才能归因。
-- 控制器持有自己那个域的状态；需要窗口的常量在构造时注入，不在模块级 `import window`。
-- 窗口保留同名的薄委托属性，既有调用和测试不用改。
-- 信号直接连控制器的方法，不经窗口转发。
+不要靠压行宽、合并语句、删注释把行数塞回预算。预算是**组合性质**：两个各自合规的 PR 合到一起可能越线，合并前先算一遍
+（见[开发指南](development.md)的合并一节）。
 
 ## 配置键、菜单项、设置行的登记
 
@@ -68,9 +56,7 @@
   跨线程 `QTimer.singleShot(0, app, callable)` 是 PySide6 的已知危险用法，不要用。
 - **`destroyed` 的清理回调用不带接收者的 lambda**。对象在 C++ 侧被删时，它自己 bound-method 形式的
   `destroyed` 槽不会被调用。
-- **`PetWindow.closeEvent()` 是窗口这个 owner 的统一关闭入口**，幂等（`_close_event_done`）。顺序：
-  先处理外置气泡，再停联动、屏幕监视、输入、素材库、定时器和当前 reader。
-- **`PetSpeechBubble` 没有 Qt 父对象**，是独立的 Tool 窗口，由创建它的窗口负责断开信号、`dismiss()` / `close()`，
+- **`PetSpeechBubble` 没有 Qt 父对象**，是独立的 Tool 窗口，由创建它的宿主负责断开信号、`dismiss()` / `close()`，
   并在 GUI 线程用 `shiboken6.delete()` 同步销毁。留给 `DeferredDelete` 队列的话，会在不相干的时刻被冲刷出来。
 - **右键菜单**生产路径用真实的 `QMenu.exec()`；测试替换 `_exec_context_menu()` 这个 Python 层 seam，
   不去 monkeypatch PySide 的 C++ 方法。
@@ -87,8 +73,7 @@
 - 阻塞函数、线程、时钟、「人在不在」都可注入，测试里换成同步的假函数。
 - 启动后的第一次检查是错开的（简报 20 秒、个人助理 25 秒、笔记 30 秒、蒸馏 40 秒、配置备份 60 秒、
   Slack 关注 90 秒）。新加的服务别挤在同一秒。
-- 接线失败不阻断启动：`AppShell._start_*` 一律兜住异常、记日志后继续。旧的 `PetWindow` 形态不接这些服务。
-- overlay 拓扑下 `AppShell` 里只遍历 `instances[].win` 的代码是空转（`win` 恒为 `None`），要交给 `OverlayShell`。
+- 接线失败不阻断启动：`AppShell._start_*` 一律兜住异常、记日志后继续。
 
 ## Windows 上几条通用的坑
 
@@ -119,8 +104,8 @@ ffmpeg 取帧进程，撞上的概率接近 100%。
 | 闸门 | `pet/webm_clip.py`：`session_ending()` / `set_session_ending()` | 四条派生路径全部先查它：播放 reader、首帧预解码、元数据探测、ffmpeg 可执行文件探测。`start()` 返回 `False`，复用「启动被拒」的既有降级 |
 | 预热 | `pet/library.py`：`stop_all_clips()`、`warm_predicted()` | 关机时只 `stop()`，不 join、不登记孤儿 |
 | 探测 | `pet/session_watcher.py` | 应用级原生事件过滤器抓 `WM_QUERYENDSESSION` / `WM_ENDSESSION`，Qt 的 `commitDataRequest` / `aboutToQuit` 兜底。只读 `MSG` 的 `message` 字段，命中才解引用。恒返回 `(False, 0)`：只观测，不拦关机。同一个过滤器还处理锁屏 / 解锁和挂起 / 恢复 |
-| 编排 | `AppShell._on_session_end()` | 幂等：置闸门 → 逐窗 `match_shutdown()` → 记日志 |
-| 窗口 | `match_shutdown()`（`pet/window_optional_services.py`） | **先**停活动**再**置 `_closing`，顺序不能反（置位后停活动是空操作） |
+| 编排 | `AppShell._on_session_end()` | 幂等：置闸门 → 放开单实例锁 → 记日志 |
+| 肥鱼 | `OverlayShell._on_session_end()` | 停掉主库和每只肥鱼自己那份素材库的全部 clip，停 tick |
 
 - 关机时**不做**会话保存、写盘、解锁：既不必要，又拖长清理窗口。
 - **新增任何 ffmpeg 派生点必须放在闸门里。** `tests/test_session_end_ffmpeg_guard.py` 按源码清单检查，

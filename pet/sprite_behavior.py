@@ -13,26 +13,22 @@ bind_clip）；drag/thrown 期间位置归鼠标路由与物理控制器，本�
 画面——拖拽绑 drag 悬空动画（F1，角色包无 drag 素材回退 idle 池），抛掷
 绑定飞行动画（F4）；落地静止切回 "normal" 后本控制器从当前姿态继续。
 
-与旧窗口路径（pet/window.py，仅语义参考、禁止 import）的对应关系：
+与旧窗口路径的对应关系：
 - 掷骰节奏沿用 catalog 概率：30% 待机 / 10% 转向 / 20% 移动；40% 随机
-  动作池（acts）：40% 概率桶已移植（池空回退待机，语义同 window.py
-  _pick_next 的 acts 分支）；
+  动作池（acts）：40% 概率桶已移植；
 - 转向闸门沿用 inward_facing 中线滞回：掷中转向但无需纠正（带内或已朝
-  内）降级待机；掷中待机但朝外且有转向素材时改播转向
-  （window.py:2735-2745 语义）；
-- 需要反向的移动先播 turn clip 再翻 facing（window.py:2631-2633 语义），
+  内）降级待机；掷中待机但朝外且有转向素材时改播转向；
+- 需要反向的移动先播 turn clip 再翻 facing，
   翻向后立即执行已排定的移动计划（pending_move）；
 - 走路目标先于朝向、步幅整圈量化（movement.quantize_move），
   velocity = 位移/时长 → 平均速度恒等于动画步态速度（防脚滑）。有
   「圈内逐帧位移曲线」（move_strides.json 的 curve）的素材改由曲线驱动
   每 tick 目标位置（F3）：静帧段不位移、动帧段推进；
 - 拖拽悬空动画（F1）：按下命中即绑 drag（无素材回退 idle 池），松手切回
-  待机池（window.py:3175-3176 / 3260-3264 语义）；
-- 点击反应 = 打断当前行为播 click 池随机 clip，播完回待机
-  （window.py:3438 _on_click 语义；音效/黄金回旋等外围效果不在本层）；
+  待机池；
+- 点击反应 = 打断当前行为播 click 池随机 clip，播完回待机；
 - 动画间隔（M5d，config ``animation_gap_seconds``）：动作/移动播完后强制插入
-  一段待机/转向氛围步并计时，计时内待机步播完继续播氛围步，到点才回掷骰链
-  （window.py:2547-2594 语义）；点击/拖拽/抛掷接管立即取消 gap。
+  一段待机/转向氛围步并计时，计时内待机步播完继续播氛围步，到点才回掷骰链；点击/拖拽/抛掷接管立即取消 gap。
 
 完成判定用墙钟（tick 累加 dt ≥ clip 时长），不连 clip.finished 做状态
 推进：clip 是 library 缓存的共享资源，bind_clip 已负责启停；墙钟与解码
@@ -40,7 +36,7 @@ bind_clip）；drag/thrown 期间位置归鼠标路由与物理控制器，本�
 误差 ≤ 一个 tick 的位移（亚像素）。但圈末 re-arm 必须接 finished（F2）：
 WebMClip 圈末交付结束标记后停表，只有 start() 能续圈——多圈移动/长拖拽
 的第二个圈起会冻结，故 PetSprite 转发 finished、控制器在「本状态仍有
-剩余时长」时调 restart_clip()（等价 window.py:1802-1821）。
+剩余时长」时调 restart_clip()。
 
 第一个例外是 ACTS 的到点收口（F8）：墙钟到点不等于末帧已交付——播放器
 定时器取整（24fps→42ms、48fps→21ms，均 ≥ 名义帧长）叠加首帧延迟，一圈
@@ -90,15 +86,13 @@ CLICK / TURN 是同源的**第四、五个例外**（共用 `_tail_done`）：�
 素材原先是纯墙钟到点即切，末 2-4 帧被截（"点击没播完就弹回待机 / 转向直接翻面"）
 且旧 clip 的 `stop()` 落在非圈末走硬停换代。判据与 IDLE/MOVE 同一套（有
 `finished` 契约只认它，无该接口退到末帧 + 一次绘制机会，宽限兜底），TURN 的
-facing 翻转随之推迟到真正收口那一刻——旧架构这两条链本来就在真末帧收口
-（window.py:2652-2667 点击段、`_on_anim_ended` 的 turns 分支）。
+facing 翻转随之推迟到真正收口那一刻——旧架构这两条链本来就在真末帧收口。
 
 三处「画面归它、位置不归它」的接线也在本模块：① 唱歌续播（`_continue_sing`）
-——唱歌素材播完且壳报「音乐仍在放」时原地续播，绝不走 gap/掷骰链（旧机
-`_on_anim_ended` 的第一条分支）；判据来自可选的 `sing_continue_provider`
+——唱歌素材播完且壳报「音乐仍在放」时原地续播，绝不走 gap/掷骰链；判据来自可选的 `sing_continue_provider`
 （默认 None = 现状，音乐态归壳）；② 起飞预热（`_warm_landing_idles`）——进入
 THROWN 时后台预热全部 idle 首帧并打飞行期 `_ffr_landing_pinned`，落地/飞行被
-拖拽打断时按清单精确摘除（旧机 `_warm_landing_idles` / `_unpin_landing_idles`），
+拖拽打断时按清单精确摘除，
 同一飞行窗口内重复进入只提交一次（`warm_landing_submitted`）；③ 飞行边沿
 （`_sync_flight_edge`）——istate 进出 THROWN 的那一 tick 各回调一次可选的
 `on_flight_changed(sprite, flying)`（默认 None = 现状），消费方据此在飞行期
@@ -185,18 +179,6 @@ _IDLE_TAIL_GRACE_S = 0.5
 #: 圈末同样只差 2-4 帧，没有按缺口放大的理由。
 
 
-def _sing_anim_name() -> str:
-    """唱歌动画名（与旧架构同源常量，杜绝第二套字符串）。
-
-    惰性 import：``overlay_shell._sing_anim`` / ``window_alerts.check_music_sing``
-    都是 ``from .window import SING_ANIM`` 这一既定依赖面（本模块不 import
-    window，只在 ``sing_continue_provider`` 真被接线时才付一次模块查找——未开
-    音乐唱歌的进程不多付 ``pet.window`` 的导入）。
-    """
-    from .window import SING_ANIM
-    return SING_ANIM
-
-
 class _SpriteState:
     """单个 sprite 的行为状态（控制器私有，不落在 sprite 上）。"""
 
@@ -231,7 +213,7 @@ class _SpriteState:
         # 被接管标记（F5）：tick 见过非 normal 即置位；回到 normal 的那一
         # tick 据此判断「接管前的移动/转向计划必须撤销，绝不 snap」
         self.suspended = False
-        # 动画间隔剩余时长（秒，0 = 不在 gap；M5d，window.py:2547-2594 语义）：
+        # 动画间隔剩余时长：
         # 动作/移动播完后强制插入待机/转向氛围步，不让动作连着动作地刷
         self.gap_remaining = 0.0
         # ACTS 末帧收口（F8，见 _acts_tail_done）：墙钟到点后的末帧等待窗口。
@@ -267,14 +249,14 @@ class _SpriteState:
         # CLICK / TURN 圈末收口（与 IDLE/ACTS/MOVE 同款三件套，见 `_tail_done`）：
         # 两种一次性有限动画共用一处闸门实现，窗口字段仍按状态各存一组（代次
         # 守卫语义逐位相同：每次换绑一并清空）。旧架构这两条链也由真末帧收口
-        # （window.py:2652-2667 点击段、_on_anim_ended 的 turns 分支）
+        #
         self.click_tail_grace: float | None = None
         self.click_final_seen = False
         self.click_clip_finished = False
         self.turn_tail_grace: float | None = None
         self.turn_final_seen = False
         self.turn_clip_finished = False
-        # 飞行期落地首帧 pin（旧 window.py:4356-4420 语义）：非空 = 本 sprite 的
+        # 飞行期落地首帧 pin：非空 = 本 sprite 的
         # idle 首帧正受「飞行期绝不逐出」保护，落地 / 飞行被拖拽打断时按这份
         # 清单精确摘除（读清单而不是重查 idle 池：飞行中换角色后池已变，重查
         # 会摘错对象、把上一只库的 pin 永久留在全局首帧预算里）
@@ -311,11 +293,10 @@ class BehaviorController:
         self.margin = margin
         self.min_distance = min_distance
         self.max_distance = max_distance
-        # 不移动开关（菜单/config 写入口）：移动桶并入动作池（window.py
-        # _pick_next 的 no_move 语义）
+        # 不移动开关（菜单/config 写入口）：移动桶并入动作池
         self.no_move = False
         # 动画间隔（config animation_gap_seconds，壳 _sync_sprite_settings 注入）：
-        # 动作/移动播完后强制插入一段待机/转向氛围步（M5d，window.py:2561-2576）
+        # 动作/移动播完后强制插入一段待机/转向氛围步
         self._animation_gap_seconds = 0.0
         # 预测式预热（批10-A1 语义移植）：每 sprite 一个 PredictivePrewarm
         # （预测是按 sprite 的素材池掷的，控制器级共享会跨池串名）。
@@ -323,7 +304,7 @@ class BehaviorController:
         self._predict_lead_s = 0.35
         # 预测预热总开关（config predict_prewarm_lead_ms>0 映射；测试可关）
         self.predict_enabled = True
-        # 唱歌续播判据（window.py:2595-2601 语义）：callable → bool，None = 未接线
+        # 唱歌续播判据：callable → bool，None = 未接线
         # （默认即现状——唱歌 clip 播完照旧走掷骰链）。音乐态归壳（``_music_sing_active``
         # 由 window_alerts 轮询维护），行为层不查音频，只问这一面。
         # 壳侧接法（一行）：``self.behavior.sing_continue_provider = lambda:
@@ -343,13 +324,12 @@ class BehaviorController:
     # ---------------------------------------------------------------- 动画间隔（M5d）
     @property
     def animation_gap_seconds(self) -> float:
-        """动作/移动播完后的强制间隔（秒；0 = 关，window.py:2561-2576 语义）。"""
+        """动作/移动播完后的强制间隔。"""
         return self._animation_gap_seconds
 
     @animation_gap_seconds.setter
     def animation_gap_seconds(self, value) -> None:
-        """写入口（壳按 config 同步）：改 0 立即取消在跑的 gap（旧机
-        ``_cancel_animation_gap`` 的 refresh 分支，window.py:3858-3867）。"""
+        """写入口（壳按 config 同步）：改 0 立即取消在跑的 gap。"""
         try:
             seconds = float(value)
         except (TypeError, ValueError):
@@ -361,7 +341,7 @@ class BehaviorController:
 
     @staticmethod
     def _cancel_gap(st: _SpriteState) -> None:
-        """立即结束 gap（点击/拖拽接管打断氛围步，window.py:_cancel_animation_gap）。"""
+        """立即结束 gap。"""
         st.gap_remaining = 0.0
 
     # ---------------------------------------------------------------- 对外 API
@@ -386,8 +366,7 @@ class BehaviorController:
                 self._tick_captured(sprite, st)
                 continue
             if st.suspended:
-                # 接管结束后的收口（F5，window.py:4174-4177 _enter_physics_mode
-                # →_cancel_move 的 sprite 版）：接管期间位置已被鼠标/物理改写，
+                # 接管结束后的收口（F5）：接管期间位置已被鼠标/物理改写，
                 # 接管前的移动/转向计划一律作废——绝不 set_pos(旧目标) snap，
                 # 否则松手后一到 duration 就瞬移回原路线终点
                 st.suspended = False
@@ -403,7 +382,7 @@ class BehaviorController:
         """鼠标按下命中 sprite（overlay 拖拽接线入口）：播 drag 悬空动画。
 
         进 STATE_DRAG 并绑 drag clip；角色包未提供 drag 素材时回退 idle 池
-        （旧机 ``if self.drag:`` 同款回退，window.py:3175-3176）。拖拽期间
+       。拖拽期间
         位置由鼠标驱动，本方法绝不改写 velocity/pos。
         """
         self._ensure_hooks(sprite)
@@ -417,8 +396,7 @@ class BehaviorController:
         """真拖拽松手（非点击候选）：切回待机池。
 
         松手被判为甩出（interaction_state == "thrown"）时不得收尾——飞行段
-        归 sprite_physics，落地回 normal 后由 tick 自愈回待机
-        （window.py:3260-3264 只处理原地放下分支，同语义）。
+        归 sprite_physics，落地回 normal 后由 tick 自愈回待机。
         """
         if getattr(sprite, "interaction_state", INTERACTION_NORMAL) == INTERACTION_THROWN:
             return
@@ -447,17 +425,16 @@ class BehaviorController:
         st.elapsed = 0.0
         st.duration = self._plan_duration(sprite, name)
         st.pending_move = None
-        self._cancel_gap(st)  # 点击打断 gap（window.py:2532 点击动画结束取消 gap）
+        self._cancel_gap(st)  # 点击打断 gap
         self._clear_move_plan(st)
         sprite.set_velocity(QPointF(0, 0))
         self._bind_with_gen(sprite, st, name)
         return True
 
     def play_once(self, sprite, name: str) -> bool:
-        """一次性播放指定动画，播完回掷骰链（菜单「播放动画」入口，
-        window.py switch_clip 语义）。
+        """一次性播放指定动画，播完回掷骰链。
 
-        入口守卫（旧 window.py:1624-1629 ``if name not in self.lib.names()``）：
+        入口守卫：
         动画名不在当前素材库时直接失败，绝不置 ACTS——否则 ``library.movie()``
         抛的 KeyError 虽被壳吞掉，``st.state/st.anim`` 已置为 ACTS+陌生名，出现
         一次可长达 0.5s 的「假 ACTS」（期间 agent 联动回待机请求被
@@ -529,8 +506,7 @@ class BehaviorController:
         return True
 
     def play_move_once(self, sprite, name: str) -> bool:
-        """以指定移动素材触发一次移动（菜单「移动」类入口；无可达空间
-        回退动作池，window.py trigger_move 语义）。"""
+        """以指定移动素材触发一次移动。"""
         if getattr(sprite, "interaction_state", INTERACTION_NORMAL) != INTERACTION_NORMAL:
             return False
         cats = self._categories(sprite.library)
@@ -562,7 +538,7 @@ class BehaviorController:
 
         WebMClip 圈末交付结束标记后停表，只有 start() 能 re-arm
         （webm_clip.py:1521-1567），不续则多圈移动的第 2 圈起、长拖拽过圈末
-        全部冻结在末帧。等价旧 window.py:1802-1821 _restart_current_clip。
+        全部冻结在末帧。
 
         续圈判据用剩余时长（墙钟口径，见模块头）：末圈结束（剩余 ≤ 0）绝不
         续——收口交给 tick 的到点 snap，否则已完成的移动会被重新起播一整圈。
@@ -690,8 +666,8 @@ class BehaviorController:
         """非 normal（drag/thrown）阶段的画面接管（F1/F4）。
 
         位置由鼠标路由与物理控制器负责，本控制器只保证「当前该播什么」：
-        拖拽 = 悬空 clip（window.py:3175-3176 进拖拽切 drag），抛掷 = 飞行
-        循环 clip（window.py:2487-2499）。绝不推进掷骰链、绝不改写
+        拖拽 = 悬空 clip，抛掷 = 飞行
+        循环 clip。绝不推进掷骰链、绝不改写
         velocity——旧断言「非 normal 从不被接管」在此扩为「只接受 drag
         绑定，不接受掷骰驱动」。
         """
@@ -717,7 +693,7 @@ class BehaviorController:
             self._clamp_into_bounds(sprite)
         st.elapsed += dt
         if st.gap_remaining > 0.0:
-            # gap 按墙钟流逝（旧机 QTimer 口径；dt 由 tick 驱动，降档时同步放大）
+            # gap 按墙钟流逝
             st.gap_remaining = max(0.0, st.gap_remaining - dt)
         if st.state == STATE_IDLE:
             if st.anim is None:
@@ -729,8 +705,7 @@ class BehaviorController:
                 # 每圈一次 ffmpeg 进程 churn 且尾巴几帧连绘制机会都没有
                 # （见 _idle_tail_done）
                 if self._idle_tail_done(sprite, st, dt):
-                    # gap 内待机步播完继续播氛围步；gap 到点才回掷骰链（旧机
-                    # _on_anim_ended 的 _animation_gap_active 分支）
+                    # gap 内待机步播完继续播氛围步；gap 到点才回掷骰链
                     if st.gap_remaining > 0.0:
                         self._play_animation_gap_step(sprite, st)
                     else:
@@ -760,14 +735,13 @@ class BehaviorController:
             if (st.elapsed >= st.duration
                     and self._tail_done(sprite, st, dt, "turn")):
                 if probing:
-                    # 探头会话只允许待机/转向且冻结朝向（F7，
-                    # window_optional_services.py:223-233/349-350）：turn 播完
+                    # 探头会话只允许待机/转向且冻结朝向（F7）：turn 播完
                     # 不翻 facing；排定的移动计划一并作废（会话期间位置归
                     # 探头控制器，绝不起步——起步会同时把朝向翻过去）
                     st.pending_move = None
                     self._enter_idle(sprite, st, self._categories(sprite.library))
                 else:
-                    # 转向播完才翻朝向（window.py:2631-2633）：turn clip 播完
+                    # 转向播完才翻朝向：turn clip 播完
                     # 即画面已转向，此刻翻 facing 无跳变。
                     sprite.facing = "right" if sprite.facing == "left" else "left"
                     pending = st.pending_move
@@ -787,7 +761,7 @@ class BehaviorController:
                 # 到点 ≠ 末帧已上屏（F8）：先过末帧收口闸门再切下一个动画
                 if self._acts_tail_done(sprite, st, dt):
                     # 唱歌素材刚播完且音乐仍在放 → 原地续播，绝不走 gap/掷骰
-                    # （旧机 `_on_anim_ended` 的第一条分支，window.py:2595-2601）
+                    #
                     if not self._continue_hold(sprite, st) and not self._continue_sing(sprite, st):
                         if not self._start_animation_gap(sprite, st):
                             self._roll_next(sprite, st)
@@ -1093,9 +1067,7 @@ class BehaviorController:
         （24fps→42ms ≥ 名义帧长）叠加首帧延迟，一圈实测比 duration 晚
         80-164ms / 2-4 帧才交付末帧，旧实现到点即切 ⇒
 
-        1. 点击反应、转向动画的收尾 2-4 帧被截（"没播完就弹回待机 / 直接翻面"，
-           旧架构这两条链都在真末帧收口：window.py:2652-2667 与
-           ``_on_anim_ended`` 的 turns 分支）；
+        1. 点击反应、转向动画的收尾 2-4 帧被截（"没播完就弹回待机 / 直接翻面"）；
         2. ``bind_clip`` 里旧 clip 的 ``stop()`` 落在「非圈末」→ webm_clip 的软停
            判据不真，走硬停杀 ffmpeg、``start()`` 换代 spawn 新进程（与 IDLE
            已修的每圈一次进程 churn 同源）。
@@ -1139,7 +1111,7 @@ class BehaviorController:
 
     # ---------------------------------------------------------------- 落地首帧（起飞预热 + 飞行期 pin）
     def _warm_landing_idles(self, sprite, st: _SpriteState, cats: dict) -> None:
-        """起飞边沿：后台预热全部 idle 首帧并打飞行期 pin（window.py:4356-4404）。
+        """起飞边沿：后台预热全部 idle 首帧并打飞行期 pin。
 
         落地的切换目标是 idle 池（``_enter_idle``），而预测式预热覆盖不到这里
         ——弹射是事件触发（拖拽打断早已作废预测代次），且交互让路闸门在飞行期
@@ -1148,7 +1120,7 @@ class BehaviorController:
         隐藏暂停闸门照旧要过（见 ``_warm_allowed``），否则设置页"关闭后停止
         后台动画预热"的承诺会被这条路径打破。
 
-        **后台执行**：预热内部要拉起 ffmpeg（~50ms/条），旧机曾在 GUI 线程同步
+        **后台执行**：预热内部要拉起 ffmpeg（~50ms/条），若在 GUI 线程同步
         预热，碰撞风暴下每次撞飞同步拉起一次（~100ms/只），多鱼互撞时连续
         200ms+ 级卡顿。这里复用预测预热的共享 worker（模块级 ``_WARM_EXECUTOR``，
         不新开常驻线程），GUI 只付一次 submit。
@@ -1196,7 +1168,7 @@ class BehaviorController:
 
     @staticmethod
     def _landing_idle_clips(sprite, cats: dict) -> list:
-        """本 sprite 的 idle 池 clip 清单（旧机 ``[lib.movie(n) for n in idles]``）。
+        """本 sprite 的 idle 池 clip 清单。
 
         clip 解析留在 GUI 线程（``MovieLibrary.movie`` 不保证线程安全），后台
         只持有引用跑解码。取不到（库/名缺失）静默跳过。
@@ -1248,11 +1220,9 @@ class BehaviorController:
 
     # ---------------------------------------------------------------- 唱歌续播（N1）
     def _continue_sing(self, sprite, st: _SpriteState) -> bool:
-        """唱歌素材播完且音乐仍在放 → 原地续播（window.py:2595-2601 语义）。
+        """唱歌素材播完且音乐仍在放 → 原地续播。
 
-        旧机 ``_on_anim_ended`` 的第一条分支：``name == SING_ANIM and
-        _music_sing_enabled and _music_sing_active`` → ``_switch(SING_ANIM)``，
-        绝不走掷骰链（"唱一句 → 切随机动作 → 再唱"就是把唱歌循环打碎了）。
+        唱歌动画播完且音乐还在 → 接着唱，绝不走掷骰链（"唱一句 → 切随机动作 → 再唱"就是把唱歌循环打碎了）。
 
         音乐态归壳（``_music_sing_active`` 由 ``window_alerts`` 轮询维护），
         行为层不查音频 COM，只问注入的 ``sing_continue_provider``（默认 None =
@@ -1265,7 +1235,7 @@ class BehaviorController:
         if provider is None:
             return False
         try:
-            if st.anim != _sing_anim_name() or not provider():
+            if st.anim != catalog.SING_ANIM or not provider():
                 return False
         except Exception:
             return False
@@ -1306,7 +1276,7 @@ class BehaviorController:
     def _maybe_predict(self, sprite, st: _SpriteState) -> None:
         """墙钟适配的预测触发（语义 = PredictivePrewarm.on_frame 的
         wall_remaining ≤ lead）：行为控制器以 elapsed/duration 墙钟推进，
-        等效换算进 on_frame 的帧口径（frames=1000/fps=1000/divisor=1 →
+        等效换算进 on_frame 的帧口径（frames=1000/fps=1000 →
         n = 999 - remaining*1000），不复制其触发逻辑。"""
         if st.predictor is None or not self.predict_enabled or st.duration <= 0:
             return
@@ -1315,7 +1285,7 @@ class BehaviorController:
             return
         n = max(0, 999 - int(round(remaining * 1000)))
         st.predictor.on_frame(
-            st.anim, n, 1000, 1000.0, 1, self._predict_lead_s,
+            st.anim, n, 1000, 1000.0, self._predict_lead_s,
             exclude=st.anim)
 
     def _bind_with_gen(self, sprite, st: _SpriteState, name: str) -> bool:
@@ -1343,11 +1313,11 @@ class BehaviorController:
 
     # ---------------------------------------------------------------- 动画间隔（M5d）
     def _start_animation_gap(self, sprite, st: _SpriteState) -> bool:
-        """动作/移动播完后的强制间隔（window.py:2570-2576 ``_start_animation_gap``）。
+        """动作/移动播完后的强制间隔。
 
         返回 False = 未进 gap（开关关 / 无待机·转向池），调用方按原链继续
         （动作回掷骰、移动回待机）。进入 gap 时先播一段氛围步（池 = idles +
-        turns 滤掉 moves，与旧机 ``_play_animation_gap_step`` 同口径）。
+        turns 滤掉 moves）。
         """
         if self._animation_gap_seconds <= 0.0:
             return False
@@ -1360,14 +1330,13 @@ class BehaviorController:
 
     @staticmethod
     def _gap_pool(cats: dict) -> list:
-        """gap 氛围步候选池（window.py:2582：待机 + 转向，滤出同名移动素材）。"""
+        """gap 氛围步候选池。"""
         return [n for n in (cats["idles"] + cats["turns"]) if n not in cats["moves"]]
 
     def _play_animation_gap_step(self, sprite, st: _SpriteState) -> None:
         """播一段 gap 氛围步（待机或转向）；池空回退待机（防御）。
 
-        掷中转向素材同样要过朝向闸门（旧机 gap 步走 ``_play_roll``，
-        window.py:2699-2707 + :2743-2763）：无需纠正（中线滞回带内或已朝内）时
+        掷中转向素材同样要过朝向闸门：无需纠正（中线滞回带内或已朝内）时
         降级待机，**朝向绝不由随机数翻转**——否则开启动画间隔后氛围步会背对
         屏内方向随机转身（转向素材占 gap 池的比例即该概率）。
         """
@@ -1388,7 +1357,7 @@ class BehaviorController:
     def _facing_want(self, sprite) -> str | None:
         """中线滞回判出的「应朝方向」（None = 带内，无需纠正）。
 
-        朝向只跟随屏幕位置与移动目标，绝不由随机数翻转（window.py:2735-2745）。
+        朝向只跟随屏幕位置与移动目标，绝不由随机数翻转。
         掷骰链与 gap 氛围步共用这一处判据，两条链的口径不允许分叉。
         """
         off_x, _off_y, bw, _bh = self._body_geometry(sprite)
@@ -1424,10 +1393,10 @@ class BehaviorController:
             action = STATE_MOVE
         if action == STATE_MOVE:
             if self.no_move or not self._plan_move(sprite, st, cats):
-                # 不移动/移动失败回退动作池（window.py:2735 语义，acts 空回待机）
+                # 不移动/移动失败回退动作池
                 self._enter_acts(sprite, st, cats)
             return
-        # 朝向闸门（window.py:2735-2745）：需要纠正朝向时一律播转向；
+        # 朝向闸门：需要纠正朝向时一律播转向；
         # 掷中转向但无需纠正 → 降级待机。朝向绝不由随机数凭空翻转。
         want = self._facing_want(sprite)
         if action == STATE_ACTS:
@@ -1456,7 +1425,7 @@ class BehaviorController:
     def _enter_idle(self, sprite, st: _SpriteState, cats: dict,
                     forced_name: str | None = None) -> None:
         # 离开接管态（含飞行落地收口）→ 摘掉飞行期首帧 pin：pin 只覆盖
-        # 「起飞 → 落地」窗口（window.py:4289 _stop_physics 同点）。放在最前，
+        # 「起飞 → 落地」窗口。放在最前，
         # 与落地切待机同一 tick 内完成（无产出点，不会被穿插的逐出利用）
         self._unpin_landing_idles(st)
         st.state = STATE_IDLE
@@ -1471,7 +1440,7 @@ class BehaviorController:
             self._bind_with_gen(sprite, st, name)
 
     def _play_predicted(self, sprite, st: _SpriteState, cats: dict, name: str) -> None:
-        """执行预测产物（window.py _play_roll 语义）：move 名走移动计划
+        """执行预测产物：move 名走移动计划
         （失败回退动作池）；其余按归属池进入对应状态。"""
         if name in cats["moves"]:
             if self.no_move or not self._plan_move(sprite, st, cats, anim_override=name):
@@ -1489,14 +1458,14 @@ class BehaviorController:
 
         velocity 不动（拖拽位置归鼠标；``on_press`` 已归零）。探针/掷骰链
         的一切排定计划在此作废。飞行被空中抓住（thrown → drag）时同时摘掉
-        飞行期首帧 pin（window.py:4318 同点语义）。
+        飞行期首帧 pin。
         """
         cats = self._categories(sprite.library)
         name = cats["drag"][0] if cats["drag"] else self._pick(cats["idles"])
         self._unpin_landing_idles(st)
         st.state = STATE_DRAG
         st.pending_move = None
-        self._cancel_gap(st)  # 拖拽接管打断 gap（window.py:4178 同款取消点）
+        self._cancel_gap(st)  # 拖拽接管打断 gap
         self._clear_move_plan(st)
         st.elapsed = 0.0
         st.anim = name
@@ -1507,14 +1476,12 @@ class BehaviorController:
     def _enter_thrown(self, sprite, st: _SpriteState) -> None:
         """进入抛掷飞行接管态（F4）：绑 drag（缺素材回退 idle 池）并循环。
 
-        旧实现 window.py:2487-2499：飞行途中当前动作播完固定切「悬空」动画
+        飞行途中当前动作播完固定切「悬空」动画
         并循环（首帧必热的 drag clip，视觉契合被击飞），落地停稳才切回待机
         ——收口由 tick 的接管态自愈完成，本方法不碰速度/位置。播放速率由
-        sprite_physics 每 tick 按速度叠加（physics.flight_anim_speed，
-        window.py:4328-4340）。
+        sprite_physics 每 tick 按速度叠加。
 
-        起飞边沿同时预热 idle 首帧并打飞行期 pin（window.py:4314
-        ``_warm_landing_idles``）：落地的切换目标就是 idle 池，冷首帧会在
+        起飞边沿同时预热 idle 首帧并打飞行期 pin：落地的切换目标就是 idle 池，冷首帧会在
         GUI 线程同步拉 ffmpeg（实测 ~100ms），pin 则挡住 8MB 首帧预算在
         预热浪涌里把刚暖好的落地首帧挤掉。
         """
@@ -1522,7 +1489,7 @@ class BehaviorController:
         name = cats["drag"][0] if cats["drag"] else self._pick(cats["idles"])
         st.state = STATE_THROWN
         st.pending_move = None
-        self._cancel_gap(st)  # 抛掷接管同款取消点（window.py:4178）
+        self._cancel_gap(st)  # 抛掷接管同款取消点
         self._clear_move_plan(st)
         st.elapsed = 0.0
         st.anim = name
@@ -1534,12 +1501,9 @@ class BehaviorController:
 
     def _enter_acts(self, sprite, st: _SpriteState, cats: dict,
                     forced_name: str | None = None) -> None:
-        """随机动作（40% acts 桶）：acts 池随机一段，播完回掷骰
-        （window.py _pick_next 的 acts 分支语义）；池空回退待机。
+        """随机动作（40% acts 桶）：acts 池随机一段，播完回掷骰；池空回退待机。
 
-        探头会话（F7）把动作桶整体降级待机：会话期间只允许待机/转向
-        （window_optional_services.py:223-233 _effects_filter_switch 的 sprite
-        版）。闸门收在这一处而不是只收在掷骰分支——预测产物、移动失败回退
+        探头会话（F7）把动作桶整体降级待机：会话期间只允许待机/转向。闸门收在这一处而不是只收在掷骰分支——预测产物、移动失败回退
         同样经此进入动作池，三处口径必须一致。
         """
         if getattr(sprite, "probe_active", False):
@@ -1576,17 +1540,15 @@ class BehaviorController:
 
     def _plan_move(self, sprite, st: _SpriteState, cats: dict,
                    anim_override: str | None = None) -> bool:
-        """排定一次移动（window.py _try_move 语义）；返回 False = 未建立计划。
+        """排定一次移动；返回 False = 未建立计划。
         anim_override：菜单「移动」类指定素材（trigger_move），None = 掷骰随机。
 
-        探头会话（sprite.probe_active）一律拒绝：旧机在 PetWindow._try_move
-        入口用 _effects_probe_active 整体拦住位移（防止挂着探头姿态被平移出
-        屏幕边缘），sprite 世界把闸门收在这一处——掷骰、预测产物、菜单移动
+        探头会话（sprite.probe_active）一律拒绝（防止挂着探头姿态被平移出
+        屏幕边缘），闸门收在这一处——掷骰、预测产物、菜单移动
         三条路径都经此，调用方按既有回退链进动作池/待机。
 
         计划带上「圈内逐帧位移曲线」的全部解算输入（curve / frames_per_loop
-        / loops / loop_duration，F3）：旧架构 window.py:2753-2768 的计划键
-        同款，位置由曲线（而非平均速度）决定，静帧段不位移。
+        / loops / loop_duration，F3）：位置由曲线（而非平均速度）决定，静帧段不位移。
         """
         if getattr(sprite, "probe_active", False):
             return False
@@ -1666,8 +1628,7 @@ class BehaviorController:
         静帧段会被提前推开一帧位移，而曲线位置只增不减、永不回退。
         """
         # 开播确认前不提交任何计划字段：被拒时调用方按既有回退链进动作池/
-        # 待机，绝不会出现「动画没播却在按它的 duration 位移」（window.py:
-        # 2739-2744 的 _switch 失败语义）
+        # 待机，绝不会出现「动画没播却在按它的 duration 位移」
         if not self._bind_with_gen(sprite, st, plan["anim"]):
             return False
         # 开播确认后才提交朝向（朝向只跟随真实发生的移动）。镜像在 paint
@@ -1701,7 +1662,7 @@ class BehaviorController:
         desired 由曲线进度（锚在计划起点的**绝对**位置）算得，故
         ``v = (desired - pos) / dt`` 积分后恰好落在 desired：既无残差累积，
         也不会因某 tick 的 dt 抖动而失步。静帧段 desired == 当前 pos →
-        velocity 归零 → 位置一丝不动（旧 window.py:1773-1778 的帧驱动位移）。
+        velocity 归零 → 位置一丝不动。
 
         相位源取舍见 movement.curve_progress_at_time：旧架构用解码帧号，
         新架构用墙钟，漂移上界亚像素。无 curve / 无计划起点 / 无 dt 时
@@ -1745,8 +1706,7 @@ class BehaviorController:
     def _categories(self, lib) -> dict:
         """角色的 idle/turn/move/click/acts/drag 池（按库缓存）。
 
-        真实 MovieLibrary 走 catalog.build_categories（与 window.py:406 同一
-        入口，folder_map/folder_files/manifest 全透传）；测试假库直接暴露
+        真实 MovieLibrary 走 catalog.build_categories；测试假库直接暴露
         idles/turns/moves/clicks 池属性，drag 为可选单值属性。
         drag 在 catalog 侧是**单值 name 或 None**（一个角色只有一段悬空
         素材），这里统一规范化成列表，调用方按池处理（F1）。

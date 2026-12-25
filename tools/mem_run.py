@@ -6,8 +6,6 @@
     .venv/Scripts/python.exe tools/mem_run.py --label base-overlay --seconds 200
     .venv/Scripts/python.exe tools/mem_run.py --label no-island --seconds 200 \
         --override dynamic_island.enabled=false
-    .venv/Scripts/python.exe tools/mem_run.py --label legacy --seconds 200 \
-        --env PET_RENDER_TOPOLOGY=legacy
 
 产物目录 ``.scratch/mem-probe/<label>/``：
 

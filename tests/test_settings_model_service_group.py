@@ -22,7 +22,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from pet import i18n, model_services, settings_audit
+from pet import i18n, settings_audit
 from pet import settings_table as st
 from pet.config import Config
 from pet.panorama import actions, render, sources

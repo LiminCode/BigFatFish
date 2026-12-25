@@ -1,94 +1,20 @@
 # -*- coding: utf-8 -*-
 """提醒消息队列（alert queue）行为测试。
 
-所有需要用户注意的提醒（审批/问题/硬失败/卡住介入）经 PetWindow.show_alert
+所有需要用户注意的提醒（审批/问题/硬失败/卡住介入）经 OverlayShell.show_alert
 入队：一次只展示一个，当前有提醒时普通 show_bubble 让路不覆盖，hide_bubble/
 限时结束自动弹出下一条，clear_alerts 清空全部。
 """
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QObject, QRect, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 
 from collections import deque
 
-from pet import catalog
 from pet.window_alerts import show_alert
-from pet.config import Config
-from pet.window import PetWindow
-
-NAMES = [
-    catalog.IDLE,
-    catalog.TURN,
-    catalog.MOVES[0],
-    catalog.CLICKS[0],
-    catalog.DRAG,
-    "写代码",
-]
-
-
-class FakeClip(QObject):
-    frameChanged = Signal(int)
-    finished = Signal()
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._running = False
-        self._pm = QPixmap(2, 2)
-        self._pm.fill()
-
-    def stop(self):
-        self._running = False
-
-    def start(self):
-        self._running = True
-
-    def jumpToFrame(self, frame_index):
-        return frame_index <= 0
-
-    def set_playback_speed(self, speed):
-        pass
-
-    def currentPixmap(self):
-        return self._pm
-
-    def currentFrameNumber(self):
-        return 0
-
-    def frameCount(self):
-        return 1
-
-    def duration(self):
-        return 1.0
-
-    def currentTimeSeconds(self):
-        return 0.0
-
-
-class FakeLibrary:
-    def __init__(self):
-        self._clips = {name: FakeClip() for name in NAMES}
-        self.manifest = {}
-        self.folder_map = {}
-        self.folder_files = None
-        self.no_mirror = set()
-
-    def names(self):
-        return list(NAMES)
-
-    def movies(self):
-        return dict(self._clips)
-
-    def movie(self, name):
-        return self._clips[name]
-
-    def frames(self, name):
-        return 1
-
-    def duration(self, name):
-        return 1.0
+from tests.test_overlay_dead_switches import _make_shell
 
 
 class FakeBubble(QObject):
@@ -132,15 +58,14 @@ def app():
 
 @pytest.fixture
 def win(app, tmp_path):
-    lib = FakeLibrary()
-    w = PetWindow(lib, Config(base=tmp_path))
+    shell, _lib = _make_shell(tmp_path)
     # 用记录型假气泡替换真实气泡，避免依赖 Qt 窗口显示
-    w._speech_bubble = FakeBubble()
-    w.show()
+    shell._bubble_follower.bubble = FakeBubble()
+    shell.overlay.show()
     app.processEvents()
-    yield w
-    w.close()
-    app.processEvents()
+    yield shell
+    shell.overlay.close()
+    shell._delete_runtime_marker()
 
 
 def test_show_alert_one_at_a_time(win):
@@ -182,37 +107,6 @@ def test_show_bubble_yields_when_alert_active(win):
     assert win._speech_bubble.shown[-1]["text"] == "审批一"
 
 
-def test_bubble_body_opens_quick_chat_only_for_plain_bubble(win):
-    """普通无按钮气泡主体点击仍打开快速对话。"""
-    opened = []
-    win.on_open_quick_chat = lambda: opened.append(True)
-    win.show_bubble("普通气泡")
-    assert win._speech_bubble.shown[-1]["text"] == "普通气泡"
-    assert win._speech_bubble.shown[-1]["sticky"] is False
-    win._on_speech_bubble_clicked()
-    assert opened == [True]
-
-
-@pytest.mark.parametrize(
-    "labels",
-    [
-        ["同意", "拒绝"],
-        ["终止", "重试终止"],
-        ["不要", "终止"],
-    ],
-)
-def test_interactive_bubble_body_does_not_open_quick_chat(win, labels):
-    """带决定/控制按钮的气泡主体点击不应打开快速对话。"""
-    opened = []
-    win.on_open_quick_chat = lambda: opened.append(True)
-    win.show_alert(
-        "请选择", buttons=[(label, lambda: None) for label in labels],
-        sticky=True, alert_id="interactive",
-    )
-    win._on_speech_bubble_clicked()
-    assert opened == []
-
-
 def test_interactive_button_callback_still_runs_and_closes(win):
     actions = []
     win.show_alert(
@@ -224,17 +118,6 @@ def test_interactive_button_callback_still_runs_and_closes(win):
     assert actions == [True]
     assert win._alert_current is None
     assert win._sticky_bubble_active is False
-    win._on_speech_bubble_clicked()
-
-
-def test_plain_and_interactive_bubble_clicks_are_independent(win):
-    opened = []
-    win.on_open_quick_chat = lambda: opened.append(True)
-    win.show_bubble("普通气泡")
-    win._on_speech_bubble_clicked()
-    win.show_alert("审批", buttons=[("同意", lambda: None)], sticky=True, alert_id="mixed")
-    win._on_speech_bubble_clicked()
-    assert opened == [True]
 
 
 def test_sticky_alert_is_sticky(win):
@@ -327,8 +210,7 @@ def test_timed_alert_not_sticky(win):
 def test_resume_activity_restores_sticky_alert_buttons(win, app):
     """P1-3：全屏隐藏→恢复后重挂 sticky 审批气泡，必须带回按钮。
 
-    _pause_activity 隐藏气泡时按钮行被拆除；_resume_activity 只重挂文本、
-    漏传 buttons 会让审批气泡变成没有「同意/拒绝」的死气泡。
+    隐藏时气泡的按钮行被拆除；恢复时只重挂文本、漏传 buttons 会让审批气泡变成没有「同意/拒绝」的死气泡。
     """
     win.show_alert(
         "需要批准", buttons=[("同意", lambda: None), ("拒绝", lambda: None)],
@@ -338,9 +220,9 @@ def test_resume_activity_restores_sticky_alert_buttons(win, app):
     assert win._sticky_buttons is not None
     assert win._speech_bubble.shown[-1]["buttons"] is not None
 
-    win.hide()
+    win.set_pet_visible(False)
     app.processEvents()
-    win.show()
+    win.set_pet_visible(True)
     app.processEvents()
 
     shown = win._speech_bubble.shown[-1]

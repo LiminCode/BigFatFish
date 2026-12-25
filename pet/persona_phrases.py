@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """表达风格台词渲染（data-over-code：内置文案全部外置为 JSON 预设）。
 
-内置表达风格（dialogue_mode=legacy / whale_maid）的文案不写死在代码里，而是
+内置表达风格的文案不写死在代码里，而是
 各自对应仓库数据文件 ``pet/persona_presets/<mode>.json``（中文）与
 ``<mode>.<lang>.json``（其他界面语言，2026-10-19 起有 en；按键覆盖、缺键回退中文）：
 模块导入（启动）时加载一次；:func:`reload_builtin_presets` 供测试与未来「重设/恢复内置」设置
@@ -337,7 +337,7 @@ PUBLIC_DIALOGUE_EVENTS: frozenset[str] = frozenset({
 
 
 def default_phrases() -> dict[str, str]:
-    """每个事件的默认模板文案（取内置预设首个非空变体；legacy 优先、whale_maid 兜底）。"""
+    """每个事件的默认模板文案。"""
     result: dict[str, str] = {}
     for key in phrase_keys():
         for mode in ("legacy", "whale_maid"):

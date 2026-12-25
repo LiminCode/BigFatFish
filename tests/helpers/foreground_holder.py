@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import ctypes
-import sys
 import time
 from ctypes import wintypes
 

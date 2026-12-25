@@ -1,19 +1,5 @@
 # -*- coding: utf-8 -*-
-"""子项1 回归：灵动岛"鱼本体头像"的 overlay 拓扑路由（offscreen）。
-
-根因（实机截图）：overlay 拓扑下 ``instances[].win`` 恒为 None（肥鱼在
-OverlayShell 里），``AppShell._island_icon_pixmap`` 只遍历 PetWindow →
-provider 恒返回 None → 岛只能画蓝点默认图标。
-
-修法与契约：
-- overlay 分支改从 ``OverlayShell.icon_pixmap``（主 sprite 当前帧 → idle 首帧
-  → 裁剪/缩放）取图；无帧仍返回 ``None``，岛侧按 provider 契约稍后重试
-  （``dynamic_island._icon_pixmap`` 明确不缓存 None）；
-- legacy 窗口分支逐行不变（有 OverlayShell 在场也不读它）。
-
-纪律：offscreen 真 QApplication；假屏/假 sprite/假库沿用 test_overlay_shell
-的装配（同一份契约，不复制实现）；不 sleep、不赌时序。
-"""
+"""灵动岛「鱼本体头像」取自 ``OverlayShell`` 主 sprite 的当前帧；没有帧就返回 None，岛侧稍后重试。"""
 from __future__ import annotations
 
 import os
@@ -36,29 +22,9 @@ def _pixmap(size: tuple[int, int] = (96, 64), color=Qt.GlobalColor.red) -> QPixm
     return pm
 
 
-class _FakeWin:
-    """legacy PetWindow 图标面替身（只读 ``icon_pixmap(size)``）。"""
-
-    def __init__(self, pm: QPixmap) -> None:
-        self._pm = pm
-        self.calls: list[int] = []
-
-    def icon_pixmap(self, size: int = 64) -> QPixmap:
-        self.calls.append(size)
-        return self._pm
-
-
-class _Inst:
-    """PetInstance 桩（只读 ``win``）。"""
-
-    def __init__(self, win) -> None:
-        self.win = win
-
-
-def _app_shell_stub(instances, overlay_shell) -> AppShell:
+def _app_shell_stub(overlay_shell) -> AppShell:
     """最小 AppShell 桩：__new__ 绕过完整初始化，只接岛图标链路。"""
     shell = AppShell.__new__(AppShell)
-    shell._instances = instances
     shell._overlay_shell = overlay_shell
     return shell
 
@@ -127,7 +93,7 @@ def test_island_provider_routes_to_overlay_shell():
     """overlay 拓扑（instances[].win 全 None）→ 从壳的主 sprite 取头像。"""
     shell, _, _ = _make_shell()
     shell.sprite._pixmap = _pixmap()
-    app_shell = _app_shell_stub([_Inst(win=None)], shell)
+    app_shell = _app_shell_stub(shell)
 
     pm = app_shell._island_icon_pixmap()
 
@@ -137,20 +103,9 @@ def test_island_provider_routes_to_overlay_shell():
 def test_island_provider_none_while_frames_not_ready():
     """壳里也没有帧 → None（岛侧 provider 契约：不缓存失败，稍后再问）。"""
     shell, _, _ = _make_shell()
-    app_shell = _app_shell_stub([_Inst(win=None)], shell)
+    app_shell = _app_shell_stub(shell)
 
     assert app_shell._island_icon_pixmap() is None
-
-
-def test_island_provider_legacy_window_branch_unchanged():
-    """legacy 分支逐行不变：仍只读 PetWindow，且在有壳在场时优先级不变。"""
-    win = _FakeWin(_pixmap((10, 10)))
-    overlay_shell = _make_shell()[0]
-    overlay_shell.sprite._pixmap = _pixmap()  # 有也不该被读
-    app_shell = _app_shell_stub([_Inst(win=win)], overlay_shell)
-
-    assert app_shell._island_icon_pixmap() is win._pm
-    assert win.calls == [64]
 
 
 def test_island_consumes_overlay_provider_end_to_end(tmp_path):
@@ -159,7 +114,7 @@ def test_island_consumes_overlay_provider_end_to_end(tmp_path):
 
     shell, _, _ = _make_shell()
     shell.sprite._pixmap = _pixmap()
-    app_shell = _app_shell_stub([_Inst(win=None)], shell)
+    app_shell = _app_shell_stub(shell)
     island = _island(tmp_path, icon="auto")
     try:
         island.set_icon_provider(app_shell._island_icon_pixmap)

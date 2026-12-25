@@ -10,15 +10,13 @@ fanout 游走期每 tick 一次 SetWindowPos ≈1.5ms 的 WM 移动税不能再�
 构造/跟随/显隐全链路 try/except 静默降级——气泡是外围装饰，失败绝不
 崩主链路。
 
-4.3 后半（本刀）：气泡主体可点 → 快速对话入口。对齐旧路径
-``window.py:3419-3447`` 的 ``_on_speech_bubble_clicked`` 语义——只有普通
+4.3 后半（本刀）：气泡主体可点 → 快速对话入口。只有普通
 无按钮气泡可点开对话栏，交互（buttons）/告警气泡的主体点击是 no-op。
 点击能力复用既有 ``PetSpeechBubble`` 公开面（``clicked`` 信号 +
 ``set_interactive`` + ``show_text``），不新造控件、不复制气泡实现。
 
 自言自语配图（本刀）：``show_image`` 补齐 ``PetSpeechBubble.show_image``
-的锚点/缩放面——旧架构唯一宿主 PetWindow 在 overlay 拓扑下不构造，没有
-这一步配图自言自语（``self_talk_image_chance``）在 sprite 世界无路可走。
+的锚点/缩放面，配图自言自语（``self_talk_image_chance``）走它。
 """
 from __future__ import annotations
 
@@ -37,8 +35,7 @@ _FOLLOW_INTERVAL = 1.0 / 30.0  # 30Hz 跟随上限
 def sprite_anchor_rect_global(sprite, overlay_origin: QPoint) -> QRect:
     """气泡锚点：sprite 身体框（overlay 局部）换算到全局屏幕坐标。
 
-    口径平移自 window_placement.bubble_anchor_rect（旧架构锚点是"host 的
-    可见内容矩形"）；sprite 侧的同口径是 body_rect()（body_box×scale；
+    锚点是 body_rect()（body_box×scale；
     未声明 body_box 回退全画布 rect()），直接加 overlay 原点即得全局
     锚点（overlay 铺满屏幕、自身不移动，原点即屏幕全局原点）。
     """
@@ -142,8 +139,7 @@ class SpriteBubbleFollower:
     def follow_now(self) -> None:
         """跳过 30Hz 节流窗口，立即按当前锚点同步一次（拖拽起止关键帧）。
 
-        旧机 ``window.py:3330``（拖拽第一帧）/``:3401``（松手终位）各强制
-        ``_position_sync_now()`` 一次；新版位置通知只在 tick 扇出里发，抓起的
+        拖拽第一帧与松手终位各强制同步一次：位置通知只在 tick 扇出里发，抓起的
         首帧与松手那一拍若不做动作，气泡要等一次 tick + 可能一次节流补发。
         overlay 在 ``_commit_drag_if_threshold_crossed``/``_finish_grab`` 处经
         位置监听通道调用本方法（``getattr(cb, "follow_now")``）。
@@ -176,8 +172,7 @@ class SpriteBubbleFollower:
     def reflow(self) -> bool:
         """缩放变更后按**新** ``pet_scale`` 重排可见气泡；返回是否真的重排。
 
-        等价旧机 ``window.py:1000-1004``（可见气泡在缩放变更时
-        ``bubble.reflow(新锚点, pet_scale=新scale)``）。调用点在壳层/菜单侧
+        可见气泡在缩放变更时重排。调用点在壳层/菜单侧
         （``sprite_menu_facade`` 改大小、``overlay_shell.switch_character``
         换角色）：sprite 的 scale 变化只发脏区、不发位置通知，本层无从自行
         感知。气泡不可见/底层不支持 reflow/已关闭 = 无操作。
@@ -206,7 +201,7 @@ class SpriteBubbleFollower:
     def show(self, text: str, duration_ms: int = 3200, *, subtitle: str = "",
              sticky: bool = False, buttons: list | None = None,
              title_first: bool = False, width_locked: bool = False) -> bool:
-        """按 ``PetWindow.show_bubble`` 的形参面呈现一句气泡。
+        """呈现一句气泡。
 
         ``sticky`` / ``buttons`` 原样透传给 ``PetSpeechBubble.show_text``——
         提醒/审批气泡的交互语义与旧路径同源（气泡控件自身负责按钮与穿透
@@ -276,7 +271,7 @@ class SpriteBubbleFollower:
                 logger.debug("overlay: 气泡收起失败", exc_info=True)
 
     def _on_bubble_clicked(self) -> None:
-        """气泡主体点击 → 快速对话（``window.py:3419`` 语义）。
+        """气泡主体点击 → 快速对话。
 
         交互（按钮）/告警气泡的主体点击必须是 no-op——按钮自身由气泡控件
         处理；以实际展示状态判定，不依赖文案关键词。

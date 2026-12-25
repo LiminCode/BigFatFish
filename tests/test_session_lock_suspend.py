@@ -411,7 +411,6 @@ def test_install_really_hands_the_filter_to_qapplication():
                     reason="原生过滤器安装仅在 Windows 启用（install() 的 os.name 门）")
 def test_uninstall_detaches_filter_and_is_idempotent():
     """收口时必须能摘掉原生过滤器（Qt 只存裸指针，不给它留悬垂对象）。"""
-    from PySide6.QtWidgets import QApplication
 
     application = _real_app()
     watcher = sw_mod.SessionWatcher(app=application, on_session_end=lambda: None)

@@ -50,8 +50,7 @@ class _DomainFacade:
 class ChatConfig(_DomainFacade):
     """chat 域：对话开关 / 活跃 provider / provider 列表。
 
-    normalize 复用 config._merge_chat_data（含 legacy 平铺字段合并与
-    active_provider 回退）。providers 下未知扩展字段随 _merge_chat_data 保留。
+    normalize 复用 config._merge_chat_data。providers 下未知扩展字段随 _merge_chat_data 保留。
     """
 
     @classmethod

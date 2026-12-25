@@ -2,14 +2,14 @@
 """overlay 拓扑「死开关」接线回归（DS 全量审查 M5 a-c）。
 
 背景：``shift_drag`` / ``lock_position`` / ``pet_opacity`` 三个持久化设置在旧
-架构（``pet/window.py``）生效，但 overlay 侧零引用——设置页改了没反应、
+架构生效，但 overlay 侧零引用——设置页改了没反应、
 重启即丢。M5d/e/f 见 test_sprite_animation_gap.py /
 test_overlay_golden_spin_click.py / test_overlay_music_sing.py。
 
 每条对应一条「旧语义 → overlay 落点」：
-- a) ``shift_drag``：未按 SHIFT 的按下不进拖拽 grab（window.py:3172-3181）；
-- b) ``lock_position``：锁定后不可拖动，点击互动保留（window.py:3126-3133）；
-- c) ``pet_opacity``：整 overlay 不透明度（window.py:3853-3857/4134-4146）。
+- a) ``shift_drag``：未按 SHIFT 的按下不进拖拽 grab；
+- b) ``lock_position``：锁定后不可拖动，点击互动保留；
+- c) ``pet_opacity``：整 overlay 不透明度。
 
 纪律：offscreen；同步直调事件处理器与 handler，不起真实 QTimer、不 sleep
 赌时序（AGENTS.md 时序测试纪律）。
@@ -176,7 +176,7 @@ def test_pet_opacity_applied_on_build_and_refresh(tmp_path):
 
 
 def test_pet_opacity_clamped_to_legacy_range():
-    """10-100 钳制（window.py:3853-3857 口径）。"""
+    """10-100 钳制。"""
     from pet.overlay_window import OverlayWindow
 
     overlay = OverlayWindow()

@@ -3,7 +3,7 @@
 
 直接复用 pet/physics.py 的纯函数（throw_step / is_at_rest /
 soft_clamp_speed，见 .scratch/single-overlay-window/spec.md「直接复用」
-表），语义对齐旧窗口路径 window.py 的 _tick_throw_physics（:4414-4461）：
+表）：
 ≤8ms 子步积分 + 四边反弹 + 地面摩擦，落地静止（is_at_rest）后停住并把
 interaction_state 切回 "normal"（行为控制器随后接管）。
 
@@ -72,9 +72,7 @@ class ThrowPhysicsController:
     def _sprite_bounds(self, sprite) -> tuple[float, float, float, float]:
         """sprite 左上角的可活动范围：身体框贴 bounds 四边（V-2）。
 
-        语义对齐旧架构 window_placement.throw_bounds（身体框贴工作区，
-        画布透明边允许越界）——此前按整 canvas 矩形内缩，反弹发生在
-        透明画布边上，与注释声称的口径不符。
+        身体框贴工作区，画布透明边允许越界。
         """
         rect = sprite.rect()
         body = sprite.body_rect() if hasattr(sprite, "body_rect") else rect
@@ -96,7 +94,7 @@ class ThrowPhysicsController:
         bounced_any = False
         speed = math.hypot(vx, vy)
 
-        # 子步积分（≤8ms/步，对齐 window.py:4419-4435）：单步积分整个
+        # 子步积分：单步积分整个
         # dt 会把反弹延迟到 tick 末尾才结算（穿透后的位置被钳回、剩余
         # 飞行时间丢失）；子步保证反弹发生在正确时刻，剩余时间按反弹后
         # 速度继续积分。
@@ -128,7 +126,7 @@ class ThrowPhysicsController:
 
     @staticmethod
     def _apply_flight_speed(sprite, speed: float) -> None:
-        """飞行期动画随速度加速（F4，window.py:4328-4340）。
+        """飞行期动画随速度加速。
 
         倍率叠加在用户播放速率之上（叠加在 PetSprite 侧完成，倍率口径唯一
         来源 = 纯函数 physics.flight_anim_speed）。sprite 缺该接口时静默

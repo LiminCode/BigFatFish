@@ -14,7 +14,7 @@ from pet.panorama import render, sources
 from pet.panorama.service import PanoramaService
 from tests import panorama_samples as samples
 from tests.test_panorama_page import FAKE_DOM, _evaluate
-from tests.test_panorama_service import _config, _windows_facts
+from tests.test_panorama_service import _windows_facts
 
 LIGHT = ':root[data-theme="light"]'
 PAGE = FAKE_DOM + """

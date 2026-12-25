@@ -18,11 +18,8 @@ WebM-backed clip library（webm 主路线）。
   素材源时间线帧号（显示帧索引，= elapsed video time × fps）；播放计数
   _frame_index 是 1-based 主线程已消费帧数。降帧相位与末帧判断必须用
   显示帧索引，绝不能使用消费计数（队列满丢帧后两者不再相等）；
-- 解码节流（批11，闲置降帧联动）：set_decode_throttle(ratio) 把消费端
-  QTimer interval ×ratio，同时 reader 入队由「超时丢帧」切为「有界阻塞
-  重试」——队列写满后 ffmpeg 的 stdout 管道写满、解码进程阻塞在 write()，
-  解码速率随消费端联动下降到 ≈原始 fps/ratio。非闲置（ratio=1）路径
-  与历史行为逐位一致（超时丢帧 + 全速解码）；
+- 暂停背压：pause() 期间 reader 入队由「超时丢帧」切为「有界阻塞重试」，队列写满后 ffmpeg 阻塞在 write()，
+  解码随之停步、暂停位置不丢；
 - 进程内循环（批8）：帧数精确已知（count_frames_and_secs 或其缓存）时，
   主播放 reader 以 -stream_loop -1 -readrate max(1, playback_speed) 常驻，
   单个进程持续出帧，消灭「每圈动画重启一个 ffmpeg 进程」的 churn；
@@ -181,11 +178,6 @@ _LOOP_REARM_GRACE_SECS = 1.0
 # fresh start 本就安全）。
 _LOOP_REARM_ACK_TIMEOUT = 0.15
 
-# 订阅授权有界等待预算（毫秒，批5.3）：进程内 fan-out 的 feed 立即就绪，
-# 实际不等待；常量本地化以替代对 decode_broker 的 import（该模块退役后
-# webm_clip 不再反向依赖 broker）。
-_SUBSCRIBE_BUDGET_MS = 600
-
 # ------------------------------------------------------------ ffmpeg exe 探测串行化（批 6-8b）
 # imageio 的 get_ffmpeg_exe() 在缓存未命中时用 subprocess.check_call 跑
 # `ffmpeg -version` 探测（**无限等待**）。并发 reader 同时冷启动会各自拉起
@@ -327,7 +319,7 @@ class _OrphanClipRegistry:
         主线程；在任意线程 emit 都安全（Qt 排队投递）。
 
         槽必须挂在 QObject（本类自身）上：排队投递到 QObject receiver 是
-        Qt 久经验证的跨线程路径（与 PetWindow.fullscreen_changed 同款）；
+        Qt 久经验证的跨线程路径；
         投递到非 QObject 的 plain callable 在跨线程场景不稳定（终审修复
         初版曾因此原生崩溃）。"""
 
@@ -472,7 +464,7 @@ def _unregister_orphan(clip: "WebMClip") -> None:
     _ORPHAN_REGISTRY.unregister(clip)
 
 
-# ---- 首帧缓存总预算（内存瘦身批，2026-09-03）----
+# ---- 首帧缓存总预算（内存瘦身批，2026-09-03） ----
 # 现状问题：每段动画的首帧缓存 ~0.88MB（640×360 RGBA QImage），按内容
 # 规模自然累积（97 段 ≈ 85MB/实例），无总量上限。
 # 预算 LRU：总量超预算时逐出「最久未用」的首帧——冷门动画下次冷播重新
@@ -1167,29 +1159,14 @@ class WebMClip(QObject):
         self._reader_ready = threading.Event()
         # 退役 reader 池（有硬上限）：thread + 其 ffmpeg 进程句柄的记录列表。
         self._retired: list[_Reader] = []
-        # 解码节流比率（闲置降帧联动，批11）：1 = 不节流（非闲置路径零变化）；
-        # >1 时消费端 QTimer interval ×ratio、reader 按目标呈现节奏阻塞
-        # （q.put 有界重试不丢帧）——管道写满让 ffmpeg 阻塞在 write()，
-        # 解码速率随消费端联动下降 ≈ 原始帧率/ratio。比率由窗口层经
-        # set_decode_throttle 推送（可配置接口，默认跟随闲置降帧除数）。
-        # 主线程写、reader 线程读（int 赋值在 CPython 下原子，GIL 保证，
-        # 与 _generation 的跨线程读取同一模式）。必须在 _timer 初始化前
-        # 赋值（_timer_interval 会读它）。
-        self._decode_throttle_divisor = 1
-        # 批5.3 共享解码：hub 接管源 clip 的解码 pace（有效 divisor =
-        # min(在挂消费者期望值)）。置位后窗口层 _sync_movie_throttle 不再直接
-        # 推 divider（改经 hub._report_desired_throttle 上报），避免覆盖 hub 仲裁。
-        # 主线程写（hub GUI 线程）、窗口 setter 读；bool 赋值在 CPython GIL 下原子。
-        self._decode_pace_external = False
         # 批11-B1：ffmpeg 圈边界定期回收阈值（秒；0 = 关闭回收）。窗口层经
         # set_recycle_minutes 推送 config 的 ffmpeg_recycle_minutes（分钟，
         # 默认 10）。构造默认 0（关闭）：未经窗口推送的 clip（直接测试等）
         # 保持现状逐位一致。主线程写（setter）、reader 线程读（_loop_boundary
-        # 的 _recycle_due），float 赋值在 CPython GIL 下原子，与
-        # _decode_throttle_divisor 的跨线程读同一模式。
+        # 的 _recycle_due），float 赋值在 CPython GIL 下原子。
         self._recycle_seconds = 0.0
         # 当前 ffmpeg 进程出生时刻（time.monotonic 秒）与已完成圈数（均 reader
-        # 线程写）；圈边界回收判定/日志用。0.0 = 尚未拉起本进程（feed 路径）。
+        # 线程写）；圈边界回收判定/日志用。0.0 = 尚未拉起本进程。
         self._reader_born_at = 0.0
         self._reader_loops = 0
         self._timer = QTimer(self)
@@ -1203,15 +1180,6 @@ class WebMClip(QObject):
         # _poll），播放位置/队列/显示图原地保留；reader 由有界帧队列背压自然
         # 停步。恢复走 resume()，从暂停处续播（绝不回第 0 帧、不重新拉进程）。
         self._paused = False
-        # 共享解码（默认 None = 今天的行为逐位不变）：
-        # - _publish_sink：发布端（首发窗）播放时置（facade 在 start() 前设置）
-        #   ——reader 线程每解码一帧回调 sink.on_frame(data, src_idx)，扇出到
-        #   各订阅者环形缓冲；
-        # - _feed_source：消费端置（facade 在 start() 前设置）——reader 线程
-        #   经 FanoutFeed 立即就绪（ready 恒 True），从环取帧入队；断流/中止
-        #   → 同一 reader 线程内回退本地 ffmpeg（帧 0）。
-        self._publish_sink = None
-        self._feed_source = None
         # cleanup 后 clip 终结：不再启动新 reader；退役池回收由模块级
         # 生命周期管理器持有（见模块头注释，P2）。
         self._cleaned = False
@@ -1617,10 +1585,7 @@ class WebMClip(QObject):
             if self._fps > 0
             else max(1, int(round(catalog.FRAME_MS / self.playback_speed)))
         )
-        # 解码节流（批11）：interval ×ratio —— 消费端降速为
-        # fps/ratio，配合 reader 的阻塞入队（背压）让 ffmpeg 解码速率
-        # 联动下降到同一节奏。ratio=1（默认/非闲置）时与旧行为逐位一致。
-        return max(1, base * self._decode_throttle_divisor)
+        return base
 
     def frameCount(self) -> int:
         if self._frame_count <= 0:
@@ -1714,37 +1679,6 @@ class WebMClip(QObject):
         # 否则每个新 WebM 动画都会继续使用默认的 1x interval。
         self._apply_interval(self._timer_interval())
 
-    @property
-    def decode_throttle_divisor(self) -> int:
-        """当前解码节流比率（1 = 不节流）。窗口层读取以协调发布语义。"""
-        return self._decode_throttle_divisor
-
-    @property
-    def decode_pace_external(self) -> bool:
-        """解码 pace 是否由共享 hub 接管（批5.3）。置位后窗口层不直接推 divider。"""
-        return self._decode_pace_external
-
-    def set_decode_pace_external(self, value: bool) -> None:
-        """置/清共享 hub 外部 pace（批5.3；hub GUI 线程调用）。"""
-        self._decode_pace_external = bool(value)
-
-    def set_decode_throttle(self, divisor: int) -> None:
-        """设置解码节流比率（闲置降帧联动，批11；主线程调用）。
-
-        预留接口：比率可配，默认由窗口层按闲置降帧除数（IDLE_LOW_FPS_
-        DIVISOR = 2）推送，不硬编码。>1 时：
-        - 消费端：QTimer interval ×divisor（呈现节奏 = 原始 fps/divisor）；
-        - 解码端：reader 入队改阻塞（背压），ffmpeg 解码速率随消费端联动
-          下降（队列写满 → ffmpeg 阻塞在 write()）。
-        ratio=1 恢复全速——非闲置路径调用此方法为幂等 no-op，行为零变化。
-        幂等：比率未变时不做任何事（窗口层每帧同步调用，成本仅一次 int 比较）。
-        """
-        divisor = max(1, int(divisor))
-        if divisor == self._decode_throttle_divisor:
-            return
-        self._decode_throttle_divisor = divisor
-        self._apply_interval(self._timer_interval())
-
     def set_recycle_minutes(self, minutes: int) -> None:
         """设置 ffmpeg 圈边界定期回收阈值（分钟；0 = 关闭回收。批11-B1，主线程调用）。
 
@@ -1768,8 +1702,8 @@ class WebMClip(QObject):
 
         只在圈边界（_loop_boundary，结束标记已交付、无 pending re-arm）调用。
         0（关闭，_recycle_seconds <= 0）恒为 False；进程出生时刻未记录
-        （_reader_born_at <= 0，feed 路径/异常）也判 False（防御）。
-        读 _recycle_seconds 用 GIL 原子性，与 _decode_throttle_divisor 同模式。
+        （_reader_born_at <= 0）也判 False（防御）。
+        读 _recycle_seconds 用 GIL 原子性。
         """
         if self._recycle_seconds <= 0:
             return False
@@ -1803,10 +1737,7 @@ class WebMClip(QObject):
         # 批8 续圈：圈边界软停（_soft_parked）且循环 reader 仍存活 → re-arm
         # 直接续播下一圈，不重启 reader/ffmpeg（消灭每圈进程 churn）。
         # re-arm 失败（reader 已退出/异常）则落回正常启动路径。
-        # 复审 P1-2（批5.3）：本 clip 已被登记为订阅者（_feed_source 已置）时
-        # 绝不可以 re-arm——驻留的旧 reader 在 _reader_local 里只会继续本地
-        # 解码，绕过 feed 分派 = 静默双 ffmpeg。必须落 fresh start 进 feed。
-        if self._soft_parked and self._feed_source is None and self._rearm_loop_reader():
+        if self._soft_parked and self._rearm_loop_reader():
             return True
 
         # 上一轮 natural end 残留的 active 线程先退役（其 ffmpeg 已自行退出）
@@ -1901,7 +1832,7 @@ class WebMClip(QObject):
         换代并重新拉起 ffmpeg，冷启动 60-166ms，绝不能拿来当暂停用）。
 
         reader 侧走**背压**：``_paused`` 让取帧路径转成阻塞入队（见
-        ``_stamp_source_indices``/``_reader_feed`` 的节流分支），队列写满即
+        ``_stamp_source_indices`` 的 blocking 分支），队列写满即
         reader 停步 → ffmpeg 管道写满自然停解码。改前只有消费端停摆、reader
         仍走丢帧路径（队列满即丢、源帧号照推）：暂停 = 持续解码 + 持续丢帧，
         暂停位置丢穿、隐藏期 CPU 白烧。恢复无需重新起进程 = 无首帧冷启动。
@@ -1945,7 +1876,7 @@ class WebMClip(QObject):
         返回 True = 已软停驻留（等 start() re-arm 续圈）；False = 不适用
         （非圈末/reader 未驻留在循环边界/reader 已退出），调用方走硬停。
         只对确认驻留在圈边界（_reader_parked）的本地循环 reader 软停：
-        feed 路径与正在 finally 退出的 reader 绝不软停（它们的线程随即
+        正在 finally 退出的 reader 绝不软停（它们的线程随即
         退出，软停会让 start() 误以为可续圈）。
         """
         if not self._natural_end_pending:
@@ -2420,46 +2351,6 @@ class WebMClip(QObject):
     # ------------------------------------------------------------ reader
     def _reader(self, stop_evt: threading.Event, generation: int,
                 ready_evt: threading.Event | None = None) -> None:
-        """reader 线程入口：feed 模式（进程内扇出）与本地解码的分派。
-
-        - ``_feed_source`` 为 None（默认/灰度关）：逐位走 ``_reader_local``，
-          与历史行为零差异；
-        - ``_feed_source`` 已置（消费端，facade 在 start() 前设置）：经
-          FanoutFeed 立即就绪（ready 恒 True），从订阅环取帧入队（本地同款
-          有界 put/丢帧契约，节流/暂停期转阻塞背压）；断流/超时/中止 →
-          **同一 reader 线程内**回退本地 ffmpeg 解码（帧 0 起播，重入
-          _reader_local 的拉起序列——capture/登记/兜底全复用，绝不复刻一个
-          绕过追踪的新拉起，P1-1）。
-        """
-        # 批 6-8b：线程启动前已被 stop/换代的 reader 零成本退出——绝不拉起
-        # 任何 ffmpeg 进程（省掉「拉起→_register 发现 stale→自终止」的浪费
-        # 与延迟，也杜绝 stop 无法解除的探测/解码等待）。
-        if stop_evt.is_set() or self._generation != generation:
-            return
-        if session_ending():
-            # 会话结束（关机/注销）：reader 线程绝不拉起 ffmpeg（issue #111）——
-            # 关机窗口期内新起的进程会以 0xc0000142 弹窗阻塞关机。
-            logger.info('会话结束中，reader 拒绝拉起 ffmpeg: %s', self.path)
-            return
-        feed = self._feed_source
-        if feed is not None:
-            done = self._reader_feed(feed, stop_evt, generation, ready_evt)
-            if done:
-                # P2-3（REVIEW_batch12）：feed 自退（自然结束/被停）不经
-                # _reader_local 的 finally，死 Thread 对象清理在此兜底。
-                with self._reader_lock:
-                    if self._thread is threading.current_thread():
-                        self._thread = None
-                return  # feed 已完整处理本轮（自然结束/停止）
-            # 断流/被拒/超时 → 回退本地：清空 feed 残留帧后落本地路径
-            if stop_evt.is_set() or self._generation != generation:
-                return
-            self._drain_queue_for_local()
-            logger.info('fan-out feed 回退本地解码（帧 0 起播）: %s', self.path)
-        self._reader_local(stop_evt, generation, ready_evt)
-
-    def _reader_local(self, stop_evt: threading.Event, generation: int,
-                      ready_evt: threading.Event | None = None) -> None:
         # 批 6-8b：线程启动前已被 stop/换代的 reader 零成本退出——绝不拉起
         # 任何 ffmpeg 进程（省掉「拉起→_register 发现 stale→自终止」的浪费
         # 与延迟，也杜绝 stop 无法解除的探测/解码等待）。
@@ -2472,7 +2363,7 @@ class WebMClip(QObject):
             return  # 探测期间被 stop：不拉起解码进程，直接退出
         if session_ending():
             # 会话结束（关机/注销）：本地解码路径绝不 spawn（issue #111）。
-            # 覆盖 feed 回退本地与任何绕过 start() 的迟到 reader。
+            # 覆盖任何绕过 start() 的迟到 reader；关机窗口期内新起的进程会以 0xc0000142 弹窗阻塞关机。
             logger.info('会话结束中，本地 reader 拒绝拉起 ffmpeg: %s', self.path)
             return
         gen = None
@@ -2525,7 +2416,6 @@ class WebMClip(QObject):
                                  '-readrate', str(max(1.0, self.playback_speed))]
             # 批11-B1：记录当前 ffmpeg 进程出生时刻并清零圈数（圈边界回收
             # 判定/日志用；reader 线程写，Reader 读同线程）。只在此处记录一次，
-            # feed 路径（不拉起 ffmpeg）不会走到这里，_reader_born_at 保持 0。
             self._reader_born_at = time.monotonic()
             self._reader_loops = 0
             if session_ending():
@@ -2580,16 +2470,9 @@ class WebMClip(QObject):
                 gen,
                 q,
                 lambda: stop_evt.is_set() or self._generation != generation,
-                # 节流（闲置降帧）或**暂停**（隐藏/挂起）：暂停期消费端不取帧，
-                # 队列写满必须转成背压阻塞而不是丢帧——否则暂停 = 队列持续满 =
-                # reader 持续解码持续丢帧，暂停位置丢失、隐藏期 CPU 白烧
-                # （见 pause() 的承诺与 _stamp_source_indices 的 throttled 语义）。
-                throttled=lambda: self._decode_throttle_divisor > 1 or self._paused,
-                # 共享解码：发布镜像（发布端播放时置 _publish_sink）。
-                # reader 只做每帧回调（逐帧读当前 sink——续圈后 facade 重建
-                # 会话换 sink，不换 reader/进程仍发布到新会话）；节拍/收尾由
-                # facade 在 GUI 侧驱动（P1-2），reader 不写标记。
-                on_frame=self._mirror_frame_to_sink,
+                # **暂停**（隐藏/挂起）期消费端不取帧，队列写满必须转成背压阻塞而不是丢帧——否则暂停 =
+                # reader 持续解码持续丢帧，暂停位置丢失、隐藏期 CPU 白烧（见 pause() 的承诺）。
+                blocking=lambda: self._paused,
                 loop_frame_count=loop_frame_count,
                 on_loop_boundary=_on_loop_boundary,
             )
@@ -2657,114 +2540,6 @@ class WebMClip(QObject):
                         except Exception:
                             pass
 
-    # ------------------------------------------------------------ P3 broker
-    def _reader_feed(self, feed, stop_evt: threading.Event, generation: int,
-                     ready_evt: threading.Event | None = None) -> bool:
-        """feed 分支（reader 线程内）。返回 True = 本轮已由 feed 完整处理
-        （feed 就绪并流完自然结束 / 或已被 stop 打断）；False = 需要回退
-        本地解码（feed 就绪前超时/断流/中止——测试桩驱动该等待路径）。
-
-        只在该 WebMClip 以消费端身份、facade 在 start() 前设置了
-        ``_feed_source`` 时进入。feed 等待/读取期间不持有任何锁；入队沿用本地
-        同款契约——队列满即丢帧、源帧号照常推进，**节流/暂停期例外**（转阻塞
-        背压，见下方分支：暂停期丢帧会把暂停位置丢穿）。
-        """
-        # 1) feed-pending：有界等待 feed 就绪（reader 线程内，≤SUBSCRIBE_BUDGET_MS）
-        budget_ms = getattr(feed, 'budget_ms', None) or _SUBSCRIBE_BUDGET_MS
-        deadline = time.monotonic() + max(1, int(budget_ms)) / 1000.0
-        while not (stop_evt.is_set() or self._generation != generation):
-            if feed.ready:
-                break
-            if time.monotonic() >= deadline:
-                break
-            time.sleep(0.005)
-        if stop_evt.is_set() or self._generation != generation:
-            # 等待期被 stop/换代：闭锁本 feed——若 grant 恰在此时落定，session
-            # 由 expire 立即 close（绝不遗留无主句柄）；迟到的 grant 同样被
-            # close 而非 complete（P3A P1-2：attach 句柄必须有主）。
-            feed.expire()
-            return True  # 由调用方退出，无残留
-        feed_session = feed.result if feed.ready else None
-        if feed_session is None:
-            # deny / 超时 / 通道不可用：授权失败 → 本地解码（帧 0 起播）。
-            # expire 闭锁本 feed：晚到的 grant 命中已闭锁句柄 → 立即 close，
-            # 不再 complete（reader 已不再等待该 Event）。
-            feed.expire()
-            logger.info('fan-out feed 授权失败（deny/超时），回退本地解码: %s', self.path)
-            return False
-        if ready_evt is not None:
-            ready_evt.set()  # feed 已就绪：等价于本地 ffmpeg 拉起完成的信号
-        q = self._queue
-        try:
-            while not (stop_evt.is_set() or self._generation != generation):
-                result = feed_session.poll()
-                kind = result[0]
-                data = result[1]
-                src = result[2]
-                # F1：poll 协议对 abort 透传 reason（'handover'|'disband'|
-                # 'stop_all'|'watchdog'）；兼容外部 feed 会话（测试桩）只返回 3 元组。
-                reason = result[3] if len(result) > 3 else None
-                if kind == 'frame':
-                    if self._decode_throttle_divisor > 1 or self._paused:
-                        # 节流/暂停：阻塞入队（背压），不丢帧、不虚推进——与
-                        # _stamp_source_indices 的节流分支同款语义（暂停期消费端
-                        # 不取帧，丢帧路径会把暂停位置丢穿）。停止/换代判定夹在
-                        # 每次重试之间，阻塞中的 reader 照样能及时退出。
-                        while not (stop_evt.is_set()
-                                   or self._generation != generation):
-                            try:
-                                q.put((data, src), timeout=0.2)
-                                break
-                            except queue.Full:
-                                continue
-                        # 阻塞期间不调 poll，看门狗（无帧无 end 超预算即 abort）
-                        # 会把"暂停"误判成源断流：放行后一到 poll 就落回本地
-                        # ffmpeg 帧 0 起播（暂停语义被破坏）。这里按"消费端仍
-                        # 在、只是被背压按住"重置一次计时（与 poll 每帧重置同源）。
-                        reset_stall = getattr(feed_session, 'reset_stall', None)
-                        if callable(reset_stall):
-                            reset_stall()
-                    else:
-                        try:
-                            q.put((data, src), timeout=0.2)
-                        except queue.Full:
-                            if perfstats.ENABLED:
-                                perfstats.note('webm.queue_drop')
-                            pass  # 队列满丢帧：源帧号照常推进（本地同款契约）
-                elif kind == 'end':
-                    # 源帧号回绕合成 end：结束标记 → finished
-                    self._put_end_marker(q, stop_evt, generation)
-                    return True
-                elif kind == 'abort':
-                    if reason in ('handover', 'disband'):
-                        # F1：handover 扶正为发布者 / disband 源解散重建都是设计内
-                        # 行为，不是故障——打 INFO（回退后由本窗后续切换收尾）。
-                        logger.info(
-                            'fan-out %s（设计内），本地解码重启: %s',
-                            reason, self.path)
-                    else:
-                        logger.warning(
-                            'fan-out feed 断流/中止，回退本地解码: %s', self.path)
-                    return False
-                else:  # 'none'：暂无新帧，微让步避免忙等
-                    time.sleep(0.002)
-            return True  # 被 stop/换代：调用方直接退出
-        finally:
-            try:
-                feed_session.close()
-            except Exception:
-                pass
-
-    def _drain_queue_for_local(self) -> None:
-        """回退本地解码前清空队列残留的 feed 帧（P1-1：feed → 本地 帧 0
-        起播，不得与旧 feed 帧混序显示）。只清不阻塞；GUI 线程可能正在消费，
-        二者并发安全（queue.Queue 线程安全）。"""
-        q = self._queue
-        while True:
-            try:
-                q.get_nowait()
-            except queue.Empty:
-                return
 
     def _poll(self) -> None:
         """主线程按视频帧率逐帧取帧，不跳帧、不积压追帧。
@@ -2881,8 +2656,8 @@ class WebMClip(QObject):
         # 驻留等续圈：硬停（stop_evt）会同时 set gate 唤醒；宽限期满未续圈
         # 自行退出。驻留期间不再读流，ffmpeg 由管道背压阻塞（近零 CPU）。
         # _reader_parked 向 GUI 侧的软停判定广告「正驻留在循环边界」——
-        # 只对驻留中的 reader 软停才有意义（feed 路径/退出中的 reader
-        # 不驻留，绝不能软停）。
+        # 只对驻留中的 reader 软停才有意义（退出中的 reader 不驻留，
+        # 绝不能软停）。
         self._reader_parked = True
         got = self._loop_gate.wait(_LOOP_REARM_GRACE_SECS)
         self._reader_parked = False
@@ -2891,9 +2666,8 @@ class WebMClip(QObject):
         if not got:
             logger.info('webm 圈边界宽限期满未续圈，reader 退出: %s', self.path)
             # 复审 P2-1：复位软停驻留标记——reader 退出后 clip 处于
-            # 「_running=False, _soft_parked=True」的死而未僵状态，hub 的
-            # 发布者存活判定会对死发布者说谎（reader 写、GUI 读，GIL 原子
-            # bool，与 _reader_parked 同构）。
+            # 「_running=False, _soft_parked=True」的死而未僵状态（reader 写、GUI 读，
+            # GIL 原子 bool，与 _reader_parked 同构）。
             self._soft_parked = False
             return False
         self._loop_gate.clear()
@@ -2901,20 +2675,9 @@ class WebMClip(QObject):
             self._loop_ack.set()  # 唤醒握手：re-arm 在等 ack（P1-2）
         return True
 
-    def _mirror_frame_to_sink(self, frame, src_idx) -> None:
-        """共享解码发布镜像：每解码一帧回调当前 publish sink。
-
-        圈边界续圈后共享会话由 facade 重建（_publish_sink 换实例），逐帧
-        读当前 sink 而非 reader 启动时绑定——续圈不换 reader/进程，帧仍
-        发布到新会话。sink 为 None（共享关/非发布端）时为空操作。
-        """
-        sink = self._publish_sink
-        if sink is not None:
-            sink.on_frame(frame, src_idx)
-
     @staticmethod
     def _stamp_source_indices(frames, q, is_stopped, timeout: float = 0.2,
-                              throttled=None, on_frame=None,
+                              blocking=None,
                               loop_frame_count: int = 0,
                               on_loop_boundary=None) -> None:
         """reader 线程把解码帧逐帧打上素材源时间线帧号后入队。
@@ -2925,21 +2688,10 @@ class WebMClip(QObject):
         槽位，保证主线程拿到的显示帧索引在丢帧后依然锚定素材时间线
         （消费计数在丢帧后不再等于源帧号，绝不能用作降帧相位/末帧判断）。
 
-        throttled（批11）：可调用对象，每次入队前求值；返回 True 表示当前
-        解码节流生效（闲置降帧激活，或播放已被 pause 暂停）。节流路径 reader
-        **绝不超时丢帧**，而是按目标呈现节奏阻塞：q.put 有界重试同一帧直到成功
-        或收到停止信号——队列写满即 reader 停步、ffmpeg 的 stdout 管道写满、
-        解码进程阻塞在 write()，解码速率随消费端联动下降到目标节奏（≈原始帧率/
-        ratio；暂停期消费端完全不取帧，解码随之完全停步）。停止检查夹在每次
-        重试之间（有界，_reader 的 finally 仍保证杀进程与 gen.close()，绝不让
-        reader 永久空转）。节流时源帧号只在入队成功后推进——被阻塞重试的帧
-        绝不丢失、绝不虚占时间线槽位。
-        throttled=None（默认）＝永不节流：与历史行为逐位一致（超时丢帧）。
-
-        on_frame（共享解码）：可选回调 on_frame(frame_bytes, src_idx)，
-        每解码一帧调用一次（在节流/丢帧决策之前，即"解码节奏"镜像——
-        发布端按此节奏把帧扇出到各订阅者，见 WebMClip
-        ``_publish_sink`` 钩子）。None（默认）＝零行为差异。
+        blocking：可调用对象，每次入队前求值；返回 True（播放已被 pause 暂停）时 reader **绝不超时丢帧**，
+        q.put 有界重试同一帧直到成功或收到停止信号——队列写满即 reader 停步、ffmpeg 的 stdout 管道写满、
+        解码进程阻塞在 write()。停止检查夹在每次重试之间，绝不让 reader 永久空转；源帧号只在入队成功后
+        推进。None（默认）＝永不阻塞，超时丢帧。
 
         loop_frame_count（批8 进程内循环）：>0 时按它把解码序号取模回绕成
         源时间线帧号（ffmpeg -stream_loop -1 持续出第二圈时帧号重新从 0
@@ -2965,14 +2717,12 @@ class WebMClip(QObject):
             if is_stopped():
                 break
             timeline_idx = (src_idx % loop_frame_count) if loop_frame_count > 0 else src_idx
-            if on_frame is not None:
-                on_frame(frame, timeline_idx)
             if perfstats.ENABLED:
                 # 帧间隔 = ffmpeg 解码 + 管道交付一帧的耗时（reader 侧，
                 # P0 观测：不把下方入队阻塞计入解码耗时）。
                 perfstats.time('webm.decode', perfstats.clock() - _dec_t0)
-            if throttled is not None and throttled():
-                # 节流路径：阻塞入队（背压），不丢帧、不虚推进源帧号。
+            if blocking is not None and blocking():
+                # 暂停中：阻塞入队（背压），不丢帧、不虚推进源帧号。
                 if perfstats.ENABLED:
                     _put_t0 = perfstats.clock()
                 while not is_stopped():
@@ -2997,7 +2747,7 @@ class WebMClip(QObject):
                     perfstats.time('webm.queue_wait', perfstats.clock() - _put_t0)
                 src_idx += 1
             # 圈边界（批8）：末帧交付后回调（结束标记 + 驻留等续圈在回调里）。
-            # 被停止的节流重试不触发边界（帧未交付，不算一圈播完）。
+            # 被停止的阻塞重试不触发边界（帧未交付，不算一圈播完）。
             if (loop_frame_count > 0 and on_loop_boundary is not None
                     and timeline_idx == loop_frame_count - 1
                     and not is_stopped()):
@@ -3027,7 +2777,7 @@ class WebMClip(QObject):
             if self._first_frame_lock.acquire(blocking=False):
                 try:
                     # 私有深拷贝入缓存：首帧缓存与显示槽之间不共享别名
-                    # （2026-09-22 崩溃消融实验，与 window.py:2089 同批）。
+                    # （2026-09-22 崩溃消融实验）。
                     victims = self._store_first_frame(self._current_image.copy())
                 finally:
                     self._first_frame_lock.release()

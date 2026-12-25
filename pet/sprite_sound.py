@@ -7,7 +7,7 @@ click_sound_enabled / click_sound_pack / click_sound_volume 与设置页一致�
 播放走 click_sound.play_sound（Windows 下 wav 直放 winmm，不拉起
 QtMultimedia）。
 
-音量契约（旧契约 window.py:3522/3532-3540，0 = 静音）：
+音量契约：
 
 - 点击音效：单击 sprite（点击/拖拽阈值判定路由）→ 音量 = ``click_sound_volume``
   （缺省 0.70），80ms 节流防抖；
@@ -18,13 +18,13 @@ QtMultimedia）。
   ``world.hit_min_dv``，pair 含静态成员（岛）= ``world.static_hit_min_dv``
   ——世界侧对岛击放宽带（``sprite_collision.py`` 的 ``_apply_results``：
   ``other_id in self._static_members`` 时取 static_hit_min_dv），音效门不跟
-  就会"轻撞岛有 bump 无声"（旧 island_collision 的岛击同属放宽档）。
-- 启用门（旧契约 window.py:770-783）：点击 = ``click_sound_enabled``、碰撞 =
+  就会"轻撞岛有 bump 无声"。
+- 启用门：点击 = ``click_sound_enabled``、碰撞 =
   ``collision_sound_enabled``，两门独立、缺省 True；事件发生时与真正 ``play_sound``
   前各查一次（旧实现门判就在 play 之前），故关掉再打开立即恢复、排队中的音效在
   回调前被关也不发声。
 
-音源口径（旧契约 window.py:3514-3523 点击 / :3525-3540 碰撞）：
+音源口径：
 
 - 点击门：``resolve_click_sound_candidates`` 的**第一个**候选（现状不动；
   duck 包的 press+release 两段与点击同属另案，不在本文件）；
@@ -131,7 +131,7 @@ class SpriteSoundPlayer:
         return max(0.0, min(1.0, value))
 
     def _enabled(self, key: str, cfg=None) -> bool:
-        """音效启用门（旧契约 window.py:770-783：点击/碰撞各一门，缺省 True）。
+        """音效启用门。
 
         事件发生时与真正播放前各查一次、不缓存——开关关掉再打开必须立刻恢复
         （缓存把禁用记住会让"关过就再也不响"）。
@@ -141,7 +141,7 @@ class SpriteSoundPlayer:
     def _resolve_path(self, gate: str, cfg=None) -> Path | None:
         """按 gate 解析本次要播的音源（不含启用门；门由 ``_play`` 各查一次）。
 
-        两路口径不同（旧契约 window.py:3514-3523 / :3525-3540）：
+        两路口径不同：
 
         - 点击门：候选列表的**第一个**（现状不动）；
         - 碰撞门：``resolve_click_sound_pair`` 优先（duck 包 = press，已转码 wav，
@@ -151,7 +151,7 @@ class SpriteSoundPlayer:
           会让后续仍播未转码的源（旧实现每次发声都调 pair，转码落地后即取 wav）。
 
         音效包/数据目录变化即重新解析：旧实现要求"切换音效包时不能复用上一次
-        的旧 pair"（window.py:3245），缓存会把旧音源与解析失败一起钉死。
+        的旧 pair"，缓存会把旧音源与解析失败一起钉死。
         缓存键存 pack 的**浅拷贝快照**而非原对象：pack 是 config 里的原对象，
         键持同一引用时原地改 id/path 会让 ``==`` 拿对象和它自己比、判不出变化。
         浅拷贝足够——pack 是平面配置（``config._clean_click_sound_pack`` 只产
@@ -199,8 +199,7 @@ class SpriteSoundPlayer:
         now = self._clock()
         if now - self._last_play < _THROTTLE_S:
             return
-        # 解析放在节流之后（旧实现同序：window.py:3526 门 → :3529 冷却 → :3533
-        # 解析）：碰撞 listener 在 tick 里，节流前解析等于每个事件都做一遍解析
+        # 解析放在节流之后：碰撞 listener 在 tick 里，节流前解析等于每个事件都做一遍解析
         # （pair 每次现读时是每事件两次 stat）。
         path = self._resolve_path(gate, cfg)
         if path is None:
@@ -237,7 +236,7 @@ class SpriteSoundPlayer:
 
     # ---------------------------------------------------------------- 事件入口
     def on_click(self, sprite=None) -> None:
-        """单击音效：音量/门取**触发 sprite** 那份配置（旧 window.py:3510 每窗）。
+        """单击音效：音量/门取**触发 sprite** 那份配置。
 
         ``sprite=None`` 且播放器已接 ``config_for``（= 壳在做逐 sprite 路由）时
         **不发声**：overlay 的 ``click_feedback`` 回调不带 sprite 身份，真正的播放
@@ -253,8 +252,7 @@ class SpriteSoundPlayer:
 
     def on_collision(self, event, sprite=None) -> None:
         """碰撞音效：j 闸门（真撞击量级）→ 音量 = ``collision_sound_volume``
-        （旧契约：每次碰撞同一音量，无分档），门 = collision_sound_enabled
-        （旧契约 window.py:3526，与点击门独立）。
+        （旧契约：每次碰撞同一音量，无分档），门 = collision_sound_enabled。
 
         闸门按 pair 取（见 ``_hit_floor``）：pair 含静态成员（岛）时用世界侧同一条
         放宽带，否则普通对阈值——岛轻撞在世界侧算真撞击（``static_hit_min_dv``），

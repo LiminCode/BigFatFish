@@ -78,6 +78,9 @@ def half_scale(scale: float) -> float:
 # ---------------------------------------------------------------- 多形象
 # 当前内置形象与未来扩展形象 ID（目录名建议使用稳定 ASCII）
 DEFAULT_CHARACTER = 'shenshen'
+
+# 识别到后台音乐时循环播放的动画
+SING_ANIM = '悠闲哼歌'
 CHARACTERS = ('shenshen', 'claude')
 MANIFEST_FILENAME = 'manifest.json'
 # videos 下的分类子目录

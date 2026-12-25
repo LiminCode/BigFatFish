@@ -240,11 +240,10 @@ def _gc_census() -> dict:
             except Exception:
                 continue
             if name in ('QImage', 'QPixmap', 'QIcon', 'QMovie', 'WebMClip', 'FrameSeqClip',
-                        'GifClip', 'PetSprite', 'OverlayWindow', 'PetWindow', 'QWidget',
+                        'GifClip', 'PetSprite', 'OverlayWindow', 'QWidget',
                         'QTimer', 'QThread', 'QObject', 'DynamicIsland', 'QMenu', 'QAction',
                         'AgentLinkManager', 'SharedAgentLinkManager', 'SharedSubsystems',
-                        'MultiWindowProxy', 'SharedProactiveWatcher', 'SharedFullscreenWatcher',
-                        'ProactiveScreenWatcher', 'DecodeFanoutHub',
+                        'PetHostProxy',
                         'TodoReminderService', 'VoiceChimeService', 'FestivalReminderService',
                         'IslandChatBubble', 'PetSpeechBubble', 'QSystemTrayIcon',
                         'DirGlobTailer', 'ByteOffsetTailer', 'OpenCodeMonitor',
@@ -568,7 +567,6 @@ def _write_summary() -> None:
         'mode': MODE,
         'seconds': SECONDS,
         'appdata': os.environ.get('APPDATA', ''),
-        'topology_env': os.environ.get('PET_RENDER_TOPOLOGY', ''),
         'qt_platform': os.environ.get('QT_QPA_PLATFORM', ''),
         'probe_env': {k: v for k, v in sorted(os.environ.items())
                       if k.startswith('PET_') or k.startswith('DSH_')},

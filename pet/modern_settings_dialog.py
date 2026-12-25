@@ -10,134 +10,66 @@ settings_widgets / settings_menu_layout_editor / settings_theme_qss。
 from __future__ import annotations
 
 import logging
-import os
-import sys
-import threading
-from pathlib import Path
 
 import shiboken6
 
 
-from PySide6.QtCore import QEvent, QFileInfo, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal
 from PySide6.QtGui import (
-    QAction,
-    QColor,
-    QClipboard,
     QFontDatabase,
-    QIcon,
-    QImageReader,
-    QPainter,
-    QPainterPath,
-    QPen,
-    QPixmap,
 )
 from PySide6.QtWidgets import (
-    QAbstractButton,
-    QAbstractItemView,
     QApplication,
-    QBoxLayout,
     QDialog,
-    QColorDialog,
-    QDialogButtonBox,
-    QDoubleSpinBox,
-    QFileDialog,
-    QFileIconProvider,
     QFrame,
-    QGridLayout,
-    QHeaderView,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QLayout,
     QMessageBox,
     QMenu,
-    QPlainTextEdit,
-    QPushButton,
     QScrollArea,
-    QSpinBox,
-    QSplitter,
     QStackedWidget,
     QSizePolicy,
-    QTreeWidget,
-    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from . import autostart as autostart_mod
-from . import catalog
 from . import model_services
 from .click_sound import warm_click_sound_effects
 from .config import (
     DEFAULT_CONTEXT_MENU_APPEARANCE,
     DEFAULT_MENU_EASTER_EGG,
-    DEFAULT_SELF_TALK_BUBBLE_STYLE,
-    DEFAULT_SELF_TALK_DURATION_SECONDS,
-    DEFAULT_SELF_TALK_MAX_INTERVAL,
-    DEFAULT_SELF_TALK_MIN_INTERVAL,
     DEFAULT_SELF_TALK_TEXTS,
-    _float_or_default,
 )
 from .context_menus.icons import (
-    CUSTOM_ICON_SUFFIXES,
-    custom_icon_file_error,
     vector_widget_icon,
 )
-from .context_menus.registry import CUSTOM_ICON_CHOICES, MENU_ACTIONS
-from .fun_image_popup import oijingjing_image_path, resolve_fun_asset, store_fun_asset
+from .context_menus.registry import MENU_ACTIONS
+from .fun_image_popup import oijingjing_image_path, store_fun_asset
 from .menu_layout import (
     load_default_menu_layout,
-    materialize_implicit_separators,
-    merge_default_menu_actions,
     resolve_menu_layout,
 )
-from .speech_bubble import BUBBLE_STYLE_PRESETS
 from .settings_moved import moved_row
 from .settings_widgets import (
     _system_font_families,
-    BROWSER_CONTROL_SPEC,
     SETTINGS_DOMAIN_NAV,
     domain_label,
-    BROWSER_CONTROL_STYLESHEET,
-    _widget_dark,
     TiltButton,
     TiltItemDelegate,
     ToggleSwitch,
-    IMAGE_NAME_FILTER,
-    AUDIO_NAME_FILTER,
-    ClickSoundPackPicker,
-    MasonryLayout,
-    MasonryImageCard,
-    MasonryFlow,
-    ImagePreviewDrawer,
-    ResourcePathPicker,
-    ColorSwatchButton,
-    ColorPicker,
-    _draw_chevron,
-    SETTINGS_POPUP_OBJECT_NAME,
-    SETTINGS_POPUP_STYLESHEET,
-    _DARK_POPUP_OVERRIDE,
-    settings_popup_stylesheet,
     configure_settings_action_popup,
-    SettingsPopupAction,
-    SettingsPopupMenu,
-    SettingsMenuButton,
     ModernSelect,
-    BrowserSpinBox,
-    BrowserDoubleSpinBox,
     CollapsibleGroup,
     SettingRow,
     ResponsiveActionRow,
-    ResponsiveToggleActionRow,
     SettingsCard,
-    SettingsDisclosureHeader,
     SettingsSection,
     SettingsTabContainer,
     _SettingsPageShell,
-    _line_edit,
     _system_dark,
 )
 from .settings_theme_qss import _settings_stylesheet
@@ -153,7 +85,7 @@ from . import settings_save
 from . import settings_config_backup
 from . import settings_help, settings_vscode
 from .i18n import t
-from .settings_dialogue_text import DIALOGUE_LABELS, DIALOGUE_PARAMS, dialogue_label, dialogue_param
+from .settings_dialogue_text import DIALOGUE_LABELS, dialogue_label, dialogue_param
 
 
 # 与 persona_template.PARAMETERS 保持同一真相源：调用点注入什么，这里就宣称什么。
@@ -798,22 +730,12 @@ class ModernSettingsDialog(QDialog):
     def _on_clear_spawned_pets(self) -> None:
         """一键静默退出所有小肥鱼（slot-N）；它们的设置与数据保留。
 
-        优先走 PetWindow 上已接线的 ``on_clear_spawned_pets``（= AppShell 路径，
-        含进程内子窗前置于关闭）；拿不到回调（独立设置进程：本进程既无肥鱼壳也
-        无 sprite 世界）时统一走 **D12 指令通道**：写指令文件，由主进程
-        （OverlayShell / AppShell）经 config 目录 watcher + 轮询消费；按本配置
-        身份回填 target，语义收窄到"这一只"（主身份 = 全部）。
-
-        4.4a：legacy 的跨进程 taskkill 回退（child_pet_cleanup：runtime 标记 +
-        slot 锁 + taskkill）随多进程多宠退役层停用——两个拓扑现在共用同一条
-        指令通道，不再有"按钮静默失效"的拓扑分叉。
+        本进程可能是独立设置进程（既无肥鱼壳也无 sprite 世界），所以统一走 **D12 指令通道**：写指令文件，
+        由 ``OverlayShell`` 经 config 目录 watcher + 轮询消费；按本配置身份回填 target，语义收窄到
+        "这一只"（主身份 = 全部）。
 
         批 I：无确认框无结果框（操作不删数据可重新生成，子肥鱼消失即反馈）。
         """
-        callback = getattr(self.parentWidget(), "on_clear_spawned_pets", None)
-        if callable(callback):
-            callback()
-            return
         from .overlay_settings_command import (
             CMD_EXIT_SPAWNED_PETS,
             slot_from_instance_id,

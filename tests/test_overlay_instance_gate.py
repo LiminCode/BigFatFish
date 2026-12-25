@@ -1,15 +1,13 @@
 # -*- coding: utf-8 -*-
-"""D4 overlay 拓扑单实例进程门测试（全 offscreen）。
+"""D4 单实例进程门测试（全 offscreen）。
 
 覆盖验收口径：
 1. 抢到门拒绝双开、释放后可再开、未持有者 release 不碰别人的锁文件；
 2. 崩溃残留锁（真子进程被 kill 后留下的锁文件）按 QLockFile 既有 stale 语义接管；
 3. 环境错误（锁文件根本建不出来）放行启动，不把坏环境伪装成"已有实例"；
-4. legacy 拓扑无门：不建锁文件/留痕；4.4a 起 main() 不再抢 slot 文件锁
-   （`--slot` 兼容解析保留）；
-5. 启动链接线：overlay 双开在 slot 竞争之前被拒 + 留痕 + 静默退出码；
+4. 启动链接线：overlay 双开在 slot 竞争之前被拒 + 留痕 + 静默退出码；
    正常退出（main finally）与会话结束（_on_session_end）两条路径都释放门；
-6. 真进程/真 QApplication 端到端双开（子进程跑 `python -m pet`）。
+5. 真进程/真 QApplication 端到端双开（子进程跑 `python -m pet`）。
 
 时序纪律：子进程就绪用「标记文件 + 宽预算轮询」（同 tests/test_slot_and_memory.py
 的持锁 worker 范式），不赌固定 sleep。env 一律经 monkeypatch 隔离。
@@ -25,7 +23,6 @@ import sysconfig
 import time
 from pathlib import Path
 
-import pytest
 
 from pet import overlay_instance_gate as gate_mod
 from pet.config import APP_DIR_NAME
@@ -252,31 +249,8 @@ def test_gate_path_blocked_fails_open(tmp_path):
     gate.release()  # no-op，不炸
 
 
-# ---------------------------------------------------------------- 拓扑作用域
-def test_topology_check_forwards_to_overlay_shell(monkeypatch):
-    """门是否启用只认 overlay_shell.is_overlay_topology（唯一判定入口）。"""
-    from pet.overlay_shell import ENV_TOPOLOGY, is_overlay_topology
-
-    for value in (None, "legacy", "", "overlay", " OVERLAY "):
-        if value is None:
-            monkeypatch.delenv(ENV_TOPOLOGY, raising=False)
-        else:
-            monkeypatch.setenv(ENV_TOPOLOGY, value)
-        assert gate_mod.is_required() == is_overlay_topology()
-    assert gate_mod.is_required() is True  # 末项 " OVERLAY " 归一到 overlay
-
-
-def test_legacy_topology_has_no_gate(tmp_path, monkeypatch):
-    """legacy 拓扑无门：入口返回 None，连锁文件/留痕都不建（零副作用）。"""
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "legacy")
-    assert gate_mod.is_required() is False
-    assert gate_mod.acquire_overlay_instance_gate(tmp_path) is None
-    assert list(tmp_path.iterdir()) == []
-
-
 def test_overlay_topology_creates_gate_and_refuses_second(tmp_path, monkeypatch):
     """overlay 拓扑：入口建门；同拓扑第二实例被拒。"""
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "overlay")
     first = gate_mod.acquire_overlay_instance_gate(tmp_path)
     assert first is not None
     assert (first.acquired, first.held) == (True, True)
@@ -293,7 +267,6 @@ def test_main_refuses_second_overlay_instance_before_slot(tmp_path, monkeypatch,
     """overlay 双开：拒绝先于 slot 竞争（不建 slots/、不落种 slot 配置）+ 留痕。"""
     from pet import app as app_mod
 
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "overlay")
     monkeypatch.setattr(app_mod, "_default_base", lambda: tmp_path)
     monkeypatch.setattr(app_mod, "QApplication", _FakeQApplication)
 
@@ -314,54 +287,11 @@ def test_main_refuses_second_overlay_instance_before_slot(tmp_path, monkeypatch,
     assert "refused" in (config_dir / gate_mod.TRACE_NAME).read_text(encoding="utf-8")
 
 
-def test_main_legacy_topology_skips_gate_and_does_not_take_slot_lock(
-        tmp_path, monkeypatch):
-    """legacy 拓扑不触门，且 main() 不再抢 slot 文件锁（T5）。
-
-    `--slot N` 兼容解析保留：合法值只用于选 config-slot-N.json 身份，
-    不再有任何跨进程竞争副作用（不建 slots/、不落种、不留痕）。
-    """
-    from pet import app as app_mod
-    from pet.config import Config as RealConfig
-
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "legacy")
-    monkeypatch.delenv("DSH_PET_INSTANCE", raising=False)
-    monkeypatch.setattr(app_mod, "_default_base", lambda: tmp_path)
-    monkeypatch.setattr(app_mod, "QApplication", _FakeQApplication)
-    monkeypatch.setattr(app_mod, "Config", lambda *a, **k: RealConfig(base=tmp_path))
-    monkeypatch.setattr(app_mod, "_setup_logging", lambda _config: None)
-    monkeypatch.setattr(app_mod.autostart_mod, "cleanup_stale_entries", lambda: 0)
-
-    # 退役层符号已删除：取用即失败（比"断言没调用"更强的守卫）
-    assert not hasattr(app_mod.slot_manager_mod, "acquire_pet_slot")
-
-    started = []
-
-    class _StubShell:
-        def __init__(self, *_args, **kwargs):
-            started.append(kwargs)
-
-        def start(self):
-            pass
-
-    monkeypatch.setattr(app_mod, "AppShell", _StubShell)
-
-    assert app_mod.main(["dsh-pet", "--slot", "3"]) == 0
-    config_dir = tmp_path / APP_DIR_NAME
-    assert started and started[0]["slot_id"] == 3          # 身份照旧按 --slot 选
-    assert os.environ["DSH_PET_INSTANCE"] == "slot-3"
-    assert not (config_dir / "slots").exists()              # 不抢锁 = 不建 slots/
-    assert not list(config_dir.glob("config-slot-*.json"))
-    assert not (config_dir / gate_mod.LOCK_NAME).exists()
-    assert not (config_dir / gate_mod.TRACE_NAME).exists()
-
-
 def test_main_releases_gate_when_startup_fails(tmp_path, monkeypatch):
     """正常退出链：main 的 finally 释放门（启动失败与事件循环结束共用此出口）。"""
     from pet import app as app_mod
     from pet.config import Config as RealConfig
 
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "overlay")
     monkeypatch.setattr(app_mod, "_default_base", lambda: tmp_path)
     monkeypatch.setattr(app_mod, "QApplication", _FakeQApplication)
     # 隔离真实用户配置目录与日志（Config/_setup_logging 不走 _default_base）
@@ -389,7 +319,7 @@ def test_main_releases_gate_when_startup_fails(tmp_path, monkeypatch):
 
 
 def test_session_end_releases_gate(tmp_path, monkeypatch):
-    """会话结束链：_on_session_end 释放门（幂等），legacy（无门）下为 no-op。"""
+    """会话结束链：_on_session_end 释放门（幂等）；没有门时为 no-op。"""
     from pet.app import AppShell
 
     gate = gate_mod.OverlayInstanceGate(tmp_path)
@@ -397,7 +327,6 @@ def test_session_end_releases_gate(tmp_path, monkeypatch):
 
     shell = object.__new__(AppShell)  # 只测退出链挂点，不建真壳
     shell._session_end_done = False
-    shell._instances = []
     shell._overlay_gate = gate
     monkeypatch.setattr(AppShell, "_mark_session_ending", lambda self: None)
 
@@ -406,9 +335,9 @@ def test_session_end_releases_gate(tmp_path, monkeypatch):
     assert gate.path.exists() is False
     AppShell._on_session_end(shell)  # 幂等：不再收口第二次
 
-    legacy = object.__new__(AppShell)
-    legacy._overlay_gate = None
-    AppShell._release_overlay_gate(legacy)  # legacy 拓扑：no-op
+    without = object.__new__(AppShell)
+    without._overlay_gate = None
+    AppShell._release_overlay_gate(without)
 
 
 # ---------------------------------------------------------------- 真进程端到端
@@ -428,7 +357,6 @@ def test_real_second_process_refused_on_overlay_topology(tmp_path):
     assert holder.acquire() is True
 
     env = os.environ.copy()
-    env["PET_RENDER_TOPOLOGY"] = "overlay"
     env["QT_QPA_PLATFORM"] = "offscreen"
     if sys.platform == "win32":
         env["APPDATA"] = str(tmp_path)

@@ -13,7 +13,7 @@
 
 产品打点指标清单（快照键 ``{name: {count, total}}``；计时键 total 单位 =
 秒，avg = total/count×1000ms 在 dump 日志中直接给出）。来源：webm_clip.py
-（webm.*）与 window.py（rebuild.* / paint.draw）：
+（webm.*）：
 
 - ``webm.first_frame``：首帧解码核心段 = ffmpeg 拉起 + 两帧交付耗时；
   同步路径的点击卡顿与后台预热的耗时主体都在这。

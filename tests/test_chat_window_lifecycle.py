@@ -58,24 +58,25 @@ def _pump_until(predicate, budget: float = 5.0) -> bool:
 
 
 class _FakePet(QWidget):
-    """桌宠宿主替身（真实 PetWindow 要拉起 ffmpeg 素材库，单测跑不了）。
+    """桌宠宿主替身（真实壳要拉起 ffmpeg 素材库，单测跑不了）。
 
-    聊天面只会用到这几面：可见身体框、位置监听、聊天状态回写。
+    既当壳也当合成窗（``overlay``）：聊天面只会用到可见身体框、位置监听、聊天状态回写。
     """
 
     def __init__(self) -> None:
         super().__init__()
         self.setGeometry(QRect(100, 100, 240, 240))
         self.position_listeners: list = []
+        self.overlay, self.sprite = self, object()
 
     def visible_content_rect(self) -> QRect:
         return self.geometry()
 
-    def add_position_listener(self, listener) -> None:
+    def add_position_listener(self, _sprite, listener) -> None:
         if listener not in self.position_listeners:
             self.position_listeners.append(listener)
 
-    def remove_position_listener(self, listener) -> None:
+    def remove_position_listener(self, _sprite, listener) -> None:
         if listener in self.position_listeners:
             self.position_listeners.remove(listener)
 
@@ -94,14 +95,14 @@ def _make_instance(tmp_path) -> PetInstance:
         island=None,
         island_chat=None,
         _settings_child_active=False,
-        _decode_hub=None,
         _refresh_tray_menu=lambda: None,
         instance=None,
+        win=None,
     )
     inst = PetInstance(shell, Config(base=tmp_path))
     shell.instance = inst
-    inst.win = _FakePet()
-    inst.win.show()
+    shell.win = shell.pet = _FakePet()
+    shell.pet.show()
     return inst
 
 
@@ -156,11 +157,11 @@ def test_close_detaches_pet_position_listener(tmp_path):
     inst.config.save()
     win = _open(inst)
     try:
-        assert len(inst.win.position_listeners) == 1, "跟随桌宠应先注册一个位置监听"
+        assert len(inst.shell.pet.position_listeners) == 1, "跟随桌宠应先注册一个位置监听"
 
         _close(win)
 
-        assert inst.win.position_listeners == [], "关窗后位置监听没解除"
+        assert inst.shell.pet.position_listeners == [], "关窗后位置监听没解除"
     finally:
         _pump_deferred()
 
@@ -337,12 +338,12 @@ def test_esc_close_also_runs_full_cleanup(tmp_path):
     inst.config.save()
     win = _open(inst)
     try:
-        assert len(inst.win.position_listeners) == 1
+        assert len(inst.shell.pet.position_listeners) == 1
         esc = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
         win.keyPressEvent(esc)
         _pump_deferred()
         assert not shiboken6.isValid(win), "Esc 后窗口仍存活"
-        assert inst.win.position_listeners == [], "Esc 后位置监听没解除"
+        assert inst.shell.pet.position_listeners == [], "Esc 后位置监听没解除"
         assert inst.chat_window is None
     finally:
         _pump_deferred()

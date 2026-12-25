@@ -352,7 +352,6 @@ def test_the_link_manager_refreshes_hooks_once_after_a_migration(tmp_path, monke
 
 def test_without_a_migration_the_link_manager_never_touches_the_hooks(tmp_path, monkeypatch):
     """平时的每次配置应用都不该读写用户的 ~/.claude/settings.json。"""
-    from pet.agent_link import ClaudeCodeMonitor
 
     settings = _installed_hooks(tmp_path, monkeypatch, tmp_path / "elsewhere" / "agent-events" / "claude.jsonl")
     before = settings.read_text(encoding="utf-8")

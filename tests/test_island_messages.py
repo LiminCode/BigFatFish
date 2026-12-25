@@ -225,9 +225,7 @@ def _shell(tmp_path, *, sessions=(), history_entries=()):
     shell = AppShell.__new__(AppShell)
     shell.config = cfg
     shell.island = None
-    shell.island_collision = None
     shell.instance = None
-    shell._instances = []
     store = SessionHistory(Path(cfg.dir) / HISTORY_FILE)
     for agent, sid, fields in history_entries:
         store.record(agent, sid, **fields)

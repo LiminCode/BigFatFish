@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """给浏览器开的应用窗口换一个清楚的图标（Windows）。
 
-会话看板开在 Chrome / Edge 的 ``--app`` 窗口里（``app_window.py``），浏览器拿页面图标当标题栏和任务栏图标。
+会话看板开在 Chrome / Edge 的 ``--app`` 窗口里，浏览器拿页面图标当标题栏和任务栏图标。
 但它总是取 16 px 的那一张、再放大到窗口要的尺寸（大图标 40 px 左右），给 SVG 或一整套大 PNG 都一样：边是糊的。
 所以肥鱼自己来：找到那扇窗（类名 ``Chrome_WidgetWin_1`` + 标题正好是看板的窗口标题），用 ``WM_SETICON`` 换上按系统
 图标尺寸现画的 SVG（``page/sessions-icon.svg``，和页面图标同一个源）。
