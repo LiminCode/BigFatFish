@@ -764,7 +764,7 @@ def test_modern_settings_close_autosaves(tmp_path, monkeypatch):
 
 def test_settings_stylesheet_has_dark_overrides(monkeypatch):
     """深色系统下新版设置必须追加深色覆盖段（白底白字不可读问题）。"""
-    from pet.modern_settings_dialog import _settings_stylesheet
+    from pet.settings_theme_qss import _settings_stylesheet
 
     from pet.settings_theme_qss import METRO_TOKENS
 
@@ -790,7 +790,8 @@ def test_settings_window_uses_the_explicit_dark_appearance_on_a_light_system(
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod, "_system_dark", lambda: False)
+    monkeypatch.setattr("pet.window_theme._system_dark", lambda: False)
+    monkeypatch.setattr("pet.settings_theme_qss._system_dark", lambda: False)
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     config = Config(tmp_path)
     config.set("context_menu_appearance", {"theme": "dark"})

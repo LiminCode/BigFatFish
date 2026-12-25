@@ -248,7 +248,7 @@ def test_menu_editor_customizes_alias_icon_separator_and_shows_runtime_state():
     from PySide6.QtWidgets import QApplication
 
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(
@@ -634,7 +634,7 @@ def test_settings_menu_editor_moves_action_into_submenu_without_dragging(tmp_pat
 def test_menu_editor_reorders_and_promotes_actions_with_button_controls():
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -661,7 +661,7 @@ def test_menu_editor_reset_restores_the_versioned_default():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -706,7 +706,7 @@ def test_menu_editor_confirms_before_deleting_submenu_and_preserves_children(mon
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     from pet.menu_layout import load_default_menu_layout
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     layout = load_default_menu_layout()
@@ -743,7 +743,7 @@ def test_menu_editor_removes_submenu_after_its_last_item_moves_out():
     from PySide6.QtWidgets import QApplication
 
     from pet.menu_layout import load_default_menu_layout
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     layout = load_default_menu_layout()
@@ -773,7 +773,7 @@ def test_menu_editor_drag_model_cleanup_removes_the_emptied_source_submenu():
     from PySide6.QtWidgets import QApplication
 
     from pet.menu_layout import load_default_menu_layout
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     layout = load_default_menu_layout()
@@ -830,7 +830,8 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
 
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -872,7 +873,8 @@ def test_voice_settings_moved_to_panorama_leave_one_jump_row_each(tmp_path, monk
     from pet import overlay_settings_command as command
     from pet import settings_table
     from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -913,7 +915,8 @@ def test_language_and_window_settings_moved_to_panorama_leave_one_jump_row(tmp_p
     from pet import overlay_settings_command as command
     from pet import settings_table
     from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -984,7 +987,7 @@ def test_searching_a_moved_voice_setting_by_its_old_name_lands_on_the_jump_row(t
 
 def _section_of(dialog, settings_mod, setting_id):
     """返回某个设置行所属的 SettingsSection（域重构后行会被 reparent 进共享卡片）。"""
-    from pet.modern_settings_dialog import SettingRow
+    from pet.settings_widgets import SettingRow
 
     row = dialog.findChild(SettingRow, f"settingRow_{setting_id}")
     assert row is not None, f"{setting_id} 行必须存在"
@@ -1016,7 +1019,8 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
 
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -1157,7 +1161,8 @@ def test_agent_sound_settings_moved_to_panorama_leave_one_jump_row_in_agent_link
 
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -1241,7 +1246,8 @@ def test_menu_domain_uses_in_page_task_tabs_without_changing_sidebar(tmp_path, m
 
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow, SettingsTabContainer
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow, SettingsTabContainer
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -1342,7 +1348,8 @@ def test_settings_visual_hierarchy_uses_shared_product_tokens(tmp_path, monkeypa
 
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -1398,7 +1405,8 @@ def test_setting_rows_name_and_describe_their_controls_for_accessibility(tmp_pat
 
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -1418,7 +1426,7 @@ def test_setting_rows_name_and_describe_their_controls_for_accessibility(tmp_pat
 def test_setting_row_stacks_a_wide_control_before_copy_becomes_unreadable():
     from PySide6.QtWidgets import QApplication, QPushButton
 
-    from pet.modern_settings_dialog import SettingRow
+    from pet.settings_widgets import SettingRow
 
     app = QApplication.instance() or QApplication([])
     control = QPushButton("宽控件")
@@ -1462,7 +1470,7 @@ def test_select_item_text_can_change():
 def test_responsive_action_row_can_stack_wide_actions_vertically():
     from PySide6.QtWidgets import QApplication, QPushButton
 
-    from pet.modern_settings_dialog import ModernSelect, ResponsiveActionRow
+    from pet.settings_widgets import ModernSelect, ResponsiveActionRow
 
     app = QApplication.instance() or QApplication([])
     primary = ModernSelect(width=230)
@@ -1488,7 +1496,7 @@ def test_responsive_action_row_can_stack_wide_actions_vertically():
 def test_responsive_action_row_inline_mode_does_not_reserve_compact_height():
     from PySide6.QtWidgets import QApplication, QPushButton
 
-    from pet.modern_settings_dialog import ModernSelect, ResponsiveActionRow
+    from pet.settings_widgets import ModernSelect, ResponsiveActionRow
 
     app = QApplication.instance() or QApplication([])
     primary = ModernSelect(width=230)
@@ -1510,7 +1518,7 @@ def test_responsive_action_row_inline_mode_does_not_reserve_compact_height():
 
 
 def test_settings_domains_use_semantic_sidebar_icons():
-    from pet.modern_settings_dialog import SETTINGS_DOMAIN_NAV
+    from pet.settings_widgets import SETTINGS_DOMAIN_NAV
 
     assert SETTINGS_DOMAIN_NAV == (
         ("常规", "settings"),
@@ -1614,7 +1622,7 @@ def test_menu_preview_refreshes_after_tree_shape_changes():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -1654,7 +1662,7 @@ def test_menu_preview_and_runtime_qmenu_share_the_same_layout_structure():
 
     from pet.context_menus.modern import build_modern_menu
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     layout = deepcopy(load_default_menu_layout())
     layout["layout_id"] = "user"
@@ -1727,7 +1735,7 @@ def test_menu_editor_switches_between_stacked_and_split_layouts():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -1748,7 +1756,7 @@ def test_menu_editor_switches_between_stacked_and_split_layouts():
 def test_menu_editor_uses_settings_cards_instead_of_native_table_chrome():
     from PySide6.QtWidgets import QApplication, QHeaderView
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -1821,7 +1829,7 @@ def test_menu_editor_compact_action_bar_keeps_every_button_reachable():
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -1930,7 +1938,7 @@ def test_menu_editor_actions_cannot_accept_dropped_children():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -1947,7 +1955,7 @@ def test_menu_editor_refuses_to_nest_one_submenu_inside_another():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor({
@@ -2072,7 +2080,7 @@ def test_menu_editor_exposes_future_default_action_for_customization(monkeypatch
     from PySide6.QtWidgets import QApplication
 
     import pet.menu_layout as layout_mod
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     monkeypatch.setattr(
         layout_mod,
@@ -2150,7 +2158,7 @@ def test_settings_action_popups_share_the_modern_select_visual_tokens():
     from PySide6.QtWidgets import QApplication
 
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None, available_actions=MENU_ACTIONS.ids)
@@ -2170,7 +2178,8 @@ def test_action_popups_use_the_exact_same_popup_surface_as_menu_mode():
     from PySide6.QtWidgets import QApplication
 
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.modern_settings_dialog import MenuLayoutEditor, ModernSelect
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
+    from pet.settings_widgets import ModernSelect
 
     app = QApplication.instance() or QApplication([])
     select = ModernSelect(width=156)
@@ -2197,7 +2206,7 @@ def test_action_popups_use_the_exact_same_popup_surface_as_menu_mode():
 def test_menu_editor_header_columns_are_user_resizable():
     from PySide6.QtWidgets import QApplication, QHeaderView
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -2225,7 +2234,7 @@ def test_settings_tabs_are_a_vertical_accordion_of_full_width_tiles():
     表头占满宽度、一次只开一页、点别的表头就切过去。"""
     from PySide6.QtWidgets import QApplication, QWidget
 
-    from pet.modern_settings_dialog import SettingsTabContainer
+    from pet.settings_widgets import SettingsTabContainer
     from pet.settings_widgets import SettingsDisclosureHeader
 
     app = QApplication.instance() or QApplication([])
@@ -2260,7 +2269,7 @@ def test_action_menu_button_matches_selector_popup_geometry_and_anchor():
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QApplication, QWidgetAction
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
     from pet.settings_widgets import ModernSelect, SettingsMenuButton
 
     app = QApplication.instance() or QApplication([])
@@ -2303,7 +2312,7 @@ def test_menu_editor_uses_three_responsive_toolbar_and_panel_modes():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -2337,7 +2346,7 @@ def test_alias_keeps_original_name_in_editor_but_runtime_uses_alias_only():
     from PySide6.QtWidgets import QApplication, QMenu
 
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     class Pet:
         on_open_chat = lambda self: None
@@ -2374,7 +2383,7 @@ def test_custom_file_icon_is_validated_persisted_and_supports_fit_modes(tmp_path
     from pet.context_menus.icons import custom_file_menu_icon, custom_icon_file_error
     from pet.context_menus.registry import MENU_ACTIONS
     from pet.menu_layout import resolve_menu_layout
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     icon_path = tmp_path / "wide icon.png"
     Image.new("RGBA", (80, 32), (20, 120, 220, 255)).save(icon_path)
@@ -2431,7 +2440,7 @@ def test_pending_preview_refresh_is_cancelled_when_editor_destroyed():
     import shiboken6
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)

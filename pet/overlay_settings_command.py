@@ -56,17 +56,6 @@ _FOCUS_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}(\.[A-Za-z0-9_-]{1,64})?$")
 # 指令保鲜窗口：超过即视为"写下时主进程不在跑"。
 DEFAULT_MAX_AGE_S = 120.0
 
-_SLOT_INSTANCE_RE = re.compile(r"^slot-(\d+)$")
-
-
-def slot_from_instance_id(instance_id) -> int | None:
-    """``"slot-3"`` → 3；主身份/非法值 → None（纯逻辑，设置页分流用）。"""
-    match = _SLOT_INSTANCE_RE.match(str(instance_id or "").strip())
-    if match is None:
-        return None
-    return int(match.group(1))
-
-
 def command_path(config_dir: Path | str) -> Path:
     """指令文件路径：``<config_dir>/overlay-settings-command.json``。"""
     return Path(config_dir) / COMMAND_FILENAME

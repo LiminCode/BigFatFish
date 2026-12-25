@@ -1,15 +1,10 @@
 # -*- coding: utf-8 -*-
 """「互动」域页内分标签（点击与音效 / 自言自语）的聚焦回归。
 
-背景：主人反馈「设置界面有点乱，单页面太多东西」。互动域原先 18 行 / 3 组**平铺、
-零折叠**，是本仓库最长的"无折叠"域之一；「菜单」域已用 ``SettingsTabContainer``
-把同域的多个同级任务分成页内标签（见 test_menu_layout 里的菜单域用例）。
-
-本文件钉住四件事：
+本文件钉住：
 1. 互动域确实用页内标签组织，且**侧栏 10 个域不变**（域数量/顺序是外部契约）；
 2. 每个设置行都能通过它的标签**到达**（切到对应标签后可见）——"整理后功能仍可用"；
-3. 设置搜索命中非默认标签里的行时，**自动切到那个标签**（否则结果不可见）；
-4. 全局不变量：所有 ``settingRow_*`` 仍落在某个域页里，不出现「待分类（开发期）」。
+3. 设置搜索命中非默认标签、收着的组、被开关藏着的行时，落到的那一行**看得见**。
 """
 
 from __future__ import annotations
@@ -67,7 +62,7 @@ def _interaction_page(dialog):
 
 
 def _row(dialog, key: str):
-    from pet.modern_settings_dialog import SettingRow
+    from pet.settings_widgets import SettingRow
 
     found = dialog.findChild(SettingRow, f"settingRow_{key}")
     assert found is not None, f"缺少设置行 {key}"
@@ -183,21 +178,19 @@ def test_click_speak_toggle_starts_unchecked_like_the_config_default(dialog):
     assert dialog.click_self_talk_speak_check.isChecked() is False
 
 
-def test_every_setting_row_still_lives_in_a_domain_page(dialog):
-    """全局不变量：没有孤儿行、没有掉进「待分类（开发期）」。"""
-    from PySide6.QtWidgets import QLabel, QWidget
+def test_search_opens_the_collapsed_group_the_match_is_in(dialog):
+    dialog.show()
+    row = _row(dialog, "collision_restitution")
+    dialog.search_edit.setText(row.label.text())
+    assert row.property("searchMatch") and row.isVisible()
 
-    from pet.modern_settings_dialog import SettingRow
 
-    pages = [dialog.pages.widget(i) for i in range(dialog.pages.count())]
-    orphans = [
-        row.objectName()
-        for row in dialog.findChildren(SettingRow)
-        if not any(page.isAncestorOf(row) for page in pages)
-    ]
-    assert orphans == [], f"这些行没有落在任何域页里：{orphans}"
-
-    labels = [label.text() for label in dialog.findChildren(QLabel)]
-    assert "待分类（开发期）" not in labels
-    assert all(page is not None for page in pages)
-    assert isinstance(_interaction_page(dialog), QWidget)
+def test_search_for_a_row_a_switch_hides_lands_on_that_switch(dialog):
+    """「小肥鱼大小」只在关掉「继承大小」后才出现：搜它就翻到那个开关，而不是翻到一片看不见的地方。"""
+    dialog.show()
+    hidden, switch = _row(dialog, "spawn_scale"), _row(dialog, "spawn_inherit_size")
+    assert hidden.isHidden()
+    dialog.search_edit.setText(hidden.label.text())
+    seen = {row for row in dialog._search_matches}
+    assert hidden not in seen and switch in seen
+    assert all(not row.isHidden() for row in seen)

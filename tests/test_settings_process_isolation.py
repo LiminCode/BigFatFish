@@ -606,37 +606,6 @@ def _clear_dialog(config):
     return ModernSettingsDialog(config, include_ai=False, standalone=True)
 
 
-def test_clear_spawned_pets_writes_overlay_command(tmp_path, monkeypatch):
-    """写指令文件，由主进程消费。"""
-    from pet import overlay_settings_command as cmd
-
-    config = Config(base=tmp_path)
-    dialog = _clear_dialog(config)
-    try:
-        dialog._on_clear_spawned_pets()
-        command = cmd.read_command(config.dir)
-        assert command is not None, "必须写下指令文件"
-        assert command["command"] == cmd.CMD_EXIT_SPAWNED_PETS
-        assert command["target"] is None                # 主身份 = 全部子肥鱼
-    finally:
-        dialog.deleteLater()
-        cmd.command_path(config.dir).unlink(missing_ok=True)
-
-
-def test_clear_spawned_pets_child_config_targets_its_slot(tmp_path, monkeypatch):
-    """子肥鱼的设置页（--instance slot-N）写下 target=slot-N：只退那一只。"""
-    from pet import overlay_settings_command as cmd
-
-    config = Config(base=tmp_path, instance_id="slot-2")
-    dialog = _clear_dialog(config)
-    try:
-        dialog._on_clear_spawned_pets()
-        assert cmd.read_command(config.dir)["target"] == 2
-    finally:
-        dialog.deleteLater()
-        cmd.command_path(config.dir).unlink(missing_ok=True)
-
-
 def test_clear_spawned_pets_write_failure_is_not_fatal(tmp_path, monkeypatch, caplog):
     """指令写失败（只读盘/占位文件）：留日志、不抛、不误回退杀进程。"""
 

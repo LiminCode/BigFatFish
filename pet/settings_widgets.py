@@ -1077,6 +1077,9 @@ class SettingRow(QFrame):
 
     def __init__(self, key: str, title: str, hint: str, control: QWidget, parent=None, *, stacked: bool = False):
         super().__init__(parent)
+        self.setting_id = key
+        #: 管着这一行显隐的开关（行 id）→ 现在让不让显示
+        self.visibility_dependencies: dict[str, bool] = {}
         self.setObjectName(f"settingRow_{key}")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setProperty("stackedControl", stacked)
@@ -1323,7 +1326,7 @@ class SettingsSection(QWidget):
     def refresh_dependency_visibility(self) -> None:
         """Hide a section when every row is suppressed by a parent setting."""
         self.setVisible(any(
-            all(getattr(row, "_visibility_dependencies", {}).values())
+            all(row.visibility_dependencies.values())
             for row in self.rows
         ))
 

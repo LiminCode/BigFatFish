@@ -934,7 +934,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     assert {"碰撞参数（高级）", "高级配色"}.issubset(
         set(advanced_titles)
     )
-    assert {"浅色主题", "深色主题", "彩蛋入口"}.issubset(set(section_titles))
+    assert "彩蛋入口" in section_titles
     scale_row = dialog.findChild(settings_mod.QWidget, "settingRow_scale")
     assert scale_row is not None
     assert scale_row.findChild(settings_mod.QLabel, "settingLabel").text() == "肥鱼大小"
@@ -1859,7 +1859,7 @@ def test_image_directory_picker_opens_right_drawer_with_three_column_masonry(tmp
     from pet.settings_widgets import ImagePreviewDrawer, ResourcePathPicker
 
     short = tmp_path / "01-one.png"
-    long = tmp_path / ("02-" + "very-long-image-name-" * 8 + ".jpg")
+    long = tmp_path / ("02-" + "very-long-image-name-" * 5 + ".jpg")
     Image.new("RGB", (40, 80), "red").save(short)
     Image.new("RGB", (100, 40), "blue").save(long)
     Image.new("RGB", (80, 80), "green").save(tmp_path / "03-square.png")

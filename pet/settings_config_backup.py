@@ -25,7 +25,7 @@ from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QPushButton, QWidget
 
 from . import config_backup as cb
 from .i18n import t
-from .settings_widgets import SettingRow, SettingsSection, ToggleSwitch, _line_edit
+from .settings_widgets import SettingRow, ToggleSwitch, _line_edit
 
 log = logging.getLogger(__name__)
 
@@ -48,17 +48,17 @@ def form_settings(dialog) -> dict:
     })
 
 
-def config_backup_section(dialog, parent=None) -> SettingsSection:
-    """建出这一节（控件挂在 ``dialog.config_backup_*`` 上）。"""
+def config_backup_rows(dialog) -> list[SettingRow]:
+    """建出这一组的行（控件挂在 ``dialog.config_backup_*`` 上）。"""
     settings = cb.normalize(dialog.config.get("config_backup"))
-    dialog.config_backup_auto = ToggleSwitch(parent)
+    dialog.config_backup_auto = ToggleSwitch(dialog)
     dialog.config_backup_auto.setChecked(settings["auto"])
     dialog.config_backup_repo = _line_edit(settings["repo"], width=220)
     dialog.config_backup_repo.setPlaceholderText(cb.default_repo(dialog.config) or "owner/repo")
     dialog.config_backup_path = _line_edit("" if settings["path"] == cb.DEFAULT_PATH else settings["path"], width=220)
     dialog.config_backup_path.setPlaceholderText(cb.DEFAULT_PATH)
 
-    buttons = QWidget(parent)
+    buttons = QWidget(dialog)
     layout = QHBoxLayout(buttons)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
@@ -76,7 +76,7 @@ def config_backup_section(dialog, parent=None) -> SettingsSection:
     bridge = _Bridge(dialog)
     bridge.done.connect(lambda kind, ok, message: _on_done(dialog, kind, ok, message))
     dialog._config_backup_bridge = bridge
-    return SettingsSection(t("settings.config_backup.section"), [
+    return [
         SettingRow("config_backup_auto", t("settings.config_backup.auto_title"),
                    t("settings.config_backup.auto_hint"), dialog.config_backup_auto),
         SettingRow("config_backup_repo", t("settings.config_backup.repo_title"),
@@ -84,7 +84,7 @@ def config_backup_section(dialog, parent=None) -> SettingsSection:
         SettingRow("config_backup_path", t("settings.config_backup.path_title"),
                    t("settings.config_backup.path_hint"), dialog.config_backup_path),
         actions,
-    ], parent)
+    ]
 
 
 def _target(dialog) -> tuple[str, str]:

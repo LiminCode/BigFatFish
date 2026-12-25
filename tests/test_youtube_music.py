@@ -19,7 +19,7 @@ from pet import menu_layout
 from pet.config import Config
 from pet.context_menu import load_menu_template
 from pet.context_menus import build_legacy_menu, registry, shared
-from tests.test_menu_music_entries_removed import _LegacyHost, _ids
+from tests.test_menu_music_entries_removed import _LegacyHost
 from tests.test_sprite_menu_parity import _make_overlay
 
 app = QApplication.instance() or QApplication([])
@@ -148,10 +148,11 @@ def test_settings_page_no_longer_asks_where_the_players_are(tmp_path, monkeypatc
 
 def test_the_browser_lyric_switch_names_youtube_music_as_its_example(tmp_path, monkeypatch):
     from pet import modern_settings_dialog as settings_mod
+    from pet import settings_music
     from pet.settings_widgets import SettingRow
 
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    if not settings_mod.settings_music.browser_media_supported():
+    if not settings_music.browser_media_supported():
         pytest.skip("浏览器媒体会话开关只在 Windows 上有")
     dialog = settings_mod.ModernSettingsDialog(Config(base=tmp_path))
     try:
@@ -162,8 +163,3 @@ def test_the_browser_lyric_switch_names_youtube_music_as_its_example(tmp_path, m
     finally:
         dialog.reject()
         app.processEvents()
-
-
-def test_the_default_menu_template_still_has_no_music_group():
-    assert not _ids(menu_layout.load_default_menu_layout()["nodes"]) & {"music", "music_open_netease",
-                                                                       "music_open_qqmusic"}

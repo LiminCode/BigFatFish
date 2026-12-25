@@ -53,6 +53,7 @@ from .settings_widgets import (
     ToggleSwitch,
     _line_edit,
 )
+from .settings_dialogue_text import dialogue_params_hint
 from .speech_bubble import BUBBLE_STYLE_PRESETS
 from .speech_bubble_text import (
     SELF_TALK_IMAGE_MAX_EDGE_MAX,
@@ -69,51 +70,12 @@ from .i18n import maybe_t, t
 #: ``_sync_animation_prewarm``）；可见帧率由素材自己的 fps 决定，与开关无关。
 IDLE_LOW_FPS_HINT = "settings.pet.idle_low_fps_overlay_hint"
 
-#: overlay 单合成窗下物理上只能整窗生效的窗口级键（一窗多宠）：一套窗旗标
-#: （置顶 / 鼠标穿透 / 光标隐藏穿透 / 全屏隐藏）、一个窗口透明度、一份锁位与
-#: 拖拽修饰钳制。置顶、光标隐藏穿透、全屏隐藏 2026-12-20 搬到配置全景（general 组，改的就是主配置），这里只剩还在这扇窗里的。
-OVERLAY_WINDOW_SCOPE_IDS = (
-    "mouse_through",
-    "pet_opacity",
-    "lock_position",
-    "shift_drag",
-)
-
-#: 子宠设置页对这些键的补充说明。
-ALL_PETS_SCOPE_NOTE = "settings.pet.all_pets_scope_note"
-
-
 def idle_low_fps_hint() -> str:
     """「省电模式」说明文案。"""
     return t(IDLE_LOW_FPS_HINT)
 
 
-def _apply_window_scope_rows(host) -> None:
-    """overlay 一窗多宠：子宠设置页给窗口级键补「对所有肥鱼生效」。
-
-    子宠页写的是自己的 ``config-slot-N.json``，但这些键在单合成窗里作用于整窗
-    ——不提示的话用户会以为改的只是那一只。主宠页不加（它本来就是全局视角）。
-
-    行分散在多个模块构建（互动域的「鼠标穿透」在 ``settings_interaction``），
-    故在所有行就位后按 objectName 统一补，与 ``_apply_dialogue_scope_rows`` 同
-    一形态；行尚未构建时静默跳过。
-    """
-    if not getattr(getattr(host, "config", None), "instance_id", None):
-        return
-    for setting_id in OVERLAY_WINDOW_SCOPE_IDS:
-        row = host.findChild(SettingRow, f"settingRow_{setting_id}")
-        if row is None or t(ALL_PETS_SCOPE_NOTE) in row.hint_label.text():
-            continue
-        row.hint_label.setText(row.hint_label.text() + t(ALL_PETS_SCOPE_NOTE))
-        control = getattr(row, "control", None)
-        if control is not None:
-            # SettingRow 构造期把 hint 写进 accessibleDescription；改文案后同步，
-            # 否则读屏仍播旧说明。
-            control.setAccessibleDescription(row.hint_label.text())
-
-
 def build_pet_controls(host) -> None:
-    from .modern_settings_dialog import dialogue_params_hint
     host.scale_combo = ModernSelect(host, width=132)
     current_scale = float(host.config.get("scale", catalog.DEFAULT_SCALE))
     scales = list(catalog.SCALE_STEPS)
@@ -140,10 +102,6 @@ def build_pet_controls(host) -> None:
     host.spawn_scale_combo.setCurrentIndex(host.spawn_scale_combo.findData(current_spawn_scale))
     host.clear_spawned_pets_btn = TiltButton(t("settings.pet.close_all"), host)
     host.clear_spawned_pets_btn.clicked.connect(host._on_clear_spawned_pets)
-    if host.config.instance_id:
-        # 子肥鱼不能关闭主肥鱼进程，只允许主肥鱼执行退出操作。
-        host.clear_spawned_pets_btn.setEnabled(False)
-        host.clear_spawned_pets_btn.setToolTip(t("settings.pet.change_main_fish_settings"))
 
     host.no_move_check = ToggleSwitch(host)
     host.no_move_check.setChecked(bool(host.config.get("no_move", False)))
@@ -209,9 +167,6 @@ def build_pet_controls(host) -> None:
     host.autostart_check = ToggleSwitch(host)
     host._autostart_initial = autostart_mod.is_enabled()
     host.autostart_check.setChecked(host._autostart_initial)
-    if host.config.instance_id:
-        host.autostart_check.setEnabled(False)
-        host.autostart_check.setToolTip(t("settings.pet.only_main_fish_can_set"))
 
     # 点击音效控件群
     host.click_sound_check = ToggleSwitch(host)

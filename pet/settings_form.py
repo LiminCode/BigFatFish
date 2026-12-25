@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from . import autostart as autostart_mod
-from . import settings_config_backup, settings_vscode
+from . import settings_config_backup, settings_little_fish, settings_vscode
 from .config import DEFAULT_SELF_TALK_TEXTS, merge_changes
 from .fun_image_popup import oijingjing_image_path, store_fun_asset
 from .menu_layout import load_default_menu_layout
@@ -129,6 +129,8 @@ def write_changes(dialog, form: dict) -> None:
         if key == "dialogue_phrases" and not layered and not value["agents"]:
             value = value["global"]         # 旧的单层存法：没有 Agent 专属台词就还按单层存
         config.set(key, value)
+    if settings_little_fish.is_little_fish(config):
+        return
     # 自启的真相在系统里，这个键只记「用户要不要」：没动过开关就跟着系统现在的状态走
     toggled = dialog.autostart_check.isChecked() != dialog._autostart_initial
     config.set("autostart_wanted", dialog.autostart_check.isChecked() if toggled else autostart_mod.is_enabled())
