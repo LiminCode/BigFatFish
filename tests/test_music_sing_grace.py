@@ -7,6 +7,12 @@
 """
 from __future__ import annotations
 
+import gc
+import sys
+from types import SimpleNamespace
+
+import pytest
+
 from pet import music_detect, window_alerts
 
 
@@ -177,3 +183,32 @@ def test_the_default_output_device_is_looked_up_again_now_and_then(monkeypatch):
     assert len(opened) == 1
     now[0] += music_detect.METER_REOPEN_SECONDS
     assert music_detect.is_music_playing() is True and len(opened) == 2
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Core Audio 只有 Windows 有")
+def test_dropping_a_level_meter_gives_back_exactly_what_it_took(monkeypatch):
+    """电平表每分钟换一个：旧的多还一次引用，就是在释放已经没了的对象，整只肥鱼会崩（2026-12-25 崩过）。"""
+    comtypes = pytest.importorskip("comtypes")
+    audio = pytest.importorskip("pycaw.pycaw")
+
+    class FakeMeter(comtypes.COMObject):
+        _com_interfaces_ = [audio.IAudioMeterInformation]
+
+    fake = FakeMeter()
+    held = fake.QueryInterface(comtypes.IUnknown)
+    held.AddRef()
+    before = held.AddRef()          # 多垫两份：旧写法多还的那一次落在这上面，不会真把它释放掉
+
+    class Device:
+        def Activate(self, *_args):
+            return fake.QueryInterface(comtypes.IUnknown)
+
+    monkeypatch.setattr(audio.AudioUtilities, "GetSpeakers", staticmethod(lambda: SimpleNamespace(_dev=Device())))
+    meter = music_detect._open_meter()
+    assert meter is not None
+    del meter
+    gc.collect()
+
+    assert held.AddRef() == before + 1
+    for _ in range(3):
+        held.Release()

@@ -67,15 +67,14 @@ def _open_meter():
     """打开当前默认输出设备的电平表；没有设备或没装 pycaw 返回 ``None``。"""
     try:
         import comtypes
-        from ctypes import POINTER, cast
-
         from pycaw.pycaw import AudioUtilities, IAudioMeterInformation
 
         device = AudioUtilities.GetSpeakers()._dev
         interface = device.Activate(
             IAudioMeterInformation._iid_, comtypes.CLSCTX_ALL, None
         )
-        return cast(interface, POINTER(IAudioMeterInformation))
+        # 不能用 ctypes.cast 换类型：换出来的那个不登记引用，两个对象各还一次，第二次碰的是已经释放的内存
+        return interface.QueryInterface(IAudioMeterInformation)
     except Exception:
         return None
 
