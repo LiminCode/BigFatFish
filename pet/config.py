@@ -848,7 +848,7 @@ def write_lock(path: Path):
     等不到、建不了锁文件就不锁照常写：宁可冒一点丢改动的险，也不能让用户存不了盘。
     """
     try:
-        fh = open(path.with_name(f"{path.name}.lock"), "ab")
+        fh = open(path.with_name(path.name + ".lock"), "ab")
     except OSError:
         yield
         return
