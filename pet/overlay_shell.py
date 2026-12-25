@@ -121,8 +121,6 @@ from .sprite_sound import SpriteSoundPlayer
 from .tick_driver import TickDriver
 from .i18n import t
 
-ENV_TOPOLOGY = overlay_settings_command.ENV_TOPOLOGY
-TOPOLOGY_OVERLAY = overlay_settings_command.TOPOLOGY_OVERLAY
 
 # 联动动作链里「一次性动作正在播」（window.py _is_one_shot_playing 的 sprite 等价物）：
 # 动作池 / 点击回应 / 移动三类都不可被打断，联动请求排进待播槽。
@@ -286,27 +284,15 @@ class _MusicSingChain:
             self._was_singing = False
             return
         state = behavior.state_of(sprite)
-        if state == STATE_ACTS and behavior.anim_of(sprite) == _sing_anim():
+        if state == STATE_ACTS and behavior.anim_of(sprite) == catalog.SING_ANIM:
             self._was_singing = True
             return
         if self._was_singing and state == STATE_IDLE:
             # 唱歌 clip 播完 → 音乐仍在放则续播（同一 clip，首帧必热）
             self._was_singing = False
-            shell.switch_clip(_sing_anim())
+            shell.switch_clip(catalog.SING_ANIM)
             return
         self._was_singing = False
-
-
-def _sing_anim() -> str:
-    """唱歌动画名（与旧架构同源常量，杜绝第二套字符串）。
-
-    惰性 import：``window_alerts.check_music_sing`` 本身就有
-    ``from .window import SING_ANIM``（共享实现的既定依赖），这里沿用同一
-    依赖面；只在功能真的启用（``_music_sing_active``）时才会被调用，未开启
-    该设置的普通 overlay 进程不多付一次 pet.window 导入。
-    """
-    from .window import SING_ANIM
-    return SING_ANIM
 
 
 class _LinkAnimChain:
@@ -648,17 +634,6 @@ class _SpriteSelfTalkHost:
                 image_max_edge=self._self_talk_image_max_edge)
         self._last_self_talk_text = value
         return self._show_self_talk_text(value)
-
-
-def is_overlay_topology() -> bool:
-    """唯一拓扑判定入口（T5：dev flag，不进 Config/设置页/schema）。
-
-    实现在零 Qt 的 ``overlay_settings_command``：设置进程（``--settings``，
-    ``pet/__main__.py`` 明确禁止导入 pet.app/overlay_shell）也要按拓扑决定
-    D12 指令通道走不走，故 env 读取的实现必须落在两侧都能 import 的模块；
-    本函数保留为对外唯一入口名（app.py/overlay_instance_gate 照旧转发）。
-    """
-    return overlay_settings_command.is_overlay_topology()
 
 
 class _SettingsIdentityConfig:
@@ -1222,8 +1197,7 @@ class OverlayShell(QObject):
         return build_sprite_full_menu(self, target)
 
     def _create_main_library(self):
-        """per-pet MovieLibrary（T3）；角色素材缺失回退默认角色（口径同
-        AppShell._create_ui_with_character_fallback）。"""
+        """per-pet MovieLibrary（T3）；角色素材缺失回退默认角色。"""
         return self._create_library_for(
             str(self._config.get('character', catalog.DEFAULT_CHARACTER)))
 
@@ -1611,8 +1585,6 @@ class OverlayShell(QObject):
                 "self_talk_max_interval", DEFAULT_SELF_TALK_MAX_INTERVAL)))
         # 点击路径共享：实际显示的文本（图片气泡显式记 None，朗读据此静默）
         self._last_self_talk_text: str | None = None
-        # 表达风格 picker：window_alerts.expression_style_text 惰性建，先占位
-        self._expression_picker = None
         self.click_show_self_talk = bool(config.get("click_show_self_talk", False))
         # 配图缓存按**签名**重建（清单 mtime/size + 目标显示尺寸），后台解码预热
         # ——GUI 只在出泡时取缓存（同步读图是 100-256ms 慢帧源，py-spy 实测）。
@@ -1629,7 +1601,7 @@ class OverlayShell(QObject):
         self._warm_self_talk_images()
 
     def _install_shared_link(self) -> None:
-        """把本壳接进共享联动链（``AppShell._wire_shared_subsystems`` 的等价物）。
+        """把本壳接进共享联动链。
 
         共享 manager 的 ``win`` 是 ``MultiWindowProxy``，其 ``__init__`` 期
         注入 provider 时 overlay 壳还不存在（AppShell.start() 才构造），
@@ -2893,7 +2865,7 @@ class OverlayShell(QObject):
             self.tray = None
             return
         tray.activated.connect(
-            lambda reason: self._toggle_pet_visible()
+            lambda reason: self.toggle_pet_visible()
             if reason == QSystemTrayIcon.ActivationReason.DoubleClick
             else None)
         tray.setToolTip("大肥鱼")
@@ -2928,7 +2900,7 @@ class OverlayShell(QObject):
         menu.aboutToShow.connect(self._hide_bubble_for_menu)
         # 弹出前同步逐只勾选态（外部改过 sprite.visible 也能反映）
         menu.aboutToShow.connect(self._sync_tray_pet_visibility)
-        menu.addAction(t("menu.tray.show_hide"), self._toggle_pet_visible)
+        menu.addAction(t("menu.tray.show_hide"), self.toggle_pet_visible)
         menu.addAction(t("menu.tray.back_to_corner"), lambda: self._go_default_corner(self.sprite))
         menu.addSeparator()
         menu.addAction(t("menu.tray.spawn"), self.spawn_pet)
@@ -4599,7 +4571,7 @@ class OverlayShell(QObject):
                               subtitle=self._sticky_subtitle, sticky=True,
                               buttons=self._sticky_buttons)
 
-    def _toggle_pet_visible(self) -> None:
+    def toggle_pet_visible(self) -> None:
         self.set_pet_visible(not self.overlay.isVisible())
 
     def _on_collision_squash(self, event) -> None:

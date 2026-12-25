@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Phase 4.1a overlay 产品壳 offscreen 单测（QT_QPA_PLATFORM=offscreen 可跑）。
 
-覆盖：is_overlay_topology env 契约；OverlayShell 构建期 dpr/bounds/默认右下
+覆盖：OverlayShell 构建期 dpr/bounds/默认右下
 角落位；tick 顺序协议（行为→碰撞→物理，装桩记录调用序）；start/stop 幂等；
 音效预热接线（首次可见前预热一次、开关关闭零调用）；geometryChanged 的 rx/ry
 比例迁移；屏拔除的 overlay 重建与拖拽收尾；会话结束与退出收口；app.py 拓扑
@@ -15,16 +15,14 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import pytest
 from PySide6.QtCore import QObject, QPointF, QRect, QRectF, Signal
 from PySide6.QtWidgets import QApplication
 
-import pet.app as app_mod
 import pet.overlay_shell as overlay_shell_mod
 from pet import click_sound
 from pet.app import AppShell
 from pet.config import Config
-from pet.overlay_shell import OverlayShell, is_overlay_topology
+from pet.overlay_shell import OverlayShell
 
 app = QApplication.instance() or QApplication([])
 
@@ -162,19 +160,6 @@ def _make_shell(screen=None, instance=None):
     return shell, screen, instance
 
 
-# ---------------------------------------------------------------- env flag 契约
-def test_is_overlay_topology_env_contract(monkeypatch):
-    # T5 默认化：默认 overlay；PET_RENDER_TOPOLOGY=legacy 是唯一逃生门
-    monkeypatch.delenv("PET_RENDER_TOPOLOGY", raising=False)
-    assert is_overlay_topology() is True
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "overlay")
-    assert is_overlay_topology() is True
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "legacy")
-    assert is_overlay_topology() is False
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "")
-    assert is_overlay_topology() is True
-
-
 # ---------------------------------------------------------------- 构建期：dpr/bounds/右下角
 def test_shell_wires_dpr_bounds_and_default_corner():
     screen = FakeScreen((0, 0, 1920, 1080), (0, 0, 1920, 1040), dpr=1.5)
@@ -294,12 +279,11 @@ def _warm_spy(monkeypatch, calls, shell=None):
 
 
 def test_start_warms_sound_before_overlay_visible(tmp_path, monkeypatch):
-    """overlay 首次可见前必须预热音效后端（口径 = legacy app.py:535-539）。
+    """overlay 首次可见前必须预热音效后端。
 
     缺这段接线时 overlay 拓扑一次都不预热，本进程第一次发声要付 winmm
     ``waveOutOpen`` 冷启动（实测 159.6ms，落在 GUI 事件循环里：
-    .scratch/arch-ab/CTL-COLL-SOUND-NEW-10-REPORT.md）。参数必须与 legacy
-    同一入口同一来源：真 Config 的 click_sound_pack + config.dir。
+    .scratch/arch-ab/CTL-COLL-SOUND-NEW-10-REPORT.md）。参数来自真 Config 的 click_sound_pack + config.dir。
     """
     pack = {"kind": "builtin", "id": "duck"}
     config = Config(tmp_path)
@@ -316,7 +300,7 @@ def test_start_warms_sound_before_overlay_visible(tmp_path, monkeypatch):
 
 
 def test_start_skips_sound_warm_when_both_switches_off(monkeypatch):
-    """两开关都关：绝不预热（同 legacy 的 OR 闸门），不无谓拉起音频后端。"""
+    """两开关都关：绝不预热，不无谓拉起音频后端。"""
     config = FakeConfig(
         {"click_sound_enabled": False, "collision_sound_enabled": False})
     shell, _, _ = _make_shell(instance=FakeInstance(config))
@@ -501,27 +485,7 @@ def _stub_shell_start(shell, monkeypatch):
     monkeypatch.setattr(AppShell, "_sync_dynamic_island", lambda self: None)
 
 
-def test_app_start_default_path_does_not_touch_overlay_shell(tmp_path, monkeypatch):
-    # legacy 逃生门路径不构造 OverlayShell（默认路径见下方 overlay 用例）
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "legacy")
-    constructed = []
-    monkeypatch.setattr(overlay_shell_mod, "OverlayShell",
-                        lambda *a, **kw: constructed.append((a, kw)))
-    ui_calls = []
-    monkeypatch.setattr(AppShell, "_create_ui_with_character_fallback",
-                        lambda self, cid: ui_calls.append(cid))
-
-    shell = AppShell(app, Config(tmp_path))
-    _stub_shell_start(shell, monkeypatch)
-    shell.start()
-
-    assert constructed == []                           # 默认路径不构造 OverlayShell
-    assert ui_calls == ["shenshen"]                    # 旧路径主窗创建照常
-    assert getattr(shell, "_overlay_shell", None) is None
-
-
-def test_app_start_overlay_topology_takes_overlay_shell(tmp_path, monkeypatch):
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "overlay")
+def test_app_start_builds_the_overlay_shell(tmp_path, monkeypatch):
     created = []
 
     class FakeOverlayShell:
@@ -536,10 +500,6 @@ def test_app_start_overlay_topology_takes_overlay_shell(tmp_path, monkeypatch):
             self.started += 1
 
     monkeypatch.setattr(overlay_shell_mod, "OverlayShell", FakeOverlayShell)
-    ui_calls = []
-    monkeypatch.setattr(AppShell, "_create_ui_with_character_fallback",
-                        lambda self, cid: ui_calls.append(cid))
-
     shell = AppShell(app, Config(tmp_path))
     _stub_shell_start(shell, monkeypatch)
     shell.start()
@@ -549,7 +509,6 @@ def test_app_start_overlay_topology_takes_overlay_shell(tmp_path, monkeypatch):
     assert created[0].instance is shell.instance
     assert created[0].started == 1
     assert shell._overlay_shell is created[0]
-    assert ui_calls == []                              # overlay 路径不建 PetWindow
     # 4.3 后半：D0 常建的共享子系统注入 sprite 世界的壳（扇出目标）
     assert shell._shared is not None
     assert created[0].kwargs["agent_link_manager"] is shell._shared.agent_link
@@ -557,50 +516,6 @@ def test_app_start_overlay_topology_takes_overlay_shell(tmp_path, monkeypatch):
     # 点击自言自语的朗读走同一条音频通道（AppShell 持有，进程内唯一）：
     # overlay 拓扑没有 PetWindow 可注入，落点必须是 sprite 壳
     assert created[0].on_self_talk_speak == shell.speak_self_talk
-
-
-# ---------------------------------------------------------------- D0 门控解绑（T3）
-def test_hub_and_shared_subsystems_are_always_on(tmp_path, monkeypatch):
-    """D0 + 4.4b：hub 常开、共享子系统常建，**不再有任何 spawn flag 门控**。
-
-    契约来源 PHASE4_DESIGN T3/D0：多 sprite/多窗同角色若各建解码链会退化成
-    N 路独立 ffmpeg；共享子系统缺位则是静默缺失。4.4b 起 spawn 开关键已删除，
-    拓扑差异只剩 OverlayShell 与 PetWindow 两条渲染面。
-    """
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "overlay")
-    shell = AppShell(app, Config(tmp_path))
-    try:
-        assert shell._decode_hub.enabled is True       # hub 常开
-        assert shell._shared is not None               # 共享子系统常建
-    finally:
-        shell._shared.stop_all()
-
-
-def test_overlay_topology_hub_respects_shared_decode_off(tmp_path, monkeypatch):
-    """用户级总闸 `experimental_shared_decode` 仍然生效。"""
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "overlay")
-    cfg = Config(tmp_path)
-    cfg.set("experimental_shared_decode", False)
-    shell = AppShell(app, cfg)
-    try:
-        assert shell._decode_hub.enabled is False
-        assert shell._shared is not None               # 两项门控彼此独立
-    finally:
-        shell._shared.stop_all()
-
-
-def test_legacy_topology_also_builds_shared_subsystems(tmp_path, monkeypatch):
-    """4.4b 回归护栏：legacy 拓扑同样常建共享子系统（T6 常开化）。
-
-    hub 的开关收敛为用户级 `experimental_shared_decode`（默认开）。
-    """
-    monkeypatch.delenv("PET_RENDER_TOPOLOGY", raising=False)
-    shell = AppShell(app, Config(tmp_path))
-    try:
-        assert shell._decode_hub.enabled is True
-        assert shell._shared is not None
-    finally:
-        shell._shared.stop_all()
 
 
 # ---------------------------------------------------------------- 边缘探头壳层接线

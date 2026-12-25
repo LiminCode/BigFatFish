@@ -513,90 +513,16 @@ def _shell_with_window(app, tmp_path, win):
     return shell
 
 
-def test_app_shell_on_session_end_freezes_window_and_arms_gate(app, tmp_path):
+def test_app_shell_on_session_end_arms_the_gate(app, tmp_path):
+    """素材库与动画由 ``OverlayShell._on_session_end`` 自己收口（见 test_overlay_shell.py），这里只管进程级闸门。"""
     from pet.app import AppShell
+    from pet.config import Config
 
-    lib = _RecordingLibrary()
-    win = _FakeWindow(lib=lib)
-    shell = _shell_with_window(app, tmp_path, win)
+    shell = AppShell(app, Config(tmp_path), enable_chat=False)
     try:
         shell._on_session_end()
-
-        assert win.shutdowns == 1, "窗口必须收口（停 reader/timer/预热）"
-        assert lib.stops == 1, "素材库里全部已建 clip 必须一并 stop（含圈末驻留的）"
+        shell._on_session_end()
         assert webm_clip_mod.session_ending() is True, "spawn 闸门必须已置位"
-    finally:
-        AppShell._shutdown_live_for_tests()
-
-
-def test_app_shell_session_end_is_idempotent(app, tmp_path):
-    from pet.app import AppShell
-
-    lib = _RecordingLibrary()
-    win = _FakeWindow(lib=lib)
-    shell = _shell_with_window(app, tmp_path, win)
-    try:
-        shell._on_session_end()
-        shell._on_session_end()
-        assert win.shutdowns == 1, "重复会话结束信号只收口一次"
-        assert lib.stops == 1
-    finally:
-        AppShell._shutdown_live_for_tests()
-
-
-def test_app_shell_session_end_survives_window_failure(app, tmp_path):
-    """单窗收口抛异常不得阻断其余窗、素材库收口与闸门置位（关机路径尽力而为）。"""
-    from pet.app import AppShell
-
-    class _BrokenWindow(_FakeWindow):
-        def match_shutdown(self) -> None:
-            super().match_shutdown()
-            raise RuntimeError("半销毁窗口")
-
-    lib = _RecordingLibrary(fail=True)
-    win = _BrokenWindow(lib=lib)
-    shell = _shell_with_window(app, tmp_path, win)
-    try:
-        shell._on_session_end()  # 不得抛出
-
-        assert win.shutdowns == 1
-        assert lib.stops == 1
-        assert webm_clip_mod.session_ending() is True
-    finally:
-        AppShell._shutdown_live_for_tests()
-
-
-def test_app_shell_window_without_library_still_freezes(app, tmp_path):
-    """窗口/素材库缺失（半销毁、未创建）不得阻断会话结束收口。"""
-    from pet.app import AppShell
-
-    win = _FakeWindow(lib=None)
-    shell = _shell_with_window(app, tmp_path, win)
-    try:
-        shell._on_session_end()
-        assert win.shutdowns == 1
-        assert webm_clip_mod.session_ending() is True
-    finally:
-        AppShell._shutdown_live_for_tests()
-
-
-def test_app_shell_about_to_quit_cancels_frameseq_provision(app, tmp_path):
-    """退出收口（aboutToQuit）必须取消在飞的供给线程，不只暂停预热。
-
-    供给线程不是预热线程：``pause_warm`` 管不到它，而它自己派生转换 ffmpeg——
-    退出/关机窗口正是最不该再派生进程的时刻；库随窗口销毁时活线程还会被一起析构
-    （Qt fatal）。与 overlay 的 ``OverlayShell._on_about_to_quit`` 同一收口位置。
-    """
-    from pet.app import AppShell
-
-    lib = _RecordingLibrary()
-    win = _FakeWindow(lib=lib)
-    shell = _shell_with_window(app, tmp_path, win)
-    try:
-        shell._on_about_to_quit()
-
-        assert lib.pauses == 1, "原有行为：退出收口仍暂停预热"
-        assert lib.provision_cancels == 1, "退出收口必须取消在飞供给线程"
     finally:
         AppShell._shutdown_live_for_tests()
 

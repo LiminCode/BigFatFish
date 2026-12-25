@@ -45,7 +45,7 @@ from pet.sprite_throw_egg import (
     create_throw_egg_world,
     touching_boundary,
 )
-from pet.throw_egg import THROW_EGG_AIR_FOLLOW_SPEED, THROW_EGG_RECOVER_SPEED
+from pet.sprite_throw_egg import THROW_EGG_AIR_FOLLOW_SPEED, THROW_EGG_RECOVER_SPEED
 from pet.window_effects import rotated_region_bounds
 
 app = QApplication.instance() or QApplication([])
@@ -218,15 +218,6 @@ def _forward_rotate(point: QPointF, rect: QRect, angle_deg: float) -> QPointF:
     dx, dy = point.x() - center.x(), point.y() - center.y()
     return QPointF(center.x() + dx * math.cos(rad) - dy * math.sin(rad),
                    center.y() + dx * math.sin(rad) + dy * math.cos(rad))
-
-
-# ---------------------------------------------------------------- 阈值单一来源
-def test_thresholds_come_from_the_old_controller_not_copied():
-    """阈值常量必须是 pet.throw_egg 的同一对象（禁止复制数值）。"""
-    from pet import sprite_throw_egg, throw_egg
-
-    assert sprite_throw_egg.THROW_EGG_RECOVER_SPEED is throw_egg.THROW_EGG_RECOVER_SPEED
-    assert sprite_throw_egg.THROW_EGG_AIR_FOLLOW_SPEED is throw_egg.THROW_EGG_AIR_FOLLOW_SPEED
 
 
 # ---------------------------------------------------------------- arm 条件

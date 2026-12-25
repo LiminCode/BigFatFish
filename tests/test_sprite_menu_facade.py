@@ -12,7 +12,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QObject, QPointF, QRect, Qt, Signal
+from PySide6.QtCore import QObject, QPointF, Qt, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
@@ -181,7 +181,6 @@ def test_play_move_once_forces_anim(tmp_path):
 def test_no_move_bucket_goes_to_acts(tmp_path):
     shell, lib = _make_shell(tmp_path)
     try:
-        from collections import deque
         shell.behavior.no_move = True
         shell.behavior.rng = type("R", (), {
             "random": lambda self: 0.99,          # 移动桶

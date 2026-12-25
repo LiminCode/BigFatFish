@@ -953,7 +953,6 @@ class Config:
             "slingshot_enabled": True,  # 弹弓弹射
             "throw_strength": "standard",  # gentle / standard / strong / crazy
             "idle_low_fps_enabled": False,  # 闲置降帧（灰度默认关）：长时间无交互时动画隔帧呈现
-            "idle_low_fps_threshold": 30.0,  # 闲置阈值（秒）：超过该时长无交互且窗口可见才降帧
             "click_show_self_talk": False,  # 点击随机显示自定义自言自语
             "self_talk_speak_enabled": False,  # 点击自言自语同句朗读（复用语音报时音频通道，默认关）
             "self_talk_voice_precache_enabled": False,  # 台词/点击绑定本地语音预缓存（需本机 TTS 服务，默认关）
@@ -971,7 +970,6 @@ class Config:
             "golden_spin_direct": False,  # 点击触发黄金回旋时跳过点击动画，直接回旋并逐圈加速
             "edge_probe_enabled": False,  # 拖到屏幕左右边缘后自动进入探头姿态
             "autostart_wanted": False,  # 用户曾开启过开机自启（用于启动自检：被安全软件清理时提醒）
-            "stream_capture_mode": False,  # 直播捕获兼容模式（Windows：Tool 窗口直播姬/OBS 枚举不到）
             "modern_chat_background": "",  # 聊天窗背景：空=纯色；builtin:* = 内置主题；否则为图片路径
             "modern_chat_background_opacity": 100,
             "modern_chat_card_opacity": 84,
@@ -1008,10 +1006,6 @@ class Config:
             # 退出杀进程、下一次 start() 自然 fresh spawn（把 47→64MB 的 ffmpeg
             # 内部累积周期性清零）。0 = 关闭回收（回退保险）；否则范围 [2, 120]。
             "ffmpeg_recycle_minutes": 10,
-            # 批5.3：同角色共享解码链（进程内帧扇出）开关，默认开。多宠恒为
-            # 进程内多窗/多 sprite（`experimental_single_process_spawn` 键已随
-            # 4.4b 退役删除），关掉即回每窗独立解码。
-            "experimental_shared_decode": True,
             # 设置页进程隔离：默认开 = 设置页拉到独立进程（--settings），关窗即
             # 进程退出，OS 连锅端走首开留下的字体/样式/模块高水位（无卸载 API）；
             # False = 完全回退进程内对话框旧路径（排障/回退保险，不新增控件）。
@@ -1210,12 +1204,10 @@ class Config:
             "slingshot_enabled",
             "throw_strength",
             "idle_low_fps_enabled",
-            "idle_low_fps_threshold",
             "click_show_self_talk",
             "self_talk_speak_enabled",
             "self_talk_voice_precache_enabled",
             "autostart_wanted",
-            "stream_capture_mode",
             "music_sing_enabled",
             "music_sing_grace_seconds",
             "music_lyric_enabled",
@@ -1256,7 +1248,6 @@ class Config:
             "first_frame_cache_max_mb",
             "predict_prewarm_lead_ms",
             "ffmpeg_recycle_minutes",
-            "experimental_shared_decode",
             "settings_process_isolation",
         ):
             if key not in raw:
@@ -1270,7 +1261,6 @@ class Config:
         if "agent_link" in raw:
             self.data["agent_link"] = _merge_agent_link_data(raw["agent_link"])
         self._migrate_click_sound_config(raw)
-        self._migrate_decode_broker_config(raw)
         self._migrate_voice_params(raw)
         self.data["version"] = 4
         self._migrate_plaintext_keys_to_keyring()
@@ -1339,18 +1329,6 @@ class Config:
                 }
             else:
                 self.data["click_sound_pack"] = _default_click_sound_pack()
-
-    def _migrate_decode_broker_config(self, raw: dict) -> None:
-        """批5.3：decode_broker_enabled 退役（shm broker 下线，共享解码改由
-        进程内 DecodeFanoutHub 承担）。迁移语义（docs/settings-and-menu.md 的设置变更门禁）：读旧值
-        → 记一次 info → 忽略（键从 defaults/白名单移除，不再归一/进入 self.data）。"""
-        if getattr(self, "_decode_broker_migrated", False):
-            return
-        if "decode_broker_enabled" in raw:
-            old = raw.get("decode_broker_enabled")
-            logging.getLogger(__name__).info("配置键 decode_broker_enabled 已退役（批5.3 共享解码改为进程内 fan-out），忽略旧值 %r", old)
-            raw.pop("decode_broker_enabled", None)
-        self._decode_broker_migrated = True
 
     @staticmethod
     def _clean_phrase_events(events) -> dict:
@@ -1496,7 +1474,6 @@ class Config:
         # 终审 P1-3：必须用 _bool_or_default——bool("false") is True，字符串
         # 布尔（外部手改配置/旧版导出）会被误开；与其它布尔键同规。
         self.data["idle_low_fps_enabled"] = _bool_or_default(self.data.get("idle_low_fps_enabled"), False)
-        self.data["idle_low_fps_threshold"] = _float_or_default(self.data.get("idle_low_fps_threshold"), 30.0, 1.0, 3600.0)
         # 上游 #60 系统通知开关：同规防字符串布尔误开（bool("false") is True）。
         self.data["system_notifications_enabled"] = _bool_or_default(self.data.get("system_notifications_enabled"), True)
         # 待办提醒：开关同规防字符串布尔误开；提前量钳到 [0, 60] 分钟（0=不提前）。
@@ -1573,8 +1550,6 @@ class Config:
         # [2, 120]（默认 10）。
         _ffr = _float_or_default(self.data.get("ffmpeg_recycle_minutes"), 10, 0, 120)
         self.data["ffmpeg_recycle_minutes"] = 0 if _ffr <= 0 else int(max(2.0, _ffr))
-        # 批5.3 共享解码链开关：同规防字符串布尔误开（默认开）。
-        self.data["experimental_shared_decode"] = _bool_or_default(self.data.get("experimental_shared_decode"), True)
         # 设置页进程隔离：同规防字符串布尔误开；默认开（关掉 = 回退进程内设置页）。
         self.data["settings_process_isolation"] = _bool_or_default(self.data.get("settings_process_isolation"), True)
         self.data.update(_clean_collision_data(self.data))
@@ -1674,7 +1649,6 @@ class Config:
             "throw_strength",
             "agent_link",
             "idle_low_fps_enabled",
-            "idle_low_fps_threshold",
             "media_prewarm",
             "first_frame_cache_max_mb",
             "predict_prewarm_lead_ms",

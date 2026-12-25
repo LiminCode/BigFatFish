@@ -30,66 +30,18 @@ def _make_shell(tmp_path: Path, **island_cfg) -> AppShell:
     shell = AppShell.__new__(AppShell)
     shell.config = cfg
     shell.island = None
-    shell.island_collision = None
     shell.instance = None
-    shell._instances = []
+    shell._overlay_shell = None
     return shell
 
 
 def _teardown_shell(shell) -> None:
-    try:
-        body = getattr(shell, "island_collision", None)
-        if body is not None:
-            body.stop()
-    finally:
-        island = getattr(shell, "island", None)
-        if island is not None:
-            island.hide()
-            island.deleteLater()
-        ChatService.unregister_global_finished(shell._on_global_chat_finished)
-        # 4.4b：collision_ipc 会话已随退役层删除，无需再收口
-        QApplication.processEvents()
-
-
-def test_shell_creates_island_and_local_collision_body(tmp_path):
-    """接线全景：岛创建、本进程碰撞体启动、几何/可见性回调接好。"""
-    app = _qapp()
-    shell = _make_shell(tmp_path)
-    try:
-        shell._sync_dynamic_island()
-        island = shell.island
-        body = shell.island_collision
-        assert island is not None and island.isVisible()
-        assert body is not None and body._running is True
-        # 几何变化钩子与可见性回调都指向碰撞体
-        assert island.on_geometry_changed == body.submit
-        assert island.on_pet_visibility_changed == body.set_own_pet_visible
-        # pets_provider 返回本进程全部肥鱼窗口（无窗时为空）
-        assert body._pets_provider() == []
-    finally:
-        _teardown_shell(shell)
-        app.processEvents()
-
-
-def test_collision_body_restart_after_disable(tmp_path):
-    """关→开果冻墙：本地碰撞体停/开都干净（无定时器、无 IPC session 语义）。"""
-    app = _qapp()
-    shell = _make_shell(tmp_path)
-    try:
-        shell._sync_dynamic_island()
-        body = shell.island_collision
-        # 关掉碰撞（设置里关果冻墙）
-        cfg = dict(shell.config.get("dynamic_island"))
-        cfg["collision_enabled"] = False
-        shell._sync_island_collision(cfg)
-        assert body._running is False
-        # 再打开 → 重新运行
-        cfg["collision_enabled"] = True
-        shell._sync_island_collision(cfg)
-        assert body._running is True
-    finally:
-        _teardown_shell(shell)
-        app.processEvents()
+    island = getattr(shell, "island", None)
+    if island is not None:
+        island.hide()
+        island.deleteLater()
+    ChatService.unregister_global_finished(shell._on_global_chat_finished)
+    QApplication.processEvents()
 
 
 def test_island_survives_no_chat_packaging_variant(tmp_path, monkeypatch):
@@ -109,16 +61,15 @@ def test_island_survives_no_chat_packaging_variant(tmp_path, monkeypatch):
 
 def test_toggle_pet_from_island_routes_to_overlay_shell():
     """GPT 审查阻断：overlay 拓扑 instances[].win 恒为 None，岛单击显隐
-    必须路由到 OverlayShell._toggle_pet_visible（否则岛永远调不动肥鱼）。"""
+    必须路由到 OverlayShell.toggle_pet_visible（否则岛永远调不动肥鱼）。"""
     shell = AppShell.__new__(AppShell)
     calls: list = []
 
     class _OverlayShell:
-        def _toggle_pet_visible(self):
+        def toggle_pet_visible(self):
             calls.append(1)
 
     shell._overlay_shell = _OverlayShell()
-    shell._instances = []  # overlay 拓扑：win 全 None，旧路径必静默失效
     shell.island = None
     AppShell._toggle_pet_from_island(shell)
     assert calls == [1]
@@ -142,7 +93,6 @@ def test_show_pets_from_island_chat_routes_to_overlay_shell():
             self.marked.append(visible)
 
     shell._overlay_shell = _OverlayShell()
-    shell._instances = []  # overlay 拓扑：win 全 None
     shell.island = _Island()
     shell.island_chat = None
     AppShell._show_pets_from_island_chat(shell)
@@ -159,7 +109,6 @@ def test_aggregate_pet_visible_reads_overlay_window():
     overlay = types.SimpleNamespace(
         overlay=types.SimpleNamespace(isVisible=lambda: True))
     shell._overlay_shell = overlay
-    shell._instances = []
     assert AppShell._aggregate_pet_visible(shell) is True
     overlay.overlay = types.SimpleNamespace(isVisible=lambda: False)
     assert AppShell._aggregate_pet_visible(shell) is False
@@ -202,9 +151,8 @@ def _make_overlay_shell(tmp_path, **island_cfg):
     shell = AppShell.__new__(AppShell)
     shell.config = cfg
     shell.island = None
-    shell.island_collision = None
     shell.instance = None
-    shell._instances = []
+    shell._overlay_shell = None
     host = _IslandOverlayHost()
     shell._overlay_shell = host
     return shell, host
@@ -463,8 +411,7 @@ def test_island_shows_the_api_key_verdict(tmp_path, monkeypatch):
         assert (shell.island._api_state, shell.island.toolTip()) == ("bad", "认证失败")
 
         # 肥鱼在场（不走「肥鱼隐藏 → 岛上弹回复预览」那条支线）
-        shell._overlay_shell = None
-        shell._instances = [SimpleNamespace(win=SimpleNamespace(isVisible=lambda: True))]
+        shell._overlay_shell = SimpleNamespace(overlay=SimpleNamespace(isVisible=lambda: True), attach_island=lambda i: None)
         shell._on_global_chat_finished("你好")
         assert shell.island._api_state == "ok"
 
@@ -560,18 +507,6 @@ def test_island_chat_button_falls_back_to_the_full_chat_window(tmp_path):
     shell._open_chat_from_island()
 
     assert shell.instance.full_chat_calls == 1
-
-
-def test_island_chat_button_keeps_the_legacy_route_without_an_overlay(tmp_path):
-    _qapp()
-    shell = _make_shell(tmp_path)
-    shell.instance = _FakeInstanceForChat()
-    shell.instance.win = object()
-    shell._instances = [shell.instance]
-
-    shell._open_chat_from_island()
-
-    assert shell.instance.quick_chat_calls == 1
 
 
 def test_island_reprobes_when_the_settings_process_saves_a_new_service(tmp_path, monkeypatch):

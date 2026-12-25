@@ -185,18 +185,6 @@ _IDLE_TAIL_GRACE_S = 0.5
 #: 圈末同样只差 2-4 帧，没有按缺口放大的理由。
 
 
-def _sing_anim_name() -> str:
-    """唱歌动画名（与旧架构同源常量，杜绝第二套字符串）。
-
-    惰性 import：``overlay_shell._sing_anim`` / ``window_alerts.check_music_sing``
-    都是 ``from .window import SING_ANIM`` 这一既定依赖面（本模块不 import
-    window，只在 ``sing_continue_provider`` 真被接线时才付一次模块查找——未开
-    音乐唱歌的进程不多付 ``pet.window`` 的导入）。
-    """
-    from .window import SING_ANIM
-    return SING_ANIM
-
-
 class _SpriteState:
     """单个 sprite 的行为状态（控制器私有，不落在 sprite 上）。"""
 
@@ -1265,7 +1253,7 @@ class BehaviorController:
         if provider is None:
             return False
         try:
-            if st.anim != _sing_anim_name() or not provider():
+            if st.anim != catalog.SING_ANIM or not provider():
                 return False
         except Exception:
             return False

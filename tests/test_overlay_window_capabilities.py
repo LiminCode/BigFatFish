@@ -326,9 +326,9 @@ def test_runtime_marker_lifecycle(tmp_path):
 def test_tray_toggle_visibility(tmp_path):
     shell = _make_shell(tmp_path)
     shell.overlay.show()
-    shell._toggle_pet_visible()
+    shell.toggle_pet_visible()
     assert not shell.overlay.isVisible()
-    shell._toggle_pet_visible()
+    shell.toggle_pet_visible()
     assert shell.overlay.isVisible()
     shell.overlay.close()
     shell._delete_runtime_marker()

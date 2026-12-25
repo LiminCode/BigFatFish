@@ -1,34 +1,16 @@
 # -*- coding: utf-8 -*-
-"""overlay 右键菜单 parity：模板感知 + legacy 清单一项不缺（机器比对）。
+"""肥鱼右键菜单：旧版 / 新版两个模板、聊天门、点击路由、关菜单后派发。
 
-比对基准是**真实 PetWindow**：构造一个 PetWindow，按 ``app.py::_wire_window``
-的原样接线（聊天/余额/看屏/待办/报时/生小肥鱼…）注入回调，再用**同一个
-建造器**（``build_legacy_menu`` / ``build_modern_menu``）在同一份 Config、同一
-平台上建菜单；overlay 侧用 ``build_sprite_full_menu`` 按 ``context_menu_template``
-建。断言 overlay 树**逐项包含**基准树（同一父路径、兄弟顺序保持），且多出来的
-条目只允许 overlay 特有项。
-
-基准用真 PetWindow 而不是替身，正是为了防"两边都少同一项"的自证：基准里
-出现什么，由 legacy 建造器 + 真实窗口面决定；facade 缺任何一面都会在这里红。
-
-覆盖：
-1. legacy 模板 ≡ build_legacy_menu(PetWindow)（条件显示项对齐：聊天门/win32 门）；
-2. modern 模板 ≡ build_modern_menu(PetWindow)（注册表 + 用户编排 + 图标分组）；
-3. 显式清单：用户点名的缺失条目（AI 对话/黄金回旋/
-   边缘探头/大小/DeepSeek Harness/打开网页版 DeepSeek/Agent 联动/
-   切换菜单模板）逐项在树里；
-4. 无聊天变体：聊天门条目在两侧一起消失；
-5. （「音乐」子菜单 2026-10-13 已从右键菜单下线，见 test_menu_music_entries_removed）；
-6. 点击路由：每项落到与 legacy 窗侧同一服务方法（等价性见 sprite_menu_facade
-   的方法 docstring）；
-7. close_on_trigger 命令在菜单关闭后必须派发（overlay 此前整类静默失效）。
+1. 两个模板各自的条目与层级；
+2. 无聊天构建：聊天门条目一起消失；
+3. 点击路由：每项落到对应的服务方法；
+4. ``close_on_trigger`` 命令在菜单关闭后必须派发。
 
 纪律：offscreen；同步直调，不 sleep 赌时序。
 """
 from __future__ import annotations
 
 import os
-import sys
 import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -36,42 +18,17 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication
 
-import tests.test_context_menu_lifecycle as lc
 import tests.test_overlay_window_capabilities as cap
 import tests.test_sprite_menu_facade as fac
 from pet.catalog import CANVAS_W, SCALE_STEPS
 from pet.config import Config
-from pet.context_menu import load_menu_template
-from pet.context_menus import build_legacy_menu, build_modern_menu
 from pet.overlay_shell import OverlayShell
 from pet.pet_sprite import PetSprite
 from pet.sprite_menu_facade import SpriteMenuFacade, build_sprite_full_menu
 
 app = QApplication.instance() or QApplication([])
 
-# 素材池：两侧同源（分类逻辑不是本测试对象；内容一致才能比较动画分类子树）
-POOLS = {
-    "idles": ["idle1"],
-    "turns": ["turn1"],
-    "moves": ["walk"],
-    "clicks": ["click1"],
-    "acts": ["act1"],
-}
-
-# overlay 特有的额外条目（仅这几项允许出现在基准之外）。
-# 「每个会话一只小鱼」：会话小鱼是 overlay 的多 sprite 能力，PetWindow 一窗一宠
-# 做不了（且已冻结为只修崩溃），所以该开关与它的「会话小鱼上限」只在 overlay 菜单里出现。
-# 「护驾」同理：把所有小肥鱼叫到主肥鱼身边，需要同一进程里的多只 sprite。
-# 「记录最近的对话」：灵动岛卡片里的那个列表由 overlay 壳的历史服务供数。
-# 「会话小鱼设置…」：上限 / 保留天数 / 配色 / 字号 / 桂冠 / 行数 2026-11-19 起在配置全景里改，这一条只是跳过去。
-ALLOWED_EXTRAS = frozenset({"退出这只", "肥鱼设置", "隐藏肥鱼", "每个会话一只小鱼", "护驾", "列队",
-                            "记录最近的对话", "会话小鱼设置…",
-                            # 「VS Code 工作区」：条目来自壳的门面回调，旧 PetWindow 没有
-                            "VS Code 工作区",
-                            # 「会话记忆蒸馏」：独立流程页，控制器挂在 overlay 壳上（2026-10-30）
-                            "会话记忆蒸馏"})
-
-# 用户点名的缺失条目（legacy 清单 → overlay 菜单必须逐项存在）
+# 旧版模板里必须有的条目
 REQUIRED_LABELS = (
     "AI 对话",
     "黄金回旋",
@@ -141,15 +98,6 @@ class _StubInstance(cap.CapInstance):
         return fac.RichLibrary()
 
 
-class _RefLibrary(lc.FakeLibrary):
-    """基准 PetWindow 的素材库（真 PetWindow 构造要求 names()）。"""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._clips["act1"] = lc.FakeClip()
-        self.character_id = ""
-
-
 class _NoChatInstance(_StubInstance):
     def __init__(self, config) -> None:
         super().__init__(config, chat=False)
@@ -167,73 +115,6 @@ def _make_overlay(tmp_path, *, template, chat=True, values=None):
         app, instance, screen=screen,
         sprite_factory=lambda lib, pos, scale: PetSprite(lib, pos=pos, scale=scale))
     return shell, instance, config
-
-
-def _reference_window(config, *, chat=True):
-    """真实 PetWindow + app.py 同款接线（``_wire_window`` 的逐点对照）。"""
-    win = lc.PetWindow(_RefLibrary(), config)
-    for key, pool in POOLS.items():
-        setattr(win, key, list(pool))
-    win.on_open_chat = (lambda: None) if chat else None
-    win.on_open_chat_settings = (lambda: None) if chat else None
-    win.on_show_balance = (lambda parent=None: None) if chat else None
-    win.on_open_modern_settings = lambda: None
-    win.on_open_legacy_settings = None          # app.py:457 恒注入 None
-    win.on_spawn_pet = lambda: None
-    win.on_clear_spawned_pets = lambda: None
-    win.on_open_todo_panel = lambda: None
-    win.on_open_config_panorama = lambda: None
-    win.on_voice_chime_now = lambda text="": None
-    win.on_toggle_voice_chime = lambda: None
-    win.on_switch_character = lambda character_id: None
-    return win
-
-
-def _reference_menu(win, config, template_id):
-    from PySide6.QtWidgets import QMenu
-
-    menu = QMenu()
-    template = load_menu_template(template_id)
-    if template_id == "legacy":
-        build_legacy_menu(menu, win, template)
-    else:
-        build_modern_menu(menu, win, template)
-    return menu
-
-
-# ---------------------------------------------------------------- 树比对
-def _children(container):
-    items = []
-    for action in container.actions():
-        if action.isSeparator():
-            continue
-        items.append((action.text(), action.menu()))
-    return items
-
-
-def _assert_reference_contained(overlay, reference, path=(), allowed=ALLOWED_EXTRAS):
-    """基准树逐项包含在 overlay 树里（同父路径 + 兄弟顺序保持），额外项受限。"""
-    ref_items = _children(reference)
-    ov_items = _children(overlay)
-    ov_texts = [text for text, _ in ov_items]
-    cursor = 0
-    for text, ref_sub in ref_items:
-        found = None
-        for index in range(cursor, len(ov_texts)):
-            if ov_texts[index] == text:
-                found = index
-                break
-        assert found is not None, (
-            f"overlay 菜单缺项 {path + (text,)}；同级实际 = {ov_texts[cursor:]}")
-        if ref_sub is not None:
-            ov_sub = ov_items[found][1]
-            assert ov_sub is not None, f"{path + (text,)} 在 overlay 侧不是子菜单"
-            _assert_reference_contained(
-                ov_sub, ref_sub, path + (text,), allowed)
-        cursor = found + 1
-    ref_texts = {text for text, _ in ref_items}
-    extras = [text for text in ov_texts if text not in ref_texts]
-    assert set(extras) <= set(allowed), f"{path} 出现未预期条目：{extras}"
 
 
 def _find(container, label: str):
@@ -257,34 +138,6 @@ def _flatten(container, path=()):
 
 def _all_labels(container):
     return {path[-1] for path in _flatten(container)}
-
-
-# ---------------------------------------------------------------- 1/2. 模板 parity
-def test_legacy_template_tree_matches_reference_petwindow(tmp_path):
-    shell, _instance, config = _make_overlay(tmp_path, template="legacy")
-    win = _reference_window(config)
-    try:
-        reference = _reference_menu(win, config, "legacy")
-        overlay = build_sprite_full_menu(shell)
-        _assert_reference_contained(overlay, reference)
-    finally:
-        win.close()
-        shell._delete_runtime_marker()
-
-
-def test_modern_template_tree_matches_reference_petwindow(tmp_path):
-    shell, _instance, config = _make_overlay(tmp_path, template="modern")
-    win = _reference_window(config)
-    try:
-        reference = _reference_menu(win, config, "modern")
-        overlay = build_sprite_full_menu(shell)
-        _assert_reference_contained(overlay, reference)
-        # 现代布局确实生效：分组子菜单 + 样式标记（不是被 legacy 布局冒充）
-        assert "肥鱼控制" in _all_labels(overlay)
-        assert overlay.property("menuStyle") == "modern"
-    finally:
-        win.close()
-        shell._delete_runtime_marker()
 
 
 def test_legacy_template_is_flat_and_modern_is_grouped(tmp_path):
@@ -336,18 +189,10 @@ def test_modern_template_exposes_same_capabilities(tmp_path):
 
 # ---------------------------------------------------------------- 4. 聊天门
 def test_chat_gated_entries_follow_chat_availability(tmp_path):
-    shell, _instance, config = _make_overlay(tmp_path, template="legacy", chat=False)
-    win = _reference_window(config, chat=False)
+    shell, _instance, _config = _make_overlay(tmp_path, template="legacy", chat=False)
     try:
-        reference = _reference_menu(win, config, "legacy")
-        overlay = build_sprite_full_menu(shell)
-        _assert_reference_contained(overlay, reference)
-        labels = _all_labels(overlay)
-        assert "AI 对话" not in labels and "AI 设置" not in labels
-        # 与基准逐点一致：基准也不含这些
-        assert set(CHAT_GATED_LABELS).isdisjoint(_all_labels(reference))
+        assert set(CHAT_GATED_LABELS).isdisjoint(_all_labels(build_sprite_full_menu(shell)))
     finally:
-        win.close()
         shell._delete_runtime_marker()
 
 

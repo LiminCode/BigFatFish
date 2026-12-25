@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -15,7 +14,6 @@ from PySide6.QtWidgets import QApplication
 
 from pet import i18n
 from pet import personal_briefing as pb
-from pet import personal_vault as pv
 from pet.panorama import actions, reports
 from pet.personal_ui import ALERT_ID, PersonalController
 from tests.test_personal_ui import _Fakes, _Host, _service

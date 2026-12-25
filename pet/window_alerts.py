@@ -1,12 +1,10 @@
-"""Alert queue / bubble-suppression / self-talk helpers (host-based).
+"""提醒队列、气泡抑制、自言自语、音乐唱歌的 host 形函数。
 
-PetWindow retains thin compatibility methods passing itself as host, so
-existing callers, signal connections and test patches (including unbound
-``PetWindow.show_alert(pet, ...)`` calls) keep working unchanged.
+第一个参数 ``host`` 是 ``OverlayShell``，或它的某一面（子宠的自言自语宿主 ``_SpriteSelfTalkHost``、
+``agent_link_shared.PetHostProxy``）。
 
-气泡门禁只走 :func:`bubble_blocked`：安装位（设置页抑制位 ``_bubble_suppressed``）
-与飞行位（壳按 sprite 判定的飞行集合）由 host 自己给，本模块不再各处现读
-``_bubble_suppressed``——两套守卫并存就是「飞行期漏气泡」的成因。
+气泡门禁只走 :func:`bubble_blocked`：设置页抑制位 ``_bubble_suppressed`` 与飞行位（按 sprite 判定）由 host
+自己给，本模块不各处现读 ``_bubble_suppressed``——两套守卫并存就是「飞行期漏气泡」的成因。
 """
 
 from __future__ import annotations
@@ -20,7 +18,7 @@ from PySide6.QtCore import QTimer
 
 from . import catalog
 from . import shuffle_bag
-from . import window_placement
+from .config import DEFAULT_SELF_TALK_TEXTS
 
 # 确认"音乐真的停了"所需的持续静音时长（秒）。歌曲的前奏/间奏/轻声段会让
 # 音频峰值瞬时跌到阈值下，太小会导致唱歌状态反复退出。
@@ -42,8 +40,8 @@ def bubble_blocked(host, sprite=None) -> bool:
     """统一气泡门禁：设置页抑制期 **或** 该 sprite 正在飞行。
 
     host 自带 ``_bubble_blocked``（overlay 壳按 sprite 判定，见
-    ``overlay_shell.OverlayShell._bubble_blocked``）时以它为准；PetWindow 没有
-    sprite 级飞行态，退回既有的 ``_bubble_suppressed`` 契约（行为逐字不变）。
+    ``overlay_shell.OverlayShell._bubble_blocked``）时以它为准，
+    没有的（测试替身）只看 ``_bubble_suppressed``。
 
     ``sprite=None`` = host 的默认宠（壳 = 主 sprite）。调用方一律走这个函数，
     绝不各写一份 ``getattr(host, "_bubble_suppressed")``——那样飞行期就漏出
@@ -61,7 +59,7 @@ def sprite_in_flight(host, sprite=None) -> bool:
     只有需要区分两种抑制的调用方才用它：飞行期是瞬时的（鱼飞几秒），上屏
     推迟到落地即可；设置页抑制期是长时的用户意图，语音报时在这期间
     仍按既有语义退到气泡位直写展示（见 ``voice_chime_service._bubble``）。
-    无该接口的 host（PetWindow / 测试替身）恒 False。
+    无该接口的 host（测试替身）恒 False。
     """
     checker = getattr(host, "_sprite_in_flight", None)
     if callable(checker):
@@ -101,7 +99,7 @@ def restore_after_suppression(host) -> None:
         if current.get("sticky"):
             if bubble is not None:
                 bubble.show_text(
-                    current["text"], window_placement.bubble_anchor_rect(host), 0,
+                    current["text"], host.visible_content_rect(), 0,
                     pet_scale=host.scale, subtitle=current.get("subtitle", ""),
                     sticky=True, buttons=current.get("buttons"),
                 )
@@ -112,7 +110,7 @@ def restore_after_suppression(host) -> None:
             # 后续提醒全部被吞（队列死锁）。按原时长重挂，超时后走正常
             # hidden → 清除 → 推进闭环。
             bubble.show_text(
-                current["text"], window_placement.bubble_anchor_rect(host),
+                current["text"], host.visible_content_rect(),
                 current.get("duration_ms") or 6000,
                 pet_scale=host.scale, subtitle=current.get("subtitle", ""),
             )
@@ -207,7 +205,7 @@ def show_alert(host, text: str, *, subtitle: str = "", duration_ms: int = 0,
             host._sticky_buttons = item["buttons"]
             if item["sticky"]:
                 host._speech_bubble.show_text(
-                    item["text"], window_placement.bubble_anchor_rect(host), 0,
+                    item["text"], host.visible_content_rect(), 0,
                     pet_scale=host.scale, subtitle=item["subtitle"],
                     sticky=True, buttons=item["buttons"],
                 )
@@ -278,14 +276,14 @@ def pump_alerts(host) -> None:
         host._sticky_subtitle = item.get("subtitle", "")
         host._sticky_buttons = item.get("buttons")
         host._speech_bubble.show_text(
-            item["text"], window_placement.bubble_anchor_rect(host), 0,
+            item["text"], host.visible_content_rect(), 0,
             pet_scale=host.scale, subtitle=item.get("subtitle", ""),
             sticky=True, buttons=item.get("buttons"),
         )
     else:
         duration_ms = item.get("duration_ms") or 6000
         host._speech_bubble.show_text(
-            item["text"], window_placement.bubble_anchor_rect(host), duration_ms,
+            item["text"], host.visible_content_rect(), duration_ms,
             pet_scale=host.scale, subtitle=item.get("subtitle", ""),
         )
 
@@ -319,7 +317,6 @@ def on_speech_bubble_hidden(host) -> None:
 
     sticky 恢复防抖：同一 sticky 内容在 300ms 内不重复 show_text，
     避免「审批被盖→恢复→再盖→再恢复」的卡顿循环。"""
-    from .window import time as _window_time  # 兼容 seam：与 HEAD 同读 pet.window.time
     if not host.isVisible() or bubble_blocked(host):
         # 飞行期同样在这里截断：气泡是壳在起飞边沿主动收的，不能让它顺着
         # hidden 链路推进队列（否则飞行中会接着弹下一条）。_alert_current 原样
@@ -329,12 +326,12 @@ def on_speech_bubble_hidden(host) -> None:
     if cur is not None:
         if cur.get("sticky"):
             # 防抖：同一 sticky 内容在 300ms 内不重复恢复
-            now = _window_time.monotonic()
+            now = time.monotonic()
             if abs(now - getattr(host, "_last_sticky_restore", 0.0)) < 0.3:
                 return
             host._last_sticky_restore = now
             host._speech_bubble.show_text(
-                cur["text"], window_placement.bubble_anchor_rect(host), 0,
+                cur["text"], host.visible_content_rect(), 0,
                 pet_scale=host.scale, subtitle=cur.get("subtitle", ""),
                 sticky=True, buttons=cur.get("buttons"),
             )
@@ -346,14 +343,13 @@ def on_speech_bubble_hidden(host) -> None:
     # 旧路径兼容：sticky 审批气泡（不经队列）被盖掉后恢复
     if host._sticky_bubble_active and host._sticky_text:
         host._speech_bubble.show_text(
-            host._sticky_text, window_placement.bubble_anchor_rect(host), 0,
+            host._sticky_text, host.visible_content_rect(), 0,
             pet_scale=host.scale, subtitle=host._sticky_subtitle, sticky=True,
             buttons=host._sticky_buttons,
         )
 
 
 def read_self_talk_texts(value) -> list[str]:
-    from .window import DEFAULT_SELF_TALK_TEXTS
     if not isinstance(value, list):
         return list(DEFAULT_SELF_TALK_TEXTS)
     texts = []
@@ -362,21 +358,6 @@ def read_self_talk_texts(value) -> list[str]:
         if text and text not in texts:
             texts.append(text)
     return texts or list(DEFAULT_SELF_TALK_TEXTS)
-
-
-def expression_style_text(host, text: str) -> str:
-    from .window import DEFAULT_SELF_TALK_TEXTS
-    """Apply the shared expression style only to built-in host-talk text."""
-    if text not in DEFAULT_SELF_TALK_TEXTS:
-        return text
-    mode = str(host.cfg.get("dialogue_mode", "legacy") or "legacy")
-    from .persona_phrases import PhrasePicker
-    picker = getattr(host, "_expression_picker", None)
-    if picker is None:
-        picker = host._expression_picker = PhrasePicker()
-    if mode == "custom":
-        return picker.custom(host.cfg.get("dialogue_phrases", {}), "thinking", text)
-    return picker.get(mode, "thinking", text)
 
 
 def schedule_self_talk(host, *, after_display: bool = False) -> None:
@@ -389,19 +370,6 @@ def schedule_self_talk(host, *, after_display: bool = False) -> None:
     if after_display:
         delay += host._self_talk_duration_seconds
     host._self_talk_timer.start(max(1000, int(round(delay * 1000))))
-
-
-def show_self_talk_text(host, text: str) -> bool:
-    from .window import _set_speech_bubble_interactive
-    if bubble_blocked(host):
-        return False
-    duration_ms = int(round(host._self_talk_duration_seconds * 1000))
-    anchor = window_placement.bubble_anchor_rect(host)
-    _set_speech_bubble_interactive(host)
-    host._speech_bubble.show_text(
-        text, anchor, duration_ms, pet_scale=host.scale
-    )
-    return True
 
 
 DEFAULT_IMAGE_CHANCE = 30  # 与 config.py 的 DEFAULT_SELF_TALK_IMAGE_CHANCE 保持一致
@@ -467,52 +435,6 @@ def fallback_self_talk_text(texts, images, image):
     return shuffle_bag.draw(shuffle_bag.SELF_TALK_TEXT, clean_texts)
 
 
-def show_random_self_talk(host) -> bool:
-    from .window import _set_speech_bubble_interactive
-    if bubble_blocked(host):
-        return False
-
-    # 审批等一直挂着的气泡优先，自言自语不覆盖
-    if getattr(host, "_sticky_bubble_active", False) or getattr(host, "_alert_current", None) is not None:
-        return False
-
-    # 惰性剔除运行期间被删除的图片
-    live_images = [
-        path for path in host._self_talk_images
-        if path.is_file()
-    ]
-    if len(live_images) != len(host._self_talk_images):
-        host._self_talk_images = live_images
-
-    picked = pick_self_talk_choice(
-        host._self_talk_texts, live_images, self_talk_image_chance(host)
-    )
-    if picked is None:
-        return False
-
-    kind, value = picked
-    duration_ms = int(
-        round(host._self_talk_duration_seconds * 1000)
-    )
-    anchor = window_placement.bubble_anchor_rect(host)
-
-    _set_speech_bubble_interactive(host)
-
-    if kind == "image":
-        # 图片气泡没有可朗读的文本：显式记 None，点击路径据此保持安静。
-        host._last_self_talk_text = None
-        return host._speech_bubble.show_image(
-            value,
-            anchor,
-            duration_ms,
-            pet_scale=host.scale,
-            image_scale=host._self_talk_image_scale,
-        )
-
-    host._last_self_talk_text = value
-    return host._show_self_talk_text(value)
-
-
 def self_talk_speak_enabled(host) -> bool:
     """点击自言自语是否朗读（缺配置或配置损坏时按默认关闭，与 config.py 一致）。"""
     cfg = getattr(host, "cfg", None)
@@ -566,8 +488,7 @@ def show_click_self_talk(host, click_name: str) -> bool:
 
 
 def on_self_talk_timeout(host) -> None:
-    from .window import time as _window_time  # 兼容 seam：与 HEAD 同读 pet.window.time
-    if _window_time.monotonic() < host._bubble_busy_until:
+    if time.monotonic() < host._bubble_busy_until:
         # 重要气泡占用中：本次自言自语跳过，重新排队下一次
         host._schedule_self_talk()
         return
@@ -589,7 +510,7 @@ def start_music_sing_polling(host) -> None:
 def _push_browser_media_setting(host, music_detect) -> None:
     """把「浏览器媒体会话参与歌词」开关推给 ``music_detect``。
 
-    宿主（PetWindow / OverlayShell）是唯一持有 cfg 的一层，music_detect 不引
+    宿主（OverlayShell）是唯一持有 cfg 的一层，music_detect 不引
     配置模块；每拍读一次而不是初始化一次，避免多一份会过期的副本。没有 cfg
     的最小宿主保持 music_detect 当前值（默认关）。
     """
@@ -621,7 +542,6 @@ def check_music_sing(host) -> None:
     绕过桩直接读到真实 SMTC（本机开着浏览器视频时用例就红），也把否决规则拆成
     两处。规则只留在 ``music_detect`` 一处。
     """
-    from .window import SING_ANIM
     if not host.isVisible():
         return
     if not host._music_sing_enabled:
@@ -638,7 +558,6 @@ def check_music_sing(host) -> None:
     _push_browser_media_setting(host, music_detect)
     playing = music_detect.is_music_playing()
     if host._music_sing_active:
-        # 静音起点用 getattr 兜底读取：window.py 的行数预算已满，不新增字段。
         silent_since = getattr(host, "_music_sing_silent_since", None)
         if playing:
             # 还有声音：刷新静音计时，保持唱歌。
@@ -658,7 +577,7 @@ def check_music_sing(host) -> None:
     if playing:
         host._music_sing_active = True
         host._music_sing_silent_since = None
-        host._switch(SING_ANIM)
+        host._switch(catalog.SING_ANIM)
 
 
 def music_sing_grace_seconds(host) -> float:

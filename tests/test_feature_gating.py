@@ -8,9 +8,6 @@ from __future__ import annotations
 from PySide6.QtWidgets import QApplication
 
 from pet.config import Config
-from pet.window import PetWindow
-
-
 def _qapp() -> QApplication:
     return QApplication.instance() or QApplication([])
 
@@ -49,10 +46,6 @@ def test_petapp_enabled_default_services_still_constructed(tmp_path):
     app = _qapp()
     shell = AppShell(app, Config(tmp_path), enable_chat=False)
     assert shell.todo_service is not None
-    # 4.4a：碰撞 IPC 会话已随多进程多宠退役层停用（多宠碰撞归 sprite 世界）；
-    # 共享解码 hub 仍为进程级（默认 enabled 取决于 flag/拓扑）。
-    assert not hasattr(shell.instance, "collision_ipc")
-    assert shell._decode_hub is not None
 
 
 def test_petapp_start_disabled_services_stay_stopped(tmp_path, monkeypatch):
@@ -67,77 +60,3 @@ def test_petapp_start_disabled_services_stay_stopped(tmp_path, monkeypatch):
     shell.instance._apply_spawn_offset = lambda: None
     shell.start()
     assert shell.todo_service is None
-
-
-def test_petwindow_disabled_optional_services_not_constructed(tmp_path):
-    from tests.pet_window_fakes import FakeLibrary
-
-    app = _qapp()
-    cfg = _disabled_config(tmp_path)
-    win = PetWindow(FakeLibrary(), cfg)
-    try:
-        assert win.agent_link_manager is None
-    finally:
-        win.close()
-        app.processEvents()
-
-
-def test_petwindow_lazy_ensure_creates_optional_services(tmp_path):
-    from tests.pet_window_fakes import FakeLibrary
-
-    app = _qapp()
-    cfg = _disabled_config(tmp_path)
-    win = PetWindow(FakeLibrary(), cfg)
-    try:
-        assert win.agent_link_manager is None
-        assert win._ensure_agent_link_manager() is not None
-    finally:
-        win.close()
-        app.processEvents()
-
-
-def test_petwindow_startup_applies_configured_optional_services(tmp_path):
-    """开机即按配置装配可选服务（不触碰任何菜单/设置对话框）。
-
-    回归：监视器实例由 AgentLinkManager.__init__ 装配，但真正启动靠
-    apply_config()；构造末尾若只调 _install_effect_services()，配置里
-    已开启的 Agent 联动（含 custom_agents 通道）与主动识屏要等用户展开
-    「Agent 联动」菜单或开关一次设置对话框才会启动。
-    """
-    from tests.pet_window_fakes import FakeLibrary
-
-    app = _qapp()
-    cfg = _disabled_config(tmp_path)
-    cfg.set("agent_link", {"opencode": True})
-    win = PetWindow(FakeLibrary(), cfg)
-    try:
-        assert win.agent_link_manager is not None
-        assert win.agent_link_manager.monitors["opencode"]._running
-    finally:
-        win.close()
-        app.processEvents()
-
-
-def test_petwindow_agent_link_enabled_at_startup_constructs_manager(tmp_path):
-    """回归（#99）：agent_link 已开启时，启动路径必须创建 AgentLinkManager。
-
-    此前 __init__ 收尾只调 _install_effect_services()，没人调
-    sync_optional_services()/apply_config()——重启后已开启的 Agent 联动
-    必须手工展开一次联动菜单或开关一次设置对话框才生效。
-    """
-    from tests.pet_window_fakes import FakeLibrary
-
-    app = _qapp()
-    cfg = _disabled_config(tmp_path)
-    cfg.set("agent_link", {"opencode": True})
-    win = PetWindow(FakeLibrary(), cfg)
-    try:
-        assert win.agent_link_manager is not None
-        # 通道同样必须真被 apply_config() 启动，而不只是创建了管理器。
-        assert win.agent_link_manager.monitors["opencode"]._running
-    finally:
-        mgr = win.agent_link_manager
-        if mgr is not None:
-            mgr.shutdown()
-        win.close()
-        app.processEvents()

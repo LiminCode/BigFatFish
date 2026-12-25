@@ -16,7 +16,6 @@ SWITCHES = {
     "on_top": True,                         # 窗口置顶
     "auto_hide_fullscreen": True,           # 全屏时自动隐藏（Windows）
     "cursor_hidden_passthrough": True,      # 光标隐藏时自动穿透（Windows）
-    "stream_capture_mode": False,           # 直播捕获兼容（Windows，只有每宠独立窗口的 legacy 拓扑吃它）
     "show_dock_icon": True,                 # 显示 Dock 图标（macOS）
 }
 TRAY_ICON_KEY = "tray_icon"                 # 自定义托盘图标：图片的绝对路径；空 = 用角色头像（pet/tray_icon.py）

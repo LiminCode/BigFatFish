@@ -67,9 +67,17 @@ from PySide6.QtCore import QRect, QRectF
 
 from .pet_sprite import INTERACTION_NORMAL, INTERACTION_THROWN
 from .sprite_bounds import bounds_for
-from .throw_egg import THROW_EGG_AIR_FOLLOW_SPEED, THROW_EGG_RECOVER_SPEED
 
 log = logging.getLogger(__name__)
+
+# 速度低于该阈值（并触碰边界/肥鱼）时结束彩蛋、恢复正常姿态。
+# 120/240/400 都太低：低速贴地时会快速连续碰撞，速度方向反复翻转导致鱼头快速来回变向
+# （用户实机反馈「很奇怪」），故拉到 780；用户明确不要时间硬上限。
+THROW_EGG_RECOVER_SPEED = 780.0  # px/s
+
+# 空中（未触碰边界/肥鱼）继续跟随速度方向的最低速度。780 的防抖阈值若也用于空中，会把「抛起后自然减速
+# 但未落地」的中段角度提前冻结（用户实机反馈「慢下来鱼头就固定住了」）；空中只需防近零速的 atan2 抖动。
+THROW_EGG_AIR_FOLLOW_SPEED = 150.0  # px/s
 
 # 触界容差（px）：物理 throw_step 在贴边/落地时把坐标精确定到活动范围端点，
 # 浮点比较取小容差即可——与旧机 _tick_throw_physics 的 1e-6 同值。

@@ -8,10 +8,9 @@ settings.lock 单实例）里点「一键退出子肥鱼」无法跨进程删 sp
 旧回退链（runtime 标记/slot 锁 + taskkill 子进程）在进程内形态下找不到任何
 目标，按钮必然静默失效。
 
-机制：设置进程把一条指令原子写进配置目录的运行时状态文件，主进程（overlay
-壳 / legacy AppShell）经 config 目录 watcher + 定时轮询消费，命中后执行各自的
-``clear_spawned_pets`` / ``exit_pet``。4.4b 起**两个拓扑共用这一条通道**（多进程
-多宠退役层删除后不再有跨进程子宠；见 modern_settings_dialog._on_clear_spawned_pets）。
+机制：设置进程把一条指令原子写进配置目录的运行时状态文件，主进程（``OverlayShell``）
+经 config 目录 watcher + 定时轮询消费，命中后执行各自的
+``clear_spawned_pets`` / ``exit_pet``。
 
 硬约束（本模块承载的纯逻辑部分）：
 
@@ -24,11 +23,6 @@ settings.lock 单实例）里点「一键退出子肥鱼」无法跨进程删 sp
 - **陈旧丢弃**：``issued_at`` 超过 ``DEFAULT_MAX_AGE_S`` 的指令视为"肥鱼当时
   没在跑"，丢弃并留日志（否则设置页关掉肥鱼后再开，会突然清空全部子肥鱼）；
 - **身份**：``target`` 为 slot 编号 = 只退那一只；``None`` = 全部子肥鱼。
-
-拓扑门 ``is_overlay_topology`` 也收口在本模块：设置进程必须按拓扑分流，而
-``pet/__main__.py --settings`` 禁止导入重量级模块（pet.app / overlay_shell，
-会连带素材库/ffmpeg/托盘），所以 env 读取的唯一实现放在这个零 Qt 模块，
-``overlay_shell.is_overlay_topology`` 只做转发（对外入口名不变）。
 """
 from __future__ import annotations
 
@@ -41,10 +35,6 @@ import time
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
-
-# T5：开发期一次性分流 flag（不进 Config/设置页/schema）。
-ENV_TOPOLOGY = "PET_RENDER_TOPOLOGY"
-TOPOLOGY_OVERLAY = "overlay"
 
 # 指令文件：运行时状态文件，刻意不带 config- 前缀——既不进旧 slot 配置 glob
 # （agent_link/config 迁移），也不与 runtime 标记 glob 相撞。与
@@ -65,14 +55,6 @@ _FOCUS_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}(\.[A-Za-z0-9_-]{1,64})?$")
 DEFAULT_MAX_AGE_S = 120.0
 
 _SLOT_INSTANCE_RE = re.compile(r"^slot-(\d+)$")
-
-
-def is_overlay_topology() -> bool:
-    """当前进程是否 overlay 拓扑（T5：唯一 env 读取实现）。
-
-    T5 默认化：默认 overlay；``PET_RENDER_TOPOLOGY=legacy`` 为 dev 逃生门
-    （不进 Config/设置页/schema，启动时定死不做运行时切换）。"""
-    return os.environ.get(ENV_TOPOLOGY, "").strip().lower() != "legacy"
 
 
 def slot_from_instance_id(instance_id) -> int | None:

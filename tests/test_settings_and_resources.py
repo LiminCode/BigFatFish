@@ -2,7 +2,6 @@
 """测试设置界面控件状态、保存/读取 round-trip 以及内置 Agent 音效资源存在与格式有效性。"""
 from __future__ import annotations
 
-import os
 import wave
 from pathlib import Path
 
@@ -184,8 +183,9 @@ def test_dialogue_key_params_match_runtime_call_sites():
 
     上游重构曾让设置页提示与运行时注入漂移；现在 DIALOGUE_KEY_PARAMS 由
     persona_template.PARAMETERS 派生，这里验证派生关系与代表性条目。"""
-    from pet.modern_settings_dialog import DIALOGUE_KEY_PARAMS, DIALOGUE_PARAMS
+    from pet.modern_settings_dialog import DIALOGUE_KEY_PARAMS
     from pet.persona_template import PARAMETERS
+    from pet.settings_dialogue_text import DIALOGUE_PARAMS
 
     assert DIALOGUE_KEY_PARAMS == dict(PARAMETERS)
     # 展示名必须覆盖全部宣称的参数（对话框 hint 渲染用 DIALOGUE_PARAMS[item]）
@@ -505,37 +505,9 @@ def test_position_autosave_does_not_set_user_customized(tmp_path):
     assert reloaded.get("user_customized") is False
 
 
-def test_clear_spawned_pets_button_routes_through_shell_callback(
+def test_clear_spawned_pets_button_writes_the_command(
         qapp, tmp_path: Path, monkeypatch):
-    """批 E：设置界面「一键清除」优先调 PetWindow 已接线的 on_clear_spawned_pets
-    （= AppShell 路径，自带确认框与进程内子窗前置于关闭）——对话框不再二次确认，
-    也不直接走文件级清理。"""
-    from PySide6.QtWidgets import QMessageBox, QWidget
-
-    calls = []
-    parent = QWidget()
-    parent.on_clear_spawned_pets = lambda: calls.append("shell")
-    cfg = Config(tmp_path / "appdata")
-    questions = []
-    monkeypatch.setattr(
-        QMessageBox, "question",
-        lambda *a, **kw: (questions.append(a),
-                          QMessageBox.StandardButton.Cancel)[1])
-    dialog = ModernSettingsDialog(cfg, parent, include_ai=False)
-    try:
-        dialog.clear_spawned_pets_btn.click()
-        assert calls == ["shell"], "应调用 win.on_clear_spawned_pets 回调"
-        assert questions == [], "走 shell 回调时对话框不应二次确认"
-    finally:
-        dialog.deleteLater()
-        parent.close()
-        qapp.processEvents()
-
-
-def test_clear_spawned_pets_button_falls_back_without_callback(
-        qapp, tmp_path: Path, monkeypatch):
-    """批 E + 4.4a：拿不到 win.on_clear_spawned_pets（无父窗/独立设置进程）时
-    统一走 D12 指令通道——写指令文件由主进程消费，不再直接文件级清理。"""
+    """走 D12 指令通道：写指令文件，由主进程消费。"""
     from PySide6.QtWidgets import QMessageBox
 
     from pet import overlay_settings_command as cmd
@@ -551,7 +523,7 @@ def test_clear_spawned_pets_button_falls_back_without_callback(
     try:
         dialog._on_clear_spawned_pets()
         command = cmd.read_command(cfg.dir)
-        assert command is not None, "回退路径必须写下 D12 指令"
+        assert command is not None, "必须写下 D12 指令"
         assert command["command"] == cmd.CMD_EXIT_SPAWNED_PETS
         assert command["target"] is None           # 主身份 = 全部子肥鱼
         assert infos == [], "批 I：结果弹窗已移除（结果写日志）"
@@ -563,7 +535,7 @@ def test_clear_spawned_pets_button_falls_back_without_callback(
 
 def test_clear_spawned_pets_button_fallback_runs_without_dialogs(
         qapp, tmp_path: Path, monkeypatch):
-    """批 I：回退路径无确认框无结果框，一键直接静默执行。"""
+    """批 I：无确认框无结果框，一键直接静默执行。"""
     from PySide6.QtWidgets import QMessageBox
 
     from pet import overlay_settings_command as cmd

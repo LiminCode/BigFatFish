@@ -13,7 +13,6 @@ import pytest
 from PySide6.QtCore import QPointF
 from PySide6.QtWidgets import QApplication, QMenu
 
-from pet import catalog
 from pet import overlay_spawn_state as ovs
 from pet.config import APP_DIR_NAME, Config
 from pet.context_menus import shared as menu_shared

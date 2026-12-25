@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtWidgets import QApplication
 
 PET_DIR = Path(__file__).resolve().parent.parent / "pet"
 REMOVED_MODULES = ("updater", "update_settings")

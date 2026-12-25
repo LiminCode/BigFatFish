@@ -273,7 +273,7 @@ def test_loop_wrap_throttled_never_drops_never_skips():
     boundaries = []
     WebMClip._stamp_source_indices(
         iter([b"f%d" % i for i in range(7)]), q, lambda: False,
-        throttled=lambda: True, loop_frame_count=3,
+        blocking=lambda: True, loop_frame_count=3,
         on_loop_boundary=lambda: boundaries.append(1) or True,
     )
     assert [i[1] for i in q.items] == [0, 1, 2, 0, 1, 2, 0]
@@ -718,80 +718,6 @@ def test_first_frame_decode_never_loops(app, monkeypatch, tmp_path):
         app.processEvents()
 
 
-def test_rearm_mirrors_frames_to_rebuilt_sink(app, monkeypatch, tmp_path):
-    """续圈后 broker 会话重建（_publish_sink 换实例）：旧 reader 的第二圈帧
-    必须发到新 sink（_mirror_frame_to_sink 逐帧读当前 sink，清单 #5）。"""
-    clip = _make_clip(tmp_path, frame_count=3)
-    spawns = []
-    _install_fake_ffmpeg(monkeypatch, clip, spawns)
-    srcs: list = []
-    finished: list = []
-
-    class _Sink:
-        def __init__(self):
-            self.srcs = []
-
-        def on_frame(self, data, src):
-            self.srcs.append(int(src))
-
-    sink1, sink2 = _Sink(), _Sink()
-    clip._publish_sink = sink1
-    clip.frameChanged.connect(srcs.append)
-    clip.finished.connect(lambda: finished.append(True))
-    try:
-        assert clip.start() is True
-        assert clip._reader_ready.wait(5.0)
-        gen = spawns[0][1]
-        for _ in range(3):
-            gen.release()
-        assert _consume_until(clip, lambda: len(finished) == 1)
-        assert sink1.srcs == [0, 1, 2]
-
-        clip._publish_sink = sink2  # facade 重建会话：换 sink
-        clip.stop()
-        assert clip.start() is True
-        for _ in range(3):
-            gen.release()
-        assert _consume_until(clip, lambda: len(finished) == 2)
-        assert sink2.srcs == [0, 1, 2], "第二圈必须镜像到新 sink"
-    finally:
-        _close_all(spawns)
-        clip.cleanup()
-        app.processEvents()
-
-
-def test_throttled_loop_rearm_end_to_end(app, monkeypatch, tmp_path):
-    """节流（divisor=2）下的循环续圈（清单 #4）：边界/驻留/re-arm 语义不变。"""
-    clip = _make_clip(tmp_path, frame_count=3)
-    spawns = []
-    _install_fake_ffmpeg(monkeypatch, clip, spawns)
-    clip.set_decode_throttle(2)
-    srcs: list = []
-    finished: list = []
-    clip.frameChanged.connect(srcs.append)
-    clip.finished.connect(lambda: finished.append(True))
-    try:
-        assert clip.start() is True
-        assert clip._reader_ready.wait(5.0)
-        gen = spawns[0][1]
-        for _ in range(3):
-            gen.release()
-        assert _consume_until(clip, lambda: srcs == [0, 1, 2]), f"srcs={srcs}"
-        assert _wait_parked(clip)
-        clip.stop()
-        assert clip._soft_parked is True
-        assert clip.start() is True
-        assert clip.decode_throttle_divisor == 2  # 节流状态跨续圈保持
-        for _ in range(3):
-            gen.release()
-        assert _consume_until(clip, lambda: len(finished) == 1)
-        assert srcs == [0, 1, 2, 0, 1, 2], "节流路径第二圈帧号回绕"
-    finally:
-        _close_all(spawns)
-        clip.cleanup()
-        app.processEvents()
-
-
 def test_drain_boundary_marker_preserves_frames(app, tmp_path):
     """P3-7（清单 #6）：_drain_boundary_marker 只去结束标记，其前后的帧
     原序保留——绝不静默丢已交付帧。"""
@@ -1198,36 +1124,6 @@ def test_thread_none_after_recycle_self_exit(app, monkeypatch, tmp_path):
         assert clip._reader_ready.wait(5.0)
         assert len(spawns) == 2
         assert clip._thread is not None and clip._thread.is_alive()
-    finally:
-        _close_all(spawns)
-        clip.cleanup()
-        app.processEvents()
-
-
-def test_parked_subscriber_clip_start_goes_feed_not_rearm(app, monkeypatch, tmp_path):
-    """P1-2 回归（批5.3 复审）：parked 且已是订阅者（_feed_source 置位）的
-    clip，start() 不得走 re-arm——驻留的旧 reader 会继续本地解码、绕过 feed
-    分派 = 静默双 ffmpeg。必须落 fresh start 进 feed 分派。"""
-    clip = _make_clip(tmp_path, frame_count=3)
-    spawns = []
-    _install_fake_ffmpeg(monkeypatch, clip, spawns)
-    rearm_calls: list = []
-    feed_calls: list = []
-    monkeypatch.setattr(clip, "_rearm_loop_reader",
-                        lambda: rearm_calls.append(1) or True)
-    monkeypatch.setattr(clip, "_reader_feed",
-                        lambda *a, **k: feed_calls.append(1) or True)
-    clip._soft_parked = True
-    clip._feed_source = object()  # 已是订阅者身份
-    try:
-        assert clip.start() is True
-        assert rearm_calls == [], "订阅者身份的 parked clip 绝不得 re-arm（P1-2）"
-        assert feed_calls == [1], "必须 fresh start 并进 feed 分派"
-        # 等 fresh reader 线程自然结束（feed 立即返回 True），避免遗留
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline and clip._thread is not None:
-            time.sleep(0.02)
-        assert clip._thread is None
     finally:
         _close_all(spawns)
         clip.cleanup()

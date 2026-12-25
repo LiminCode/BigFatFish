@@ -12,16 +12,11 @@ import ctypes
 from ctypes import wintypes
 import logging
 import os
-from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPoint, QRect, QTimer
 from PySide6.QtGui import QCursor
 
 from . import vision as vision_mod
-
-if TYPE_CHECKING:
-    from .window import PetWindow
-
 
 # ---- Win32：全屏判定用常量/结构 ----
 GWL_STYLE = -16             # GetWindowLongW：取窗口样式
@@ -142,7 +137,7 @@ class WindowsPerPixelInputController:
     _applied_mouse_through: bool | None = None
     _refreshes_since_read: int = 0
 
-    def __init__(self, window: "PetWindow") -> None:
+    def __init__(self, window) -> None:
         self._window = window
         self._timer = QTimer(window)
         self._timer.setInterval(self.NORMAL_POLL_INTERVAL_MS)
@@ -424,14 +419,6 @@ def _fg_fullscreen_probe() -> tuple[bool, str]:
               f"monitor=({mi.rcMonitor.left},{mi.rcMonitor.top},"
               f"{mi.rcMonitor.right},{mi.rcMonitor.bottom}) busy={bstate}")
     return False, detail
-
-
-def _fg_fullscreen_win32() -> bool:
-    """前台窗口是否真全屏。仅返回布尔值，诊断细节见 _fg_fullscreen_probe。"""
-    try:
-        return _fg_fullscreen_probe()[0]
-    except Exception:
-        return False
 
 
 # ---------------------------------------------------------------- 置顶看门狗（灵动岛）

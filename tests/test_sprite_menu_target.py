@@ -32,7 +32,6 @@ import pet.app as app_mod
 import tests.test_overlay_window_capabilities as cap
 import tests.test_sprite_menu_facade as fac
 import tests.test_sprite_menu_parity as parity
-from pet.app import AppShell
 from pet.config import Config
 from pet.overlay_shell import OverlayShell
 from pet.pet_sprite import PetSprite

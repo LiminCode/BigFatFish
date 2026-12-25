@@ -119,8 +119,8 @@ def test_the_settings_apply_with_the_island_turned_off(tmp_path):
     synced = []
     config = Config(tmp_path)
     config.set("dynamic_island", {**config.get("dynamic_island"), "enabled": False})
-    shell = types.SimpleNamespace(config=config, island=None, island_collision=None, _overlay_shell=None,
+    shell = types.SimpleNamespace(config=config, island=None, _overlay_shell=None,
                                   _live_api_key_monitor=lambda: None, _live_usage_monitor=lambda: None,
-                                  _sync_island_collision=lambda cfg: None, _sync_notification_center=lambda: synced.append(1))
+                                  _sync_notification_center=lambda: synced.append(1))
     AppShell._sync_dynamic_island(shell)
     assert synced == [1]

@@ -25,7 +25,6 @@ import sysconfig
 import time
 from pathlib import Path
 
-import pytest
 
 from pet import overlay_instance_gate as gate_mod
 from pet.config import APP_DIR_NAME
@@ -252,31 +251,8 @@ def test_gate_path_blocked_fails_open(tmp_path):
     gate.release()  # no-op，不炸
 
 
-# ---------------------------------------------------------------- 拓扑作用域
-def test_topology_check_forwards_to_overlay_shell(monkeypatch):
-    """门是否启用只认 overlay_shell.is_overlay_topology（唯一判定入口）。"""
-    from pet.overlay_shell import ENV_TOPOLOGY, is_overlay_topology
-
-    for value in (None, "legacy", "", "overlay", " OVERLAY "):
-        if value is None:
-            monkeypatch.delenv(ENV_TOPOLOGY, raising=False)
-        else:
-            monkeypatch.setenv(ENV_TOPOLOGY, value)
-        assert gate_mod.is_required() == is_overlay_topology()
-    assert gate_mod.is_required() is True  # 末项 " OVERLAY " 归一到 overlay
-
-
-def test_legacy_topology_has_no_gate(tmp_path, monkeypatch):
-    """legacy 拓扑无门：入口返回 None，连锁文件/留痕都不建（零副作用）。"""
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "legacy")
-    assert gate_mod.is_required() is False
-    assert gate_mod.acquire_overlay_instance_gate(tmp_path) is None
-    assert list(tmp_path.iterdir()) == []
-
-
 def test_overlay_topology_creates_gate_and_refuses_second(tmp_path, monkeypatch):
     """overlay 拓扑：入口建门；同拓扑第二实例被拒。"""
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "overlay")
     first = gate_mod.acquire_overlay_instance_gate(tmp_path)
     assert first is not None
     assert (first.acquired, first.held) == (True, True)
@@ -293,7 +269,6 @@ def test_main_refuses_second_overlay_instance_before_slot(tmp_path, monkeypatch,
     """overlay 双开：拒绝先于 slot 竞争（不建 slots/、不落种 slot 配置）+ 留痕。"""
     from pet import app as app_mod
 
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "overlay")
     monkeypatch.setattr(app_mod, "_default_base", lambda: tmp_path)
     monkeypatch.setattr(app_mod, "QApplication", _FakeQApplication)
 
@@ -324,7 +299,6 @@ def test_main_legacy_topology_skips_gate_and_does_not_take_slot_lock(
     from pet import app as app_mod
     from pet.config import Config as RealConfig
 
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "legacy")
     monkeypatch.delenv("DSH_PET_INSTANCE", raising=False)
     monkeypatch.setattr(app_mod, "_default_base", lambda: tmp_path)
     monkeypatch.setattr(app_mod, "QApplication", _FakeQApplication)
@@ -361,7 +335,6 @@ def test_main_releases_gate_when_startup_fails(tmp_path, monkeypatch):
     from pet import app as app_mod
     from pet.config import Config as RealConfig
 
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "overlay")
     monkeypatch.setattr(app_mod, "_default_base", lambda: tmp_path)
     monkeypatch.setattr(app_mod, "QApplication", _FakeQApplication)
     # 隔离真实用户配置目录与日志（Config/_setup_logging 不走 _default_base）
@@ -389,7 +362,7 @@ def test_main_releases_gate_when_startup_fails(tmp_path, monkeypatch):
 
 
 def test_session_end_releases_gate(tmp_path, monkeypatch):
-    """会话结束链：_on_session_end 释放门（幂等），legacy（无门）下为 no-op。"""
+    """会话结束链：_on_session_end 释放门（幂等）；没有门时为 no-op。"""
     from pet.app import AppShell
 
     gate = gate_mod.OverlayInstanceGate(tmp_path)
@@ -397,7 +370,6 @@ def test_session_end_releases_gate(tmp_path, monkeypatch):
 
     shell = object.__new__(AppShell)  # 只测退出链挂点，不建真壳
     shell._session_end_done = False
-    shell._instances = []
     shell._overlay_gate = gate
     monkeypatch.setattr(AppShell, "_mark_session_ending", lambda self: None)
 
@@ -406,9 +378,9 @@ def test_session_end_releases_gate(tmp_path, monkeypatch):
     assert gate.path.exists() is False
     AppShell._on_session_end(shell)  # 幂等：不再收口第二次
 
-    legacy = object.__new__(AppShell)
-    legacy._overlay_gate = None
-    AppShell._release_overlay_gate(legacy)  # legacy 拓扑：no-op
+    without = object.__new__(AppShell)
+    without._overlay_gate = None
+    AppShell._release_overlay_gate(without)
 
 
 # ---------------------------------------------------------------- 真进程端到端
@@ -428,7 +400,6 @@ def test_real_second_process_refused_on_overlay_topology(tmp_path):
     assert holder.acquire() is True
 
     env = os.environ.copy()
-    env["PET_RENDER_TOPOLOGY"] = "overlay"
     env["QT_QPA_PLATFORM"] = "offscreen"
     if sys.platform == "win32":
         env["APPDATA"] = str(tmp_path)

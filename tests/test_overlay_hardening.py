@@ -25,7 +25,7 @@ import weakref
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QObject, QPoint, QPointF, QRect, Qt, Signal
-from PySide6.QtGui import QCloseEvent, QImage, QMouseEvent, QRegion
+from PySide6.QtGui import QCloseEvent, QImage, QMouseEvent
 from PySide6.QtWidgets import QApplication
 
 from pet.overlay_window import OverlayWindow

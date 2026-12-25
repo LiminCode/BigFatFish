@@ -111,8 +111,8 @@ def test_the_panorama_has_no_tile_for_them():
 
 
 def test_eating_files_no_longer_has_a_seam_for_offering_to_read_them():
-    """吃文件本身留着（两种拓扑各一个控制器），只是吃完不再有「交给 AI 解读」的接缝。"""
-    for name in ("file_eater.py", "sprite_feeding.py", "overlay_shell.py", "window_optional_services.py", "app.py"):
+    """吃文件本身留着，只是吃完不再有「交给 AI 解读」的接缝。"""
+    for name in ("file_eater.py", "sprite_feeding.py", "overlay_shell.py", "app.py"):
         source = (PET_DIR / name).read_text(encoding="utf-8")
         assert "interpret_offer" not in source and "install_file_interpreter" not in source, name
 

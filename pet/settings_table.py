@@ -630,14 +630,6 @@ def _chat_backgrounds(current: Any) -> tuple:
     return chat_background.choices(current)
 
 
-def _stream_capture_usable() -> bool:
-    """直播捕获兼容靠的是每宠独立窗口（PetWindow）的窗旗标：只有 Windows、只有 legacy 拓扑有人读这个键。
-    单窗口渲染（overlay，默认）下它没有任何消费者，重启也不生效，所以那里不画这一项。"""
-    from . import overlay_settings_command          # 惰性：只在问到这一项时才要
-
-    return sys.platform == "win32" and not overlay_settings_command.is_overlay_topology()
-
-
 #: 「整个应用叠成一摞」在三个下拉里说的不是同一句话，其余叠法的文案键就是 settings.notifications.stack_<叠法>
 _STACK_LABELS = {(app, "app"): f"settings.notifications.stack_app_{app}" for app in nc.STACK_CHOICES}
 
@@ -807,8 +799,6 @@ GROUPS: tuple[Group, ...] = (
                 hint="settings.dlg.hide_fish_automatically_while_full"),
         Setting("cursor_hidden_passthrough", "toggle", available=_on("win32"), text="settings.dlg.click_through_when_cursor_hidden",
                 hint="settings.dlg.when_windows_hides_cursor_fish"),
-        Setting("stream_capture_mode", "toggle", available=_stream_capture_usable, text="settings.dlg.stream_capture_compatibility",
-                hint="settings.pet.stream_capture_hint"),
         Setting("show_dock_icon", "toggle", available=_on("darwin"), text="settings.dlg.show_dock_icon",
                 hint="settings.dlg.show_fish_app_macos_dock"),
         Setting(gs.TRAY_ICON_KEY, "text", text="settings.tray.tray_icon", hint="settings.tray.hint"),
