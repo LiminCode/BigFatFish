@@ -2,8 +2,7 @@
 """内置台词预设（data-over-code）加载与数据契约测试。
 
 预设文案不写死在 pet/persona_phrases.py 代码里，而是外置为
-pet/persona_presets/{legacy,whale_maid}.json：模块导入（启动）时加载一次，
-「重设/恢复内置」经 reload_builtin_presets() 重新读盘。这里锁定数据契约：
+pet/persona_presets/{legacy,whale_maid}.json：模块导入（启动）时加载一次。这里锁定数据契约：
 预设文件存在且为合法 JSON、事件键与导出 schema（persona_template）对齐、
 占位符不越过 PARAMETERS 渲染契约、拾取器按 mode 输出预设文案。
 """
@@ -13,7 +12,6 @@ from pathlib import Path
 
 from pet.persona_phrases import (
     PhrasePicker,
-    load_builtin_presets,
     phrase_keys,
 )
 
@@ -40,12 +38,6 @@ def test_preset_keys_define_the_event_vocabulary():
         assert keys == vocab, f"{mode} 预设键必须与事件词表完全一致"
 
 
-def test_loader_snapshot_and_reload_are_idempotent():
-    snap = load_builtin_presets()
-    assert set(snap) == set(BUILTIN_MODES)
-    assert load_builtin_presets() == snap
-
-
 def test_picker_renders_builtin_preset_and_rotates_variants():
     picker = PhrasePicker()
     for mode in BUILTIN_MODES:
@@ -65,19 +57,19 @@ def test_picker_unknown_mode_or_missing_key_returns_fallback():
 def test_custom_reads_unified_global_layer_and_fills_text():
     """自定义模式：双层统一预设 {global:…} 下 agent.missing 的 {text} 必须被替换。
 
-    回归：PhrasePicker.custom 原先只查顶层 key，双层存档把文案放在
+    回归：原先只查顶层 key，双层存档把文案放在
     global 层导致应用级事件（安装气泡 安装情况：{text}）误落未格式化 fallback。
     """
     picker = PhrasePicker()
     unified = {"global": {"agent.missing": ["安装 {text}"]}, "agents": {}}
-    assert picker.custom(unified, "agent.missing", "安装情况：{text}", text="12.34") == "安装 12.34"
+    assert picker.custom_for_agent(unified, "", "agent.missing", "安装情况：{text}", text="12.34") == "安装 12.34"
 
     # 扁平旧结构仍兼容
     flat = {"agent.missing": ["安装 {text}"]}
-    assert picker.custom(flat, "agent.missing", "安装情况：{text}", text="12.34") == "安装 12.34"
+    assert picker.custom_for_agent(flat, "", "agent.missing", "安装情况：{text}", text="12.34") == "安装 12.34"
 
     # 未命中（双层但该 key 无 global 文案）→ 返回 fallback 原文，由调用方格式化
-    assert picker.custom({"global": {}}, "agent.missing", "安装情况：{text}", text="0") == "安装情况：{text}"
+    assert picker.custom_for_agent({"global": {}}, "", "agent.missing", "安装情况：{text}", text="0") == "安装情况：{text}"
 
 
 def test_preset_placeholders_stay_within_the_rendering_contract():

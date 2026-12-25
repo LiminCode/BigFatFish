@@ -186,13 +186,10 @@ class FakeIsland(QWidget):
 
 
 class StubSound:
-    def __init__(self, *, boom: bool = False):
+    def __init__(self):
         self.events: list = []
-        self._boom = boom
 
     def on_collision(self, event):
-        if self._boom:
-            raise RuntimeError("sound backend down")
         self.events.append(event)
 
 
@@ -406,43 +403,12 @@ def test_core_bump_feedback_ignores_light_and_non_island_pairs():
         bridge.detach()
 
 
-def test_core_does_not_dispatch_sound_world_listener_is_single_entry():
-    """岛击音效只有一个派发入口：世界侧监听（不再由桥内重复调用）。
-
-    同一个 ``SpriteSoundPlayer`` 已由壳在世界侧注册（
-    ``overlay_shell._build`` 的 ``collision.add_collision_listener(self._sound.
-    on_collision)``），世界扇出必然覆盖岛击事件；桥内再调一次 = 每个岛击事件
-    两遍 ``on_collision``（精灵解析/配置读取做两遍，节流窗口一跨就双响）。
-    桥仍收 ``sound=`` 入参（调用点兼容），但不再自行派发。
-    """
-    world = SpriteCollisionWorld()
-    sound = StubSound()
-    bridge, bumps = _core(sound=sound)
-    try:
-        bridge.attach(world)
-        bridge.on_collision(_island_event(10.0))     # 阈值下：连 bump 都没有
-        bridge.on_collision(_island_event(120.0))    # 过门：bump 照常
-        assert bridge.bumps == 1 and bumps
-        assert sound.events == [], "桥内仍在自行派发音效（与世界监听重复）"
-
-        # 后端炸的桩件同样不该被桥碰到（桥内已无音效调用；旧用例的
-        # 「音效失败静默降级」在新入口下由 SpriteSoundPlayer 自己负责）
-        boom = StubSound(boom=True)
-        bridge2, bumps2 = _core(sound=boom)
-        bridge2.attach(world)
-        bridge2.on_collision(_island_event(120.0))   # 不抛
-        assert bumps2 and bridge2.bumps == 1
-        bridge2.detach()
-    finally:
-        bridge.detach()
-
-
 def test_island_hit_plays_sound_once_through_world_listener():
     """端到端：真世界 tick 的岛击，音效回调只发生一次（双入口时是两次）。"""
     world = SpriteCollisionWorld()
     sound = StubSound()
     world.add_collision_listener(sound.on_collision)  # 口径同 overlay_shell._build
-    bridge, bumps = _core(sound=sound)
+    bridge, bumps = _core()
     try:
         bridge.attach(world)
         bridge.update_geometry(100.0, 100.0, 400.0, 80.0)  # 宽扁岛（胶囊圆链）
@@ -685,7 +651,7 @@ def test_window_bridge_real_dynamic_island_registers_in_world(tmp_path):
     world = SpriteCollisionWorld()
     cfg = Config(base=tmp_path)
     island = DynamicIsland(cfg)
-    bridge = IslandWindowBridge(island, world, overlay, sound=StubSound())
+    bridge = IslandWindowBridge(island, world, overlay)
     try:
         island.show()
         g = island.geometry()

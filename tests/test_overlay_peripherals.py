@@ -92,14 +92,6 @@ class FakeIsland(QWidget):
             self.on_geometry_changed()
 
 
-class StubSound:
-    def __init__(self):
-        self.events = []
-
-    def on_collision(self, event):
-        self.events.append(event)
-
-
 def _overlay() -> OverlayWindow:
     return OverlayWindow()
 
@@ -208,7 +200,7 @@ def test_island_static_member_registered_and_updated():
     island = FakeIsland()
     island.setGeometry(500, 300, 200, 44)
     island.show()
-    bridge = IslandWindowBridge(island, world, overlay, sound=StubSound())
+    bridge = IslandWindowBridge(island, world, overlay)
     try:
         member = world._static_members.get(collision_mod.ISLAND_MEMBER_ID)
         assert member == (500 - origin.x(), 300 - origin.y(), 200, 44)
@@ -230,23 +222,19 @@ def test_island_static_member_registered_and_updated():
 
 
 # ---------------------------------------------------------------- 撞岛反馈
-def test_island_hit_above_threshold_bumps_and_defers_sound_to_world_listener():
+def test_island_hit_above_threshold_bumps_away_from_the_hit():
     overlay = _overlay()
     world = SpriteCollisionWorld()
     island = FakeIsland()
     island.setGeometry(500, 300, 200, 44)
     island.show()
-    sound = StubSound()
-    bridge = IslandWindowBridge(island, world, overlay, sound=sound)
+    bridge = IslandWindowBridge(island, world, overlay)
     try:
         bridge._core.on_collision(_island_event(100.0))
         assert island.bump_calls == [(0.25, 0.6, 0.8)]  # min(3, 100/400)；b=岛 → +n
         # a=岛：方向取反（岛被顶的方向 = 从对方指向岛）
         bridge._core.on_collision(_island_event(900.0, a=collision_mod.ISLAND_MEMBER_ID, b="sprite-9"))
         assert island.bump_calls[-1] == (2.25, -0.6, -0.8)
-        # 音效不再由桥派发：同一个 SpriteSoundPlayer 已注册在世界监听侧
-        # （overlay_shell._build），桥内再调一次 = 每个岛击事件两遍 on_collision
-        assert sound.events == []
     finally:
         bridge.close()
         island.close()
@@ -257,13 +245,11 @@ def test_island_hit_below_threshold_no_feedback():
     world = SpriteCollisionWorld()  # static_hit_min_dv = 60
     island = FakeIsland()
     island.show()
-    sound = StubSound()
-    bridge = IslandWindowBridge(island, world, overlay, sound=sound)
+    bridge = IslandWindowBridge(island, world, overlay)
     try:
         bridge._core.on_collision(_island_event(30.0))
         bridge._core.on_collision(_island_event(500.0, a="x", b="y"))  # pair 不含岛
         assert island.bump_calls == []
-        assert sound.events == []
     finally:
         bridge.close()
         island.close()
@@ -276,7 +262,7 @@ def test_real_dynamic_island_registers_in_collision_world(tmp_path):
     world = SpriteCollisionWorld()
     cfg = Config(base=tmp_path)
     island = DynamicIsland(cfg)
-    bridge = IslandWindowBridge(island, world, overlay, sound=StubSound())
+    bridge = IslandWindowBridge(island, world, overlay)
     try:
         island.show()
         g = island.geometry()

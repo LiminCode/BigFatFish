@@ -90,9 +90,11 @@ Metro 设置页，试算整体合并有 130 个文件冲突。
 
 - **关闭即销毁。** 聊天窗（`chat/widgets.py`）的收尾统一挂在 `QDialog.done()`，
   `closeEvent` 只转发。Esc 走 `reject() → done()` 不经过 `closeEvent`，只写后者会留下指向已销毁窗口的监听器。
-- **`WA_DeleteOnClose` 必须保持 False。** 销毁时机由 `chat/lifecycle.release_window_when_idle` 决定：`QThread` 运行中
-  被销毁会崩进程，所以有在飞的 worker 时等它的 `finished` 再 `deleteLater`；连上信号后要再查一次（worker 可能恰好在
-  判定与连接之间退出）；销毁前先 `service.detach()`。
+- **销毁排在 `done()` 里，不用 `WA_DeleteOnClose`**（那一条只管 `close()`）。窗口不等请求线程：`QThread` 运行中被销毁会崩进程，
+  所以线程对象由 `chat/service.py` 的 `_running` 拿到它自己退出为止；进程退出时还有没退的，`main()` 收尾做完后用
+  `exit_if_workers_running` 直接结束进程。
+- **「停止」不等网络。** `ChatService.stop()` 当场作废这一问并发 `stopped`，连接在后台线程里关（`HTTPResponse.close()`
+  要等正在读的线程让出锁，服务器不说话时一等就是整个超时）。停下或关窗时已收到的部分存成一条回答。
 - 应用层持有窗口的槽位按 `shiboken6.isValid` 判断能不能复用（`app._chat_window_usable`）。
 - AI 回复按 Markdown 渲染，用户气泡永远是纯文本，复制按钮复制原文。
 - 岛上的对话退出时不整份覆盖保存会话：完整聊天窗里已落盘的新消息不能被旧快照盖掉。

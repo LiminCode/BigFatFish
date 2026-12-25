@@ -6,6 +6,8 @@ AppShell 接线（可用性判定、显示肥鱼、回复到达自动弹出与�
 """
 from __future__ import annotations
 
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -301,6 +303,40 @@ def test_island_chat_feedback_preview(tmp_path):
         assert "认真想办法" in bubble.output.text()
         assert bubble.hint_label.text() == "DSH"
     finally:
+        bubble.close()
+        bubble.deleteLater()
+        _teardown_island(island)
+
+
+def test_island_feedback_does_not_push_out_an_answer_in_flight(tmp_path):
+    """在岛气泡里问了一句，答案没到之前来了条联动消息（或别处的回复）：气泡留给这一问，
+    不换字、不开始倒计时收回；答案到了照常显示并落库。消息本身已经进了消息记录。"""
+    _qapp()
+    island = _island(tmp_path)
+    bubble = IslandChatBubble(Config(base=tmp_path))
+    release = threading.Event()
+
+    class _Provider:
+        def stream(self, messages, config, cancel):
+            release.wait(60)
+            yield "答案"
+
+    bubble.service.provider = _Provider()
+    try:
+        bubble.show_for_island(island)
+        bubble.input.setText("问题")
+        bubble._send()
+        bubble.show_feedback(island, "Claude 干完了", subtitle="Claude", duration_ms=1234)
+        bubble.show_for_island(island, activate=False, reply_text="别处的回复")
+        assert bubble._reply_full == "" and not bubble._auto_collapse.isActive()
+        release.set()
+        deadline = time.monotonic() + 20
+        while bubble._reply_full != "答案" and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.005)
+        assert [(m.role, m.content) for m in bubble.session.messages] == [("user", "问题"), ("assistant", "答案")]
+    finally:
+        release.set()
         bubble.close()
         bubble.deleteLater()
         _teardown_island(island)

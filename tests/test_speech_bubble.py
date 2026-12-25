@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+
+import pytest
 from PySide6.QtCore import QPropertyAnimation, QRect, QSize
 from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtTest import QTest
@@ -70,6 +72,18 @@ def test_bubble_max_lines_threshold():
     md_text_41 = "**" + "a" * 41 + "**"
     assert len(normalize_bubble_text(md_text_41)) == 41
     assert bubble_max_lines(md_text_41) == 6
+
+
+@pytest.mark.parametrize(("raw", "shown"), [
+    ("改了 session_store.py 和 __init__.py", "改了 session_store.py 和 __init__.py"),
+    ("2*3 = 6，2*3*4 = 24", "2*3 = 6，2*3*4 = 24"),
+    ("找 *.py 文件", "找 *.py 文件"),
+    ("这是**重点**和*强调*，跑 `pytest -q`", "这是重点和强调，跑 pytest -q"),
+    ("***很重要***", "很重要"),
+    ("# 标题\n- 一条\n* 又一条", "标题 一条 又一条"),
+])
+def test_markdown_markers_go_but_the_text_stays(raw, shown):
+    assert normalize_bubble_text(raw) == shown
 
 
 def test_bubble_column_for_text_grows_for_long_text():
@@ -390,6 +404,61 @@ def test_sticky_bubble_no_auto_hide():
     bubble.dismiss()
     assert bubble.isVisible() is False
     assert len(hidden_log) == 1
+
+
+@pytest.mark.parametrize("extra", [{"sticky": True}, {"buttons": [("好", lambda: None)]}])
+def test_a_waiting_bubble_says_when_its_text_is_cut(extra):
+    """粘滞 / 带按钮的气泡不翻页：装不下时要有省略号，不能看着像说完了。"""
+    _get_app()
+    bubble = PetSpeechBubble()
+    try:
+        bubble.show_text("很长的说明。" * 80, QRect(300, 300, 100, 100), 0, **extra)
+        assert bubble.label.text().endswith("…")
+        bubble.dismiss()
+        bubble.show_text("短说明。", QRect(300, 300, 100, 100), 0, **extra)
+        assert bubble.label.text() == "短说明。"
+    finally:
+        bubble.dismiss()
+
+
+LONG_SUBTITLE = "这一行说明比气泡宽得多，应该折成好几行显示完，而不是从右边被切掉。" * 3
+
+
+def _subtitle_look(bubble) -> tuple:
+    label = bubble._subtitle_label
+    return label.wordWrap(), label.font().pixelSize(), label.size()
+
+
+def test_an_alert_after_a_lyric_looks_like_an_alert_on_a_fresh_bubble():
+    """歌词和提醒共用一个气泡：歌词的「标题在上、不折行」不许留给后面的提醒。"""
+    _get_app()
+    anchor = QRect(300, 300, 100, 100)
+    fresh, used = PetSpeechBubble(), PetSpeechBubble()
+    try:
+        used.show_text("一句歌词", anchor, 4000, subtitle="歌名", title_first=True)
+        for bubble in (fresh, used):
+            bubble.show_text("要不要批准", anchor, 0, subtitle=LONG_SUBTITLE, sticky=True)
+        assert _subtitle_look(used) == _subtitle_look(fresh)
+        label = used._subtitle_label
+        assert label.wordWrap() and label.height() >= label.heightForWidth(label.width())
+    finally:
+        fresh.dismiss()
+        used.dismiss()
+
+
+@pytest.mark.parametrize("scale", [1.0, 2.0])
+def test_a_song_title_wider_than_the_base_column_is_not_cut(scale):
+    _get_app()
+    bubble = PetSpeechBubble()
+    bubble.set_text_scale(scale)
+    try:
+        bubble.show_text("歌词", QRect(300, 300, 100, 100), 4000, title_first=True, subtitle="歌" * 24)
+        label = bubble._subtitle_label
+        needed = QFontMetrics(label.font()).horizontalAdvance(label.text())
+        assert label.width() >= needed or label.wordWrap() and label.height() >= label.heightForWidth(label.width())
+        assert needed > BUBBLE_TEXT_COLUMN, "前提：标题比基础列宽宽"
+    finally:
+        bubble.dismiss()
 
 
 def test_sticky_bubble_dismiss_emits_hidden_signal():

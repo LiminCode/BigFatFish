@@ -176,17 +176,25 @@ def list_self_talk_images(directory: str | Path) -> list[Path]:
         return []
 
 
+# **重点** / *强调*：两头都不贴着英文数字才算（中文紧挨着是常态，所以不能用 \b）
+_EMPHASIS = re.compile(r"(?<![A-Za-z0-9*])(\*{1,3})(?=[^\s*])(.+?)(?<=[^\s*])\1(?![A-Za-z0-9*])")
+
+
 def normalize_bubble_text(text: str, *, keep_breaks: bool = False) -> str:
     """Convert model-flavoured Markdown into compact plain bubble text.
 
     ``keep_breaks=True`` 时保留调用方自己写好的换行（只压掉行内多余空白），
     用于"标题一行 + 内容一行"这类需要固定分行的文案；默认仍是把所有空白
     （含换行）折叠成空格，即原有行为。
+
+    星号只去掉成对的强调：``2*3``、``*.py`` 里的星号是正文。下划线一律留着——气泡里出现的多半是
+    ``session_store.py`` 这类名字，不是强调。
     """
     value = str(text or "").replace("```", " ")
     value = re.sub(r"(?m)^\s{0,3}#{1,6}\s*", "", value)
     value = re.sub(r"(?m)^\s*[-*+]\s+", "", value)
-    value = re.sub(r"[*_`]+", "", value)
+    value = value.replace("`", "")
+    value = _EMPHASIS.sub(r"\2", value)
     if keep_breaks:
         # 逐行压空白，但保留 \n —— 少了这一步，标题和内容会被折行拼到一起。
         lines = [re.sub(r"[^\S\n]+", " ", line).strip() for line in value.split("\n")]

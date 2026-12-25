@@ -57,7 +57,11 @@ class IslandChatBubble(QuickChatBubble):
     # ------------------------------------------------------------ 弹出
     def show_for_island(self, island: QWidget, *, activate: bool = True,
                         reply_text: str | None = None) -> None:
-        """在岛旁弹出：activate=True 交互式（点击触发），False 预览式（回复到达）。"""
+        """在岛旁弹出：activate=True 交互式（点击触发），False 预览式（回复到达 / 联动消息）。
+
+        自己这一问还没答完时，预览式弹出不理会：换掉文字、到点收回都会让用户等的答案没了。"""
+        if not activate and self._active_request_id is not None:
+            return
         self._anchor = island
         if reply_text is not None:
             self.show_reply(reply_text)
@@ -85,7 +89,10 @@ class IslandChatBubble(QuickChatBubble):
 
         供肥鱼隐藏时的气泡改道使用（window_alerts.redirect_hidden_bubble →
         AppShell 注入调用）；后到的反馈覆盖前一条并重置收回定时器（最新
-        状态优先）。``duration_ms`` 缺省用预览态统一时长。"""
+        状态优先）。``duration_ms`` 缺省用预览态统一时长。自己这一问还没答完时不弹
+        （这条消息调用方已经记进消息记录）。"""
+        if self._active_request_id is not None:
+            return
         self.show_for_island(island, activate=False, reply_text=text)
         self.hint_label.setText(str(subtitle or ""))
         if duration_ms:

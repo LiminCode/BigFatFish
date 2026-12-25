@@ -96,7 +96,7 @@ def test_full_chat_opens_with_overlay_host(tmp_path):
         overlay.open_full_chat()
 
         assert inst.chat_window is not None, "完整聊天窗在 overlay 下打不开"
-        host = inst.chat_window.pet_link.pet_window
+        host = inst.chat_window.pet_window
         assert host is not None, "聊天窗必须拿到 pet 形宿主（否则定位/头像全丢）"
         assert host.visible_content_rect().isValid(), "宿主身体框无效（定位会退化）"
     finally:
@@ -115,7 +115,7 @@ def test_an_old_config_that_chose_the_phone_window_opens_the_widescreen_one(tmp_
         overlay.overlay.show()
         inst.open_chat()
         assert isinstance(inst.chat_window, ChatWindow)
-        assert inst.chat_window.pet_link.pet_window is not None
+        assert inst.chat_window.pet_window is not None
     finally:
         _teardown(overlay)
 

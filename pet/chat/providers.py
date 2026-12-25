@@ -28,7 +28,8 @@ def _is_cert_verify_error(reason) -> bool:
     text = str(reason).lower()
     return 'ssl' in text or 'certificate' in text or 'tls' in text
 
-_CERT_HINT = '；如为代理/梯子拦截或自签名证书，可在 配置全景 → 这个模型服务 → 设置 → 高级 里关掉「校验证书」后重试'
+def _cert_hint(reason) -> str:
+    return t("chat.provider.cert_hint") if _is_cert_verify_error(reason) else ''
 
 
 def build_browser_headers(extra: dict | None = None) -> dict[str, str]:
@@ -68,8 +69,7 @@ def test_connection(config, timeout: float = 10.0):
         return False, t("chat.provider.request_failed_http_code_msg", code=exc.code, msg=msg)
     except urllib.error.URLError as exc:
         reason = exc.reason
-        hint = _CERT_HINT if _is_cert_verify_error(reason) else ''
-        return False, t("chat.provider.network_connection_failed_reason_hint", reason=reason, hint=hint)
+        return False, t("chat.provider.network_connection_failed_reason_hint", reason=reason, hint=_cert_hint(reason))
     except OSError as exc:
         return False, t("chat.provider.network_request_failed_exc", exc=exc)
 
@@ -123,15 +123,14 @@ class OpenAICompatibleProvider:
         except urllib.error.HTTPError as exc:
             detail=exc.read(2048).decode('utf-8','replace'); raise ProviderError(_safe_error_detail(detail),exc.code) from exc
         except urllib.error.URLError as exc:
-            reason=exc.reason; hint=_CERT_HINT if _is_cert_verify_error(reason) else ''
-            raise ProviderError(t("chat.provider.network_connection_failed_reason_hint", reason=reason, hint=hint)) from exc
+            raise ProviderError(t("chat.provider.network_connection_failed_reason_hint", reason=exc.reason, hint=_cert_hint(exc.reason))) from exc
         except OSError as exc: raise ProviderError(t("chat.provider.network_request_failed_exc", exc=exc)) from exc
         if response_holder is not None:
             response_holder.append(response)
         parser=SSEParser()
         try:
             while not cancel_event.is_set():
-                chunk=response.read(4096)
+                chunk=response.read1(4096)  # read(n) 要攒满 n 字节才返回，回答就成了一阵一阵地蹦
                 if not chunk: break
                 for delta in parser.feed(chunk):
                     if cancel_event.is_set(): return

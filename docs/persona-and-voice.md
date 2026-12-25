@@ -47,7 +47,7 @@
 **台词文案不写死在代码里**：改内置口吻就改 JSON；不要新增内嵌文案的 Python 常量。已删除、不要恢复的旧物：
 `persona_phrases.py` 里硬编码的 `_PHRASES`、`pet/persona_phrases.json`、`pet/persona_phrases_templates/`。
 
-内置预设是扁平的 `{事件键: [文案…]}`，现在 30 个事件、每个 3 条；载入时清洗成每键 ≤8 条、每条 ≤240 字。
+内置预设是扁平的 `{事件键: [文案…]}`，现在 21 个事件、每个 3 条；载入时清洗成每键 ≤8 条、每条 ≤240 字。
 **键集合就是事件词表**（`phrase_keys()`），没有另一份硬编码词表。
 
 ### 气泡台词：路由
@@ -68,7 +68,6 @@ legacy / whale_maid : 内置预设[key]                        → 调用方传�
   `tests/test_persona_template.py` 用 AST 双向校验「模板宣称的变量 == 调用点真的注入的」，多宣称或少宣称都会红。
   同轮触发的上下文记录字段（`UPSTREAM_FIELDS`）只写进导出模板顶层做说明，不进各事件的可用变量，免得写出运行时替换不了的占位符。
   `activity.*`（正在调用工具）、`failure.tool`（工具出错）、`approval.tool`（待审批的工具调用）名字里都有 tool，语义不同。
-- 「请到界面输入文本回答」这类结构引导由 `agent_link._with_dsh_input_hint()` 补上，不随台词被覆盖掉。
 
 ### 内置预设的英文版
 
@@ -204,4 +203,4 @@ legacy / whale_maid : 内置预设[key]                        → 调用方传�
 | 配图发糊 | 缓存目标长边小于实际显示尺寸；查 `image_display_edge` 与样式、DPR 是否进了缓存签名 |
 | 新放进目录的图不出现 | 后缀不在 `SELF_TALK_IMAGE_SUFFIXES` 里；或还没到 60 秒一次的目录复查 |
 
-维护时：新增 / 删除事件键要同步 `persona_template.py` 的四张表和四份预设 JSON（`tests/test_persona_presets.py`、`tests/test_persona_template.py`、`tests/test_persona_presets_english.py` 锁着）。已知的小不一致：`bridge.unknown` 在预设里有、设置页没有它的显示名；`balance.loading` 可编辑但没有运行时调用方；聊天窗内的旧设置对话框只能改人设、没有「关于我」。
+维护时：新增 / 删除事件键要同步 `persona_template.py` 的四张表和四份预设 JSON（`tests/test_persona_presets.py`、`tests/test_persona_template.py`、`tests/test_persona_presets_english.py` 锁着）。

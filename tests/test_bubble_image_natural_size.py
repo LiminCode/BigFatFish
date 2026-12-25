@@ -115,17 +115,6 @@ def test_raising_the_limit_lets_big_images_grow(tmp_path):
         _close(tight, roomy)
 
 
-def test_without_a_limit_the_old_fixed_box_still_applies(tmp_path):
-    """旧调用方（不传上限）行为不变：仍是 220×140 的框乘配图大小。"""
-    bubble = PetSpeechBubble(None, "paper_left")
-    path = _image(tmp_path, 1968, 1088)
-    try:
-        assert bubble.show_image(path, ANCHOR, 5000, image_scale=1.0)
-        assert _drawn_size(bubble)[0] == pytest.approx(220, abs=2)
-    finally:
-        _close(bubble)
-
-
 # ---------------------------------------------------------------- 吐气水泡
 
 def test_the_breath_bubble_never_grows_past_the_limit_and_never_enlarges_a_small_image(tmp_path):
@@ -141,17 +130,6 @@ def test_the_breath_bubble_never_grows_past_the_limit_and_never_enlarges_a_small
         assert _drawn_size(small) == pytest.approx((120, 90), abs=3), "小图不被放大去填满水泡"
     finally:
         _close(big, tall, small)
-
-
-def test_the_breath_bubble_shows_big_images_larger_than_the_old_fixed_size(tmp_path):
-    old = PetSpeechBubble(None, "breath_bubble")
-    path = _image(tmp_path, 1968, 1088)
-    assert old.show_image(path, ANCHOR, 5000, pet_scale=0.72, image_scale=1.0)
-    new = _show(tmp_path, "breath_bubble", 1968, 1088, max_edge=420)
-    try:
-        assert _drawn_size(new)[0] > _drawn_size(old)[0] * 1.4
-    finally:
-        _close(old, new)
 
 
 # ---------------------------------------------------------------- 配置

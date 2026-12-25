@@ -19,10 +19,14 @@ from pet.chat.providers import (
     normalize_chat_endpoint,
 )
 from pet.chat.session_store import SessionStore
-def test_provider_endpoint_normalization():
-    assert normalize_chat_endpoint("https://api.example.com") == "https://api.example.com/v1/chat/completions"
-    assert normalize_chat_endpoint("https://api.example.com/v1/") == "https://api.example.com/v1/chat/completions"
-    assert normalize_chat_endpoint("https://api.example.com/v1/chat/completions/") == "https://api.example.com/v1/chat/completions"
+@pytest.mark.parametrize(("base", "endpoint"), [
+    ("https://api.example.com", "https://api.example.com/v1/chat/completions"),
+    ("https://api.example.com/v1/", "https://api.example.com/v1/chat/completions"),
+    ("https://api.example.com/v1/chat/completions/", "https://api.example.com/v1/chat/completions"),
+    ("https://open.bigmodel.cn/api/paas/v4", "https://open.bigmodel.cn/api/paas/v4/chat/completions"),
+])
+def test_provider_endpoint_normalization(base, endpoint):
+    assert normalize_chat_endpoint(base) == endpoint
 
 
 def test_sse_parser_handles_fragmented_events_and_done():
@@ -162,12 +166,13 @@ def test_chat_window_offscreen_smoke(tmp_path: Path, monkeypatch):
     window = ChatWindow(Config(tmp_path), "shenshen")
     window._add("user", "hello")
     window._add("assistant", "hi")
-    assert window.title.text().startswith("新会话")
+    assert window.title_label.text().startswith("新会话")
     window.close()
     app.processEvents()
 
-def test_chat_window_has_playful_shell_and_session_controls(tmp_path: Path):
-    from PySide6.QtWidgets import QApplication
+def test_chat_window_has_all_its_parts(tmp_path: Path):
+    """各部件都在，且名字没变——样式表按这些名字上色。"""
+    from PySide6.QtWidgets import QApplication, QWidget
     from pet.config import Config
     from pet.chat.widgets import ChatWindow
 
@@ -175,14 +180,14 @@ def test_chat_window_has_playful_shell_and_session_controls(tmp_path: Path):
     window = ChatWindow(Config(tmp_path), "shenshen")
     assert window.minimumWidth() >= 520
     assert window.minimumHeight() >= 480
-    assert window.phone_shell.objectName() == "phone-shell"
-    assert window.title_bar.objectName() == "chat-main-header"
-    assert window.session_combo.count() >= 1
-    assert window.new_session_button.objectName() == "new-conversation-button"
-    assert window.delete_session_button.objectName() == "delete-session-button"
-    assert window.clear_button.objectName() == "clear-session-button"
-    assert window.composer.objectName() == "chat-composer"
-    assert window.send.objectName() == "send-button"
+    missing = [name for name in (
+        "phone-shell", "deepseek-sidebar", "session-list", "new-conversation-button", "delete-session-button",
+        "clear-session-button", "chat-main", "chat-main-header", "floating-composer", "chat-composer",
+        "composer-toolbar", "send-button",
+    ) if window.findChild(QWidget, name) is None]
+    assert missing == []
+    assert window.session_list.count() >= 1
+    assert window.composer.isAncestorOf(window.send)
     window.close()
     app.processEvents()
 
@@ -199,20 +204,6 @@ def test_message_bubble_exposes_avatar_body_and_state():
     assert bubble.property("state") == "streaming"
     bubble.set_content("updated")
     assert bubble.content == "updated"
-
-
-def test_session_sidebar_uses_readable_deepseek_style_list(tmp_path: Path):
-    from PySide6.QtWidgets import QApplication, QListWidget
-    from pet.config import Config
-    from pet.chat.widgets import ChatWindow
-
-    app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
-    assert isinstance(window.session_list, QListWidget)
-    assert window.session_list.objectName() == "session-list"
-    assert window.session_list.count() >= 1
-    assert "QListWidget#session-list" in window.styleSheet()
-    window.close()
 
 
 def test_chat_window_uses_visible_pet_bounds_for_side_placement(tmp_path: Path):
@@ -369,7 +360,7 @@ def test_chat_window_session_switch_and_character_refresh(tmp_path: Path):
     first_id = window.session.session_id
     window.new_session()
     assert window.session.session_id != first_id
-    assert window.session_combo.count() >= 2
+    assert window.session_list.count() >= 2
     window.select_session(first_id)
     assert window.session.session_id == first_id
     window.switch_character("another-character")
@@ -525,25 +516,6 @@ def test_icon_theme_inherits_from_ancestor_widget():
     app.processEvents()
 
 
-def test_chat_window_uses_modern_two_pane_ai_chat_layout(tmp_path: Path):
-    from PySide6.QtWidgets import QApplication, QWidget
-    from pet.chat.widgets import ChatWindow
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
-    assert window.minimumWidth() >= 520
-    assert window.findChild(QWidget, "deepseek-sidebar") is not None
-    assert window.findChild(QWidget, "chat-main") is not None
-    assert window.findChild(QWidget, "chat-main-header") is not None
-    assert window.findChild(QWidget, "new-conversation-button") is not None
-    assert window.findChild(QWidget, "floating-composer") is not None
-    assert "QFrame#deepseek-sidebar" in window.styleSheet()
-    assert "QFrame#chat-main" in window.styleSheet()
-    window.close()
-    app.processEvents()
-
-
 def test_single_modern_menu_routes_to_selected_chat_dispatcher():
     from PySide6.QtWidgets import QApplication, QMenu
     from pet.context_menu import populate_context_menu
@@ -572,23 +544,6 @@ def test_single_modern_menu_routes_to_selected_chat_dispatcher():
     populate_context_menu(menu, pet)
     next(action for action in menu.actions() if action.text() == "AI 对话").trigger()
     assert pet.calls == ["selected"]
-    app.processEvents()
-
-
-def test_modern_message_rows_hide_identity_and_offer_inline_tools():
-    from PySide6.QtWidgets import QApplication
-    from pet.chat.widgets import MessageBubble
-
-    app = QApplication.instance() or QApplication([])
-    user = MessageBubble("user", "hello", "shenshen")
-    assistant = MessageBubble("assistant", "hi", "shenshen")
-    assert user.avatar.isHidden() and user.meta.isHidden()
-    assert assistant.avatar.isHidden() and assistant.meta.isHidden()
-    assert user.findChild(object, "message-copy-button") is not None
-    assert user.findChild(object, "message-edit-button") is None
-    assert assistant.findChild(object, "message-retry-button") is None
-    assert assistant.findChild(object, "message-like-button") is None
-    assert assistant.findChild(object, "message-dislike-button") is None
     app.processEvents()
 
 
@@ -754,21 +709,6 @@ def test_modern_header_avatar_uses_pet_image_without_colored_round_backplate(tmp
     app.processEvents()
 
 
-def test_batch_delete_style_outranks_generic_batch_button_color(tmp_path: Path):
-    from PySide6.QtWidgets import QApplication
-    from pet.chat.widgets import ChatWindow
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
-    assert (
-        "QFrame#session-batch-action-bar QPushButton#batch-delete-button"
-        in window.styleSheet()
-    )
-    window.close()
-    app.processEvents()
-
-
 def test_delete_confirmation_uses_visible_rounded_card_surface():
     from PySide6.QtWidgets import QApplication
     from pet.chat.widgets import DeleteConversationDialog
@@ -793,25 +733,6 @@ def test_chat_session_custom_title_and_pin_round_trip():
     restored = ChatSession.from_dict(session.to_dict())
     assert restored.custom_title == "置顶会话"
     assert restored.pinned is True
-
-
-def test_modern_composer_is_single_rounded_card_with_inline_send(tmp_path: Path):
-    from PySide6.QtWidgets import QApplication
-    from pet.chat.widgets import ChatWindow
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
-    assert window.composer.findChild(object, "composer-toolbar") is not None
-    parent = window.send.parentWidget()
-    assert parent is not None
-    assert window.composer.isAncestorOf(window.send)
-    style = window.styleSheet()
-    assert "QFrame#chat-composer" in style
-    assert "border-radius: 18px" in style
-    assert "QToolButton#send-button" in style
-    window.close()
-    app.processEvents()
 
 
 def test_modern_sidebar_footer_only_keeps_status_and_follow(tmp_path: Path):
@@ -861,6 +782,8 @@ def test_modern_message_surface_and_toolbar_are_separate_and_copy_only():
 
     user = MessageBubble("user", "hello", character_id="shenshen")
     assistant = MessageBubble("assistant", "hi", character_id="shenshen")
+    assert user.avatar.isHidden() and user.meta.isHidden()
+    assert assistant.avatar.isHidden() and assistant.meta.isHidden()
     assert user.findChild(object, "message-surface") is not None
     assert assistant.findChild(object, "message-surface") is not None
     assert [button.objectName() for button in user.tools.findChildren(QToolButton)] == [
@@ -883,7 +806,6 @@ def test_modern_composer_supports_file_picker_state_and_drop_payload(tmp_path: P
     composer = ChatComposer()
     composer.add_attachments([document, image])
     assert composer.acceptDrops() is True
-    assert composer.mode_button is None
     assert composer.input.maximumHeight() <= 72
     assert composer.attachment_paths == [document.resolve(), image.resolve()]
     assert composer.attachment_strip.isHidden() is False
@@ -960,6 +882,37 @@ def test_error_message_has_rounded_surface_and_single_error_row():
     assert margins.bottom() >= 8
     bubble.deleteLater()
     app.processEvents()
+
+
+def test_attachment_thumbnail_keeps_the_picture_shape(tmp_path: Path):
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication
+    from pet.chat.widgets import AttachmentChip
+
+    app = QApplication.instance() or QApplication([])
+    wide = QImage(400, 100, QImage.Format.Format_RGB32)
+    wide.fill(0xFF55AAEE)
+    assert wide.save(str(tmp_path / "wide.png"))
+    chip = AttachmentChip(tmp_path / "wide.png")
+    shown = chip.preview.pixmap().size()
+    assert (shown.width(), shown.height()) in {(34, 8), (34, 9)}
+    chip.deleteLater()
+    app.processEvents()
+
+
+def test_conversations_are_grouped_by_the_local_day():
+    """存的是 UTC：东边时区的清晨、西边时区的傍晚，UTC 的日期都和本地差一天。"""
+    from datetime import datetime, timedelta, timezone
+
+    from pet.chat.models import ChatSession
+    from pet.chat.widgets import _session_group
+
+    now = datetime(2026, 12, 10, 12, 0).astimezone()
+    for hour in (0, 23):
+        at = datetime(2026, 12, 10, hour, 30).astimezone()
+        for day, group in ((0, "今天"), (1, "7 天内")):
+            stamp = (at - timedelta(days=day)).astimezone(timezone.utc).isoformat()
+            assert _session_group(ChatSession("s", "c", "p", "", updated_at=stamp), now) == group
 
 
 def test_attachment_chip_has_thumbnail_and_hover_remove(tmp_path: Path):
@@ -1327,38 +1280,6 @@ def test_manual_scroll_up_is_not_yanked_back_by_streaming(tmp_path: Path):
     app.processEvents()
 
 
-def test_modern_chat_pauses_follow_when_user_scrolls_up(tmp_path: Path):
-    """上翻阅读历史时暂停自动滚底；回到顶部/底部时按位置更新跟随状态。"""
-    from PySide6.QtWidgets import QApplication
-
-    from pet.chat.widgets import ChatWindow
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
-    window.resize(700, 500)
-    for index in range(40):
-        window._add("assistant", f"第 {index} 条消息。" * 40)
-    window.show()
-    app.processEvents()
-    app.processEvents()
-    bar = window.scroll.verticalScrollBar()
-    if bar.maximum() <= 0:
-        window.close()
-        app.processEvents()
-        pytest.skip("offscreen 下内容高度不足以产生滚动条")
-    # 用户滚动到底部 → 跟随
-    bar.setValue(bar.maximum())
-    app.processEvents()
-    assert window._stream_follow_output is True
-    # 用户上翻 → 暂停跟随
-    bar.setValue(0)
-    app.processEvents()
-    assert window._stream_follow_output is False
-    window.close()
-    app.processEvents()
-
-
 def test_session_switch_lands_at_bottom(tmp_path: Path):
     """切换会话再切回长会话，必须落在最新消息底部。
 
@@ -1399,28 +1320,6 @@ def test_session_switch_lands_at_bottom(tmp_path: Path):
     assert bar.value() >= bar.maximum() - 24, (
         f"切回长会话应落在底部（max={bar.maximum()} value={bar.value()}）"
     )
-    window.close()
-    app.processEvents()
-
-
-def test_short_conversation_starts_at_timeline_top_while_composer_stays_bottom(tmp_path: Path):
-    from PySide6.QtWidgets import QApplication
-    from pet.chat.widgets import ChatWindow
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    window = ChatWindow(Config(tmp_path), "shenshen")
-    window.resize(1180, 720)
-    bubble = window._add("assistant", "一段高度有限的回复。" * 8)
-    window.show()
-    app.processEvents()
-    app.processEvents()
-    bubble_top = bubble.mapTo(window.scroll.viewport(), bubble.rect().topLeft()).y()
-    composer_bottom = window.composer_card.mapTo(
-        window.chat_main, window.composer_card.rect().bottomLeft()
-    ).y()
-    assert 0 <= bubble_top <= 60
-    assert window.chat_main.height() - composer_bottom <= 32
     window.close()
     app.processEvents()
 

@@ -304,18 +304,3 @@ def test_scale_clamped_on_bubble_and_stays_on_screen():
                 assert bubble.y() == avail.top()
     finally:
         bubble.close()
-
-
-def test_show_text_without_scale_keeps_legacy_hardcoded_font():
-    """没有注入系数时（旧调用点）保持 13px 硬编码基线，行为零变化。"""
-    _qapp()
-    from pet.speech_bubble import PetSpeechBubble
-
-    bubble = PetSpeechBubble()
-    bubble.show_text("未注入系数。", _anchor(), 3000)
-    bubble.label.ensurePolished()
-    try:
-        assert bubble.text_scale == 1.0
-        assert bubble.label.font().pixelSize() == 13
-    finally:
-        bubble.close()

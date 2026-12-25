@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+import time
+
 import pytest
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
@@ -26,10 +28,12 @@ class FakeBubble(QObject):
         super().__init__()
         self.shown: list[dict] = []
         self.dismiss_calls = 0
+        self.visible = True
 
     def show_text(self, text, anchor, duration_ms, *, pet_scale=None,
                   subtitle="", sticky=False, buttons=None,
                   title_first=False, width_locked=False):
+        self.visible = True
         self.shown.append({
             "text": str(text), "sticky": bool(sticky),
             "duration_ms": int(duration_ms), "buttons": buttons,
@@ -42,10 +46,10 @@ class FakeBubble(QObject):
         pass
 
     def hide(self):
-        pass
+        self.visible = False
 
     def isVisible(self):
-        return True
+        return self.visible
 
     def dismiss(self):
         self.dismiss_calls += 1
@@ -303,3 +307,44 @@ def test_unsuppress_reshows_surviving_nonsticky_current(win):
     win._on_speech_bubble_hidden()
     assert win._alert_current is not None
     assert win._alert_current["text"] == "下一条"
+
+
+@pytest.mark.parametrize("priority", [1, 2, 3])
+def test_a_reminder_pushed_aside_by_an_approval_comes_back(win, priority):
+    """简报、工作笔记、紧急 Slack 是 1 级粘滞提醒：审批（0 级）来了先让位，处理完要回来。"""
+    win.show_alert("简报好了", alert_id="brief", sticky=True, priority=priority)
+    win.show_alert("要不要批准", alert_id="approve", sticky=True, priority=0)
+    assert win._speech_bubble.shown[-1]["text"] == "要不要批准"
+    win.resolve_alert("approve")
+    assert win._speech_bubble.shown[-1]["text"] == "简报好了"
+
+
+def test_same_id_update_waits_while_bubbles_are_suppressed(win):
+    """设置页开着时不冒泡：同 id 更新也一样，关掉设置页后显示的是新内容。"""
+    win.show_alert("旧", alert_id="a", sticky=True, priority=0)
+    win.set_bubble_suppressed(True)
+    win.show_alert("新", alert_id="a", sticky=True, priority=0)
+    assert [item["text"] for item in win._speech_bubble.shown] == ["旧"]
+    win.set_bubble_suppressed(False)
+    assert win._speech_bubble.shown[-1]["text"] == "新"
+
+
+def test_same_id_update_to_a_timed_alert_is_shown(win):
+    win.show_alert("旧", alert_id="a", sticky=True)
+    win.show_alert("新", alert_id="a", sticky=False, duration_ms=4000)
+    shown = win._speech_bubble.shown[-1]
+    assert (shown["text"], shown["sticky"], shown["duration_ms"]) == ("新", False, 4000)
+
+
+def test_a_sticky_alert_hidden_twice_in_a_row_still_comes_back(win, app):
+    """300 毫秒内第二次被盖掉不立刻重挂（防抖），但不能就此留在「在展示却看不见」的状态。"""
+    win.show_alert("审批", alert_id="a", sticky=True)
+    for _ in range(2):
+        win._speech_bubble.hide()
+        win._on_speech_bubble_hidden()
+    assert not win._speech_bubble.isVisible()
+    deadline = time.monotonic() + 20
+    while not win._speech_bubble.isVisible() and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.005)
+    assert win._speech_bubble.shown[-1]["text"] == "审批" and len(win._speech_bubble.shown) == 3

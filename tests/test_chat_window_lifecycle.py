@@ -5,24 +5,22 @@
 ``PetInstance`` 一直持引用，关窗后整棵控件树常驻到进程结束。探针
 （``.scratch/chat-window-close/probe_window_lifetime.py``）证实两件事：
 反复开关**不涨**（不是泄漏），但一次开窗的驻留再也不还（modern 61 控件 /
-约 975 KiB pet 分配）。改成关闭即销毁后，本文件钉住四条契约：
+约 975 KiB pet 分配）。改成关闭即销毁后，本文件钉住三条契约：
 
 1. 关窗之后 C++ 对象真的没了（``shiboken6.isValid`` False），实例槽位清空
    （否则下次打开会 show 一个已排队删除的对象）；
 2. 重开是新对象，且发消息链路照常走到 ``service.send`` 并落库；
-3. 反复开关不泄漏：存活控件回到基线、「回复完成」全局订阅数不翻倍；
-4. 重开仍走历史分页（#318 的首屏 50 条），销毁重建没有绕过分页懒加载。
+3. 反复开关不泄漏：存活控件回到基线、「回复完成」全局订阅数不翻倍。
 """
 
 from __future__ import annotations
 
 import gc
 import os
+import threading
 import time
 import types
 import weakref
-
-import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -79,9 +77,6 @@ class _FakePet(QWidget):
     def remove_position_listener(self, _sprite, listener) -> None:
         if listener in self.position_listeners:
             self.position_listeners.remove(listener)
-
-    def set_chat_status(self, state: str, text: str = "") -> None:
-        pass
 
     def set_bubble_suppressed(self, on: bool) -> None:
         pass
@@ -238,38 +233,6 @@ def test_repeated_open_close_does_not_leak_widgets_or_subscriptions(tmp_path):
     assert all(ref() is None for ref in service_refs), "关窗后 ChatService 仍被引用链挂着"
 
 
-# ---------------------------------------------------------------- 契约 4：重开仍走分页
-@pytest.mark.skip(reason="依赖上游 #318 的聊天分页（_hidden_count），本仓库没有搬")
-def test_reopen_keeps_history_paging(tmp_path):
-    """销毁重建不得绕过分页（#318）：重开首屏仍只渲染最新一页。"""
-    from pet.chat.models import ChatMessage
-    from pet.chat.session_store import SessionStore
-
-    total, page = 120, 50
-    config = Config(base=tmp_path)
-    store = SessionStore(config.dir, getattr(config, "instance_id", ""))
-    session = store.create("shenshen", "openai-main", "sys")
-    for index in range(total):
-        role = "user" if index % 2 == 0 else "assistant"
-        session.messages.append(ChatMessage(role, f"历史消息 {index}"))
-    store.save(session)
-    assert store.flush(), "历史消息没有落盘（前置不成立）"
-
-    inst = _make_instance(tmp_path)
-    first = _open(inst)
-    assert len(first._bubbles) == page
-    _close(first)
-    store.flush()
-
-    win = _open(inst)
-    try:
-        assert len(win._bubbles) == page, "重开后首屏不再是分页后的最新一页"
-        assert win._hidden_count == total - page
-        assert win._load_earlier_row is not None
-    finally:
-        _close(win)
-
-
 # ---------------------------------------------------------------- 收口细节
 def test_close_while_streaming_still_destroys_window(tmp_path):
     """在飞请求关窗：先 stop 再销毁，不许带着运行中的 QThread 一起死。"""
@@ -289,12 +252,56 @@ def test_close_while_streaming_still_destroys_window(tmp_path):
     assert _pump_until(lambda: win.service.busy), "请求没有进入在飞状态（前置不成立）"
 
     _close(win)
-    # worker 退出后销毁才会发生：宽预算等它，超时仍不销毁就是真问题
-    assert _pump_until(lambda: not shiboken6.isValid(win), budget=8.0), (
-        "在飞请求关窗后窗口没有销毁（等 worker 的分支没接上）"
-    )
+    assert not shiboken6.isValid(win), "在飞请求关窗后窗口没有销毁"
     assert inst.chat_window is None
     _pump_deferred()
+
+
+def test_closing_does_not_wait_for_requests_that_are_still_blocked(tmp_path):
+    """停下的那条和正在跑的那条都堵着没退：窗口照样当场销毁，线程由 service 模块拿着，不会带崩进程。"""
+    from pet.chat import service as chat_service
+
+    inst = _make_instance(tmp_path)
+    win = _open(inst)
+    release = threading.Event()
+
+    class _Stuck:
+        started = 0
+
+        def stream(self, messages, config, cancel):
+            type(self).started += 1
+            release.wait(60)
+            yield "迟到的回答"
+
+    win.service.provider = _Stuck()
+    for question in ("第一句", "第二句"):
+        win.composer.input.setPlainText(question)
+        win.send_message()
+        win.service.stop()
+    assert _pump_until(lambda: _Stuck.started == 2)
+    try:
+        _close(win)
+        assert not shiboken6.isValid(win)
+        assert chat_service.workers_running(), "前提：两条请求都还堵着"
+    finally:
+        release.set()
+    assert _pump_until(lambda: not chat_service.workers_running(), budget=20.0)
+    _pump_deferred()
+
+
+def test_clicking_the_finished_notice_reopens_a_closed_window(tmp_path):
+    """「回复完成」的通知还挂着、聊天窗已经关了（即销毁）：点它要重新打开，不能抛异常。"""
+    inst = _make_instance(tmp_path)
+    clicks = []
+    inst.shell.system_notify = lambda _title, _message, on_click=None: clicks.append(on_click)
+    win = _open(inst)
+    win._show_system_notice("回复完成", "点击查看")
+    _close(win)
+    clicks[0]()
+    try:
+        assert inst.chat_window is not None and inst.chat_window.isVisible()
+    finally:
+        _close(inst.chat_window)
 
 
 def test_flash_hint_timer_uses_context_object(tmp_path, monkeypatch):

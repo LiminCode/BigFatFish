@@ -12,8 +12,7 @@
    ``_impulse_floor``）→ bump 回调 ``(min(3.0, j / 400.0), dir_x, dir_y)``（strength 封顶 3、dir = 岛被顶的方向）。
    **撞击音效不在这里派发**：同一个 ``SpriteSoundPlayer`` 由壳注册在世界侧
    （``overlay_shell._build`` 的 ``collision.add_collision_listener``），世界扇出
-   已覆盖岛击事件，桥内再调一次 = 每个岛击两遍 ``on_collision``（``sound=`` 入参
-   因此只保留调用点兼容）。另有可选 ``kinetic`` 回调：岛在动时同步唤醒 tick 档位
+   已覆盖岛击事件，桥内再调一次 = 每个岛击两遍 ``on_collision``。另有可选 ``kinetic`` 回调：岛在动时同步唤醒 tick 档位
    （M-1，见 ``_notify_kinetic``），与可选 ``drag_state`` 回调：岛侧拖拽状态翻转时
    转达给壳（overlay 穿透轮询降档，与拖鱼同款，见 ``_notify_drag_state``）。
 
@@ -125,17 +124,10 @@ class IslandCollisionBridge:
     几何状态与可见性在 ``detach`` 后保留：再次 ``attach`` 会按最新状态复墙。
     """
 
-    def __init__(self, *, bump=None, sound=None, member_id: str | None = None,
+    def __init__(self, *, bump=None, member_id: str | None = None,
                  island=None, clock=None, kinetic=None, drag_state=None) -> None:
         # bump 反馈挂点：callable(strength, dir_x, dir_y)；异常静默降级
         self._bump = bump
-        # 音效入参保留**只为调用点兼容**（``overlay_shell.attach_island`` 仍传
-        # ``sound=self._sound``）：本桥不再自行派发撞击音效——同一个
-        # ``SpriteSoundPlayer`` 已由壳注册在世界侧（``overlay_shell._build`` 的
-        # ``collision.add_collision_listener(self._sound.on_collision)``），世界
-        # 扇出必然覆盖岛击事件；桥内再调一次 = 每个岛击事件两遍 ``on_collision``
-        # （精灵解析/配置读取做两遍，跨过 80ms 节流窗口就是双响）。
-        self._sound = sound
         # kinetic 挂点：callable()，岛在动时同步唤醒 tick 档位（M-1 的
         # ``TickDriver.note_kinetic``）；异常静默降级。
         self._kinetic = kinetic
@@ -449,7 +441,7 @@ class IslandCollisionBridge:
         ``_impulse_floor``（与世界侧 dv 门同口径，不用冲量直接比 dv）。
         音效**不在这里派发**：同一个 ``SpriteSoundPlayer`` 由壳注册在世界侧
         （``overlay_shell._build``），世界扇出覆盖本入口收到的每个事件；桥内
-        再调一次就是每个岛击两遍 ``on_collision``（见 ``__init__`` 的音效入参）。
+        再调一次就是每个岛击两遍 ``on_collision``。
         """
         if self._world is None:
             return
@@ -533,8 +525,7 @@ class IslandWindowBridge:
     bump/installEventFilter/removeEventFilter）。
     """
 
-    def __init__(self, island, world=None, overlay=None, *, sound=None,
-                 bump=None, member_id: str | None = None, clock=None,
+    def __init__(self, island, world=None, overlay=None, *, bump=None, member_id: str | None = None, clock=None,
                  kinetic=None) -> None:
         self._island = island
         # overlay 引用：几何原点来源 + 拖拽期穿透轮询降档的落点（见
@@ -546,7 +537,7 @@ class IslandWindowBridge:
         self._filter_installed = False
         self._core = IslandCollisionBridge(
             bump=bump if bump is not None else self._bump_island,
-            sound=sound, member_id=member_id, island=island, clock=clock,
+            member_id=member_id, island=island, clock=clock,
             kinetic=kinetic, drag_state=self._sync_island_drag)
         self._wire_island()
         if world is not None:
