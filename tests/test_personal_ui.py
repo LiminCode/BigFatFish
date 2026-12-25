@@ -190,6 +190,18 @@ def test_a_failed_push_is_tried_again_by_itself_with_everything_that_is_waiting(
     assert len(fakes.syncs[-1][1]) == 1
 
 
+def test_generating_a_briefing_while_a_note_is_being_pushed_does_not_lose_the_push(tmp_path, clone):
+    service = _service(tmp_path, clone, _Fakes())
+    jobs = []
+    service._spawn = jobs.append
+    service.add_capture("x")
+    assert service.generate_now() is True and service.sync_state == "pushing"
+    for job in jobs:
+        job()
+    app.processEvents()
+    assert service.sync_state == "pushed" and service.latest().ok
+
+
 def test_without_a_clone_nothing_is_written(tmp_path):
     service = _service(tmp_path, tmp_path / "missing", _Fakes())
     assert service.add_capture("x") is None

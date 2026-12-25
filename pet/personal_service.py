@@ -85,6 +85,7 @@ class PersonalService(QObject):
         self._token = token or pv.github_token
         self._provider = provider or (lambda: resolve_chat_provider(config))
         self._generation = 0
+        self._sync_generation = 0        # 只有 stop() 会让在飞的推送作废；生成简报不影响它
         self._busy = False
         self._busy_model = ""
         self._busy_effort = ""
@@ -156,6 +157,7 @@ class PersonalService(QObject):
         self._timer.stop()
         self._retry.stop()
         self._generation += 1
+        self._sync_generation += 1
         self._busy = False
 
     def check(self) -> bool:
@@ -253,7 +255,7 @@ class PersonalService(QObject):
     def _start_sync(self, repo_dir: str, paths: list[str], *, quiet: bool = False) -> None:
         self._retry.stop()
         paths = self._unpushed = [*self._unpushed, *paths]          # 上次没推上去的一起带上
-        generation, sync, lock, now, token = self._generation, self._sync, self._git_lock, self._now(), self._token
+        generation, sync, lock, now, token = self._sync_generation, self._sync, self._git_lock, self._now(), self._token
         self._set_sync("pushing", "")
 
         def run() -> None:
@@ -276,7 +278,7 @@ class PersonalService(QObject):
             self._set_sync("failed", t("personal.service.no_thread"))
 
     def _on_sync_done(self, generation: int, ok: bool, out: str, paths, quiet: bool) -> None:
-        if generation != self._generation:
+        if generation != self._sync_generation:
             return
         if ok:
             self._unpushed = [path for path in self._unpushed if path not in paths]

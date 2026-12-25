@@ -184,6 +184,8 @@ def test_a_cancelled_shutdown_brings_the_fish_back(make_shell):
     resumed: list = []
     shell.session_resumed.connect(lambda: resumed.append(1))
     clip = shell.sprite._clip
+    provisioned: list = []
+    shell.lib.maybe_provision_frameseq = lambda: provisioned.append(1)
     shell._on_session_end()
     clip.stop()                                   # 假库没有 stop_all_clips，替它停
     assert not shell.overlay._timer.isActive()
@@ -193,6 +195,7 @@ def test_a_cancelled_shutdown_brings_the_fish_back(make_shell):
     assert clip.started
     assert shell.overlay._timer.isActive()
     assert resumed == [1]
+    assert provisioned == [1], "被打断的帧序列转换重新排期"
 
 
 # ---------------------------------------------------------------- 托盘

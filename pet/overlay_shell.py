@@ -294,8 +294,6 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
         self._screens = ScreenRouter(self)
         self._screens.bind(self.overlay)
         self.lib = self._create_main_library()
-        # 首跑帧序列自动供给（B 档）：口径同 app._create_library，库内幂等
-        getattr(self.lib, 'maybe_provision_frameseq', lambda: None)()
         scale = float(self._config.get("scale") or catalog.DEFAULT_SCALE)
         self.sprite = self._sprite_factory(self.lib, QPointF(0, 0), scale)
         self.sprite.home_screen = self._screen
@@ -1300,6 +1298,10 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
         if self._started:
             self.overlay.start()
         self._sync_warm()
+        for lib in self._all_libraries():
+            provision = getattr(lib, "maybe_provision_frameseq", None)
+            if callable(provision):
+                provision()    # 被关机打断的帧序列转换重新排期（一个素材目录只会跑一份）
 
 
 def _local_run_list_names() -> dict:
