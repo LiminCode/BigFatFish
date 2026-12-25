@@ -8,13 +8,13 @@
 | 文件 | 职责 |
 |---|---|
 | `pet/claude_hooks.py` | hook 脚本（回合边界追加 `SessionMeta`：标题、模型、cwd、transcript）；`ClaudeSessionTracker` 逐会话阶段、`adopt` / `note_registry` / `registry_vanished`；`missing_hook_events` |
-| `pet/agent_link.py` | `ClaudeCodeMonitor`：发 `session_update`，每 60 s 认领（`_adopt_registry_sessions`）与存活核对（`_reap_dead_sessions`）；`AgentLinkManager`：hooks 缺失检查、`repair_hooks` |
+| `pet/agent_link.py` | `ClaudeCodeMonitor`：发 `session_update`，每 60 s 读一次运行清单（`_sync_run_list`），存活核对与认领用同一次读取；`AgentLinkManager`：hooks 缺失检查、`repair_hooks` |
 | `pet/claude_session_info.py` | 读运行清单与会话记录尾部：详情、存活、可认领会话、`host_kind`、模型名、上下文用量；WSL 侧经一次 `wsl.exe` 跑 `WSL_SCRIPT` |
 | `pet/overlay_session_pets.py` | `SessionPetController`（GUI 线程）：会话 ↔ sprite、派生阶段、冻结层与名册核对、桂冠 / 来源、列队排序键 |
 | `pet/session_fish_decisions.py` | 「关闭这只」的决定，落盘 `session-fish.json` |
 | `pet/session_pet_ui.py` | 详情卡 `SessionDetailCard`、会话小鱼右键菜单与动作（读取 / 跳转在后台线程，信号回 GUI） |
 | `pet/session_card_themes.py` | 详情卡配色方案、文字大小档位、WCAG 对比度函数 |
-| `pet/session_crown.py` | 桂冠的匹配规则与菜单候选（不碰 Qt） |
+| `pet/session_crown.py` | 桂冠的匹配规则（不碰 Qt） |
 | `pet/host_icons.py` | 来源程序图标：外壳取真图标或手绘单色记号，带缓存与预热 |
 | `pet/pet_sprite.py` | 头顶标签胶囊的排版、省略、绘制与贴图缓存 |
 | `pet/sprite_rally.py` | `escort_spots` / `lineup_spots` 落点纯函数、`SpriteRallyWorld` 飞行段 |
@@ -39,9 +39,13 @@ sessionId 跨肥鱼重启、跨 `--resume` 稳定（pid 会变），所以所有
 - **运行清单认领**（`~/.claude/sessions/<pid>.json`，Claude Code 自己按进程写）：
   - 联动开着：监视器第一轮 + 每 60 s 读清单，把活着、还没出场的会话 `adopt` 进收敛器，更新带 `adopted="1"`，
     呈现层据此允许以「休息中」出场；阶段按清单 `status`（`REGISTRY_PHASES`：idle / busy / waiting）。已出场的会话顺便补入口和桌面版会话 id。
+    从没来过 hook 事件的会话（hooks 没装时全都是），阶段之后每轮跟着清单换；来过事件的只听事件，清单不和它抢。
     认领只管呈现，不进收敛器的「忙」集合：Agent 级状态仍只由事件决定。
   - 没有通道在喂的会话（联动关着）：控制器自己在 `reconcile` 里读**本机**清单认领（`_sync_registry`），跟着清单换阶段，清单里没了发 `gone`。
     通道一旦为某会话发过更新，它就从 `_self_adopted` 移出，清单从此不碰它的阶段和离场。这一路不读 WSL（要起 `wsl.exe`，不能放 GUI 线程）。
+    本机通道在跑、又没有自己认领的会话时，这一步不读整份清单，只按需读名字。
+  - 通道停了就不再说话：worker 那一刻手里正读着的（WSL 一次能卡几十秒）读完即弃，不会在「离场」之后又把鱼生出来。
+    又打开时旧 worker 还没退，就隔 2 秒再试，直到起来为止。
 - 认领途中历史服务的 `changed` 是同步信号，会重入 `reconcile`：`_syncing` 标志挡住，认领完统一核对一次名册。清单项没变就不写、不触发历史保存。
 
 ### Antigravity 的对话
@@ -79,7 +83,7 @@ WSL 里的 `agy` 不生鱼：要每两秒起一次 `wsl.exe` 才看得到。「�
 - `SessionEnd` → `gone`。被直接杀掉的 Claude Code 不发 `SessionEnd`，所以每 60 s 拿清单核对进程（pid + 进程启动时间都对上才算活，pid 被复用也认得出）：明确已死的按 `SessionEnd` 处理。
 - 清单里**查不到**（None）不等于死了：从没在清单里见过的会话不动。但在清单里见过的（认领、补事实、核对给过活 / 死都算见到），
   连着 2 轮（`_REGISTRY_MISSES`，约 2 分钟）查不到就按已关闭收——进程退出时清单文件会被删，认领来的会话没有 hook 给它送终。两轮是为了吸收清单重写瞬间读不到的抖动。
-- `wsl_liveness` 失败必须**抛异常**（这一轮核对作废），不能返回全 None：否则一次 `wsl.exe` 起不来会被当成所有 WSL 会话都没了。
+- `wsl_run_list` 失败必须**抛异常**（这一轮核对作废），不能返回空的：否则一次 `wsl.exe` 起不来会被当成所有 WSL 会话都没了。
 - 到上限（`session_pets_max`）的会话没有鱼，只体现在灵动岛汇总里；每只鱼约 6% 单核、3–4 MB（冻结的停了播放节拍，更低）。
   2026-12-20 实测（144 Hz 屏、接电源、13 只）：整个进程约「固定 8% + 每只 6%」，其中一半是帧解码（无损 WebP 640×360，每帧约 1.3 ms），
   其余是主线程的缩放 / 绘制 / 窗口提交和 143 次/秒的 tick；灵动岛和各项轮询合计不到 2%。「肥鱼平时就吃大半个核」先数鱼的只数。
@@ -133,7 +137,7 @@ stateDiagram-v2
   （`session_board.awaiting_since_local` / `awaiting_since_wsl`，规矩见[会话看板](session-board.md)的「等你回复按记录判断」）：
   最后说话的是 Claude 的，认领那条更新带 `awaited_at`（最后那条记录的时刻），`_presented_phase` 据此直接认成「等你回复」，
   阶段起点 `since` 就是那个时刻。
-  - 两条认领的路都问：联动通道的监视线程（`AgentLinkManager._adopt_registry_sessions`，WSL 那一批起一次 `wsl.exe` 问完，
+  - 两条认领的路都问：联动通道的监视线程（`ClaudeCodeMonitor._adopt_registry_sessions`，WSL 那一批起一次 `wsl.exe` 问完，
     实测 11 个对话 0.16 秒），和没有通道在喂时小鱼这一层自己按本机清单认领（界面线程上读一份记录尾部，实测 1.1 ms，只在第一次认领时）。
   - 只在认领那一刻问：之后阶段跟着 hook 走。只问休息中的；在干活的不问。问不出来（wsl.exe 起不来、记录读不了）就认成休息中。
   - **恢复出来的一进来就是安静的**（`_quiet`）：它不是刚答完，不然肥鱼一启动就把所有没回的对话挨个念一遍。
@@ -142,7 +146,7 @@ stateDiagram-v2
   认领到一个在干活的对话，当场冒了一个多余的气泡）。气泡上的等待时间分钟之上有小时和天（`waiting_callout.waited_text`）。安静的行照样算进灵动岛的「等你回复」计数，
   照样是「下一个」的候选（从 `since` 算起，所以排在等得最久的位置上），被提到时照样出声。
 - 阶段没变不重启动画；干活途中转入等批准只换标签。各阶段的动画段名在 `WORK_CLIPS / REVIEW_CLIPS / REST_CLIPS / FROZEN_CLIPS`，素材库里没有就退回随机行为（冻结则停在休息姿势并暂停播放，解锁屏幕或重新显示都不会让它动起来，放进「冻结」素材即生效）。
-- `retitle` 把登记表里的内容回放进 `on_session_update`，其中可能带着 `review`；`_presented_phase` 先把它还原成 `resting` 再判定，两种来源走同一条路。
+- `retitle` 把登记表里的内容回放进 `_apply_update`（不是 `on_session_update`：换个名字不算通道在喂它），其中可能带着 `review`；`_presented_phase` 先把它还原成 `resting` 再判定，两种来源走同一条路。
 
 ### 等你时念一句
 
@@ -188,7 +192,7 @@ flowchart LR
   肥鱼启动时本来就在干活的不算（第一次 `sync()` 只记现状）。后台任务把一个停着的对话重新叫起来时也会被当成发了指令——分不出来，代价是一条多余的气泡。
 - **提哪个**：还在等、还没提过的里面等得最久的（等待起点最早；起点相同按会话键排）。每次等待只提一次：连着回同一个对话，第二次提的是下一个，都提过了就不再提。
 - **语音要立即出声，否则不出**。现合成一句要一秒多，来不及，所以一次等待开始时就把它那句话交给语音通道预先合成（`VoiceChimeService.prepare()`：进缓存、不出声、失败不冒泡）；到用时 `speak_if_ready()` 只播缓存里已有的，没有就只出气泡。
-  预先合成一次一句（通道在合成别的就不接，5 秒后再问，一次等待最多问 6 回）；句子里是对话名，所以同一个对话每次答完用的是同一份缓存，不重复合成。
+  预先合成一次一句（通道在合成别的就不接，2 秒后再问，一次等待最多问 6 回）；句子里是对话名，所以同一个对话每次答完用的是同一份缓存，不重复合成。
   这份缓存也让「等你时念一句」变成即时的。
 - **出了声就算念过**：这次等待之后不再走「等你时念一句」；只出了气泡的，人走开后照常念。已经念过的等待被提到时只出气泡。
 - **气泡上的点击是一次性的**（`OverlayShell.show_bubble(on_click=…)`）：只管这一条气泡，过了它的展示时间或被后来的气泡顶掉就作废，之后点气泡照旧开快速对话。提醒和带按钮的气泡不吃这个参数。
@@ -197,12 +201,13 @@ flowchart LR
 ### 冻结与「关闭这只」
 
 - 名册 = 在用的会话 ∪「最近的对话」里最近 `session_fish_keep_days` 天的行。名册里不在用的 → 冻结鱼（最近的优先）；超期且进程仍不在 → 离场。
-  每次会话更新后、每 60 s、历史变化时核对。活的会话要出场而上限满了，最旧的冻结鱼让位（没有冻结鱼时见「离场」里的让位规则）。
+  每次会话更新后、每 60 s、历史变化时核对。活的会话要出场而上限满了，最后活动最早的那只冻结鱼让位（没有冻结鱼时见「离场」里的让位规则）。
 - 冻结只表示「进程不在了」。清单说还开着的会话不能冻结（见上面的认领）。
 - 「关闭这只」落盘到 `session-fish.json`（与历史同目录，只存会话 ID、通道、时间、标题）。决定在会话**再活跃**时作废，活跃只指 `working / waiting`；
   认领来的休息中、冻结都不算，否则一重启全回来。离开名册的决定被 `prune` 忘掉，新会话不会继承旧决定。
 - [会话看板](session-board.md)上标「完成」「搁置」走的也是这条：那个会话的小鱼经 `dismiss` 离场，再活跃时照常回来。
   看板自己的记号另存一份（`session-board.json`），两边各记各的。
+- 关掉「会话小鱼」开关再打开：开着的对话的鱼当场都回来（关的时候记进 `_unseated`，打开时核对一次名册）。
 - 「收起子肥鱼」不是「关闭这只」：不落决定，只让控制器进入 `away`（`send_away`，只在内存里）。这期间空位不补——冻结的、认领来的休息中会话都不出场，
   又活跃起来的会话照常自己带鱼回来。「召回子肥鱼」（`OverlayShell.recall_pets` → `recall`）先补退掉的活会话，再补冻结的；手动生的按原 slot 回到原位。
   菜单里只在退过之后才有这一条。逐只关掉的不会被召回。（2026-12-24 之前没有 `away`：退完不到一分钟，更早的旧对话的冻结鱼就把位置占满，开着的反而回不来。）
@@ -217,7 +222,7 @@ flowchart LR
   `nameSource` 为 `derived` 的 `name`（「目录名-两位十六进制」）不当标题。
 - **hook 报空标题不抹掉已知名字**；一直没有名字（桌面版起的对话，记录里常常没有 `ai-title` / `custom-title`）就读一次本机运行清单，
   用 `claude_session_info.registry_title`：`user`、`auto`、不写 `nameSource`（桌面版侧栏上那个名字）都算，`derived` 和长得像「目录名-两位十六进制」的不算。
-  只读清单、不查进程不找记录文件（`overlay_shell._local_run_list_names`，实测 0.6 ms；完整认领读法 15 ms），同一个会话 30 秒内只读一次，一分钟一次的核对也顺手补。2026-12-20 之前认领只认 `user`，桌面版的对话头顶和语音里都是工作区文件夹名（`frosty-wilson-4d049a`）。
+  只读清单、不查进程不找记录文件（`overlay_shell._local_run_list_names`，实测 0.6 ms；完整认领读法 15 ms），同一个会话 30 秒内只读一次，一分钟一次的核对也用它补。2026-12-20 之前认领只认 `user`，桌面版的对话头顶和语音里都是工作区文件夹名（`frosty-wilson-4d049a`）。
 - 会话空闲时改的名字 hook 要下一轮才报；点开详情卡读到不一致时用 `retitle` 回写头顶。不为此定时读清单（WSL 每次要起 `wsl.exe`，为低频事件付常驻开销）。
 - hook 脚本落在数据目录，监视器每次启动重写，本机与 WSL 共用一份：改脚本不需要重新注入 hooks。
 
@@ -228,7 +233,7 @@ flowchart LR
 - 放不下时**只省略名字**（按最后一个 ` · ` 拆开），状态词完整保留。
 - 来源：`host_kind(entrypoint, 是否 WSL 通道)` → `vscode / desktop / terminal / wsl / script`，与详情卡页头同一份规则；WSL 里的 VS Code 仍算 VS Code。
   入口还不知道时不画，清单补上后那一帧就有；冻结鱼用历史行里记的入口。真图标取不到（没装、`sdk-cli`、非 Windows）用手绘记号，记号颜色跟胶囊字色。
-- 桂冠：模型 id 含 `crown_models` 里任一片段就戴。用片段不用精确 id，是为了新版本不用改配置（想精确就勾菜单里在场的具体型号）。
+- 桂冠：模型 id 含 `crown_models` 里任一片段就戴。用片段不用精确 id，是为了新版本不用改配置（想精确就把完整的模型 id 填进去）。
   模型由 hook 在回合边界从记录尾部捎带（只认 `claude-` 开头、字母数字点横线的串）。没桂冠、没来源的胶囊与原来逐像素相同。
 - hook 报的模型滞后一轮（会话中途 `/model` 后的那次提问报的还是旧模型）；详情卡当场读记录，读到不同就 `remodel` 纠正，回合结束的 `SessionMeta` 也会纠正。
 
@@ -270,7 +275,8 @@ flowchart LR
   页面的「修复」= 页面上先 `confirm()` 同一段文案，再 `POST /api/actions/repair_hooks` → `install_hooks_consented(通道)`：
   只管「装」那一半，不再弹 Qt 的框。两条路写文件的代码是同一段。
 - 通道从别处（配置全景、设置进程）被关掉：`apply_config` 停监视器时顺带卸掉肥鱼自己装的 hooks（只在「在跑 → 停」这一次转换上做，
-  别的实例还在用就留着），和菜单关闭的语义一致。
+  别的实例还在用就留着；小鱼自己的 `config-slot-N.json` 不算实例），和菜单关闭的语义一致。
+  只删肥鱼自己的命令：用户的命令和它在同一组里也留下。
 - 判断不了就不说：那一侧没有 `~/.claude`、WSL 没响应、`settings.json` 不是合法 JSON。
 - 每个通道一个轮次计数，装好或通道停下时加一；迟到的检查结论对不上轮次就丢，避免装好之后又冒一条过期提示。
 - 只看有没有肥鱼的条目，不核对条目指向的路径。

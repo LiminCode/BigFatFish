@@ -1601,7 +1601,9 @@ class AgentLinkManager(QObject):
                     None,
                     "开启 Claude Code 联动",
                     "开启联动需要在 ~/.claude/settings.json 中配置事件 hooks，\n"
-                    "用于在 Agent 干活时同步通知肥鱼播放对应动作。\n\n"
+                    "用于在 Agent 干活时同步通知肥鱼播放对应动作。\n"
+                    "事件只写到本机肥鱼目录，内容有时间、事件名、会话 ID、工具名，以及对话标题、项目文件夹、\n"
+                    "工作目录、记录文件路径和模型名。\n\n"
                     "是否允许注入 hooks 配置？（关闭联动时会自动移除）",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )
@@ -1619,7 +1621,8 @@ class AgentLinkManager(QObject):
                     None,
                     "开启 Claude Code (WSL) 联动",
                     "开启联动需要在 WSL 默认发行版的 ~/.claude/settings.json 中配置事件 hooks。\n"
-                    "事件只写到本机肥鱼目录，内容仅有时间、事件名、会话 ID 和工具名。\n\n"
+                    "事件只写到本机肥鱼目录，内容有时间、事件名、会话 ID、工具名，以及对话标题、项目文件夹、\n"
+                    "工作目录、记录文件路径和模型名。\n\n"
                     "是否允许注入 hooks 配置？（关闭联动时会自动移除）",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )

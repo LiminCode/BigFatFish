@@ -19,9 +19,10 @@ Agent 侧（写方）                          肥鱼侧（读方）
                                         └────────────────────────────────────┘
 ```
 
-- **通信方式**：纯本地文件追加写 + 增量读，全程不访问网络。审批 / 提问只弹提示气泡，处理回 Agent 自己的界面完成。
+- **通信方式**：纯本地文件追加写 + 增量读，全程不访问网络。等你批准只弹提示气泡，批不批回 Agent 自己的界面。
 - **读方保证**：byte-offset tail 不回放历史事件；文件不存在时静默空转；半行缓冲不丢事件；单次读取有界（64KB）。
-- **低功耗**：联动默认全关；肥鱼隐藏时监视器全线 pause，显示时 resume。
+- **默认开关**：Claude Code（本机、WSL）、Antigravity、Gemini 默认开，Cursor、OpenCode 默认关。肥鱼隐藏时监视器照常跑，
+  气泡改由灵动岛记下。
 
 ## 2. 统一事件协议（写方契约）
 
@@ -33,13 +34,13 @@ Agent 侧（写方）                          肥鱼侧（读方）
 <config.dir>/agent-events/<agent>.jsonl
 ```
 
-`<config.dir>` 按平台（`<变体>` 为 onedir 变体后缀，源码运行无后缀）：
+`<config.dir>` 按平台：
 
 | 平台 | 路径 |
 |---|---|
-| Windows | `%APPDATA%\big-fat-fish[-变体]\agent-events\` |
-| macOS | `~/Library/Application Support/big-fat-fish[-变体]/agent-events/` |
-| Linux | `~/.config/big-fat-fish[-变体]/agent-events/` |
+| Windows | `%APPDATA%\big-fat-fish\agent-events\` |
+| macOS | `~/Library/Application Support/big-fat-fish/agent-events/` |
+| Linux | `~/.config/big-fat-fish/agent-events/` |
 
 ### 2.2 JSON 行格式
 
@@ -105,6 +106,8 @@ Agent 侧（写方）                          肥鱼侧（读方）
 | Claude Code | hooks 注入 | 向 `~/.claude/settings.json` 注入官方 hooks，落地脚本把事件写 `agent-events/claude.jsonl` | 注入/卸载 hooks（弹窗同意） |
 | Claude Code (WSL) | hooks 注入 | 同上，但注入的是 WSL 默认发行版里的 `~/.claude/settings.json`（经 `wsl.exe` 读写）；事件仍写 Windows 侧的 `agent-events/claude_wsl.jsonl`（发行版里是 `/mnt/c/…`）。仅 Windows | 注入/卸载 hooks（弹窗同意） |
 | Cursor | transcript 直读 | 直接 tail `~/.cursor/projects/**/agent-transcripts/*.jsonl`（官方转写文件，按 role/content 解析） | 否 |
+| Antigravity | 对话库直读 | 只读 `~/.gemini/antigravity*/conversation_summaries.db`；只报逐会话更新（会话小鱼、看板），不走六态 | 否 |
+| Gemini 桌面客户端 | 界面直读 | UI 自动化看客户端显示出来的侧栏和窗口；同上，只报逐会话更新 | 否 |
 | OpenCode | 数据库直读 | 只读 `~/.local/share/opencode/opencode.db` 的 `event` 表（rowid 增量） | 否 |
 
 给新 Agent 选择接入模式的判断依据：
@@ -121,15 +124,16 @@ Agent 侧（写方）                          肥鱼侧（读方）
 - **注入的事件**：`PreToolUse` / `PostToolUse` / `PostToolUseFailure` / `Stop` / `StopFailure` / `SessionStart` / `SessionEnd` / `UserPromptSubmit` / `Notification`。hook 全部同步执行——事件顺序即落盘顺序（异步 hook 会让 `Stop` 抢在迟到的工具事件前面）。
 - **多会话收敛**（`ClaudeSessionTracker`）：按 `sessionId` 分别记「忙 / 不忙」，Agent 级状态 = 任一会话在忙。一个会话收工而别的还在忙时只弹一条提示，不切待机；最后一个会话收工才走完整的完成流程。
 - **与 §2.4 通用映射的差异**：`PostToolUseFailure` 算 `working`（工具失败后回合照常继续，回合失败是 `StopFailure`）；`SessionStart` 不产生状态（自动压缩上下文会在回合中途触发它）；非忙状态只在该会话此前确实在忙时才上报。
-- **等待批准**：`Notification` 且 `ntype` 为 `permission_prompt` / `elicitation_dialog` → 挂一条常驻提示；同一会话的下一个事件到来即视为已答复（Claude Code 没有「用户已答复」事件）。`ntype: idle_prompt` 用来释放被 Esc 打断的会话（打断不发 `Stop`）。
+- **等待批准**：`Notification` 且 `ntype` 为 `permission_prompt` / `elicitation_dialog` → 挂一条常驻提示；同一会话的下一个事件到来即视为已答复（Claude Code 没有「用户已答复」事件）。`ntype: idle_prompt` 用来释放被 Esc 打断的会话（打断不发 `Stop`），挂着的提示也一并收掉。
 - **会话标签（`SessionMeta`）**：`UserPromptSubmit` 与 `Stop` 两个回合边界上，脚本在事件行之后再追加一行 `{"event":"SessionMeta","sessionId":…,"project":…,"title":…}`。`project` 是工作目录的最后一段；`title` 取自 transcript（hook 输入的 `transcript_path`）末尾 128KB：有用户改的名字（`custom-title`）就用它的最后一个，没有才用最后一个自动标题（`ai-title`），取不到为空。两个值都是原样截出的 JSON 字符串片段，截到第一个反斜杠为止（不带转义序列）；单独成行是为了拼坏时只丢这一行。这是脚本里唯一的额外开销：每回合两次、各一次 `tail`（实测 Git Bash +55ms、WSL +5ms，2026-10-10，3MB transcript）；工具事件不读 transcript。
 - **逐会话更新**：收敛器另出一路 `session_update(agent_key, {sessionId, phase, title, project, …})`，`phase ∈ working / waiting / resting / gone`，
   供会话小鱼和灵动岛用；`SessionMeta` 另带 `cwd`、`transcript`、`model`，有值才出现。主肥鱼走的 Agent 级状态管线不受影响。
   小鱼的生灭、认领、冻结、详情卡见 [会话小鱼](session-fish.md)，跳转见 [跳到对话](session-jump.md)，岛上的会话汇总见 [灵动岛](island.md)。
-- **进程不在了的会话**：Claude Code 被直接杀掉时不发 `SessionEnd`。监视器每 60 秒拿运行清单核对一次（进程号 + 进程启动时间都对得上才算活着），
+- **进程不在了的会话**：Claude Code 被直接杀掉时不发 `SessionEnd`。监视器每 60 秒读一次运行清单（WSL 是一次 `wsl.exe`）核对（进程号 + 进程启动时间都对得上才算活着），
   进程已不在的会话按 `SessionEnd` 处理，卡在「工作中」的 Agent 级状态也随之归位。
 - **事件文件归肥鱼所有**：启动时先建好空文件（避免首批事件被防回放跳过）；超过约 1MB 且没有会话在忙时由读方清空——写方是 shell 脚本，没法自己轮转（§2.5 第 3 条的例外）。
-- **WSL**：只支持默认发行版。读写发行版内的 settings.json 不走 `\\wsl.localhost` 共享（经共享原子替换会把文件权限重置成 644），而是在发行版内写临时文件、照抄原权限再 `mv`。所有 `wsl.exe` 调用都在后台线程并带 `CREATE_NO_WINDOW`。
+- **WSL**：只支持默认发行版。读写发行版内的 settings.json 不走 `\\wsl.localhost` 共享（经共享原子替换会把文件权限重置成 644），而是在发行版内写临时文件、照抄原权限再 `mv`；是软链接就换它指向的那份。读到写之间文件变了、传过去的内容不完整、
+  或读出来有解不开的字节，都不写。所有 `wsl.exe` 调用都在后台线程并带 `CREATE_NO_WINDOW`。
 
 ## 4. 自定义 Agent 通道（不改肥鱼代码）
 
@@ -158,7 +162,7 @@ Agent 侧（写方）                          肥鱼侧（读方）
 | `name` | 联动气泡/菜单显示名；留空时用 key |
 | `path` | 事件文件路径，支持 `~` 展开；文件不必预先存在（不存在时静默等待） |
 
-配置后重启肥鱼（或重新加载配置）即生效：右键菜单「Agent 联动」会出现该 Agent 的开关，行为与内置 Agent 一致（六态映射、开始/过程/完成气泡、音效全部可用）。最多 8 个自定义条目。
+存了之后右键菜单「Agent 联动」会出现该 Agent 的开关，行为与内置 Agent 一致（六态映射、开始/过程/完成气泡、音效全部可用）。最多 8 个自定义条目。
 
 **接入示例**：让任意 Agent 在干活时执行（或由其 hook 执行）：
 
@@ -180,13 +184,13 @@ printf '{"ts": %s, "state": "idle"}\n' "$(date +%s)" >> ~/.gemini/pet-events.jso
 | 4 | `pet/agent_link.py` `AgentLinkManager.AGENT_NAMES` | 显示名 |
 | 5 | `pet/context_menus/shared.py` `add_agent_link_menu()` | 菜单条目 |
 
-监视器实现上，走统一协议的只需继承 `BaseAgentMonitor`（参考 `CustomAgentMonitor`）；已有本地事件源的覆写 `_poll()`（参考 `CursorMonitor`/`OpenCodeMonitor`），把解析结果经 `state_changed`/`activity` 信号发出即可。
+监视器实现上，走统一协议的只需继承 `BaseAgentMonitor`（参考 `CustomAgentMonitor`）；已有本地事件源的覆写 `_poll()`（参考 `CursorMonitor`/`OpenCodeMonitor`），把解析结果经 `_emit_state(state, event, gen)` / `_emit_tool(tool, gen)` 发出；`gen` 原样传 `_poll` 收到的那个，停掉之后才读到的事件靠它丢弃。
 
 > 后续演进方向（未实施）：把上述 5 处收敛为单一声明式注册表，内置与自定义 Agent 统一由注册表驱动。
 
 ## 6. 隐私与安全红线（不可违反）
 
-1. **默认全关**：所有 Agent 联动开关默认关闭，用户显式勾选才启动。
+1. **没同意就不写**：有的联动默认开着（见 §1），但那只是读本机文件；往 Agent 的配置里写东西一律先经用户同意（第 4 条）。
 2. **不访问外网**：联动链路只碰本地文件/本地数据库；任何一方不得向外网发起网络请求。
 3. **只存元数据**：事件文件只有状态/事件名/工具名/错误码/身份标识，绝不写截图、代码内容、命令全文、消息正文。有意的例外是 Claude Code 通道的 `SessionMeta`（项目文件夹名、会话标题、工作目录与 transcript 的路径，见 §3.1）——会话小鱼的标签、详情与跳转要用它们。会话标题是对话内容的摘要：WSL 通道的标题会随事件文件落到 Windows 侧。**提问正文不在此列**：详情卡里的「最近的问题」是用户点开时从本机的 transcript 现读进内存的，不写事件文件、日志或配置（hook 输入里虽然有 `prompt` 字段，脚本不取）。
 4. **写外部配置必须先弹窗**：任何向 Agent 配置（如 `~/.claude/settings.json`）注入内容的操作，必须先经用户确认，且卸载时只清理本肥鱼自己的那几条命令（与用户的命令在同一个组里也只拿走自己的）。
