@@ -602,7 +602,7 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
     - hook 命令不依赖 sys.executable（PyInstaller 打包后它是肥鱼 exe，不能跑 -c），
       也不起任何解释器：source 一段只用 shell 内建命令的 sh 脚本。Windows 上
       Claude Code 用 Git Bash 跑 hook；找不到 Git Bash 才回退到 PowerShell 脚本；
-    - 注入/卸载只动带 ``x-dsh-pet`` 标记的条目，用户已有的其他 hooks 条目原样保留；
+    - 注入/卸载只动命令里带本肥鱼脚本文件名的那几条，用户自己的命令原样保留；
     - 同一 Claude Code 的多个会话写同一个事件文件：按 ``sessionId`` 记账后收敛成
       一个 Agent 级状态（``ClaudeSessionTracker``），一个会话收工不等于全部收工；
     - 事件文件归本肥鱼所有：启动时先建好（tailer 对首次见到的文件会跳到末尾防
@@ -611,7 +611,6 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
     """
 
     HOOK_EVENTS = claude_hooks.HOOK_EVENTS
-    HOOK_MARKER = "claude_event_hook"  # 识别本肥鱼注入条目的标记
     HOOK_FLAG = claude_hooks.HOOK_FLAG  # 结构化字段标识
     _TRIM_BYTES = 1_000_000
     #: 新建的监视器是否从运行清单认领会话。联动默认开之后，测试里建的每个管理器都会起监视器：
@@ -673,7 +672,7 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
     @classmethod
     def install_hooks(cls, events_file: Path) -> bool:
         """注入 Claude Code 官方 hooks（数组对象格式），事件追加到 jsonl。
-        只移除/新增带本肥鱼结构化标记的条目，用户已有 hooks 不受影响。"""
+        只移除/新增本肥鱼自己的命令，用户已有 hooks 不受影响。"""
         settings_path = cls.get_settings_path()
         try:
             entries = cls._local_entries(events_file)
@@ -718,7 +717,7 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
 
     @classmethod
     def uninstall_hooks(cls) -> bool:
-        """关闭联动时移除本肥鱼注入的 hooks 条目（仅带标记的，用户自有条目不碰）。"""
+        """关闭联动时移除本肥鱼注入的 hooks（用户自己的命令不碰）。"""
         settings_path = cls.get_settings_path()
         if not settings_path.is_file():
             return True
@@ -1171,7 +1170,9 @@ class CustomAgentMonitor(BaseAgentMonitor):
 
 
 def other_instances_use_agent(config, agent_key: str) -> bool:
-    """Return whether another local variant still uses a global Agent integration."""
+    """同机的另一份肥鱼（别的数据目录 / 别的 ``config-*.json``）是不是还开着这个联动。
+
+    ``config-slot-*.json`` 不算：那是本进程里小鱼的设置，落种时照抄了主配置的联动开关。"""
     config_dir = Path(config.dir)
     seen: set[Path] = set()
     candidates: list[Path] = []
@@ -1186,7 +1187,7 @@ def other_instances_use_agent(config, agent_key: str) -> bool:
     except OSError:
         pass
     for path in candidates:
-        if path in seen:
+        if path in seen or path.name.startswith("config-slot-"):
             continue
         seen.add(path)
         if config.path and path == config.path:

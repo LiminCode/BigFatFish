@@ -774,6 +774,29 @@ class TestMultiInstanceGlobalState:
         assert ok is True
         assert calls == []  # 另一个实例还在用 → 不卸载
 
+    def test_a_spawned_fish_does_not_keep_the_hooks_alive(self, tmp_path):
+        """「生小肥鱼」的配置是主配置的副本（联动开关也在里面），但它不是另一个实例：关掉联动照样卸掉 hooks。"""
+        from pet.slot_manager import seed_slot_config_from_main
+
+        cfg = Config(base=tmp_path)
+        cfg.set("agent_link", {**cfg.get("agent_link"), "claude": True})
+        cfg.save()
+        assert seed_slot_config_from_main(cfg.dir, 1)
+        assert json.loads((cfg.dir / "config-slot-1.json").read_text(encoding="utf-8"))["agent_link"]["claude"] is True
+        settings = ClaudeCodeMonitor.get_settings_path()          # conftest 指到了临时目录
+        settings.parent.mkdir(parents=True, exist_ok=True)
+
+        mgr = AgentLinkManager(None, cfg)
+        try:
+            assert ClaudeCodeMonitor.install_hooks(mgr.monitors["claude"].events_file)
+            assert ClaudeCodeMonitor.missing_hooks() == []
+            assert mgr.set_enabled("claude", False) is True
+            assert ClaudeCodeMonitor.missing_hooks() == list(ClaudeCodeMonitor.HOOK_EVENTS)
+        finally:
+            mgr.shutdown()
+
+        assert agent_link.other_instances_use_agent(cfg, "claude") is False, "卸载清理问的是同一件事"
+
 
 # ============================================================================
 # 13. Agent 联动气泡测试（开始干活 / 完成通知 / 冷却 / 抖动 / 占用延后）

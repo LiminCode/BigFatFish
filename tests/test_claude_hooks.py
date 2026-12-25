@@ -227,8 +227,12 @@ def test_tool_events_do_not_touch_the_transcript(tmp_path):
 
 # ---------------------------------------------------------------- settings.json 合并
 
-def _entries(marker: str = "new") -> dict:
-    return {name: ch.hook_entry(f"{marker}-{name}", shell="bash") for name in ch.HOOK_EVENTS}
+def _command(event: str) -> str:
+    return ch.sh_hook_command("C:/data/claude_event_hook.sh", "C:/data/claude.jsonl", "claude", event)
+
+
+def _entries() -> dict:
+    return {name: ch.hook_entry(_command(name), shell="bash") for name in ch.HOOK_EVENTS}
 
 
 def test_hook_entry_shape():
@@ -247,14 +251,15 @@ def test_merge_is_idempotent_and_keeps_user_hooks():
 
     pre = data["hooks"]["PreToolUse"]
     assert pre[0] == user
-    assert [g for g in pre if g.get(ch.HOOK_FLAG)] == [ch.hook_entry("new-PreToolUse", shell="bash")]
+    assert [g for g in pre if g.get(ch.HOOK_FLAG)] == [_entries()["PreToolUse"]]
     assert len(data["hooks"]["Stop"]) == 1, "非列表的脏值按空处理"
     assert data["other"] == 1
 
 
 def test_merge_removes_our_entries_from_events_we_no_longer_use():
     """旧版本注入过、新版本不再用的事件：升级后不留指向旧脚本的孤儿条目。"""
-    stale = {"matcher": "", "hooks": [{"type": "command", "command": "old"}], ch.HOOK_FLAG: True}
+    stale = {"matcher": "", "hooks": [{"type": "command", "command": _command("SubagentStop")}],
+             ch.HOOK_FLAG: True}
     legacy = {"matcher": "", "hooks": [{"type": "command",
                                         "command": 'powershell -File "x\\claude_event_hook.ps1" Stop'}]}
     data = {"hooks": {"SubagentStop": [stale], "Stop": [legacy]}}
@@ -262,7 +267,7 @@ def test_merge_removes_our_entries_from_events_we_no_longer_use():
     ch.merge_hooks(data, _entries())
 
     assert "SubagentStop" not in data["hooks"]
-    assert data["hooks"]["Stop"] == [ch.hook_entry("new-Stop", shell="bash")]
+    assert data["hooks"]["Stop"] == [_entries()["Stop"]]
 
 
 def test_strip_removes_only_ours_and_drops_emptied_events():
@@ -273,6 +278,30 @@ def test_strip_removes_only_ours_and_drops_emptied_events():
     ch.strip_hooks(data)
 
     assert data["hooks"] == {"Stop": [user]}
+
+
+def test_a_user_command_inside_our_group_survives_reinstall_and_uninstall():
+    """用户（或别的工具）把自己的命令加进我们那个 matcher 组：重装、卸载都只拿走我们的那一条。"""
+    mine = {"type": "command", "command": "my-own-notify.sh"}
+    data = ch.merge_hooks({}, _entries())
+    data["hooks"]["Stop"][0]["hooks"].append(mine)
+
+    ch.merge_hooks(data, _entries())
+    commands = [hook["command"] for group in data["hooks"]["Stop"] for hook in group["hooks"]]
+    assert commands == ["my-own-notify.sh", _command("Stop")], "重装后两条都在，我们的不重复"
+
+    ch.strip_hooks(data)
+    assert data["hooks"] == {"Stop": [{"matcher": "", "hooks": [mine]}]}, "剩下的组不再带我们的标记"
+
+
+def test_a_marked_group_holding_only_foreign_commands_is_not_ours():
+    """用户把我们那个组里的命令换成了自己的：标记还在，但里面没有我们的命令，不能删。"""
+    mine = {"type": "command", "command": "my-own-notify.sh"}
+    data = {"hooks": {"Stop": [{"matcher": "", "hooks": [mine], ch.HOOK_FLAG: True}]}}
+
+    assert "Stop" in ch.missing_hook_events(data)
+    ch.strip_hooks(data)
+    assert data["hooks"] == {"Stop": [{"matcher": "", "hooks": [mine]}]}
 
 
 def test_missing_hook_events_lists_what_lost_our_entry_in_install_order():

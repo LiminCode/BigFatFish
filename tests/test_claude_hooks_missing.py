@@ -265,7 +265,8 @@ class _FakeDistro:
 
 
 def _installed_settings(tmp_path) -> str:
-    entries = {name: claude_hooks.hook_entry(f"cmd-{name}") for name in ALL}
+    entries = {name: claude_hooks.hook_entry(claude_hooks.sh_hook_command("/d/claude_event_hook.sh", "/d/c.jsonl", "claude_wsl", name))
+               for name in ALL}
     return json.dumps(claude_hooks.merge_hooks({"hooks": {"Stop": [_USER_HOOK]}}, entries))
 
 
