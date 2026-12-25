@@ -28,7 +28,7 @@
 | `pet/panorama/server.py` | 本机回环服务 `PanoramaServer` + 路由表 `Router`：生命周期、守门检查、分发。**只用标准库、不碰 Qt** |
 | `pet/panorama/feed.py` | 发布台 `Feed`：存最近一次发布的数据和它的编号，让「等新数据」的请求等到有为止。**只用标准库** |
 | `pet/panorama/routes.py` | `build_router`：登记有哪些网址（外壳、静态文件、`/api/ping`、`/api/graph` 及它的「等更新的」用法、`/api/files`、`/api/file`、`/api/settings/<组>`、`/api/audit`、`/api/actions/<动作>`、`/report/<名字>` + `/api/report/<名字>`、`/api/audio/<标识>`） |
-| `pet/panorama/actions.py` | 页面动作的处理器：`repair_hooks`（装 hooks）、`generate_report`（报告页的「重新生成」） |
+| `pet/panorama/actions.py` | 页面动作的处理器，一个动作一个：装 hooks、重新生成报告、核对 / 同步克隆、试听、试 Key、加删模型服务、选文件…… 登记在 `pet/app.py` 建 `PanoramaService` 的地方 |
 | `pet/panorama/reports.py` | 报告页的数据：`work_briefing` / `personal_briefing(service_of, config)` 把各自服务的最近一份翻成页面要摆的字典；`split_sections`、`trace_sections` / `personal_details`、`generate_briefing`、`capture_composer` / `add_capture`（个人简报页顶部的随手记，可带图）、`organize_captures`（随手记磁贴的「现在整理」）、`open_obsidian` |
 | `pet/panorama/notes.py` | 笔记页的数据与动作：`work_notes(service_of, config)` / `slack_watch(notes_of, watch_of, config)` 把 `WorkNotesService`（和 Slack 关注的检查状态）翻成页面字典（provider 带 `page = "notes"`）；`note_action` 把页面的 `add / done / snooze / delete / resummarize / open_link / obsidian / folder / push` 分发到服务；`check_slack` 是 Slack 页「现在检查」的分发项 |
 | `pet/panorama/reading_page.py` | [长材料朗读](reading.md)在页面这一侧：朗读页和长文转语音页的数据（`provider`，`off_gui`、`page = "reading"`）、复习卡上的「朗读」（`listen_card`）、动作 `reading`、取音频（`audio_reader`） |
@@ -207,7 +207,7 @@
 - **磁贴上是差距和它有多旧**：副标题 `↑领先 ↓落后`（有没提交的改动再接「有改动」），下一行「核对于 月-日 时:分」。
   详情里多「落后远端的提交」「上次和远端核对」。领先和落后是一条 `git rev-list --left-right --count @{upstream}...HEAD`
   问出来的（原来只问领先，子进程数没变），仍然不联网。
-- **「上次核对」只看两处文件、不起进程**（`probes.remote_contact`）：非空的 `.git/FETCH_HEAD`（fetch / pull 都重写它），
+- **「上次核对」只看两处文件、不起进程**（`personal_vault.remote_contact`）：非空的 `.git/FETCH_HEAD`（fetch / pull 都重写它），
   和 `.git/logs/refs/remotes/origin/<分支>`（push 成功也会动它，而 push 不写 `FETCH_HEAD`；旁边的 `origin/HEAD` 是 clone 写的），
   取最晚的。**fetch 失败时 git 把 `FETCH_HEAD` 清空、修改时间照样更新**（本机 git 2.55 实测）——所以只看修改时间会把
   「没连上」当成「刚核对过」；空文件单独记成 `check_failed`。
@@ -288,8 +288,8 @@ provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--
 - 面板头上「在新页面打开」才真的发 `open_report`、另开浏览器页（按钮上的「已在浏览器里打开」也只出现在这里，不再盖住磁贴）。
 - 「关闭」或点任一块磁贴、点待处理 / 「用到 / 被谁用」里的跳转，都把详情放回来；服务重发图、页面原地重画时它不关
   （和设置面板一样，整页只有一个、跨重画存活）。
-- 关掉时还挂着的那个「等更新的」请求不能撤回，等服务那边超时自己结束，晚到的回答按编号丢掉。
-- 连不上时留着最后一份，每 3 秒不带编号重新要一份，要到了接着等（和整页的重连一样，见「两段采集」）。
+- 取数据就是整页用的那个 `client.js` 的 `follow`（见「两段采集」）：连不上每 3 秒重来，留着最后一份；一份都没有就说「读不出来」；
+  被拒了（4xx）不再敲门；标签页藏着时不挂请求。关掉面板 = 调它返回的 `stop()`，路上那个请求的回答丢掉。
 - 样式：`.waterfall` 那一段在 `activity.css`，时间轴页和全景页都链它（全景的离线快照内联进去）；右栏的紧凑版（列窄一档）
   在 `app.css` 的 `.tl` 下面。
 
@@ -372,7 +372,7 @@ sequenceDiagram
     participant G as 主进程界面线程
     participant D as config.json
     P->>H: PATCH {base: 版本, changes: {项: 值}}
-    Note over H: 守门（server.py）：Host → 来源 → Sec-Fetch-Site → 令牌 → JSON、不超过 1 MiB
+    Note over H: 守门（server.py）：Host → 来源 → Sec-Fetch-Site → 令牌 → JSON、不超过 17 MiB
     H->>G: on_gui：排一个队列信号，请求线程等结果
     G->>D: reload()
     Note over G: 版本 → 可用 → 逐项校验（check_changes）
@@ -404,7 +404,7 @@ sequenceDiagram
   没有旧值新值；和存着的一样就什么都不做、不记。
 - **改完之后**：调应用链（应用构造服务时传进来的 `_apply_external_config_change`，和设置进程存盘后主进程走的是同一条；
   它出错不影响已经存好的设置），再拿上一次发布用的事实把「功能」那一段按新配置重读、发布一次，开着的页面原地更新。
-  有一轮采集正在路上时，它是拿旧设置开的头，回来时按新设置再盖一次。
+  采集和重探发布时用的都是界面线程最近读到的「功能」那一段，不是自己开头时的那份，所以晚回来的不会把刚改的设置盖回去。
   声明了 `Group.reprobe` 的组（GitHub 与知识库）再重探那一侧：末 4 位、克隆在不在是探针读来的。
 - 日志里只记改了哪一组的哪几项，**不记值**。
 
@@ -421,6 +421,7 @@ sequenceDiagram
   收在「高级」里的折起来，标出有几项。每个控件都有 `<label for>` 指着它；状态行是 `role="status"`。
 - 数字可以带上下限和单位（设置表里的 `Setting.bounds` / `unit`，描述里的 `min` / `max` / `unit`）：输入框带 `min` / `max`，整数范围再带 `step="1"`，
   后面跟着单位。超出范围或该是整数却带小数的，页面自己就不交，那一行写明能填多少到多少；服务那边同样按 `bounds` 拒（`out_of_range`）。
+  不声明就会落到功能的 `normalize` 上——它把 3 悄悄夹成 5，用户以为存上了 3。
 - 下拉的选项可以带显示文字（`Setting.labels`，描述里和 `choices` 一一对应的 `labels`，空串 = 照原样显示值）：写了文字的显示「文字 · 值」，
   值是空串时只显示文字。个人助理的模型和 effort 存空串表示「跟 AI 对话一致」，就靠它写出来。
 - 一组可以带一段「这个功能怎么运作」（`Group.help` → 描述里的 `help`，2026-12-22）：表单最上面一行，默认收着，存一项之后还开着。
@@ -432,7 +433,6 @@ sequenceDiagram
   页面、接口、审计都看不出区别。规矩见[设置与右键菜单](settings-and-menu.md)的「平铺的组」。
 - 一项设置可以声明这台机器上有没有（`Setting.available`，2026-12-20）：没有的项描述里不出现、页面不画，硬写报 `unavailable`；
   版本仍按整组的生效值算。规矩见同一篇的「这台机器上没有的项」。
-  不声明就会落到功能的 `normalize` 上——它把 3 悄悄夹成 5，用户以为存上了 3。
 - **什么时候交**按描述里的 `commit`：开关、下拉、数字一动就交；文本和列表等用户点「保存」，改了没存的那一行左边一条琥珀色，可以「撤销」。
   打字时不整张重画（只换那一行的按钮），所以光标不会丢。
 - 长文本有 `builtin`（内置文字）时：值为空就把内置文字放进框里，旁边说「正在用内置的」；存的时候文字和内置的一样就存空，
@@ -492,8 +492,9 @@ sequenceDiagram
 - **登记**：`actions.py` 里一个处理器 `handler(body) -> dict`，应用构造 `PanoramaService` 时传 `actions={"repair_hooks": ...}`；
   路由 `POST /api/actions/<名字>` 把它转到界面线程。处理器自己校验参数（只认两条 hooked 通道，400 `bad_agent`；没有管理器 503
   `no_manager`），不认识的名字 404，处理器出错 500 `action_failed`。
-- **装完重探**（同一侧连着重探两次时，只有后起的那次能发布，先起的晚回来也不会把旧样子盖回去）：`_republish` 只重读功能、不重探，而 hooks 在不在是探针读文件得来的。`PanoramaService.refresh(side)` 只重探一侧
-  （`win` 重跑 Windows 探针、接上上一次的 WSL 结果；`wsl` 只换那一半），在后台线程里，不开浏览器；一轮完整采集正在路上就不另起。
+- **装完重探**：`_republish` 只重读功能、不重探，而 hooks 在不在是探针读文件得来的。`PanoramaService.refresh(side)` 只重探一侧，在后台线程里，不开浏览器；
+  探完只把这一侧换进**最近一次发布的**那份，期间改的设置、另一侧的新结果都不会被盖回去。同一侧连着重探两次，只有后起的那次能发布。
+  一轮完整采集正在路上时先记下，等它完了（成不成都算）再探：那一轮可能在动作之前就读过这一侧了。
   WSL 那条装完由 `install_finished` 信号触发重探（处理器对同一个管理器只接一次）。
 - **页面**：`repair.js` 的 `actionButton` / `runAction`；结果写在按钮上（`installed` / `pending` / `failed` 可再点 / 连不上可再点）。
   离线快照里按钮是灰的。待处理项在数据里多一个 `action: {name, agent, side}`（`Graph.quest(..., action=)`），别的待处理项没有。
@@ -507,7 +508,7 @@ sequenceDiagram
 - **要起进程的报告也一样**（2026-11-22，时间轴页）：provider 标 `off_gui = True`，界面线程永远不调它（`publish_report` 直接跳过，
   `open_report` 只起服务、开浏览器）。页面来要现成的那一份时（`GET /api/report/<名字>` 不带 `after`），服务在请求线程上重做并发布
   ——所以这种页每次打开 / 刷新都是此刻的；`refresh_report(名字)` 给动作在跑完之后叫一声，有人开过那一页才重做。
-  发布台假定同一时刻只有一个发布者，这类发布在一把锁里排队。
+  发布台（`Feed`）同一时刻只能有一个发布者：全景图的发布在一把锁里（两轮采集、界面线程都会来），这类报告一份一把锁，慢的那份不挡别的报告。
 - **开一张报告页也是动作**：`open_report {report}`（界面线程上调 `PanoramaService.open_report`），回 `opened`。按钮对 `opened` 不灰掉
   （开的是另一张页，图不会重画）。知识库克隆磁贴的「时间轴」用它。
 
@@ -593,7 +594,7 @@ flowchart LR
   （它读 Qt 对象），返回固定字段的字典：`title / theme / summary / generated / usage[] / html / busy / busy_text / empty_text /
   error / action{name, report, label, hint} / actions[] / available / details[] / settings_focus`。页面（`report.js`）只按字段摆，不认识功能。
   `actions[]` 是主按钮旁边的副按钮（同一种字典，走同一个动作通道；个人简报的「在 Obsidian 打开 AI-Base」回 `opened`，页面在状态栏说一声）；
-  `composer` 是顶部的输入区（个人简报记灵感，2026-11-21 起；工作简报是 null）：`{placeholder, label, hint, status, failed, action}`，
+  `composer` 是顶部的输入区（个人简报的随手记，可以带图；工作简报是 null）：`{placeholder, label, hint, status, failed, action}`，
   页面 `POST` 时带 `text`，`status` 是服务说的推送进度，页面不自己编。
   `details` 是「这次是怎么生成的」那几段 `{title, html}`（服务端渲染、全部转义，见[公司侧助理](work-assistant.md)的
   「运行记录」），页面折叠着摆在全文下面、第一段默认展开；里面的 `__SETTINGS_URL__` 占位由页面换成
@@ -605,7 +606,7 @@ flowchart LR
   「这次是怎么生成的」锚；右栏每区一张卡（实色磁贴头 + 计数徽章 + 折叠）。窄屏单栏，磁贴变成顶部一行横滚。
   进页面后 `report.js` 给每张卡里**顶层**的每一条打 `data-p / data-bug / data-upd`（`items.classify`：开头的 ★ 类名、
   `li.bug`、行里的 `<strong>`）并插一个勾选框；勾掉只存这个浏览器的 `localStorage`（键 = 报告名 + 生成时间 + 区 + 序号，
-  重新生成就是新的一套），不进肥鱼、不进配置。分类与筛选是纯函数（`items.js`），QJSEngine 里直接测；DOM 接线只在真浏览器核对。
+  重新生成就是新的一套；第一次在新的上面打勾时，同一份报告以前那几套就清掉），不进肥鱼、不进配置。分类与筛选是纯函数（`items.js`），QJSEngine 里直接测；DOM 接线只在真浏览器核对。
   没有 `<h3>` 的内容（老简报、空内容）退回整段 `article`。
 - **数据怎么到页面**：每份报告自己一个 `Feed`。第一次 `GET /api/report/<名字>` 时还没发布过，请求线程经 `on_gui` 让界面线程做一份
   （`publish_report(force=True)`）；之后页面带编号等更新。简报服务 `started` / `finished` 时应用调 `publish_report(name)`——
@@ -620,7 +621,7 @@ flowchart LR
 - **样式**：`report.css` 用 `tokens.css` 的 `--m-*`（跟「外观」里的主题：provider 给 `theme`，页面设 `data-theme`），顶部那组
   链接色 / 小标签 / bug 底色 / 星色（Qt 简报窗口 2026-11-21 删了之后只剩这一份）。没有圆角。页面上不放明暗切换（偏好只在一处改）。
 - **「重新生成」**：`POST /api/actions/generate_report {report}` → `generate_briefing`（按报告名分发）→ `started / busy / failed / unavailable`。
-  个人简报页输入区的「记下」：`POST /api/actions/add_inspiration {report, text}` → `add_inspiration` → `saved / empty / failed` + 一句推送状态
+  个人简报页输入区的「记下」：`POST /api/actions/add_capture {report, text, images?}` → `add_capture` → `saved / empty / failed` + 一句推送状态
   （空的页面不发；没接个人助理 503 `unavailable`；报告名不对 400）；「在 Obsidian 打开 AI-Base」：`POST /api/actions/open_obsidian {report}` → `opened`。
   回 `started` 页面不动按钮，等 `started` 信号带来的重画把它变灰、`finished` 再放开。
 - **隐私**：内容不进全景图、不落快照、不进日志（服务只记请求行）；只经带令牌的接口给 `127.0.0.1` 上的浏览器。
@@ -717,7 +718,7 @@ flowchart LR
   磁贴不重放入场动画。所以第二段探完、或者页面开着时再点一次「配置全景」，开着的那个标签页会自己换成新的。
 - **标签页藏起来时不挂请求**，回到前台才接着等（期间发布过的新数据会立刻拿到）。「有没有页面挂着」= 用户正看着那一页
   （`report_watched` 靠它决定还冒不冒提醒）。服务不靠它判断空闲——服务不空闲自停（ADR 0022）。
-- **断了自己重连**（`client.js` 的 `follow`，四张页共用）：连不上（肥鱼退出、重启中）或服务回 5xx，页面顶上亮出「正在重连」，
+- **断了自己重连**（`client.js` 的 `follow`，几张页和右栏里的时间轴共用）：连不上（肥鱼退出、重启中）或服务回 5xx，页面顶上亮出「正在重连」，
   图和选中状态留着，每 3 秒**不带编号**重新要一份——肥鱼重启后编号从头数，带着旧编号会一直等不到；要到了横幅收起、原地重画。
   藏着的标签页不重试，回到前台再试。服务回 4xx（令牌对不上、页面不认识了）才是真断了：横幅换成「接不上了」，按钮灰掉，不再敲门。
 - 发布台还认「页面手里的编号比我大」：那是重启之前的编号，马上把现在这份给它（`Feed.wait_newer` 认的是「不是这一份」）。
@@ -726,7 +727,7 @@ flowchart LR
 - 令牌从地址栏抹掉后存在 `sessionStorage` 里，所以手动刷新也还拿得到数据。
 - `aboutToQuit` 时先 `Feed.close()`：挂着的请求立刻以 204 放回去，服务才停得干净；页面随后那次请求失败，亮出「正在重连」。
 - 离线快照自己的等待方式没变：`meta.pending` 为真时每 3 秒重读文件，次数记在 `location.hash`；`render.write`
-  先写临时文件再替换，浏览器读不到半个文件。
+  先写临时文件（名字带进程号）再替换，浏览器读不到半个文件。
 - 同一次运行里再次打开：WSL 一侧先用上一轮结果垫着（`facts["refreshing"]`，也算 `pending`），新的探完再换上。
   垫底结果只在内存里（`_last_wsl`），且必须来自一轮完整跑完的结果——被作废的那一轮不留。
 - **不卡界面、线程不碰活的 `Config`**：GUI 线程只做三件事——`deepcopy` 一份配置、起 daemon 线程、收 `_stage` 信号后开浏览器。
@@ -776,7 +777,6 @@ flowchart LR
 - **`stop()` 不等轮询**：服务线程睡在「等下一个连接」里（`POLL_SECONDS` = 2 秒醒一次看停止标志），`stop()` 敲一下门把它叫醒。
   退出应用时它在 GUI 线程上。
 - **处理函数的异常不外泄**：页面只拿到 `{"error": "internal_error"}`，细节进日志。日志只记请求行和状态码，不记请求头。
-- `on_stop` 回调在服务线程或调用 `stop()` 的线程上，里面不能碰 Qt 对象，要通知界面就发信号。
 
 ### 入口与体检结论
 
@@ -888,7 +888,7 @@ Antigravity CLI / Antigravity 桌面版 / Gemini 桌面版升级后先核对这�
   `auth.json` 的 `providers.<服务商>`：`type`、`domains`、`oauth2.scopes`（别的键不读）。来源是 `config.json` 的
   `plugins.<名字>.installedFrom.marketplace`，搬来的看 `config/import_manifest.json` 的 `imports[].source`；停用是 `plugins.<名字>.enabled == false`。
   登录记录在 `~/.config/antigravity/plugin-secrets.json`（日志里叫 file-based secret storage）：条目名 `<用户>/oauth2:<编号>@<n>`（值是令牌字典，不读）、
-  `…@<n>_IDENTITY`（值是登录的账号）。Windows 上这份记录在哪没实测过（那边没装要登录的插件），找不到就是「探测不到」。
+  `…@<n>_IDENTITY`（值是登录的账号）。Windows 上在凭据管理器里，见上面「登录状态看磁盘记录或系统钥匙串」；哪处都找不到就是「探测不到」。
 
 - `~/.gemini/antigravity-cli/log/cli-<年月日>_<时分秒>.log` 里的 `applyAuthResult: email=…, authMethod=…`（首次登录和之后的静默登录都写）；
   `~/.gemini/bin/agy.version.json` 的 `version`；`~/.gemini/antigravity-cli/antigravity-oauth-token`（只看在不在）。
@@ -957,7 +957,7 @@ Claude Code 升级后先核对 `claude_home_probe.py` 读的这些：
 | 页面上改好的工作简报设置又变回去了 | 多半是升级前就开着的设置窗口（旧代码，里面还有这一组）保存了一次。关掉重开；肥鱼启动时发现它开着会弹通知提醒 |
 | 磁贴上没有「设置」按钮 | 那项功能的设置还没搬过来（还在设置窗口，磁贴上写着哪一页）；或者这是离线快照，按钮是灰的 |
 | 「查看」按钮是灰的 | 打开的是离线快照（地址栏是 `file://`）：没有服务可问。从肥鱼里点「配置全景」打开 |
-| 该有「查看」的地方没有按钮 | 存储不在 `files.VIEWABLE` 里（登录凭据、钥匙串永远不在）；或存储探针没数到这台机器上有它的文件；或它在 WSL 一侧 |
+| 该有「查看」的地方没有按钮 | 存储不在 `files.VIEWABLE` 里（登录凭据、钥匙串永远不在）；或存储探针没数到这台机器上有它的文件 |
 | 查看面板说「读不到」 | 文件刚被删了 / 改名了，或服务停了（页面顶上会有红条）；浏览器网络面板里看 `/api/file` 回的代码 |
 | 多出一块「没登记的文件」 | 数据目录里有存储表不认得的文件：新功能忘了登记就去 `pet/data_stores.py` 加一项；别的程序或早先版本留下的，确认后删掉文件 |
 | 存储磁贴上各项都不显示数目 | 那个地方没逐个文件核对（WSL 一侧），或者 `facts` 里没有 `storage` 这一段（探针抛了异常，看日志） |
