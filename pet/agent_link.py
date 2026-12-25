@@ -803,8 +803,15 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
 
     def _poll(self, gen: int | None = None) -> None:
         super()._poll(gen)
+        self._release_quiet_sessions(gen)
         self._trim_events_file()
         self._sync_run_list(gen)
+
+    def _release_quiet_sessions(self, gen: int | None) -> None:
+        """停下来等后台 agent、之后很久没有任何事件的会话，补一个「停下了」。"""
+        for sid in self._sessions.quiet_sessions():
+            log.info("后台 agent 很久没有动静，按回合结束处理 agent=%s session=%s", self.agent_key, sid[:8])
+            self._dispatch_state({"event": "Stop", "sessionId": sid}, "Stop", "", gen)
 
     #: 每隔这么久读一次运行清单（启动后第一轮就读：重启后空闲的会话马上回来）
     _RUN_LIST_PERIOD_S = 60.0

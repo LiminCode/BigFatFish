@@ -111,6 +111,30 @@ def test_hook_reads_only_the_head_of_a_huge_payload(tmp_path):
     assert rec["tool"] == "Read" and rec["sessionId"]
 
 
+def _task(kind: str, **extra) -> dict:
+    return {"id": "t1", "type": kind, "status": "running", "description": "改 secret-plan", **extra}
+
+
+@pytest.mark.parametrize("tasks, agents", [
+    ([_task("subagent", agent_type="Explore")], True),
+    ([_task("shell", command="npm run dev"), _task("workflow", name="w")], True),
+    ([_task("shell", command="npm run dev"), _task("monitor", server="s")], False),   # 开发服务器一直不会结束
+    ([], False),
+    (None, False),                                                                    # 旧版 Claude Code 没有这一项
+])
+@pytest.mark.parametrize("answer", ["短", '照抄 "background_tasks":[{"type":"subagent"}] 这一段。' * 6000],
+                         ids=["short", "long"])
+def test_stop_says_whether_agents_still_run_in_the_background(tmp_path, tasks, agents, answer):
+    """这一项排在整段回答后面：回答再长也要读到，回答里照抄同样的字样不算数。"""
+    extra = {} if tasks is None else {"background_tasks": tasks, "session_crons": [{"id": "c", "prompt": "x"}]}
+    stop, meta = _run_hook(tmp_path, "Stop", _payload(
+        "Stop", stop_hook_active=False, last_assistant_message=answer, **extra))
+
+    assert stop.get("bg", 0) == (1 if agents else 0)
+    assert set(stop) <= {"ts", "agent", "event", "sessionId", "bg"}, "任务描述和命令不落盘"
+    assert meta["project"] == "secret-project"
+
+
 def test_hook_command_is_a_no_op_when_the_script_is_gone(tmp_path):
     """肥鱼卸载后 hooks 可能还留在 settings.json 里：不许让 Claude Code 每个事件都报错。"""
     shell = _shell()
@@ -559,6 +583,51 @@ def test_idle_prompt_after_esc_on_an_approval_closes_the_approval(before, extra)
     tracker.take_session_updates()
     assert tracker.feed(_ev("Notification", ntype="idle_prompt")) == [("approval_resolved", approval), *extra]
     assert [u["phase"] for u in tracker.take_session_updates()] == ["resting"]
+
+
+def test_a_turn_that_leaves_agents_running_is_not_done():
+    """Claude 派了后台 agent 就先停下来等它们：这不是「等你」，它们干完会把它叫起来。"""
+    tracker = ClaudeSessionTracker()
+    _feed(tracker, _ev("UserPromptSubmit"), _ev("PreToolUse"))
+    tracker.take_session_updates()
+
+    out = _feed(tracker, _ev("Stop", bg=1), _ev("PreToolUse"), _ev("PostToolUse"), _ev("Stop", bg=1))
+    assert set(out) == {("state", "working")}
+    assert tracker.any_busy() is True
+    assert tracker.take_session_updates() == [], "一直是工作中，没有停下又开工"
+
+    assert _feed(tracker, _ev("UserPromptSubmit"), _ev("Stop")) == [("state", "thinking"), ("state", "attention")]
+    assert [u["phase"] for u in tracker.take_session_updates()] == ["resting"]
+
+
+def test_idle_notice_ends_a_session_left_with_agents():
+    """后台 agent 还在时 Claude Code 不发「等输入」；发了就是真停了（比如用户把它们停掉了）。"""
+    tracker = ClaudeSessionTracker()
+    _feed(tracker, _ev("UserPromptSubmit"), _ev("Stop", bg=1))
+    assert tracker.feed(_ev("Notification", ntype="idle_prompt")) == [("state", "attention")]
+    assert tracker.quiet_sessions() == []
+
+
+def test_a_session_left_with_agents_is_given_up_after_a_long_silence():
+    """桌面版不发「等输入」：agent 被停掉后没有任何事件，不能永远停在工作中。"""
+    now = [100.0]
+    tracker = ClaudeSessionTracker(clock=lambda: now[0])
+    _feed(tracker, _ev("UserPromptSubmit", "A"), _ev("Stop", "A", bg=1), _ev("PreToolUse", "B"))
+    now[0] += ClaudeSessionTracker.QUIET_AGENTS_S - 1
+    assert tracker.quiet_sessions() == []
+    tracker.feed(_ev("PostToolUse", "A"))                 # agent 还在干活
+    now[0] += ClaudeSessionTracker.QUIET_AGENTS_S - 1
+    assert tracker.quiet_sessions() == []
+    now[0] += 1
+    assert tracker.quiet_sessions() == ["A"], "B 是正常的回合，不归这条管"
+    tracker.feed(_ev("Notification", "A", ntype="permission_prompt"))
+    now[0] += ClaudeSessionTracker.QUIET_AGENTS_S * 2
+    assert tracker.quiet_sessions() == [], "agent 停在权限确认上：是在等人，不是没了"
+    tracker.feed(_ev("PostToolUse", "A"))
+    now[0] += ClaudeSessionTracker.QUIET_AGENTS_S
+    assert tracker.quiet_sessions() == ["A"]
+    tracker.feed(_ev("Stop", "A"))
+    assert tracker.quiet_sessions() == []
 
 
 def test_records_without_session_id_behave_as_one_session():

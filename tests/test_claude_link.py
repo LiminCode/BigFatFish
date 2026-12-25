@@ -89,6 +89,23 @@ def _append(mon, *lines: str) -> None:
     mon._poll()
 
 
+def test_a_session_waiting_for_its_agents_stays_working_until_they_go_silent(tmp_path):
+    mon, got = _monitor(tmp_path)
+    now = [0.0]
+    mon._sessions._clock = lambda: now[0]
+    _append(mon, _line("UserPromptSubmit"), _line("Stop", bg=1), _line("PostToolUse", tool="Bash"))
+    assert [phase for _k, _sid, phase, _name in got.sessions] == ["working"]
+    assert ("state", "claude", "attention") not in got
+
+    now[0] = mon._sessions.QUIET_AGENTS_S
+    mon._poll()
+    assert [phase for _k, _sid, phase, _name in got.sessions] == ["working", "resting"]
+    assert got[-1] == ("state", "claude", "attention")
+    count = len(got)
+    mon._poll()
+    assert len(got) == count, "只补一次"
+
+
 # ---------------------------------------------------------------- hooks 安装形态
 
 def _install(tmp_path, monkeypatch) -> dict:
