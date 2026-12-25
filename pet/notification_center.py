@@ -35,7 +35,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -463,6 +462,8 @@ def read_toasts(fragments: Iterable[str], *, want_logos: Iterable[str] = (),
     """
     if _import_winrt() is None:
         return [], {}
+    import asyncio      # 约 60 ms，配置一载入就会 import 本模块：真要读通知时才付
+
     try:
         notices, logos = asyncio.run(_read_async(tuple(fragments), set(want_logos), {n.uid: n for n in known}))
     except Exception:  # noqa: BLE001 - 读失败这一轮算空，下一轮再来

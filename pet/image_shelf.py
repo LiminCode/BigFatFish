@@ -17,6 +17,8 @@ from pathlib import Path
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QStandardPaths, Qt
 from PySide6.QtGui import QImageReader
 
+from .config import _write_durably
+
 log = logging.getLogger(__name__)
 
 
@@ -52,8 +54,7 @@ class ImageShelf:
         target = folder / f"{self.stem}-{hashlib.sha1(payload).hexdigest()[:12]}.{'jpg' if jpeg else 'png'}"
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            if not target.exists():
-                target.write_bytes(payload)
+            _write_durably(target, payload)     # 已经有同名的也重写：上次可能写到一半断电
         except OSError:
             log.warning("收下图片：写入副本失败 %s", target, exc_info=True)
             return None

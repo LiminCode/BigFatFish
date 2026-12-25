@@ -37,6 +37,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime
+from http.client import HTTPException
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
@@ -267,7 +268,7 @@ def _call(method: str, repo: str, path: str, token: str, body: dict | None, *, r
         headers["Content-Type"] = "application/json"
     try:
         status, raw = (request or _default_request)(method, _contents_url(repo, path), headers, data, timeout)
-    except (urllib.error.URLError, OSError) as exc:
+    except (urllib.error.URLError, HTTPException, OSError) as exc:
         raise ConfigBackupError(t("config_backup.network_error", error=getattr(exc, "reason", exc))) from exc
     if status in (401, 403):
         raise ConfigBackupError(t("config_backup.denied", code=status, repo=repo))
