@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """Phase 4.1a pet_sprite 硬化 offscreen 单测（PHASE4_DESIGN.md D2/D3）。
 
-D2 DPR 归一化：pixmap 按 CANVAS*scale*dpr 物理像素生成并携带
-setDevicePixelRatio；rect/pos/alpha_at 输入恒为逻辑坐标。
+D2 DPR：只看非法值被拒绝，其余在 test_sprite_dpr.py。
 D3 位置出口收口 + body_box 钳制：set_pos 是唯一写入口，身体框必须完整
 落在 bounds 内（sprite 外接矩形允许溢出贴屏）；velocity 积分与拖拽
 on_move 同样被钳。
@@ -18,7 +17,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QObject, QPoint, QPointF, QRect, Qt, Signal
+from PySide6.QtCore import QObject, QPointF, QRect, Qt, Signal
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
@@ -109,20 +108,6 @@ class DeferredFrameClip(QObject):
         self.frameChanged.emit(0)
 
 
-class CountingPetSprite(PetSprite):
-    """统计帧重建次数的 PetSprite（验证 dpr 变化触发重建）。"""
-
-    def __init__(self, *a, **kw):
-        super().__init__(*a, **kw)
-        self.build_count = 0
-
-    def _rebuild_pixmap(self):
-        rebuilt = super()._rebuild_pixmap()
-        if rebuilt:
-            self.build_count += 1
-        return rebuilt
-
-
 def _half_opaque_clip():
     """左半不透明、右半全透明的 640×360 假帧。"""
     clip = FakeClip()
@@ -173,68 +158,6 @@ def test_bind_clip_primes_frame_zero_and_keeps_previous_frame():
 
 
 # ---------------------------------------------------------------- D2：DPR 归一化
-def test_dpr_physical_pixmap_and_logical_rect():
-    clip = _half_opaque_clip()
-    sprite = PetSprite(FakeLibrary(clip), pos=QPointF(100, 100), scale=0.5)
-    sprite.set_dpr(1.5)
-    sprite.bind_clip("fake")
-    sprite._rebuild_pixmap()
-
-    pm = sprite._pixmap
-    assert pm is not None
-    # 物理像素 = CANVAS*scale*dpr；pixmap 携带 dpr
-    assert pm.width() == round(catalog.CANVAS_W * 0.5 * 1.5)   # 480
-    assert pm.height() == round(catalog.CANVAS_H * 0.5 * 1.5)  # 270
-    assert pm.devicePixelRatio() == 1.5
-    # rect() 恒为逻辑坐标（CANVAS*scale），不随 dpr 变
-    assert sprite.rect() == QRect(100, 100, 320, 180)
-
-
-def test_dpr_logical_alpha_hit():
-    clip = _half_opaque_clip()
-    sprite = PetSprite(FakeLibrary(clip), pos=QPointF(0, 0), scale=0.5)
-    sprite.set_dpr(1.5)
-    sprite.bind_clip("fake")
-    sprite._rebuild_pixmap()
-
-    w = sprite.rect().width()          # 逻辑宽 320（命中图物理 480）
-    mid_y = sprite.rect().height() // 2
-    # alpha_at 输入仍是逻辑坐标：左半命中、右半穿透（内部 ×dpr 命中物理图）
-    assert sprite.alpha_at(QPoint(5, mid_y)) > 0
-    assert sprite.alpha_at(QPoint(w - 5, mid_y)) == 0
-
-    sprite.facing = "right"            # 不在 no_mirror：镜像
-    sprite._rebuild_pixmap()
-    assert sprite.alpha_at(QPoint(5, mid_y)) == 0
-    assert sprite.alpha_at(QPoint(w - 5, mid_y)) > 0
-
-
-def test_dpr_change_triggers_rebuild():
-    clip = _half_opaque_clip()
-    sprite = CountingPetSprite(FakeLibrary(clip), scale=0.5)
-    sprite.bind_clip("fake")
-
-    sprite._rebuild_pixmap()
-    sprite._rebuild_pixmap()
-    assert sprite.build_count == 1                     # 签名不变：不重建
-    assert sprite._pixmap.devicePixelRatio() == 1.0
-
-    sprite.set_dpr(1.5)                                # dpr 进签名：重建
-    sprite._rebuild_pixmap()
-    assert sprite.build_count == 2
-    assert sprite._pixmap.devicePixelRatio() == 1.5
-    assert sprite._pixmap.width() == round(catalog.CANVAS_W * 0.5 * 1.5)
-
-    sprite.set_dpr(1.5)                                # 同值：不再重建
-    sprite._rebuild_pixmap()
-    assert sprite.build_count == 2
-
-    sprite.set_dpr(1.0)                                # 降回：再重建
-    sprite._rebuild_pixmap()
-    assert sprite.build_count == 3
-    assert sprite._pixmap.width() == round(catalog.CANVAS_W * 0.5)
-
-
 def test_set_dpr_rejects_non_positive():
     sprite = PetSprite(FakeLibrary(FakeClip()), scale=0.5)
     with pytest.raises(ValueError):
@@ -356,11 +279,6 @@ def test_clamp_when_body_wider_than_bounds(body_box):
     sprite.set_bounds(QRect(0, 0, 100, 600))
     sprite.set_pos(QPointF(50, 100))
     assert sprite.pos == QPointF(-50, 100)             # 身体左缘贴 bounds.left
-
-
-def test_home_screen_placeholder():
-    sprite = PetSprite(FakeLibrary(FakeClip()), scale=0.5)
-    assert sprite.home_screen is None                  # T2 多屏占位字段
 
 
 # ---------------------------------------------------------------- 4.1c squash

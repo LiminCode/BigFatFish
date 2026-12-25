@@ -425,9 +425,7 @@ class SessionPetController(QObject):
                 tone="frozen", host=entry.host)
             if not self._hold(sprite, self.FROZEN_CLIPS):
                 self._hold(sprite, self.REST_CLIPS)
-                pause = getattr(shell, "_set_sprite_clip_paused", None)
-                if callable(pause):
-                    pause(sprite, True)              # 没有「冻结」素材：停在休息的姿势上不动
+                sprite.set_frozen(True)              # 没有「冻结」素材：停在休息的姿势上不动
             log.info("冻结的会话小鱼出场 agent=%s session=%s", key[0], key[1][:8])
 
     def _seat_fishless_live(self) -> None:

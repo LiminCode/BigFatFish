@@ -113,15 +113,14 @@ class SlingshotController:
     ``overlay.slingshot``。
     """
 
-    def __init__(self, config=None, *, scale: float = 1.0) -> None:
+    def __init__(self, config=None) -> None:
         self._config = config
-        self._default_scale = float(scale)
         self._sprite = None
         self._anchor = QPointF()
         self._anchor_cursor = QPointF()
         self._cursor = QPointF()
         self._pull = QPointF()
-        # 瞄准 UI 几何缓存 (scale, band, trajectory, bounds)：拉拽状态一变就作废
+        # 瞄准 UI 几何缓存 (scale, band, trajectory)：拉拽状态一变就作废
         self._geometry_cache = None
 
     # ---------------------------------------------------------------- config（热读）
@@ -192,16 +191,6 @@ class SlingshotController:
             physics_mod.SLINGSHOT_MAX_DISTANCE * scale,
             self._speed_cap(),
         )
-
-    def deformation(self) -> tuple[float, float]:
-        """各向异性拉伸系数（直调 physics.slingshot_deformation）。
-
-        形变由 pet_sprite 绘制路径消费，数学只在这里一份。
-        """
-        if self._sprite is None:
-            return 1.0, 1.0
-        return physics_mod.slingshot_deformation(
-            self._pull.x(), self._pull.y(), self.progress())
 
     # ---------------------------------------------------------------- 会话进入/退出
     def maybe_enter_on_right_press(self, grab_sprite, cursor_pos=None) -> bool:
@@ -338,32 +327,17 @@ class SlingshotController:
         """
         return list(self._geometry()[1])
 
-    def visual_bounds(self, clip_rect: QRect | None = None) -> QRect | None:
-        """当前瞄准 UI 的外接矩形（overlay 脏区外包框用；未瞄准 = None）。
-
-        ``clip_rect`` 传 overlay 局部矩形时按之交裁剪：高速弹射的预测弧可以
-        远出屏幕（0.8s × cap 可达数千像素），脏区必须裁回可见范围——
-        既是「不乱 repaint 全屏」的闸门，也是取消后零残留的清除范围。
-        """
-        bounds = self._geometry()[2] if self._sprite is not None else None
-        if bounds is None:
-            return None
-        if clip_rect is None:
-            return QRect(bounds)
-        rect = QRect(bounds).intersected(QRect(clip_rect))
-        return None if rect.isEmpty() else rect
-
     def visual_region(self, clip_rect: QRect | None = None) -> QRegion:
         """当前瞄准 UI 的精细脏区（橡皮带矩形 + 每个轨迹点的方框）。
 
-        比 ``visual_bounds`` 的单个外接矩形小几个数量级：预测弧可以横跨大半
-        个屏幕，但真正落笔的只有带宽与十几个点——按块取区，overlay 的
-        update(region) 只重绘真正会被画到的像素（实测见交付报告的脏区占比）。
+        不取单个外接矩形：预测弧可以横跨大半个屏幕，但真正落笔的只有带宽与十几个点
+        ——按块取区，overlay 的 update(region) 只重绘真正会被画到的像素。
+        ``clip_rect`` 传 overlay 局部矩形时按之裁剪（高速弹射的弧会远出屏幕）。
         """
         if self._sprite is None:
             return QRegion()
         scale = self._sprite_scale()
-        band, points, _bounds = self._geometry()
+        band, points = self._geometry()
         clip = QRect(clip_rect) if clip_rect is not None else None
         shapes: list[tuple[float, float, float, float]] = []   # (left, top, w, h)
         if band is not None:
@@ -407,7 +381,7 @@ class SlingshotController:
         if self._sprite is None:
             return False
         scale = self._sprite_scale()
-        band, points, _bounds = self._geometry()
+        band, points = self._geometry()
         painter.save()
         try:
             if band is not None:
@@ -430,9 +404,9 @@ class SlingshotController:
         return True
 
     def _geometry(self):
-        """(band, trajectory, 未裁剪外接矩形) 的懒计算缓存。
+        """(band, trajectory) 的懒计算缓存。
 
-        瞄准会话里这三样只由 (锚点, 拉拽矢量, scale, cap) 决定：一次鼠标移动
+        瞄准会话里这两样只由 (锚点, 拉拽矢量, scale, cap) 决定：一次鼠标移动
         算一次，随后同一状态的 paint / 脏区查询直接复用——绘制路径不再重算
         轨迹（实测把每次 move 从 ~100us 降到 ~50us，见交付报告性能段）。
         ``scale`` 参与缓存键：菜单改大小会让几何失效，不能沿用旧值。
@@ -440,13 +414,13 @@ class SlingshotController:
         scale = self._sprite_scale()
         cache = self._geometry_cache
         if cache is not None and cache[0] == scale:
-            return cache[1], cache[2], cache[3]
-        band, points, bounds = self._compute_geometry(scale)
-        self._geometry_cache = (scale, band, points, bounds)
-        return band, points, bounds
+            return cache[1], cache[2]
+        band, points = self._compute_geometry(scale)
+        self._geometry_cache = (scale, band, points)
+        return band, points
 
     def _compute_geometry(self, scale: float):
-        """按当前状态算橡皮带 / 预测轨迹 / 外接矩形（缓存的唯一生产者）。"""
+        """按当前状态算橡皮带 / 预测轨迹（缓存的唯一生产者）。"""
         character = self._character_rect()
         center = self._center(character)
         direction = self._cursor - center
@@ -464,23 +438,8 @@ class SlingshotController:
             points = [QPointF(anchor.x() + x, anchor.y() + y)
                       for x, y in physics_mod.slingshot_trajectory(vx, vy)]
 
-        # 外接矩形按标量 min/max 算：QRectF.united 每次新建对象，13 次合并实测
-        # 占掉几何计算一半的开销（交付报告性能段有实测对比）。
-        left = min(band[0].x(), band[1].x())
-        right = max(band[0].x(), band[1].x())
-        top = min(band[0].y(), band[1].y())
-        bottom = max(band[0].y(), band[1].y())
-        radius = TRAJECTORY_RADIUS * scale
-        for point in points:
-            left = min(left, point.x() - radius)
-            right = max(right, point.x() + radius)
-            top = min(top, point.y() - radius)
-            bottom = max(bottom, point.y() + radius)
-        x0 = int(math.floor(left)) - VISUAL_MARGIN
-        y0 = int(math.floor(top)) - VISUAL_MARGIN
-        x1 = int(math.ceil(right)) + VISUAL_MARGIN
-        y1 = int(math.ceil(bottom)) + VISUAL_MARGIN
-        return band, points, QRect(x0, y0, x1 - x0, y1 - y0)
+        return band, points
+
     # ---------------------------------------------------------------- 内部
     def _clear_session(self) -> None:
         self._sprite = None
@@ -521,8 +480,8 @@ class SlingshotController:
         try:
             value = float(value)
         except (TypeError, ValueError):
-            return self._default_scale
-        return value if value > 0.0 else self._default_scale
+            return 1.0
+        return value if value > 0.0 else 1.0
 
     def _speed_cap(self) -> float:
         """弹射速度软上限：sprite 的 throw_speed_cap（菜单「甩出力度」档位）。"""

@@ -44,7 +44,7 @@ from . import collision
 from .sprite_collision import STATIC_HIT_MIN_DV
 
 # 成员质量下界（collision.calculate_mass 的下钳），用于把世界侧 dv 门换算成 j 门。
-_MIN_MEMBER_MASS = collision.calculate_mass(0.0, 0.0, scale=0.0)
+_MIN_MEMBER_MASS = collision.calculate_mass(scale=0.0)
 
 _THROTTLE_S = 0.08
 #: 候选列表缓存上限（键 = (gate, pack, data_dir)；多 sprite 各自的音效包各占一项）
@@ -97,7 +97,6 @@ class SpriteSoundPlayer:
         # 音源按 (gate, pack, data_dir) 缓存候选列表：多 sprite 各自的音效包不同，
         # 单一槽位缓存会让每只宠的每次发声都重新解析一遍。上限很小（宠数量级）。
         self._path_cache: dict = {}
-        self._source: object = None  # 兼容旧字段：最近一次解析的 source
 
     # ---------------------------------------------------------------- 内部
     def _cfg_for(self, sprite):
@@ -183,7 +182,6 @@ class SpriteSoundPlayer:
         cached = self._path_cache.get(key)
         if cached is not None:
             return cached
-        self._source = key
         try:
             paths = list(click_sound.resolve_click_sound_candidates(pack, data_dir))
         except Exception:

@@ -1,27 +1,21 @@
 # -*- coding: utf-8 -*-
-"""灵动岛碰撞（本进程直连版，同步硬墙）。
-
-30Hz 检测/结算已整体移除（issue #146 实机教训）：岛改为屏幕边界式位置硬墙，
-在统一位置出口 move_window_towwards 里同步钳制，杜绝采样间隙导致的抽搐。
-"""
+"""撞灵动岛（FLAG_STATIC 静态成员）的弹性规则。"""
 from __future__ import annotations
 
-
-
 from pet import collision
-def _pet(runtime_id="pet", x=100.0, y=100.0, vx=-600.0, flags=0) -> collision.MemberState:
+
+
+def _pet(vx=-600.0) -> collision.MemberState:
     return collision.MemberState(
-        runtime_id=runtime_id, x=x, y=y, radius_x=50.0, radius_y=50.0,
-        vx=vx, vy=0.0, flags=collision.FLAG_VISIBLE | collision.FLAG_COLLISION_ENABLED | flags,
-    )
+        runtime_id="pet", x=100.0, y=100.0, radius_x=50.0, radius_y=50.0,
+        circles=[[100.0, 100.0, 50.0]], vx=vx)
 
 
-def _island_state(flags=collision.FLAG_STATIC) -> collision.MemberState:
+def _island_state() -> collision.MemberState:
     return collision.MemberState(
         runtime_id="island", x=200.0, y=100.0, radius_x=100.0, radius_y=22.0,
-        vx=0.0, vy=0.0, is_infinite_mass=True,
-        flags=collision.FLAG_VISIBLE | collision.FLAG_COLLISION_ENABLED | flags,
-    )
+        circles=collision.circles_from_rect(100.0, 78.0, 200.0, 44.0),
+        is_infinite_mass=True, flags=collision.FLAG_STATIC)
 
 
 # ------------------------------------------------------------ 弹性规则（通用求解器）
@@ -48,9 +42,3 @@ def test_static_wall_low_speed_contact_stays_dead():
         restitution=0.82, friction=0.08, impulse_cap=9000.0)
     # e=0：仅消除接近速度，不反转、不加速
     assert abs(pet.vx + dvx_b) < 1e-6
-
-
-def test_static_flag_in_known_mask():
-    # 4.4b：协议层已删，直接断言 FLAG_STATIC 是合法旗标位（岛屿墙口径）
-    assert collision.FLAG_STATIC & collision.FLAG_VISIBLE == 0
-    assert collision.FLAG_STATIC > 0

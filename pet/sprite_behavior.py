@@ -1,12 +1,8 @@
 # -*- coding: utf-8 -*-
 """行为状态机（单合成窗架构 Phase 1b）：游荡/走路/待机/转向/点击反应。
 
-架构背景见 .scratch/single-overlay-window/spec.md。本控制器在 overlay 的
-before_sprites_advance(dt) 阶段运行（位置积分仍由 sprite.advance 统一完成）：
-
-    class PetOverlay(OverlayWindow):
-        def before_sprites_advance(self, dt):
-            self.behavior.tick(self.sprites, dt)
+架构背景见 .scratch/single-overlay-window/spec.md。本控制器由
+``TickDriver.tick_sim`` 每 tick 第一个调用（位置积分仍由 sprite.advance 统一完成）。
 
 只在 sprite.interaction_state == "normal" 时驱动掷骰链（写 velocity/facing/
 bind_clip）；drag/thrown 期间位置归鼠标路由与物理控制器，本控制器只接管
@@ -38,55 +34,19 @@ WebMClip 圈末交付结束标记后停表，只有 start() 能续圈——多�
 的第二个圈起会冻结，故 PetSprite 转发 finished、控制器在「本状态仍有
 剩余时长」时调 restart_clip()。
 
-第一个例外是 ACTS 的到点收口（F8）：墙钟到点不等于末帧已交付——播放器
-定时器取整（24fps→42ms、48fps→21ms，均 ≥ 名义帧长）叠加首帧延迟，一圈
-素材实测比 duration 晚 80-164ms 才交付末帧，到点即换绑会把末帧（实测
-237-240）一起换掉。故 ACTS 到点后还要过 `_acts_tail_done` 闸门：末帧交付
-且已有一个 tick 的绘制机会、或 clip finished、或宽限到期，三者任一即收口；
-判据读 clip 的 frameCount/currentFrameNumber，接口缺失或本圈从未交付过帧
-则退回纯墙钟语义。收起 clip 的动作一律留在 tick 里做。
+到点之后还要等圈末（``_tail_done``，五种状态共用）：墙钟到点（elapsed ≥ duration）
+不等于本圈播完。播放器定时器取整（24fps→42ms、48fps→21ms，均 ≥ 名义帧长）再叠加
+首帧延迟，一圈素材实测比 duration 晚 80-164ms 才交付末帧。到点就换绑有两个后果：
+末 2-4 帧没机会上屏；``bind_clip`` 里旧 clip 的 ``stop()`` 落在非圈末，webm_clip 只能
+硬停换代——每圈杀一次、起一次 ffmpeg。所以 IDLE / MOVE / TURN / CLICK / ACTS 到点后都先
+过这道闸门：等到圈末证据，或等满宽限（≤0.5s，有界失败，绝不把状态机挂在等帧上）。
 
-宽限本身按**实测缺口**放大（F8 残余，见 `_acts_tail_grace`）：到点那一刻
-还缺多少帧，乘名义帧间隔，再夹进 [0.35s, 0.5s]。首帧延迟是负载相关量
-（实测 87-384ms），常数预算在 384ms/318ms 那两轮被吃穿、丢了首圈末帧；
-缺口驱动的预算随延迟一起长，实测那一档（剩余等待 ≈0.42s）落在上限之内。
-超出上限的迟到量是**有界失败**：到点即按旧墙钟语义收口、尾巴几帧上不了屏，
-绝不把状态机挂在等帧上（风险与取舍见 `_acts_tail_done`）。
-
-ACTS 也**绝不接 finished 续圈**（P1）：finished 是真实时间口径、elapsed 是
-tick 的 dt 累加口径，TickDriver 的 dt 上限与 GUI 卡顿会让后者落后，单圈
-clip 播完时 `duration - elapsed` 仍 > 0——续圈会把整个动作从第 0 帧重播。
-故 `on_clip_finished` 对 ACTS 只登记「末帧已显示一个帧间隔」的证据（不要求
-等待窗口已开），续圈语义原样保留给 MOVE/DRAG/THROWN 的多圈场景——MOVE 侧多一道
-`move_loops_done` 记账：计划里的**末圈**同样绝不重播（见 `_move_tail_done`）。
-
-IDLE 的到点是**第二个例外**（与圈末重绑的实机诊断同源）：待机是无限循环的
-长驻状态，墙钟到点时本圈通常还差 2-4 帧没交付（实机 frame 237/241），此刻
-换绑会让 `bind_clip` 里旧 clip 的 `stop()` 落在「非圈末」——webm_clip 的软停
-判据（`_natural_end_pending` + `_reader_parked`）不真，走硬停杀 ffmpeg、
-`start()` 换代 spawn 新进程（实机每圈一次进程 churn），且尾巴几帧连交付/绘制
-机会都没有。故 IDLE 到点后同样要过 `_idle_tail_done` 闸门：有 `finished`
-契约的 clip 等 finished 登记（末帧已交付 ≠ reader 已驻留，跨线程无同步点），
-无该接口的有限 clip 才退到「末帧 + 一次绘制机会」，两者都由宽限兜底——等到
-的是真圈末，随后的同 clip 重绑就落在软停 + re-arm 上（webm_clip 的 park 判据
-一字不动）。拿不到帧证据与损坏素材（永不 finished）按各自边界退回旧墙钟语义，
-见 `_idle_tail_done`。
-
-MOVE 是同源的**第三个例外**（`_move_tail_done`），但只推迟状态切换、不推迟
-位置：墙钟到点那一 tick 仍照旧 snap 原定终点 + 速度归零（推迟会让线性档继续
-积分、走过自己的终点），随后由圈末闸门决定何时进 gap/待机。24fps 的播放器定时器
-取整成 42ms ≥ 名义帧长，一圈实测比 duration 晚 96ms 交付末帧、144ms 交付结束
-标记，旧实现到点即 `_enter_idle`，末帧（实测 238/241）连交付机会都没有。有
-`finished` 契约的 clip 等 finished 登记（末帧已交付 ≠ reader 已驻留，跨线程无
-同步点）、无该接口才退到帧证据、宽限兜底；等待期不再跑曲线推进，也不反复走位。
-末圈提前到达的 finished 只登记不重播（`move_loops_done` 记账区分中间圈与末圈），
-中间圈的 re-arm 语义原样保留。
-
-CLICK / TURN 是同源的**第四、五个例外**（共用 `_tail_done`）：两种一次性有限
-素材原先是纯墙钟到点即切，末 2-4 帧被截（"点击没播完就弹回待机 / 转向直接翻面"）
-且旧 clip 的 `stop()` 落在非圈末走硬停换代。判据与 IDLE/MOVE 同一套（有
-`finished` 契约只认它，无该接口退到末帧 + 一次绘制机会，宽限兜底），TURN 的
-facing 翻转随之推迟到真正收口那一刻——旧架构这两条链本来就在真末帧收口。
+- MOVE 的位置不等：到点那一 tick 就 snap 终点 + 速度归零，只推迟状态切换。
+- TURN 的 facing 翻转推迟到真正收口那一刻。
+- 圈末 ``finished`` 只登记证据，不在信号栈里换绑（会重入解码）；还有剩余圈数的 MOVE
+  与循环播放的 DRAG / THROWN 才在回调里续圈。计划里的末圈绝不重播：``finished`` 是真实
+  时间口径，elapsed 是 dt 累加口径，dt 上限 / 卡顿会让后者落后，按剩余时长判断会把
+  整圈从第 0 帧再播一遍。
 
 三处「画面归它、位置不归它」的接线也在本模块：① 唱歌续播（`_continue_sing`）
 ——唱歌素材播完且壳报「音乐仍在放」时原地续播，绝不走 gap/掷骰链；判据来自可选的 `sing_continue_provider`
@@ -139,16 +99,11 @@ STATE_THROWN = "thrown"
 #: 却停在这些态 = 收尾接线缺失（看门狗/shell 分支没走到），必须自愈回待机
 _CAPTURED_STATES = (STATE_DRAG, STATE_THROWN)
 
-#: 圈末 finished 需要原地续播（re-arm）的状态（F2/F4）：这些状态的时长可以
-#: 跨多圈（多圈移动 / 循环拖拽 / 飞行悬空循环），中间圈结束必须重播，
-#: 否则第 2 圈起冻结
-_REARM_STATES = (STATE_MOVE, STATE_DRAG, STATE_ACTS, STATE_THROWN)
-
 #: ACTS 末帧收口（F8）：墙钟到点（elapsed ≥ duration）不代表末帧已交付。
 #: 实机缺帧窗口（三条臂，241/481 帧素材）：帧序列臂 239-240 两帧、webm 臂
 #: 237-240 四帧、481 帧 @48fps 臂 478-480 三帧——末帧比 duration 晚 80-164ms
 #: 才交付（播放器定时器取整 42ms/21ms ≥ 名义帧长，再叠加冷启动首帧延迟）。
-#: 宽限 = 常数项与**缺口项**取大，再夹到 [下限, 硬上限]（见 _acts_tail_grace）：
+#: 宽限 = 常数项与**缺口项**取大，再夹到 [下限, 硬上限]（见 _acts_grace）：
 #: 常数项 = 4× 名义帧间隔与下限取大（慢素材的既有余量，口径不变）；缺口项 =
 #: 到点那一刻实测还缺的帧数 × 名义帧间隔 × 安全系数（F8 残余：首帧延迟是负载
 #: 相关量，实测 87-384ms，常数预算会被吃穿）。到点仍未等到末帧/结束标记就按
@@ -163,20 +118,10 @@ _ACTS_TAIL_GRACE_SAFETY = 1.25
 #: 宽限硬上限（秒）：任何素材、任何负载下 ACTS 收口最多多等这么久
 _ACTS_TAIL_GRACE_MAX_S = 0.5
 
-#: IDLE 圈末等待预算（秒，见 `_idle_tail_done`）：墙钟到点后仍等圈末证据
-#: （finished / 末帧已交付）的上限，超出即按旧墙钟语义掷骰（有界失败，丢尾巴
-#: 几帧）。取值与 ACTS 末帧收口的硬上限同一量级：一圈素材的圈末通常只差 2-4
-#: 帧（实机 80-164ms），冷启动首帧迟到实测最长 384ms，两档都在界内；再大的
-#: 迟到量按有界失败处理，绝不把掷骰链挂在等帧上。
+#: IDLE / MOVE / CLICK / TURN 圈末等待预算（秒，见 ``_tail_done``）：超出即按墙钟语义
+#: 收口（丢尾巴几帧）。圈末通常只差 2-4 帧（实机 80-164ms），冷启动首帧迟到实测最长
+#: 384ms，都在界内。
 _IDLE_TAIL_GRACE_S = 0.5
-
-#: MOVE 圈末等待预算：直接复用 IDLE 那一档 0.5s（见 `_move_tail_done`），不另开
-#: 常数。位置在到点那一 tick 就 snap 收口，等待只推迟**状态切换**（gap/待机），
-#: 不推迟位移；实测缺口 96ms（末帧）/144ms（结束标记）落在界内，与 IDLE 同档。
-#: 三档（ACTS/IDLE/MOVE）共用同一条有界失败纪律：拿不到圈末证据时最多多等
-#: 这么久，绝不把决策链挂在等帧上。
-#: CLICK/TURN（`_tail_done`）同用 IDLE 这一档：它们同样是有限一次性素材、
-#: 圈末同样只差 2-4 帧，没有按缺口放大的理由。
 
 
 class _SpriteState:
@@ -185,12 +130,8 @@ class _SpriteState:
     __slots__ = ("state", "anim", "elapsed", "duration", "move_target",
                  "pending_move", "predictor", "curve", "frames_per_loop",
                  "loops", "loop_duration", "move_start", "suspended",
-                 "gap_remaining", "acts_tail_grace", "acts_final_seen",
-                 "acts_clip_finished", "idle_tail_grace", "idle_final_seen",
-                 "idle_clip_finished", "move_tail_grace", "move_final_seen",
-                 "move_clip_finished", "move_loops_done", "click_tail_grace",
-                 "click_final_seen", "click_clip_finished", "turn_tail_grace",
-                 "turn_final_seen", "turn_clip_finished", "landing_pinned",
+                 "gap_remaining", "tail_grace", "tail_final_seen",
+                 "clip_finished", "loops_done", "clamp_key", "landing_pinned",
                  "was_flying", "warm_landing_submitted", "hold", "hold_index")
 
     def __init__(self) -> None:
@@ -202,7 +143,7 @@ class _SpriteState:
         self.duration = 0.0               # 当前 clip 时长（秒）
         self.move_target: QPointF | None = None
         self.pending_move: dict | None = None  # 反向前先转向的移动计划
-        self.predictor = None                  # tick 创建状态时挂 PredictivePrewarm
+        self.predictor = None                  # PredictivePrewarm（_state_for 挂上）
         # 移动计划（F3）：圈内逐帧位移曲线的位置解算输入。无 curve 的角色
         # 保持线性（curve=None，velocity 在 _start_move 一次算好）
         self.curve: list | None = None    # 圈内累计进度曲线（curve[i] = 源帧 i）
@@ -216,46 +157,14 @@ class _SpriteState:
         # 动画间隔剩余时长：
         # 动作/移动播完后强制插入待机/转向氛围步，不让动作连着动作地刷
         self.gap_remaining = 0.0
-        # ACTS 末帧收口（F8，见 _acts_tail_done）：墙钟到点后的末帧等待窗口。
-        # acts_tail_grace = None 表示本圈尚未到点（窗口未开）；开窗时按**实测
-        # 缺口**算好预算（_acts_tail_grace），随后按 tick 递减，到 0 仍未等到
-        # 末帧/结束标记就按旧墙钟语义收口（有界失败，见 _acts_tail_done）。
-        # 三个字段在每次换绑 clip（_bind_with_gen / play_once）时一律清空——
-        # 旧 clip 的末帧证据绝不跨代存活（代次守卫）
-        self.acts_tail_grace: float | None = None
-        self.acts_final_seen = False       # 本圈末帧已交付（观测过）
-        # 本圈 finished 已到（= 末帧已显示一个帧间隔）。可在窗口开启前就置位：
-        # dt 上限/卡顿会让 elapsed 落后真实时间，单圈 clip 可能先播完（P1）
-        self.acts_clip_finished = False
-        # IDLE 圈末收口（见 _idle_tail_done）：墙钟到点后的圈末等待窗口，语义与
-        # ACTS 的三字段一一对应（窗口未开 = None；预算固定 _IDLE_TAIL_GRACE_S，
-        # 待机不按缺口放大——圈末通常只差 2-4 帧）。同样在每次换绑 clip 时清空：
-        # 旧 clip 的圈末证据绝不跨代存活（点击/拖拽打断后的旧 finished 落进新
-        # 绑定就是这条路）
-        self.idle_tail_grace: float | None = None
-        self.idle_final_seen = False       # 本圈末帧已交付（观测过）
-        self.idle_clip_finished = False    # 本圈 finished 已到（可早于墙钟到点）
-        # MOVE 圈末收口（见 `_move_tail_done`）：与 IDLE 三件套一一对应，差别在
-        # 「位置不归它」——到点那一 tick 仍照旧 snap + 速度归零，窗口只决定何时
-        # 切 gap/待机。move_loops_done = 本次绑定已收尾的圈数（中间圈续播记账）：
-        # 末圈的 finished 提前到达时靠它区分「该续圈」与「该登记末圈证据」，
-        # 否则最后一圈会被重播一整圈。四字段同样在每次换绑 clip
-        # （_bind_with_gen / play_once）时清空——旧 clip 的圈末证据与续圈记账
-        # 绝不跨代存活（代次守卫）
-        self.move_tail_grace: float | None = None
-        self.move_final_seen = False       # 本圈末帧已交付（观测过）
-        self.move_clip_finished = False    # 本圈末圈 finished 已到（可早于墙钟到点）
-        self.move_loops_done = 0           # 本次绑定已收尾的圈数（中间圈 re-arm 计数）
-        # CLICK / TURN 圈末收口（与 IDLE/ACTS/MOVE 同款三件套，见 `_tail_done`）：
-        # 两种一次性有限动画共用一处闸门实现，窗口字段仍按状态各存一组（代次
-        # 守卫语义逐位相同：每次换绑一并清空）。旧架构这两条链也由真末帧收口
-        #
-        self.click_tail_grace: float | None = None
-        self.click_final_seen = False
-        self.click_clip_finished = False
-        self.turn_tail_grace: float | None = None
-        self.turn_final_seen = False
-        self.turn_clip_finished = False
+        # 圈末等待窗口（见 _tail_done）：同一时刻只绑着一个 clip，所以只有一组。每次
+        # 换绑清空（_bind_with_gen）——旧 clip 的圈末证据绝不能让新绑定提前收口。
+        self.tail_grace: float | None = None   # 剩余宽限（None = 还没到点，窗口未开）
+        self.tail_final_seen = False           # 本圈末帧已交付（观测过）
+        self.clip_finished = False             # 本圈 finished 已到（可早于墙钟到点）
+        self.loops_done = 0                    # MOVE：本次绑定已续过的圈数
+        # 上次钳制检查过的 (x, y, scale, bounds, library)：没变就不用再算
+        self.clamp_key: tuple | None = None
         # 飞行期落地首帧 pin：非空 = 本 sprite 的
         # idle 首帧正受「飞行期绝不逐出」保护，落地 / 飞行被拖拽打断时按这份
         # 清单精确摘除（读清单而不是重查 idle 池：飞行中换角色后池已变，重查
@@ -344,6 +253,14 @@ class BehaviorController:
         """立即结束 gap。"""
         st.gap_remaining = 0.0
 
+    def _state_for(self, sprite) -> _SpriteState:
+        """取（没有就建）sprite 的状态；唯一的创建处，预测器在这里一并挂上。"""
+        st = self._states.get(sprite)
+        if st is None:
+            st = self._states[sprite] = _SpriteState()
+            st.predictor = self._make_predictor(sprite)
+        return st
+
     # ---------------------------------------------------------------- 对外 API
     def tick(self, sprites, dt: float) -> None:
         """推进一轮：normal 走掷骰链，drag/thrown 只做画面接管。
@@ -353,10 +270,7 @@ class BehaviorController:
         """
         for sprite in sprites:
             self._ensure_hooks(sprite)
-            st = self._states.get(sprite)
-            if st is None:
-                st = self._states[sprite] = _SpriteState()
-                st.predictor = self._make_predictor(sprite)
+            st = self._state_for(sprite)
             istate = getattr(sprite, "interaction_state", INTERACTION_NORMAL)
             # 飞行边沿（B1）：走路就是这么走的——在既有的 istate 读取处顺带
             # 判一次边沿，零额外查询、不新增 timer/线程（见 _sync_flight_edge）
@@ -386,11 +300,7 @@ class BehaviorController:
         位置由鼠标驱动，本方法绝不改写 velocity/pos。
         """
         self._ensure_hooks(sprite)
-        st = self._states.get(sprite)
-        if st is None:
-            st = self._states[sprite] = _SpriteState()
-            st.predictor = self._make_predictor(sprite)
-        self._enter_drag(sprite, st)
+        self._enter_drag(sprite, self._state_for(sprite))
 
     def on_drag_released(self, sprite) -> None:
         """真拖拽松手（非点击候选）：切回待机池。
@@ -416,9 +326,7 @@ class BehaviorController:
         cats = self._categories(sprite.library)
         if not cats["clicks"]:
             return False
-        st = self._states.get(sprite)
-        if st is None:
-            st = self._states[sprite] = _SpriteState()
+        st = self._state_for(sprite)
         name = self._pick(cats["clicks"], exclude=st.anim)
         st.state = STATE_CLICK
         st.anim = name
@@ -451,20 +359,15 @@ class BehaviorController:
                 known = None
             if known is not None and name not in known:
                 return False
-        st = self._states.setdefault(sprite, _SpriteState())
+        st = self._state_for(sprite)
         st.state = STATE_ACTS
         st.pending_move = None
         self._clear_move_plan(st)
-        self._clear_acts_tail(st)  # 新一圈 ACTS：旧末帧证据作废（F8）
-        self._clear_idle_tail(st)  # 新绑定：旧 IDLE 圈末证据作废（同款代次守卫）
-        self._clear_move_tail(st)  # 新绑定：旧 MOVE 圈末证据/续圈记账同样作废
-        self._clear_tail(st, "click")  # 旧 CLICK 圈末证据不得跨代存活
-        self._clear_tail(st, "turn")
         sprite.set_velocity(QPointF(0, 0))
         st.elapsed = 0.0
         st.anim = name
         st.duration = self._plan_duration(sprite, name)
-        sprite.bind_clip(name)
+        self._bind_with_gen(sprite, st, name)
         return True
 
     def hold(self, sprite, names) -> bool:
@@ -477,7 +380,7 @@ class BehaviorController:
         素材库里没有的名字跳过（换了角色）；一个可用的都没有就不保持，也不打断
         正在播的动画。返回是否处于保持状态。
         """
-        st = self._states.setdefault(sprite, _SpriteState())
+        st = self._state_for(sprite)
         known = None
         lister = getattr(sprite.library, "names", None)
         if callable(lister):
@@ -512,7 +415,7 @@ class BehaviorController:
         cats = self._categories(sprite.library)
         if name not in cats["moves"]:
             return False
-        st = self._states.setdefault(sprite, _SpriteState())
+        st = self._state_for(sprite)
         if not self._plan_move(sprite, st, cats, anim_override=name):
             self._enter_acts(sprite, st, cats)
             return False
@@ -534,74 +437,24 @@ class BehaviorController:
         return st.anim if st is not None else None
 
     def on_clip_finished(self, sprite) -> None:
-        """clip 圈末结束（PetSprite.finished 转发）：IDLE/ACTS/CLICK/TURN/MOVE 只登记证据，其余按剩余时长续圈。
+        """clip 圈末结束（PetSprite.finished 转发）：该续圈的续圈，其余只登记证据。
 
-        WebMClip 圈末交付结束标记后停表，只有 start() 能 re-arm
-        （webm_clip.py:1521-1567），不续则多圈移动的第 2 圈起、长拖拽过圈末
-        全部冻结在末帧。
-
-        续圈判据用剩余时长（墙钟口径，见模块头）：末圈结束（剩余 ≤ 0）绝不
-        续——收口交给 tick 的到点 snap，否则已完成的移动会被重新起播一整圈。
-        MOVE 另按 ``move_loops_done`` 记账：计划里的最后一圈同样绝不续（见下）。
-
-        ACTS 一律不续圈（P1 修正）：ACTS 计划本就只有一圈，而 finished 是
-        **真实时间**口径（播放器定时器 + 解码），``st.elapsed`` 是 tick 的 dt
-        累加口径——TickDriver 的 dt 上限/GUI 卡顿会让后者落后，于是单圈 clip
-        已播完时 ``duration - elapsed`` 仍 > 0，旧代码在这里 restart_clip()
-        把整个动作从第 0 帧重播（视觉闪回）且白付一次解码。故此分支只登记
-        「末帧已有一个帧间隔显示机会」的证据（finished 由两种播放器在末帧
-        之后一个帧间隔才发），切换留给 tick 的 _acts_tail_done——绝不在信号
-        回调里换绑/重启（会重入解码）。
-
-        IDLE 同款（第二个例外，见 _idle_tail_done）：待机是无限循环的长驻状态，
-        圈末既要续圈又要按掷骰链换绑，判据归 tick 的圈末闸门；此处只登记
-        「本圈已播完」的证据，绝不在信号栈里换绑（同款重入风险）。
-
-        MOVE 是第三个（见 _move_tail_done）：末圈的 finished 只登记、绝不
-        restart_clip()。finished 是真实时间口径而 elapsed 是 dt 累加口径，dt 上限/
-        卡顿会让**最后一圈**的 finished 在 ``duration - elapsed > 0`` 时到达，
-        旧口径在这里把末圈重播一整圈（画面从末帧闪回第 0 帧，位置却已按墙钟走到
-        终点）；中间的圈仍照旧 re-arm，多圈轨迹不受影响。
-
-        CLICK / TURN 是第四、五处（见 ``_tail_done``）：一次性有限素材，同样
-        只登记证据、不续圈、不在信号栈里换绑（旧架构这两条链也在真末帧收口）。
+        播放器圈末停表，只有 start() 能续：还有剩余圈数的 MOVE、循环播放的
+        DRAG / THROWN 在这里续，不续第 2 圈起就冻在末帧。其余（含 MOVE 的末圈）只记
+        ``clip_finished``，换绑留给 tick 的 ``_tail_done``——信号栈里换绑会重入解码。
         """
         st = self._states.get(sprite)
         if st is None:
             return
-        if st.state == STATE_IDLE:
-            st.idle_clip_finished = True
-            return
-        if st.state == STATE_CLICK:
-            # 点击动画是一次性有限素材：只登记「本圈已播完」的证据，收口
-            # 留给 tick 的 ``_tail_done``（信号栈里换绑会重入解码）
-            st.click_clip_finished = True
-            return
-        if st.state == STATE_TURN:
-            st.turn_clip_finished = True
-            return
-        if st.state not in _REARM_STATES:
-            return
-        if st.state == STATE_ACTS:
-            st.acts_clip_finished = True
-            return
-        if st.state == STATE_MOVE:
-            # MOVE 的圈末一律只登记，重播/切换全留给 tick：信号栈里换绑会重入
-            # 解码，且此刻状态机可能正开在圈末等待窗口上（见 _move_tail_done）。
-            # 两种「不重播」：① 墙钟已到点 = 末圈（位移已由 tick snap 收口）；
-            # ② 本圈是计划里的**最后一圈**却提前发 finished——dt 上限/GUI 卡顿
-            # 让 elapsed 落后真实时间时会发生（finished 是真实时间口径），旧口径
-            # 按「duration - elapsed > 0」在这里 restart_clip() 重播整圈；
-            # 中间的圈照旧续圈，多圈轨迹一分不变。
-            if st.elapsed >= st.duration or st.move_loops_done + 1 >= st.loops:
-                st.move_clip_finished = True
-                return
-            st.move_loops_done += 1
+        if st.state in _CAPTURED_STATES:
+            if st.elapsed < st.duration:
+                sprite.restart_clip()
+        elif (st.state == STATE_MOVE and st.elapsed < st.duration
+                and st.loops_done + 1 < st.loops):
+            st.loops_done += 1
             sprite.restart_clip()
-            return
-        if st.duration - st.elapsed <= 0.0:
-            return
-        sprite.restart_clip()
+        else:
+            st.clip_finished = True
 
     def forget(self, sprite) -> None:
         """sprite 从 overlay 移除时清理其状态（可选，防状态表只增不减）。
@@ -690,7 +543,7 @@ class BehaviorController:
             # 到点 snap 会把探头姿态一脚踹回走路目标点
             self._enter_idle(sprite, st, self._categories(sprite.library))
         if not probing:
-            self._clamp_into_bounds(sprite)
+            self._clamp_into_bounds(sprite, st)
         st.elapsed += dt
         if st.gap_remaining > 0.0:
             # gap 按墙钟流逝
@@ -699,12 +552,7 @@ class BehaviorController:
             if st.anim is None:
                 self._enter_idle(sprite, st, self._categories(sprite.library))
             elif st.elapsed >= st.duration:
-                # 到点 ≠ 本圈播完（IDLE 圈末收口）：先过圈末闸门再换绑——换绑要把
-                # bind_clip 里旧 clip 的 stop() 落在真圈末上（webm_clip 的软停
-                # 判据据此成立 → 同 clip 重绑走 re-arm 而非硬停换代），否则实机
-                # 每圈一次 ffmpeg 进程 churn 且尾巴几帧连绘制机会都没有
-                # （见 _idle_tail_done）
-                if self._idle_tail_done(sprite, st, dt):
+                if self._tail_done(sprite, st, dt):
                     # gap 内待机步播完继续播氛围步；gap 到点才回掷骰链
                     if st.gap_remaining > 0.0:
                         self._play_animation_gap_step(sprite, st)
@@ -717,23 +565,18 @@ class BehaviorController:
                 # 到点那一 tick 仍照旧收口位置：snap 原定终点 + 速度归零。这一步
                 # 绝不推迟到等帧之后——等待期继续按曲线/线性积分会走过自己的终点
                 # （线性档每 tick 0.32px），位移超发比截尾更难解释。只 snap 一次：
-                # 窗口已开（move_tail_grace 非 None）就不再重复走位
-                if st.move_tail_grace is None:
+                # 窗口已开（tail_grace 非 None）就不再重复走位
+                if st.tail_grace is None:
                     if st.move_target is not None:
                         sprite.set_pos(st.move_target)  # 到点 snap，消除积分残差
                     sprite.set_velocity(QPointF(0, 0))
-                    # 到点收口期间不再 _apply_move_curve：末帧到位前速度恒 0、
-                    # 位置钉在终点（等待只推迟状态切换，见 _move_tail_done）
-                if self._move_tail_done(sprite, st, dt):
+                if self._tail_done(sprite, st, dt):
                     if not self._start_animation_gap(sprite, st):
                         self._enter_idle(sprite, st, self._categories(sprite.library))
             else:
                 self._apply_move_curve(sprite, st, dt)
         elif st.state == STATE_TURN:
-            # 到点不等于本圈播完：先过圈末闸门（`_tail_done`）——否则末 2-4 帧被截、
-            # 旧 clip 的 stop() 落在非圈末走硬停换代，facing 也会提前翻
-            if (st.elapsed >= st.duration
-                    and self._tail_done(sprite, st, dt, "turn")):
+            if st.elapsed >= st.duration and self._tail_done(sprite, st, dt):
                 if probing:
                     # 探头会话只允许待机/转向且冻结朝向（F7）：turn 播完
                     # 不翻 facing；排定的移动计划一并作废（会话期间位置归
@@ -758,32 +601,18 @@ class BehaviorController:
                         self._enter_idle(sprite, st, self._categories(sprite.library))
         elif st.state == STATE_ACTS:
             if st.elapsed >= st.duration:
-                # 到点 ≠ 末帧已上屏（F8）：先过末帧收口闸门再切下一个动画
-                if self._acts_tail_done(sprite, st, dt):
+                if self._tail_done(sprite, st, dt):
                     # 唱歌素材刚播完且音乐仍在放 → 原地续播，绝不走 gap/掷骰
-                    #
                     if not self._continue_hold(sprite, st) and not self._continue_sing(sprite, st):
                         if not self._start_animation_gap(sprite, st):
                             self._roll_next(sprite, st)
             else:
                 self._maybe_predict(sprite, st)
         elif st.state == STATE_CLICK:
-            if st.elapsed >= st.duration and self._tail_done(sprite, st, dt, "click"):
+            if st.elapsed >= st.duration and self._tail_done(sprite, st, dt):
                 self._enter_idle(sprite, st, self._categories(sprite.library))
 
-    # ---------------------------------------------------------------- ACTS 末帧收口（F8）
-    @staticmethod
-    def _clear_acts_tail(st: _SpriteState) -> None:
-        """作废 ACTS 末帧等待窗口（换绑 clip / 菜单播一遍时调）。
-
-        代次守卫：末帧证据（acts_final_seen / acts_clip_finished）只对「产生
-        它的那次绑定」有效。换绑后旧 clip 的观测绝不能让新一圈 ACTS 提前
-        收口——否则就是本刀要修的那个 bug 换个方向复发。
-        """
-        st.acts_tail_grace = None
-        st.acts_final_seen = False
-        st.acts_clip_finished = False
-
+    # ---------------------------------------------------------------- 圈末收口
     @staticmethod
     def _bound_clip(sprite):
         """sprite 当前绑定的 clip（``PetSprite._clip``）；替身无该字段返回 None。
@@ -822,12 +651,11 @@ class BehaviorController:
         ``PetSprite.bind_clip`` 对缺该信号的 clip 静默跳过连接
         （``getattr(clip, "finished", None)``），本判据用同一取法与连接能力检查，
         不引入新契约。有它 ⇒ 该播放器一定会报圈末，行为层就该等它的登记，而不是
-        靠帧号猜（见 ``_idle_tail_done``）。
+        靠帧号猜（见 ``_tail_done``）。
         """
         return callable(getattr(getattr(clip, "finished", None), "connect", None))
 
-    def _acts_tail_grace(self, st: _SpriteState, frames: int,
-                         deficit: int) -> float:
+    def _acts_grace(self, st: _SpriteState, frames: int, deficit: int) -> float:
         """末帧等待预算（秒）：常数项与实测缺口项取大，硬上限封顶（F8/残余）。
 
         ``deficit`` = 到点那一刻 clip 还缺的帧数（``frames-1-index``）。剩余
@@ -839,8 +667,7 @@ class BehaviorController:
         截到 0.5s），覆盖实测 0.41-0.42s 的剩余等待。
 
         第一项保留旧口径（``max(下限, 4× 名义帧间隔)``，慢素材的既有余量）：
-        两项取大 ⇒ 本次改动**只会让预算变长、绝不会变短**，快素材/常规轮次的
-        （缺 2-4 帧）取值与改动前逐位相同。
+        两项取大，缺口项只会让预算变长，不会变短。
 
         上限 ``_ACTS_TAIL_GRACE_MAX_S`` 是硬边界：缺口再大也只等这么久，超出
         的迟到量按有界失败处理（到点即收口、丢尾巴几帧，绝不挂起）。
@@ -850,264 +677,42 @@ class BehaviorController:
         estimated = deficit * interval * _ACTS_TAIL_GRACE_SAFETY
         return min(_ACTS_TAIL_GRACE_MAX_S, max(floor, estimated))
 
-    def _acts_tail_done(self, sprite, st: _SpriteState, dt: float) -> bool:
-        """ACTS 到点收口闸门（F8）：返回 True = 可以切下一个动画。
+    def _tail_done(self, sprite, st: _SpriteState, dt: float) -> bool:
+        """到点之后的圈末闸门：返回 True = 可以切走（为什么要等见模块头）。
 
-        墙钟到点（elapsed ≥ duration）不等于末帧已交付：播放器定时器取整
-        （24fps→42ms、48fps→21ms，均 ≥ 名义帧长）叠加首帧延迟，一圈素材实测
-        比 duration 晚 80-164ms 才交付末帧——旧代码在到点那一 tick 直接换绑，
-        末帧（实测 237-240）永远没机会上屏。
+        到点的第一个 tick 只开窗口、登记观测，不切；之后命中任一即收口：
 
-        判据（命中任一即 True）：
-        1) 末帧已交付且是**上一个 tick 之前**观测到的——即已经过至少一个 tick
-           的绘制机会（帧回调只登记，切换一律留在这里做：在 clip 的 emit 栈里
-           换绑会重入解码）；
-        2) clip finished——两种播放器都在末帧之后一个帧间隔才发结束标记，
-           等价于末帧已有一个帧周期的显示机会。该证据**不要求窗口已开**：
-           finished 可能早于墙钟到点到达（dt 上限/卡顿使 elapsed 落后真实
-           时间），记录后由开窗那一 tick 起的下一个 tick 收口，不消耗宽限；
-        3) 宽限到期（窗口按实测缺口算，见 _acts_tail_grace）——末帧/结束标记
-           始终不来时按旧墙钟语义收口，绝不挂起。
+        1. ``finished`` 已登记（可以早于窗口开启）；
+        2. 末帧已交付，且是**上一个 tick 之前**观测到的——至少有过一次绘制机会。只用于
+           ACTS 与没有 ``finished`` 信号的 clip；其余状态有信号就只认信号：末帧已交付
+           ≠ reader 已驻留圈边界（``_reader_parked`` 由 reader 线程写，两者之间没有
+           同步点），抢先换绑仍可能落到硬停换代；
+        3. 宽限到期——证据始终不来时按墙钟语义收口，丢尾巴几帧。
 
-        **有界失败（风险登记）**：宽限封顶 0.5s，故「到点那一刻的剩余等待 >
-        0.5s」这一档（≈ 首帧延迟 > 420ms @24fps、或整圈被拖到半秒以上）仍然
-        会在末帧之前收口、丢尾巴几帧。取舍是刻意的：宁可丢尾巴，也不让 ACTS
-        把动画链挂在等帧上（挂起会连带 gap/掷骰链一起停摆，用户看到的是动作
-        卡死）。这一档的可见代价 = 少于 0.5s 的尾巴缺帧，与改动前的行为一致。
-
-        帧数接口缺失、或本圈从未交付过任何帧（currentFrameNumber ≤ 0，异常
-        clip）→ 直接 True：保持既有墙钟语义（既有测试假库的 clip 帧号恒为 0，
-        走的就是这条）。异常 clip 提前发 finished 且一帧未交付时同样走这条，
-        到点即收口，不因缺末帧而挂起。
+        帧数接口缺失、或本圈一帧都没交付过（``currentFrameNumber`` ≤ 0）→ 直接 True。
         """
         clip = self._bound_clip(sprite)
         frames = self._clip_frame_count(clip)
         if frames <= 0:
             return True
         index = self._clip_frame_index(clip)
-        if st.acts_tail_grace is None:
-            # 首次到点：只开窗口 + 登记本次观测，本 tick 绝不切换。
-            # acts_clip_finished 保留（可能已由提前到达的 finished 置位），
-            # 它随换绑清零，不随开窗清零
+        final = index >= frames - 1
+        acts = st.state == STATE_ACTS
+        if st.tail_grace is None:
             if index <= 0:
                 return True
-            st.acts_tail_grace = self._acts_tail_grace(
-                st, frames, max(0, frames - 1 - index))
-            st.acts_final_seen = index >= frames - 1
+            st.tail_grace = (self._acts_grace(st, frames, max(0, frames - 1 - index))
+                             if acts else _IDLE_TAIL_GRACE_S)
+            st.tail_final_seen = final
             return False
-        st.acts_tail_grace = max(0.0, st.acts_tail_grace - dt)
-        if st.acts_clip_finished:
+        st.tail_grace = max(0.0, st.tail_grace - dt)
+        if st.clip_finished:
             return True
-        if index >= frames - 1:
-            if st.acts_final_seen:
-                return True          # 上一个 tick 就见过末帧：至少一次绘制机会
-            st.acts_final_seen = True
-        return st.acts_tail_grace <= 0.0
-
-    # ---------------------------------------------------------------- IDLE 圈末收口
-    @staticmethod
-    def _clear_idle_tail(st: _SpriteState) -> None:
-        """作废 IDLE 圈末等待窗口（每次换绑 clip 时调，与 ACTS 同款代次守卫）。
-
-        圈末证据（idle_final_seen / idle_clip_finished）只对「产生它的那次绑定」
-        有效：点击/拖拽打断、掷骰换绑、菜单播一遍之后，旧 clip 的观测绝不能让
-        新的绑定提前换绑——否则就是本刀要修的问题换个方向复发（旧 clip 的
-        finished 一落进新绑定，新一圈待机立刻被换掉）。
-        """
-        st.idle_tail_grace = None
-        st.idle_final_seen = False
-        st.idle_clip_finished = False
-
-    def _idle_tail_done(self, sprite, st: _SpriteState, dt: float) -> bool:
-        """IDLE 圈末收口闸门：返回 True = 本圈已播完，可以换绑（掷骰 / 续 gap 步）。
-
-        墙钟到点（elapsed ≥ duration）不等于本圈播完：待机是无限循环的长驻状态，
-        到点时本圈通常还差 2-4 帧（实机显示停在 frame 237/241，此时圈末结束标记
-        已入队、reader 已驻留圈边界）。旧代码在到点那一 tick 就换绑，``bind_clip``
-        里旧 clip 的 ``stop()`` 便落在「非圈末」——webm_clip 的软停判据
-        （``_natural_end_pending`` + ``_reader_parked``）不真，走 ``_hard_stop``
-        杀 ffmpeg、``start()`` 换代 spawn 新进程：实机每圈一次进程 churn（3 次
-        重绑 3 个新 PID，re-arm 从未被调用），且尾巴几帧连交付/绘制机会都没有
-        （present 未证，见诊断 REPORT §5）。把换绑推迟到真圈末，同 clip 的重绑就
-        落在软停 + re-arm 上（webm_clip 一字未改）。
-
-        判据（结构对齐 ``_acts_tail_done``，同一套证据纪律）：
-        1) **有 ``finished`` 契约的 clip 只认 finished 登记**（或宽限到期）：末帧
-           已交付 ≠ reader 已驻留圈边界——``_reader_parked`` 由 reader 线程写、
-           GUI 侧读，两者之间没有同步点，按帧号抢先换绑可能恰落在驻留置位之前，
-           于是又走硬停换代（本刀要修的就是它）。等一个帧间隔的 finished 登记，
-           驻留必然就位（reader 在结束标记入队时即置位，标记早于末帧被消费）。
-        2) 无 ``finished`` 接口的有限 clip（旧替身/降级播放器）→ 退到帧号证据：
-           末帧已交付且是**上一个 tick 之前**观测到的（至少一次绘制机会）。
-        3) 宽限到期（``_IDLE_TAIL_GRACE_S``）——上述证据始终不来时按旧墙钟语义
-           换绑，绝不把掷骰链挂在等帧上。
-
-        **有界失败（风险登记）**：拿不到圈末证据时最多多等 0.5s 就照旧掷骰；若此
-        刻连圈末都没到（帧停滞），stop() 仍会硬停换代、尾巴仍会丢——与改动前的
-        代价相同（只是晚 ≤0.5s），宁可如此也不让 IDLE 把动画链挂在等帧上。
-
-        帧接口缺失、或本圈从未交付过任何帧（currentFrameNumber ≤ 0，旧替身/异常
-        clip）→ 直接 True：保持既有墙钟语义（既有测试假库的 clip 帧号恒为 0，走的
-        就是这条；否则一切旧替身都会被拖进等帧）。
-        """
-        clip = self._bound_clip(sprite)
-        frames = self._clip_frame_count(clip)
-        if frames <= 0:
-            return True
-        index = self._clip_frame_index(clip)
-        if st.idle_tail_grace is None:
-            # 首次到点：只开窗口 + 登记本次观测，本 tick 绝不换绑。
-            # idle_clip_finished 保留（可能已由提前到达的 finished 置位，
-            # 它随换绑清零，不随开窗清零）
-            if index <= 0:
+        if final and (acts or not self._clip_has_finished_signal(clip)):
+            if st.tail_final_seen:
                 return True
-            st.idle_tail_grace = _IDLE_TAIL_GRACE_S
-            st.idle_final_seen = index >= frames - 1
-            return False
-        st.idle_tail_grace = max(0.0, st.idle_tail_grace - dt)
-        if st.idle_clip_finished:
-            return True
-        if self._clip_has_finished_signal(clip):
-            # 有 finished 契约 → 只等它（或宽限到期）。末帧交付不等于 reader 已
-            # 驻留圈边界（跨线程无同步点），抢先换绑可能仍落硬停换代
-            return st.idle_tail_grace <= 0.0
-        if index >= frames - 1:
-            if st.idle_final_seen:
-                return True          # 无 finished 接口：末帧 + 至少一次绘制机会
-            st.idle_final_seen = True
-        return st.idle_tail_grace <= 0.0
-
-    # ---------------------------------------------------------------- MOVE 圈末收口
-    @staticmethod
-    def _clear_move_tail(st: _SpriteState) -> None:
-        """作废 MOVE 圈末等待窗口（每次换绑 clip 时调，与 ACTS/IDLE 同款代次守卫）。
-
-        圈末证据（move_final_seen / move_clip_finished）与续圈记账
-        （move_loops_done）只对「产生它的那次绑定」有效：点击/拖拽打断、掷骰换绑、
-        菜单播一遍之后，旧 clip 的观测绝不能让新的绑定提前收口，也不能让新一圈
-        移动少走/多走一圈——否则就是本刀要修的问题换个方向复发。
-        """
-        st.move_tail_grace = None
-        st.move_final_seen = False
-        st.move_clip_finished = False
-        st.move_loops_done = 0
-
-    def _move_tail_done(self, sprite, st: _SpriteState, dt: float) -> bool:
-        """MOVE 到点后的圈末闸门：返回 True = 可以进 gap/待机。
-
-        **位置不归它**：调用方在到点那一 tick 已 snap 原定终点并归零速度，本闸门
-        只决定状态何时切走。旧实现在到点那一 tick 直接 `_enter_idle`，而 24fps 的
-        播放器定时器取整成 42ms（≥ 名义帧长 41.67ms）⇒ 一圈实际比 duration 晚
-        96ms 才交付末帧、144ms 才交付结束标记，末帧（实机 238/241）随换绑一起被
-        换掉——与 IDLE 圈末同源的缺口，只是代价从「每圈一次硬停换代」变成「尾巴
-        1-3 帧连交付机会都没有」。
-
-        判据（结构对齐 `_idle_tail_done`，同一套证据纪律）：
-        1) 有 ``finished`` 契约的 clip 只认 finished 登记（或宽限到期）：末帧已
-           交付 ≠ reader 已驻留圈边界（``_reader_parked`` 由 reader 线程写、GUI 侧
-           读，两者之间没有同步点），按帧号抢先换绑可能仍落硬停换代；且换绑目标
-           通常是 idle 素材，旧 clip 的 ``stop()`` 落在非圈末就会杀进程换代。
-        2) 无 ``finished`` 接口的有限 clip（旧替身/降级播放器）→ 退到帧号证据：
-           末帧已交付且是**上一个 tick 之前**观测到的（至少一次帧交付/绘制机会）。
-        3) 宽限到期（``_IDLE_TAIL_GRACE_S``，与 IDLE 同档）——证据始终不来时按旧
-           墙钟语义切走，绝不把决策链挂在等帧上。
-
-        **有界失败（风险登记）**：拿不到圈末证据时最多多等 0.5s；若此刻帧停滞
-        （预取断链），尾巴照样丢——代价与改动前相同（只是晚 ≤0.5s），宁可如此也
-        不让 MOVE 把决策链挂在等帧上。位移不受影响：到点已 snap、等待期速度恒 0，
-        「多等」只影响画面切换时机，不会多走一像素。
-
-        帧接口缺失、或本圈从未交付过任何帧（``currentFrameNumber`` ≤ 0，既有测试
-        假库的 clip 帧号恒为 0）→ 直接 True：保持既有墙钟语义（零额外等待）。
-        """
-        clip = self._bound_clip(sprite)
-        frames = self._clip_frame_count(clip)
-        if frames <= 0:
-            return True
-        index = self._clip_frame_index(clip)
-        if st.move_tail_grace is None:
-            # 首次到点：只开窗口 + 登记本次观测，本 tick 绝不切换。
-            # move_clip_finished 保留（可能已由提前到达的末圈 finished 置位，
-            # 它随换绑清零，不随开窗清零）
-            if index <= 0:
-                return True
-            st.move_tail_grace = _IDLE_TAIL_GRACE_S
-            st.move_final_seen = index >= frames - 1
-            return False
-        st.move_tail_grace = max(0.0, st.move_tail_grace - dt)
-        if st.move_clip_finished:
-            return True
-        if self._clip_has_finished_signal(clip):
-            # 有 finished 契约 → 只等它（或宽限到期），同 IDLE 的理由
-            return st.move_tail_grace <= 0.0
-        if index >= frames - 1:
-            if st.move_final_seen:
-                return True          # 无 finished 接口：末帧 + 至少一次绘制机会
-            st.move_final_seen = True
-        return st.move_tail_grace <= 0.0
-
-    # ---------------------------------------------------------------- CLICK/TURN 圈末收口
-    @staticmethod
-    def _clear_tail(st: _SpriteState, kind: str) -> None:
-        """作废指定状态的圈末等待窗口（每次换绑 clip 时调，代次守卫）。
-
-        与 ``_clear_acts_tail`` / ``_clear_idle_tail`` / ``_clear_move_tail``
-        同款：圈末证据只对「产生它的那次绑定」有效，换绑后旧 clip 的观测绝不
-        能让新的绑定提前收口。CLICK/TURN 是有限一次性动画，共用本闸门。
-        """
-        setattr(st, f"{kind}_tail_grace", None)
-        setattr(st, f"{kind}_final_seen", False)
-        setattr(st, f"{kind}_clip_finished", False)
-
-    def _tail_done(self, sprite, st: _SpriteState, dt: float, kind: str) -> bool:
-        """CLICK / TURN 到点后的圈末闸门：返回 True = 可以收口切走。
-
-        与 ``_idle_tail_done`` / ``_move_tail_done`` 同一套证据纪律（模块头已
-        说明为什么不能到点即切）：墙钟到点不等于本圈播完。播放器定时器取整
-        （24fps→42ms ≥ 名义帧长）叠加首帧延迟，一圈实测比 duration 晚
-        80-164ms / 2-4 帧才交付末帧，旧实现到点即切 ⇒
-
-        1. 点击反应、转向动画的收尾 2-4 帧被截（"没播完就弹回待机 / 直接翻面"）；
-        2. ``bind_clip`` 里旧 clip 的 ``stop()`` 落在「非圈末」→ webm_clip 的软停
-           判据不真，走硬停杀 ffmpeg、``start()`` 换代 spawn 新进程（与 IDLE
-           已修的每圈一次进程 churn 同源）。
-
-        判据（结构对齐 ``_idle_tail_done``）：有 ``finished`` 契约的 clip 只认
-        finished 登记（或宽限到期）——末帧已交付 ≠ reader 已驻留圈边界（跨线程
-        无同步点）；无该接口的有限 clip 退到「末帧 + 一次绘制机会」；宽限
-        ``_IDLE_TAIL_GRACE_S`` 兜底（有界失败：证据始终不来时按旧墙钟语义切走，
-        绝不把动画链挂在等帧上）。帧接口缺失或本圈一帧未交付（旧替身）→ 直接
-        True，保持既有墙钟语义。
-
-        ``kind`` 取 "click" / "turn"：两种状态共用本实现，窗口字段各存一组。
-        """
-        clip = self._bound_clip(sprite)
-        frames = self._clip_frame_count(clip)
-        if frames <= 0:
-            return True
-        index = self._clip_frame_index(clip)
-        grace = getattr(st, f"{kind}_tail_grace")
-        if grace is None:
-            # 首次到点：只开窗口 + 登记本次观测，本 tick 绝不切换。
-            # *_clip_finished 保留（可能已由提前到达的 finished 置位，它随换绑
-            # 清零，不随开窗清零）
-            if index <= 0:
-                return True
-            setattr(st, f"{kind}_tail_grace", _IDLE_TAIL_GRACE_S)
-            setattr(st, f"{kind}_final_seen", index >= frames - 1)
-            return False
-        grace = max(0.0, grace - dt)
-        setattr(st, f"{kind}_tail_grace", grace)
-        if getattr(st, f"{kind}_clip_finished"):
-            return True
-        if self._clip_has_finished_signal(clip):
-            # 有 finished 契约 → 只等它（或宽限到期），同 IDLE 的理由
-            return grace <= 0.0
-        if index >= frames - 1:
-            if getattr(st, f"{kind}_final_seen"):
-                return True          # 无 finished 接口：末帧 + 至少一次绘制机会
-            setattr(st, f"{kind}_final_seen", True)
-        return grace <= 0.0
+            st.tail_final_seen = True
+        return st.tail_grace <= 0.0
 
     # ---------------------------------------------------------------- 落地首帧（起飞预热 + 飞行期 pin）
     def _warm_landing_idles(self, sprite, st: _SpriteState, cats: dict) -> None:
@@ -1276,8 +881,9 @@ class BehaviorController:
         """墙钟适配的预测触发（语义 = PredictivePrewarm.on_frame 的
         wall_remaining ≤ lead）：行为控制器以 elapsed/duration 墙钟推进，
         等效换算进 on_frame 的帧口径（frames=1000/fps=1000 →
-        n = 999 - remaining*1000），不复制其触发逻辑。"""
-        if st.predictor is None or not self.predict_enabled or st.duration <= 0:
+        n = 999 - remaining*1000），不复制其触发逻辑。被保持住的 sprite 不掷骰，
+        预测只会白白预热一段用不上的素材。"""
+        if st.hold or not self.predict_enabled or st.duration <= 0:
             return
         remaining = st.duration - st.elapsed
         if remaining > self._predict_lead_s or remaining < 0:
@@ -1294,19 +900,15 @@ class BehaviorController:
         返回 ``sprite.bind_clip`` 是否被接受（F6）：起播被拒时不推进预测
         代次，调用方据此放弃依赖该动画的状态（移动计划等）。
 
-        换绑同时作废 ACTS 末帧等待窗口（F8 代次守卫）、IDLE 圈末等待窗口、MOVE
-        圈末等待窗口与 CLICK/TURN 圈末等待窗口：点击/拖拽/掷骰链任何一次换绑之后，
-        旧 clip 的末帧/圈末观测都不得让新的绑定提前收口（否则旧 finished 一落进
-        新绑定，新一圈待机立刻被换掉 / 新一圈移动少走一圈 / 点击反应被旧证据
-        提前收口）。
+        换绑同时作废圈末等待窗口：旧 clip 的末帧 / finished 观测不得让新绑定提前收口
+        （否则旧 finished 一落进新绑定，新一圈待机立刻被换掉、新一圈移动少走一圈）。
         """
         ok = sprite.bind_clip(name)
-        self._clear_acts_tail(st)
-        self._clear_idle_tail(st)
-        self._clear_move_tail(st)
-        self._clear_tail(st, "click")
-        self._clear_tail(st, "turn")
-        if ok and st.predictor is not None:
+        st.tail_grace = None
+        st.tail_final_seen = False
+        st.clip_finished = False
+        st.loops_done = 0
+        if ok:
             st.predictor.begin_anim(name)
         return bool(ok)
 
@@ -1376,7 +978,7 @@ class BehaviorController:
             return
         cats = self._categories(sprite.library)
         # 批10-A1：先消费预测（context/gen 校验单规则，不符即弃 → 现场掷骰）
-        if st.predictor is not None and self.predict_enabled:
+        if self.predict_enabled:
             predicted = st.predictor.consume(
                 context_anim=st.anim, exclude=st.anim,
                 gap_active=st.gap_remaining > 0.0, moves=set(cats["moves"]))
@@ -1680,26 +1282,35 @@ class BehaviorController:
         ))
 
     # ---------------------------------------------------------------- 边界
-    def _clamp_into_bounds(self, sprite) -> None:
+    def _clamp_into_bounds(self, sprite, st: _SpriteState) -> None:
         """拖拽/抛掷切回 normal 后落点在界外的兜底。
 
         口径与 set_pos 一致（V-2）：身体框完整落界内、画布透明边允许
         越界——不再用整 canvas 矩形钳制（那会把按身体框贴边的 sprite
         每 tick 拉回一个透明边距，造成可见瞬移）。sprite 已挂 bounds 时
         set_pos 即唯一权威，这里的计算结果落在其允许域内，不会打架。
+
+        位置、大小、边界、素材库都没变就直接返回：每 tick 每只都来一次，绝大多数时候
+        鱼没动。
         """
+        bounds = bounds_for(sprite, self.bounds)
+        pos = sprite.pos
+        key = (pos.x(), pos.y(), getattr(sprite, "scale", 1.0), bounds, sprite.library)
+        if key == st.clamp_key:
+            return
         r = sprite.rect()
         body = sprite.body_rect() if hasattr(sprite, "body_rect") else r
         off_x, off_y = body.x() - r.x(), body.y() - r.y()
-        bounds = bounds_for(sprite, self.bounds)
         lo_x = float(bounds.x()) - off_x
         lo_y = float(bounds.y()) - off_y
         max_x = lo_x + bounds.width() - body.width()
         max_y = lo_y + bounds.height() - body.height()
         x = min(max(sprite.pos.x(), lo_x), float(max(lo_x, max_x)))
         y = min(max(sprite.pos.y(), lo_y), float(max(lo_y, max_y)))
-        if x != sprite.pos.x() or y != sprite.pos.y():
-            sprite.set_pos(QPointF(x, y))
+        if x != pos.x() or y != pos.y():
+            sprite.set_pos(QPointF(x, y))   # 下一 tick 按新位置再查一遍
+        else:
+            st.clamp_key = key
 
     # ---------------------------------------------------------------- 素材查询
     def _categories(self, lib) -> dict:

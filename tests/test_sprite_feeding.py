@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -17,6 +19,7 @@ from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import QApplication
 
 import tests.test_sprite_menu_facade as fac
+from pet import sprite_feeding
 from pet.sprite_feeding import SpriteFeedingController
 
 app = QApplication.instance() or QApplication([])
@@ -77,9 +80,8 @@ def test_drop_records_stats_and_plays_eat_anim(tmp_path):
         bubbles = []
         ctrl._bubble_cb = lambda files, folders, b, stats: bubbles.append((files, folders, b))
         event = _drop_event(QPointF(shell.sprite.rect().center()), [str(f1)])
-        result = ctrl.handle_drop(event)
+        ctrl.handle_drop(event)
         assert event.isAccepted()
-        assert result["files"] == 1 and result["bytes"] == 5
         # 统计文件同格式落盘
         stats = json.loads((tmp_path / "file_eaten_stats.json").read_text(encoding="utf-8"))
         assert stats["feed_count"] == 1
@@ -93,13 +95,46 @@ def test_drop_records_stats_and_plays_eat_anim(tmp_path):
         shell._delete_runtime_marker()
 
 
+def test_dropping_a_folder_measures_it_off_the_gui_thread(tmp_path, monkeypatch):
+    """遍历大文件夹要几秒：动画立刻播，统计和气泡等后台量完再到。"""
+    shell, _lib, ctrl = _make(tmp_path)
+    release = threading.Event()
+    measured_on = []
+    real = sprite_feeding._measure_path
+
+    def slow_measure(path):
+        measured_on.append(threading.current_thread())
+        assert release.wait(30)
+        return real(path)
+
+    monkeypatch.setattr(sprite_feeding, "_measure_path", slow_measure)
+    try:
+        folder = tmp_path / "lunch"
+        folder.mkdir()
+        (folder / "a.txt").write_text("yummy", encoding="utf-8")
+        bubbles = []
+        ctrl._bubble_cb = lambda files, folders, b, stats: bubbles.append((files, folders, b))
+        ctrl.handle_drop(_drop_event(QPointF(shell.sprite.rect().center()), [str(folder)]))
+
+        assert shell.sprite._clip_name == "act1" and bubbles == []
+        release.set()
+        deadline = time.monotonic() + 30
+        while not bubbles and time.monotonic() < deadline:
+            app.processEvents()
+        assert bubbles == [(0, 1, 5)]
+        assert measured_on and threading.current_thread() not in measured_on
+    finally:
+        release.set()
+        shell._delete_runtime_marker()
+
+
 def test_drop_ignored_away_from_sprite(tmp_path):
     shell, _lib, ctrl = _make(tmp_path)
     try:
         f1 = tmp_path / "snack.txt"
         f1.write_text("yummy", encoding="utf-8")
         event = _drop_event(QPointF(10, 10), [str(f1)])
-        assert ctrl.handle_drop(event) is None
+        ctrl.handle_drop(event)
         assert not event.isAccepted()
         assert not (tmp_path / "file_eaten_stats.json").exists()
     finally:

@@ -6,6 +6,7 @@
 """
 
 import math
+import random
 
 from pet import collision
 from pet.sprite_collision import (
@@ -275,22 +276,66 @@ def test_on_collision_listener_receives_hit_details():
     assert len(events) == 1
 
 
-def test_member_flags_match_coordinator_semantics():
-    """快照语义：拖拽 → FLAG_DRAGGING + 无限质量；静态 → FLAG_STATIC + 无限质量。"""
+def test_dragged_and_static_members_have_infinite_mass():
+    """拖拽中 = 无限质量；静态成员 = 无限质量 + FLAG_STATIC（弹床）。"""
     world = SpriteCollisionWorld()
     sprite = FakeSprite(0, 0, collision_id="s")
-    member = world._member_from_sprite(sprite)
-    assert member.flags & collision.FLAG_VISIBLE
-    assert member.flags & collision.FLAG_COLLISION_ENABLED
-    assert not member.is_infinite_mass
+    assert not world._member_from_sprite(sprite).is_infinite_mass
     sprite.dragging = True
-    dragged = world._member_from_sprite(sprite)
-    assert dragged.flags & collision.FLAG_DRAGGING
-    assert dragged.is_infinite_mass
+    assert world._member_from_sprite(sprite).is_infinite_mass
     world.add_static_member("isle", 0, 0, 40, 200)
     static = world._static_member_state("isle", world._static_members["isle"])
     assert static.flags & collision.FLAG_STATIC
     assert static.is_infinite_mass
+
+
+# ---------------------------------------------------------------- 扫掠的成本与等价
+def _all_pairs_swept(world, members):
+    """不做任何排除的扫掠：每一对都解一遍。"""
+    ordered = sorted(members, key=lambda m: m.runtime_id)
+    out = {}
+    for i, a in enumerate(ordered):
+        for b in ordered[i + 1:]:
+            if a.runtime_id in world._prev_circles and b.runtime_id in world._prev_circles:
+                hit = collision.swept_circle_chain_collision(
+                    world._prev_circles[a.runtime_id], a.circles,
+                    world._prev_circles[b.runtime_id], b.circles)
+                if hit is not None:
+                    out[f"{a.runtime_id}|{b.runtime_id}"] = hit
+    return out
+
+
+def test_swept_reject_finds_the_same_contacts_as_testing_every_pair():
+    rng = random.Random(7)
+    world = SpriteCollisionWorld()
+    found = 0
+    for _ in range(300):
+        sprites = [FakeSprite(rng.uniform(0, 1500), rng.uniform(0, 800), collision_id=f"s{i}")
+                   for i in range(8)]
+        world._prev_circles = {
+            m.runtime_id: m.circles for m in map(world._member_from_sprite, sprites)}
+        for sprite in sprites:
+            if rng.random() < 0.6:
+                sprite.set_pos(FakePoint(sprite.pos.x() + rng.uniform(-400, 400),
+                                       sprite.pos.y() + rng.uniform(-300, 300)))
+        members = [world._member_from_sprite(s) for s in sprites]
+        expected = _all_pairs_swept(world, members)
+        assert world._swept_collisions(members) == expected
+        found += len(expected)
+    assert found > 100                           # 确实有穿越，不是空集比空集
+
+
+def test_one_moving_sprite_far_from_the_others_costs_no_swept_test(monkeypatch):
+    calls = []
+    real = collision.swept_circle_chain_collision
+    monkeypatch.setattr(collision, "swept_circle_chain_collision",
+                        lambda *args: calls.append(1) or real(*args))
+    world = SpriteCollisionWorld()
+    sprites = [FakeSprite(300 * i, 0, collision_id=f"s{i}") for i in range(8)]
+    for _ in range(20):
+        sprites[0].set_pos(FakePoint(sprites[0].pos.x(), sprites[0].pos.y() + 5))
+        world.tick(sprites, 0.016)
+    assert calls == []
 
 
 # ---------------------------------------------------------------- V-2：body_box 口径
@@ -308,8 +353,8 @@ def test_member_from_sprite_uses_body_rect():
     member = world._member_from_sprite(sprite)
     assert member.x == 100 + 10 + 30.0     # 身体中心
     assert member.y == 100 + 20 + 25.0
-    assert member.w == 60.0
-    assert member.h == 50.0
+    assert member.radius_x == 30.0
+    assert member.radius_y == 25.0
     # 圆链也必须落在身体框上（首圆圆心 = 身体框左内切圆）
     first = member.circles[0]
     assert first[0] == 110.0 + 25.0        # 半径 = min(60,50)/2 = 25

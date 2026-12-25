@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import math
 
+import pytest
 from PySide6.QtCore import QPointF, QRect
 
 from pet import collision, physics
@@ -200,20 +201,18 @@ def test_non_thrown_entry_keeps_jelly_trampoline():
     assert entry_speed > thrown_speed
 
 
-def test_resting_on_static_member_settles_after_support_window():
-    """静置在静态成员上（低速贴合）连续若干 tick 后收尾回 normal 并停住。"""
+@pytest.mark.parametrize("hz", [60, 165, 240])
+def test_resting_on_static_member_settles_after_the_same_time_on_any_screen(hz):
+    """静置在静态成员上（低速贴合）约 0.1 秒后收尾回 normal 并停住，与刷新率无关。"""
     world = SpriteCollisionWorld()
     world.add_static_member(collision.ISLAND_MEMBER_ID, *ISLAND_RECT)
     a = FakeSprite(START_X, 300.0)                    # 身体框压在岛顶
     a.interaction_state = INTERACTION_THROWN
-    settled_at = None
-    for tick in range(120):
-        world.tick([a], TICK_DT)                      # 不给重力：纯贴合
-        if a.interaction_state == INTERACTION_NORMAL:
-            settled_at = tick
-            break
-    assert settled_at is not None
-    assert settled_at >= SpriteCollisionWorld().support_settle_ticks - 1
+    ticks = 0
+    while a.interaction_state == INTERACTION_THROWN and ticks < hz:
+        world.tick([a], 1 / hz)                       # 不给重力：纯贴合
+        ticks += 1
+    assert 0.1 <= ticks / hz < 0.1 + 2.5 / hz
     assert a.velocity == QPointF(0, 0)
 
 

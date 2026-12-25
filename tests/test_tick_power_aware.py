@@ -153,14 +153,6 @@ def test_ac_does_not_touch_t0_t2_t3():
     assert driver.timer.timerType() == Qt.TimerType.CoarseTimer
 
 
-def test_v6_interval_formula_unchanged():
-    """V-6 的 T0 间隔公式不动（170Hz→6ms、90Hz→11ms、<75→16ms）。"""
-    assert TickDriver.tick_interval_ms(170.0) == 6
-    assert TickDriver.tick_interval_ms(90.0) == 11
-    assert TickDriver.tick_interval_ms(60.0) == 16
-    assert TickDriver.tick_interval_ms(None) == 16
-
-
 def test_power_flip_reapplies_t1_interval_on_next_tick():
     """档位不变、电源翻面：下一次 tick 复评把 T1 间隔切到满速（≤5s 感知）。"""
     from pet.tick_governor import DOWNGRADE_HOLD_MS

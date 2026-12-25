@@ -210,8 +210,6 @@ def test_shell_assembles_process_level_tick_driver():
     assert driver.behavior is shell.behavior
     assert driver.collision is shell.collision
     assert driver.physics is shell.physics
-    # 产品 overlay 不再覆写兼容钩子（仿真段唯一入口 = 驱动器 tick_sim）
-    assert "before_sprites_advance" not in type(shell.overlay).__dict__
 
 
 def test_tick_order_behavior_collision_physics():

@@ -439,7 +439,7 @@ def test_screen_changed_adopts_new_screen_and_refeeds():
     assert overlay._dpr_watch_screen is scr_b
     assert sprite.dpr == 2.0
     assert sprite._pixmap.width() == round(catalog.CANVAS_W * SCALE * 2.0)
-    assert overlay._timer.interval() == OverlayWindow._tick_interval_ms(144.0)
+    assert overlay._timer.interval() == 7
 
     scr_a.set_dpr(3.0)                                  # 旧屏不再影响
     scr_a.logicalDotsPerInchChanged.emit(288.0)

@@ -356,6 +356,31 @@ def test_rebind_while_paused_stays_paused(tmp_path):
         clip.close()
 
 
+def test_frozen_sprite_stays_still_when_the_hide_pause_is_lifted(tmp_path):
+    """冻结与「隐藏 / 锁屏」是两个互不相干的暂停：解除后者、换绑、续圈都不得让冻结的鱼动起来。"""
+    sprite, clip = _real_frameseq_sprite(tmp_path)
+    try:
+        sprite.bind_clip("idle1")
+        sprite.set_frozen(True)
+        assert clip._timer.isActive() is False and sprite.clip_paused is True
+
+        sprite.pause_clip()
+        sprite.resume_clip()
+        assert clip._timer.isActive() is False, "解锁 / 恢复显示不得让冻结的鱼动起来"
+        sprite.bind_clip("idle1")
+        assert clip._timer.isActive() is False, "换绑之后仍然冻结"
+        sprite.restart_clip()
+        assert clip._timer.isActive() is False, "续圈之后仍然冻结"
+
+        sprite.pause_clip()
+        sprite.set_frozen(False)
+        assert clip._timer.isActive() is False, "解冻时还藏着：继续停"
+        sprite.resume_clip()
+        assert clip._timer.isActive() is True
+    finally:
+        clip.close()
+
+
 def test_unbind_while_paused_does_not_poison_clip_for_next_bind(tmp_path):
     """暂停期被换绑掉的 clip 不得把暂停标记滞留到下一次绑定（实机冻结根因）。
 

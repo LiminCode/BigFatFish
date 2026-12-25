@@ -22,6 +22,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, Qt, Signal
 from PySide6.QtGui import QImage, QKeyEvent, QMouseEvent, QPainter, QRegion
 from PySide6.QtWidgets import QApplication
@@ -326,6 +327,67 @@ def test_fire_below_min_distance_cancels_to_anchor():
     assert sprite.velocity == QPointF(0, 0)
 
 
+@pytest.mark.parametrize("gate", ["lock_position", "shift_drag_required"])
+def test_right_press_cannot_aim_when_the_sprite_may_not_be_dragged(gate):
+    """「锁定位置」/「按住 SHIFT 才能拖」：按下只算点击，右键不能把它发射出去。"""
+    overlay = OverlayWindow()
+    setattr(overlay, gate, True)
+    sprite = _make_sprite()
+    overlay.add_sprite(sprite)
+    before = QPointF(sprite.pos)
+    press = _hit_point(sprite)
+    overlay.mousePressEvent(_mouse(QEvent.Type.MouseButtonPress, press))
+
+    overlay.mousePressEvent(_right_press(press))
+
+    assert overlay.slingshot.aiming is False
+    far = QPoint(press.x() - 150, press.y())
+    overlay.mouseMoveEvent(_mouse(QEvent.Type.MouseMove, far, Qt.MouseButton.NoButton,
+                                  Qt.MouseButton.LeftButton))
+    overlay.mouseReleaseEvent(_mouse(QEvent.Type.MouseButtonRelease, far))
+    assert sprite.interaction_state == INTERACTION_NORMAL
+    assert sprite.pos == before
+
+
+# ================================================================ 跨屏
+def _drag_to_other_screen(button):
+    """拖到缩放不同的另一块屏上再按别的键：局部坐标是外推值，和真实光标对不上。"""
+    overlay = OverlayWindow()
+    overlay.cross_screen = True
+    sprite = _make_sprite()
+    overlay.add_sprite(sprite)
+    press = _hit_point(sprite)
+    overlay.mousePressEvent(_mouse(QEvent.Type.MouseButtonPress, press))
+    width = overlay.width()
+
+    def event(etype, button_, buttons):
+        # 真实光标在本窗右边 200px；事件里的局部位置多外推了 300px
+        true = QPointF(width + 200, press.y())
+        return QMouseEvent(etype, true + QPointF(300, 0),
+                           true + QPointF(overlay.geometry().topLeft()), button_, buttons,
+                           Qt.KeyboardModifier.NoModifier)
+
+    left = Qt.MouseButton.LeftButton
+    move = event(QEvent.Type.MouseMove, Qt.MouseButton.NoButton, left)
+    overlay.mouseMoveEvent(move)
+    before = QPointF(sprite.pos)
+    overlay.mousePressEvent(event(QEvent.Type.MouseButtonPress, button, left | button))
+    return overlay, sprite, before, move
+
+
+def test_aiming_on_another_screen_starts_without_a_pull():
+    overlay, _sprite, _before, move = _drag_to_other_screen(Qt.MouseButton.RightButton)
+    assert overlay.slingshot.aiming
+    overlay.mouseMoveEvent(move)                  # 手没动
+    assert overlay.slingshot.pull_length() == 0
+
+
+def test_middle_press_on_another_screen_drops_the_sprite_where_it_is():
+    overlay, sprite, before, _move = _drag_to_other_screen(Qt.MouseButton.MiddleButton)
+    assert overlay._mouse_grab is None
+    assert sprite.pos == before
+
+
 # ================================================================ config 热读
 def test_config_hot_read_gates_entry_and_falls_back_to_v13_release():
     config = FakeConfig({"slingshot_enabled": False})
@@ -522,10 +584,6 @@ def test_preview_geometry_matches_physics_helpers():
         length, physics_mod.SLINGSHOT_MIN_DISTANCE * SCALE,
         physics_mod.SLINGSHOT_MAX_DISTANCE * SCALE, 4800.0)
 
-    # 形变系数 = physics.slingshot_deformation 直调（sprite 绘制层未来消费）
-    assert controller.deformation() == physics_mod.slingshot_deformation(
-        pull.x(), pull.y(), controller.progress())
-
     # 轨迹 = physics.slingshot_trajectory 原样采样，只做锚点平移
     vx = pull.x() / length * speed
     vy = pull.y() / length * speed
@@ -609,7 +667,7 @@ def test_overlay_render_has_no_residue_after_aim():
     cursor = _pull(overlay, moved, -70, -20)
     during = _pixels(_render())
     assert during != before                       # 瞄准中确实多画了东西
-    assert overlay.slingshot.visual_bounds(overlay.rect()) is not None
+    assert not overlay.slingshot.visual_region(overlay.rect()).isEmpty()
 
     overlay.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape,
                                     Qt.KeyboardModifier.NoModifier))
@@ -626,7 +684,7 @@ def test_overlay_render_has_no_residue_after_aim():
     _pull(overlay, moved2, -60, 0)
     overlay.mousePressEvent(_right_press(moved2))
     assert overlay.slingshot.aiming is False
-    assert overlay.slingshot.visual_bounds(overlay.rect()) is None
+    assert overlay.slingshot.visual_region(overlay.rect()).isEmpty()
 
 
 def test_visual_region_is_fine_grained_not_bounding_box():
@@ -643,7 +701,7 @@ def test_visual_region_is_fine_grained_not_bounding_box():
     controller = overlay.slingshot
 
     region = controller.visual_region(overlay.rect())
-    bounds = controller.visual_bounds(overlay.rect())
+    bounds = region.boundingRect()
     assert not region.isEmpty()
 
     region_area = sum(rect.width() * rect.height() for rect in region)
@@ -656,7 +714,6 @@ def test_visual_region_is_fine_grained_not_bounding_box():
     # 未瞄准：区域为空（取消后就是靠它把残留擦干净）
     controller.cancel()
     assert controller.visual_region(overlay.rect()).isEmpty()
-    assert controller.visual_bounds(overlay.rect()) is None
 
 
 def test_visual_dirty_region_is_local_not_full_screen():

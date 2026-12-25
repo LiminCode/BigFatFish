@@ -1,31 +1,21 @@
 # -*- coding: utf-8 -*-
 """统一 tick 驱动器（M-2）：仿真推进与 advance/paint 解耦。
 
-背景（REVIEW_VERDICT.md 大修项 M-2 / 设计稿 PHASE4_DESIGN.md T2）：此前
-"仿真推进"绑死在主 overlay 的 ``OverlayWindow._on_tick``（经
-``ShellOverlayWindow.before_sprites_advance`` → ``OverlayShell._advance_controllers``），
-与 T2「统一 tick 驱动器调 ``world.tick(全部 overlays 的 sprites, dt)``，不是挂在
-主 overlay 的钩子」冲突：多 overlay 时成员快照只含主 overlay 的 sprites，
-且每个 overlay 各持一个 QTimer 时会双频 tick。
+一次 tick 分两段：
 
-本模块把一次 tick 拆成两段（分工边界即 M-2 的拆法）：
-
-1. **仿真段** ``tick_sim(dt)``：行为 → 碰撞 → 抛掷物理（tick 顺序协议不变），
-   sprites 聚合自**全部**已挂载 overlay（T2 的成员快照完整性）；
+1. **仿真段** ``tick_sim(dt)``：行为 → 碰撞 → 抛掷物理 → 附加控制器（顺序固定），
+   sprites 聚合自**全部**已挂载 overlay；
 2. **推进+重绘段** ``advance_overlays(dt)``：逐个 overlay 调
-   ``overlay.tick_advance(dt)``（advance → 脏矩形 → 位置监听 fanout → update，
-   V-3/V-4 帧直驱脏矩形语义不变）。
+   ``overlay.tick_advance(dt)``（advance → 脏矩形 → 位置监听 fanout → update）。
+
+动画帧的重绘不经过 tick：clip 到新帧时 sprite 直接上报脏矩形（见
+``OverlayWindow.add_sprite``），所以降档不影响动画帧率。
 
 驱动器独立持有三控制器、QTimer/QElapsedTimer、dt 钳制与 M-1 TickGovernor
 （四档降档/同步升档语义原样随迁，见 tick_governor.py）；overlay 退化为
 "sprite 容器 + advance/paint"。多 overlay 预留：``attach``/``detach`` 增删成员，
 tick 刷新率取全部成员所在屏里最高者（单 overlay 等价于原
 ``overlay._screen.refreshRate()``）。
-
-兼容期（deprecation）：未挂任何控制器的驱动器（裸 ``OverlayWindow`` / demo
-装配）仍在仿真段调用 ``overlay.before_sprites_advance(dt)`` 钩子，旧装配不迁移
-也能跑；产品壳（overlay_shell）改挂 ``set_controllers`` 后该钩子不再被调用，
-避免"驱动器 + 钩子"双份仿真。该兼容分支随 4.4 退役刀删除。
 
 零 Qt 时钟可注入：offscreen 测试同步直调 ``on_tick(dt=...)``，不启动真实
 QTimer、不 sleep 赌时序（AGENTS.md 时序测试纪律）。
@@ -151,7 +141,7 @@ class TickDriver(QObject):
                  clock=time.monotonic) -> None:
         super().__init__(parent)
         self._overlays: list = []
-        # 进程级一组控制器（T1/T2）：None = 未挂（兼容分支走 overlay 钩子）
+        # 进程级一组控制器（T1/T2）：None = 未挂
         self.behavior = None
         self.collision = None
         self.physics = None
@@ -411,7 +401,9 @@ class TickDriver(QObject):
             self._last_frame_notify is not None
             and time.monotonic() - self._last_frame_notify < ANIMATING_WINDOW_S
         )
-        any_motion = any(self._sprite_in_motion(s) for s in self._all_sprites())
+        # 藏起来的 sprite 照样掷骰走动，但没有像素要上屏：不算运动
+        any_motion = any(self._sprite_visible(s) and self._sprite_in_motion(s)
+                         for s in self._all_sprites())
         visible = self._visible_for_tier()
         tier = self._governor.evaluate(
             any_motion=any_motion, animating=animating, visible=visible)
@@ -453,7 +445,8 @@ class TickDriver(QObject):
         """运动/输入信号：升档同步立即，不等下一个 tick（M-1 硬指标——
         高刷体验只在真正闲置时让位，任何活动瞬间回全速）。"""
         self._governor.notify_kinetic()
-        self._sync_tier()
+        if self._suspended or self._applied_tier != TIER_ACTIVE:
+            self._sync_tier()
 
     def note_user_input(self) -> None:
         """真实用户输入（按下/右键）的挂起自愈：输入到达即证明用户在屏幕前。
@@ -577,19 +570,10 @@ class TickDriver(QObject):
         self._sync_tier()  # M-1：tick 末评估降档（升档在事件/回调侧同步完成）
 
     def tick_sim(self, dt: float) -> None:
-        """仿真段：行为 → 碰撞 → 抛掷物理（tick 顺序协议固定，T2）。
+        """仿真段：行为 → 碰撞 → 抛掷物理 → 附加控制器（顺序固定）。
 
-        成员 = 全部已挂载 overlay 的 sprites 聚合；三控制器由驱动器持有，
-        不再经主 overlay 的 ``before_sprites_advance`` 钩子。
-
-        兼容期（deprecation）：三控制器都没挂时（裸 overlay / demo 装配），
-        仿真段退回 ``overlay.before_sprites_advance(dt)`` 钩子，保证旧装配可用；
-        产品壳已改挂 ``set_controllers``，不会走这条分支。
+        成员 = 全部已挂载 overlay 的 sprites 聚合；没挂的控制器跳过。
         """
-        if self.behavior is None and self.collision is None and self.physics is None:
-            for overlay in list(self._overlays):
-                overlay.before_sprites_advance(dt)
-            return
         sprites = self._all_sprites()
         if self.behavior is not None:
             self.behavior.tick(sprites, dt)

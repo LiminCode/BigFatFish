@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
 """共享的绘制/命中变换小工具（黄金回旋 + 边缘探头共用）。
 
-旋转在绘制层完成，不改动 _rebuild_frame / 帧缓存 / 解码链。paintEvent 与
-_sync_mask 使用同一 begin/end 旋转路径，保证非 Windows mask 与画面一致；
-_is_transparent_at 使用 unrotate_point 做逆变换，保证 Windows 逐像素命中一致。
+旋转在绘制层完成，不改动帧缓存 / 解码链；命中判定用 ``unrotate_point`` 做同一旋转的
+逆变换，所以看得见的像素和点得到的像素一致。
 """
 from __future__ import annotations
 
