@@ -500,6 +500,7 @@ def test_default_layout_populates_real_qmenu_hierarchy(monkeypatch):
         on_show_balance = lambda self, parent=None: None
         on_open_modern_settings = lambda self: None
         on_spawn_pet = lambda self: None
+        on_recall_pets = None                       # 没退过小肥鱼：默认布局里没有「召回子肥鱼」
         idles = ["待机"]
         turns = moves = clicks = acts = []
         playback_speed = scale = 1.0

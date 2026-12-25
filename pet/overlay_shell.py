@@ -1001,6 +1001,7 @@ class OverlayShell(QObject):
         self._spawned: list = []
         self._spawned_libs: dict = {}
         self._spawned_slots: dict = {}
+        self._recall_slots: list[int] = []      # 「退出子肥鱼」退掉的身份，等「召回子肥鱼」；只在内存里
         # 会话小鱼（每个 Claude Code 会话一只）：也在 _spawned 里（碰撞 / 绘制 /
         # 隐藏等全部复用），但没有 slot 身份——不进活跃清单、不接管主身份。
         self._session_pets: set = set()
@@ -2933,6 +2934,8 @@ class OverlayShell(QObject):
         menu.addSeparator()
         menu.addAction(t("menu.tray.spawn"), self.spawn_pet)
         menu.addAction(t("menu.tray.close_little_fish"), self.clear_spawned_pets)
+        if self.can_recall_pets:
+            menu.addAction(t("menu.tray.recall_little_fish"), self.recall_pets)
         visible_actions: list = []
         entries = self._pet_entries()
         if entries:
@@ -3994,12 +3997,40 @@ class OverlayShell(QObject):
 
     def clear_spawned_pets(self) -> None:
         """退出全部子肥鱼（app.py clear_spawned_pets 语义）：逐只出活跃清单
-        （slot 配置保留），最后清单落盘为空——退出即不再复活（D5）。"""
+        （slot 配置保留），最后清单落盘为空——重启不再复活（D5），本次运行里可以 ``recall_pets``。"""
+        self._recall_slots = overlay_spawn_state.normalize_slots([*self._recall_slots, *self._active_slots()])
+        controller = getattr(self, "session_pets", None)
+        if controller is not None:
+            controller.send_away()               # 先告诉它：否则空出来的位置马上被旧对话的冻结鱼占满
         for sprite in list(self._spawned):
             self._remove_spawned_sprite(sprite)
         self._spawned = []
         self._persist_active_slots()
         self._refresh_tray_menu()
+
+    @property
+    def can_recall_pets(self) -> bool:
+        """有没有被「退出子肥鱼」退掉、还没叫回来的（菜单据此决定出不出「召回子肥鱼」）。"""
+        return bool(self._recall_slots) or bool(getattr(getattr(self, "session_pets", None), "away", False))
+
+    def recall_pets(self) -> None:
+        """「召回子肥鱼」：手动生的按原身份回到原来的位置，会话小鱼按现在开着 / 最近的对话补回来。"""
+        slots, self._recall_slots = self._recall_slots, []
+        config_dir = self._spawn_config_dir()
+        for slot in slots:
+            if slot in self._active_slots() or not (
+                    config_dir and overlay_spawn_state.slot_config_exists(config_dir, slot)):
+                continue
+            try:
+                self._spawn_slot(slot)
+            except Exception:
+                logging.exception("overlay: 召回子肥鱼失败 (slot=%s)", slot)
+        self._persist_active_slots()
+        controller = getattr(self, "session_pets", None)
+        if controller is not None:
+            controller.recall()
+        self._refresh_tray_menu()
+        logging.info("overlay: 召回子肥鱼，在场 %d 只", len(self._spawned))
 
     def save_spawned_positions(self) -> None:
         """退出收口：逐只按各自 slot 身份持久化几何（重启复活的位置来源）。"""

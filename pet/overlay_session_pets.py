@@ -109,6 +109,9 @@ class SessionPetController(QObject):
         # 该有鱼、却因为满员没拿到或被挤掉的活会话：有位置时先补它们（``_seat_fishless_live``）。
         # 只记这两种——第一次见到就在休息的、用户手动退掉的都不在这里，不会被补回来。
         self._unseated: set[tuple[str, str]] = set()
+        # 用户点了「退出子肥鱼」、还没「召回」：空出来的位置不补（冻结的、认领来的都不出场），只有又活跃起来的会话
+        # 自己带鱼回来。只在内存里，重启就忘。
+        self.away = False
 
     # ------------------------------------------------------------ sprite ↔ 会话
     def key_of(self, sprite) -> tuple[str, str] | None:
@@ -283,8 +286,28 @@ class SessionPetController(QObject):
             if signal is not None:
                 signal.connect(self.on_session_update)
 
+    def send_away(self) -> None:
+        """「退出子肥鱼」：在场的全部离场，位置空着，等 ``recall``。不是「关闭这只」——不落决定，也不影响「等你回复」。"""
+        live = set(self._pets)
+        if not live and not self._frozen:
+            return                               # 本来就没有会话小鱼：没什么可召回的
+        self.clear()
+        self.away = True
+        self._unseated |= live
+
+    def recall(self) -> None:
+        """「召回子肥鱼」：退掉的活会话先补位，再按名册补冻结的（``_reconcile_roster``）。"""
+        if not self.away:
+            return
+        self.away = False
+        if not self._enabled():
+            return
+        self._seat_fishless_live()
+        self.reconcile()
+
     def clear(self) -> None:
         """所有会话小鱼离场（功能被关掉时）。"""
+        self.away = False
         for key in list(self._pets):
             self._retire(key)
         for key in list(self._frozen):
@@ -377,7 +400,7 @@ class SessionPetController(QObject):
         for key in list(self._frozen):
             if key not in wanted or self._decisions.is_dismissed(key) or not self._enabled():
                 self._retire_frozen(key)
-        if not self._enabled():
+        if not self._enabled() or self.away:
             return
         self._seat_fishless_live()
         shell = self._shell
@@ -601,6 +624,10 @@ class SessionPetController(QObject):
             if phase in ("resting", "review") and not update.get("adopted"):
                 self._after_update()
                 return  # 没赶上它干活（或刚被退掉）：不凭空生一只，等它下次提问（从清单认领来的例外：它确实开着）
+            if self.away and phase in ("resting", "review"):
+                self._unseated.add(key)
+                self._after_update()
+                return  # 用户刚把小肥鱼都退了：这只等「召回」（或它自己又活跃起来）
             sprite = shell.spawn_session_pet()
             if sprite is None and self._make_room(phase):
                 sprite = shell.spawn_session_pet()
