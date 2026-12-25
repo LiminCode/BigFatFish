@@ -30,7 +30,7 @@ T5 切换策略：PET_RENDER_TOPOLOGY=overlay 环境变量是开发期一次性�
 身份分配、每身份几何读写的纯逻辑在 ``overlay_spawn_state``（零 Qt，便于单测）。
 
 4.2c 后段（本刀）：托盘聚合（单托盘 + 逐只子菜单，对齐 app.py:3267-3301 的
-单托盘多窗语义）、D12「退出子肥鱼」指令通道消费（独立设置进程写指令文件 →
+单托盘多窗语义）、D12「收起子肥鱼」指令通道消费（独立设置进程写指令文件 →
 本壳经 config 目录 watcher + 轮询消费，纯逻辑在 ``overlay_settings_command``）、
 D13 逐 sprite 设置路由（菜单按被点 sprite 的 config 身份传 ``--instance``）。
 
@@ -1001,7 +1001,7 @@ class OverlayShell(QObject):
         self._spawned: list = []
         self._spawned_libs: dict = {}
         self._spawned_slots: dict = {}
-        self._recall_slots: list[int] = []      # 「退出子肥鱼」退掉的身份，等「召回子肥鱼」；只在内存里
+        self._recall_slots: list[int] = []      # 「收起子肥鱼」退掉的身份，等「召回子肥鱼」；只在内存里
         # 会话小鱼（每个 Claude Code 会话一只）：也在 _spawned 里（碰撞 / 绘制 /
         # 隐藏等全部复用），但没有 slot 身份——不进活跃清单、不接管主身份。
         self._session_pets: set = set()
@@ -2912,7 +2912,7 @@ class OverlayShell(QObject):
         逐条对照 legacy（app.py:3203-3301，见 PR 报告）：
         - 顶层「显示 / 隐藏」「回到右下角」= legacy 主窗两项（overlay 单窗，
           显隐天然覆盖全部 sprite）；
-        - 「生小肥鱼 / 退出子肥鱼」= overlay 多宠生命周期入口（legacy 在右键
+        - 「生小肥鱼 / 收起子肥鱼」= overlay 多宠生命周期入口（legacy 在右键
           菜单/设置页，不重复造第二个实现，直接复用壳的两个公开方法）；
         - 多宠时逐只子菜单「主肥鱼 / 小肥鱼 [slot-N]」= legacy 每窗子菜单，
           含「回到右下角」「显示这只」（per-sprite visible，M14）「退出这只」；
@@ -4010,7 +4010,7 @@ class OverlayShell(QObject):
 
     @property
     def can_recall_pets(self) -> bool:
-        """有没有被「退出子肥鱼」退掉、还没叫回来的（菜单据此决定出不出「召回子肥鱼」）。"""
+        """有没有被「收起子肥鱼」退掉、还没叫回来的（菜单据此决定出不出「召回子肥鱼」）。"""
         return bool(self._recall_slots) or bool(getattr(getattr(self, "session_pets", None), "away", False))
 
     def recall_pets(self) -> None:
@@ -4305,7 +4305,7 @@ class OverlayShell(QObject):
     def _consume_settings_command(self) -> None:
         """消费一条设置进程指令（幂等；无指令 = 空转）。
 
-        指令语义：``target`` 为空 = 退出全部子肥鱼（设置页「一键退出子肥鱼」）；
+        指令语义：``target`` 为空 = 退出全部子肥鱼（设置页「收起子肥鱼」）；
         否则只退那个 slot 身份（身份已不在活跃清单 = 空操作，只留日志）。
         """
         config_dir = self._spawn_config_dir()

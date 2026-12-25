@@ -120,7 +120,7 @@ def test_the_tray_menu_lists_the_pages_too(tmp_path):
         shell_._refresh_tray_menu()
         labels = [a.text() for a in shell_.tray.contextMenu().actions() if not a.isSeparator()]
         start = labels.index("工作简报")
-        assert labels[start:start + 5] == PAGES + ["会话记忆蒸馏"] and labels.index("退出子肥鱼") < start < labels.index("肥鱼设置")
+        assert labels[start:start + 5] == PAGES + ["会话记忆蒸馏"] and labels.index("收起子肥鱼") < start < labels.index("肥鱼设置")
         for action in shell_.tray.contextMenu().actions():
             if action.text() in ("工作笔记", "个人简报"):
                 action.trigger()

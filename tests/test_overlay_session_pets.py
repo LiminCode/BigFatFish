@@ -676,7 +676,7 @@ def test_a_frozen_conversation_that_comes_back_alive_thaws(shell, persistent):
 
 
 def test_closing_little_fish_leaves_the_places_empty_until_they_are_called_back(shell, persistent):
-    """2026-12-24 实机：点「退出子肥鱼」后，开着的对话的鱼没了，十个更早的旧对话的冻结鱼却占满了位置，也没有入口叫回来。"""
+    """2026-12-24 实机：点「收起子肥鱼」后，开着的对话的鱼没了，十个更早的旧对话的冻结鱼却占满了位置，也没有入口叫回来。"""
     shell.session_pets = persistent
     for i in range(shell.SESSION_PET_MAX + 3):
         persistent.history_store.record("claude", f"old-{i}-1111-aaaa", seen=NOW - 3600 - i, cwd=r"C:\w\p", title=f"旧{i}")

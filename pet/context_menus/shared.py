@@ -503,9 +503,9 @@ def add_spawn_pet(menu: QMenu, pet):
 
 
 def add_clear_spawned_pets(menu: QMenu, pet, *, icons: bool = True):
-    """右键菜单快捷入口：退出所有小肥鱼（手动生的 + 会话小鱼），设置与数据保留。
+    """右键菜单快捷入口：收起所有小肥鱼（手动生的 + 会话小鱼），设置与数据保留。
 
-    退过、还没叫回来时下面多一条「召回子肥鱼」：它是这一项的另一半，不单独进注册表（只在这时出现，没法编排）。"""
+    收起过、还没叫回来时下面多一条「召回子肥鱼」：它是这一项的另一半，不单独进注册表（只在这时出现，没法编排）。"""
     callback = getattr(pet, "on_clear_spawned_pets", None)
     if callback is None:
         return None

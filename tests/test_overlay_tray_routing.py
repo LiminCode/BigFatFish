@@ -7,7 +7,7 @@
   子菜单（主肥鱼 / 小肥鱼 [slot-N]）各含「回到右下角」「退出这只」，动作路由到
   被点的那一只而不是主宠；spawn/退出后菜单自动重建（旧条目不得残留）；
   单宠时无逐只子菜单（legacy 单窗无「退出这只」的 parity）；托盘不可用时壳照常活；
-- **D12 指令消费**：主进程按 config 目录 watcher + QTimer 轮询消费「退出子肥鱼」
+- **D12 指令消费**：主进程按 config 目录 watcher + QTimer 轮询消费「收起子肥鱼」
   指令（含 target slot 只退一只、未知 slot 空操作、消费即删、无 config 目录不装
   watcher、stop/退出收口）；
 - **D13 路由**：右键命中的 sprite 透传给菜单建造器；菜单「肥鱼设置」按被点
@@ -129,7 +129,7 @@ def test_tray_single_pet_has_no_per_pet_submenu(tmp_path):
     try:
         menu = _tray_menu(shell)
         labels = _labels(menu)
-        for expected in ("显示 / 隐藏", "回到右下角", "生小肥鱼", "退出子肥鱼",
+        for expected in ("显示 / 隐藏", "回到右下角", "生小肥鱼", "收起子肥鱼",
                          "肥鱼设置", "退出"):
             assert expected in labels, f"托盘缺项 {expected}；实际: {labels}"
         assert _submenus(menu) == {}, "单宠不该有逐只子菜单"
@@ -240,7 +240,7 @@ def test_tray_keeps_a_way_back_for_a_hidden_main_fish(tmp_path):
 
 
 def test_closed_little_fish_can_be_called_back_from_the_tray_and_the_right_click_menu(tmp_path):
-    """「召回子肥鱼」紧跟在「退出子肥鱼」后面，只在退过之后出现；回来的是原来那几只（同一个身份）。"""
+    """「召回子肥鱼」紧跟在「收起子肥鱼」后面，只在退过之后出现；回来的是原来那几只（同一个身份）。"""
     shell, _ = _make_persistent_shell(tmp_path)
     try:
         assert "召回子肥鱼" not in _labels(_tray_menu(shell))
@@ -250,9 +250,9 @@ def test_closed_little_fish_can_be_called_back_from_the_tray_and_the_right_click
         where = shell._sprite_geometry(first, shell._bounds_of(first))
         slot = shell._spawned_slots[first]
 
-        _action(_tray_menu(shell), "退出子肥鱼").trigger()
+        _action(_tray_menu(shell), "收起子肥鱼").trigger()
         labels = _labels(_tray_menu(shell))
-        assert labels.index("召回子肥鱼") == labels.index("退出子肥鱼") + 1
+        assert labels.index("召回子肥鱼") == labels.index("收起子肥鱼") + 1
         shell.spawn_pet()                                            # 期间新生的一只不受影响
         extra = [n for n in shell._spawned_slots.values()]
 
@@ -290,7 +290,7 @@ def test_tray_aggregate_entries_and_quit(tmp_path):
     try:
         _spawn_two(shell)
         shell.overlay.show()
-        _action(_tray_menu(shell), "退出子肥鱼").trigger()
+        _action(_tray_menu(shell), "收起子肥鱼").trigger()
         assert shell._spawned == []
 
         toggle = _action(_tray_menu(shell), "显示 / 隐藏")

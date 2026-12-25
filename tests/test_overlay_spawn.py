@@ -183,7 +183,7 @@ def test_menu_has_spawn_entries(tmp_path):
         menu = build_sprite_full_menu(shell)
         labels = _recursive_labels(menu)
         assert "生小肥鱼" in labels
-        assert "退出子肥鱼" in labels
+        assert "收起子肥鱼" in labels
     finally:
         shell._delete_runtime_marker()
 
