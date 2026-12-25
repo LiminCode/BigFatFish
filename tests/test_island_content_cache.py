@@ -119,3 +119,26 @@ def test_content_cache_key_covers_colors_and_style(tmp_path):
     assert island.width() == width, "前提：API 状态不改胶囊宽度"
     assert island._content_cache() is not accent, "状态图标变化必须重建缓存"
     island.deleteLater()
+
+
+def test_an_avatar_is_scaled_once_while_nothing_changes(tmp_path):
+    """有头像时内容层也要命中缓存：拖拽 / 弹簧期间每帧重画，不能每帧平滑缩放一次头像。"""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QPixmap
+
+    _qapp()
+    island = _island(tmp_path)
+    avatar = QPixmap(64, 64)
+    avatar.fill(Qt.GlobalColor.red)
+    island.set_icon_provider(lambda: avatar)
+    island.show()
+    first = island._content_cache()
+    scalings = []
+    scaled = island._icon_pixmap_scaled
+    island._icon_pixmap_scaled = lambda px: scalings.append(px) or scaled(px)
+    for _ in range(5):
+        assert island._content_cache() is first
+    assert scalings == []
+    island.set_icon_provider(lambda: avatar)          # 换头像：重建一次
+    assert island._content_cache() is not first and len(scalings) == 1
+    island.deleteLater()

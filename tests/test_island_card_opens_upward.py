@@ -251,3 +251,18 @@ def test_dragging_the_capsule_of_an_upward_card_keeps_it_under_the_cursor(tmp_pa
         assert island.pos() == far - QPoint(30, 20), "胶囊左上角 = 光标 − 在胶囊里的抓取点"
     finally:
         island.close()
+
+
+def test_a_later_dock_slide_does_not_draw_the_capsule_at_the_bottom(tmp_path):
+    """卡片在上方开过一次之后，别的几何动画（停靠滑动）仍按「胶囊在顶」画。"""
+    island = _island(tmp_path, _FakeScreen(PLAIN, PLAIN), QPoint(900, PLAIN.bottom() - 60))
+    try:
+        _expand(island)
+        assert island._card_is_above()
+        island.collapse_card()
+        assert island._card_is_above(), "收起动画里胶囊还画在底部"
+        island._finish_animations()
+        island._animate_to(QRect(100, 100, 200, 60))
+        assert not island._card_is_above() and island._capsule_top() == 0
+    finally:
+        island.close()

@@ -221,11 +221,12 @@ def host_icon_uri(kind: str, size: int = 48, *, executable: Callable[[str], str]
 
 def probe_widget(dpr: float):
     """一个只报固定 DPR 的隐藏 widget：没有 widget 的调用方（sprite 画标签）借它取图。每种 DPR 一个。"""
+    import shiboken6
     from PySide6.QtWidgets import QWidget
 
     dpr = float(dpr or 1.0)
     probe = _PROBES.get(dpr)
-    if probe is None:
+    if probe is None or not shiboken6.isValid(probe):        # 没有父窗口：清扫顶层窗口的一方可能把它删了
         class _Probe(QWidget):
             def devicePixelRatioF(self) -> float:  # noqa: N802 - Qt 命名
                 return dpr
