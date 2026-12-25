@@ -12,16 +12,12 @@
 记录没有自己的列表界面（灵动岛上那张 2026-12-23 起由会话看板替掉）：冻结的小鱼、消息记录的跳转、
 看板的工作区都查它。
 
-``SessionHistoryActions`` 是「回到这个对话」怎么做：终端里开的回终端恢复，VS Code 里开的打开
-那个工作区，打不开就打开文件夹。每个动作返回一句给用户看的话。
+``SessionHistoryActions`` 从界面线程上重开一条记录（消息记录里点一条）；怎么重开在 ``session_reopen``。
 """
 
 from __future__ import annotations
 
 import logging
-import os
-import shutil
-import subprocess
 import threading
 import time
 from typing import Callable
@@ -30,7 +26,7 @@ from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 from . import claude_session_history as history_mod
 from .i18n import t
-from . import claude_session_info, claude_session_jump
+from . import claude_session_info, claude_session_jump, session_reopen
 from .off_ui import OffUi
 from .claude_session_history import HistoryEntry, SessionHistory
 
@@ -249,130 +245,21 @@ def _default_resolve_workspace(detail) -> dict:
 
 
 # ---------------------------------------------------------------- 点一行
-def _popen(argv: list[str]) -> bool:
-    try:
-        subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,  # noqa: S603
-                         stderr=subprocess.DEVNULL, close_fds=True)
-        return True
-    except OSError:
-        log.warning("最近的对话：启动 %s 失败", argv[:1], exc_info=True)
-        return False
-
-
-def _open_path(path: str) -> bool:
-    try:
-        os.startfile(path)  # noqa: S606  （资源管理器打开文件夹）
-        return True
-    except (AttributeError, OSError):
-        return False
-
-
 class SessionHistoryActions:
-    """回到一个记下来的对话。每个动作返回一句给用户看的话（空 = 没有可说的）。
+    """回到一个记下来的对话（``session_reopen.reopen``），那句给用户看的话经 ``done`` 在界面线程上给回来。"""
 
-    ``run`` / ``activate`` 是会等的：``SLOW`` 里的动作要读 VS Code 的窗口记录、碰 WSL 共享，
-    WSL 不回话时一次要等一两分钟。**界面线程上一律用 ``run_later`` / ``activate_later``**。
-    """
-
-    #: 不许在界面线程上做的动作
-    SLOW = frozenset({"vscode", "folder", "client"})
-
-    def __init__(self, *, popen: Callable = _popen, open_vscode: Callable = claude_session_jump.open_in_vscode,
-                 open_path: Callable = _open_path, which: Callable = shutil.which, wsl: str | None = None,
-                 find_workspace: Callable = claude_session_jump.workspace_from_storage,
-                 note_workspace: Callable | None = None) -> None:
+    def __init__(self, reopen: Callable = session_reopen.reopen) -> None:
         self._off_ui: OffUi | None = None
-        self._popen = popen
-        self._open_vscode = open_vscode
-        self._open_path = open_path
-        self._which = which
-        self._wsl = wsl
-        self._find_workspace = find_workspace
-        self._note_workspace = note_workspace
-
-    @staticmethod
-    def _detail(entry: HistoryEntry) -> claude_session_info.SessionDetail:
-        return claude_session_info.SessionDetail(
-            agent=entry.agent, session_id=entry.session_id, title=entry.title, cwd=entry.cwd,
-            entrypoint=entry.entrypoint, distro=entry.distro,
-            extra={"workspace": dict(entry.workspace)} if entry.workspace else {})
-
-    def activate(self, entry: HistoryEntry) -> str:
-        """默认动作：VS Code 里开的打开那个工作区，其余在终端里恢复。"""
-        return self.run(history_mod.default_action(entry), entry)
-
-    @staticmethod
-    def _action_for(action: str, entry: HistoryEntry) -> str:
-        """Antigravity / Gemini 的对话只在它自己的客户端里：「在终端 / VS Code 里打开」都是去客户端点开它。"""
-        return "client" if entry.in_client and action in ("terminal", "vscode") else action
-
-    def run(self, action: str, entry: HistoryEntry) -> str:
-        action = self._action_for(action, entry)
-        handler = getattr(self, f"_do_{action}", None) if action.isidentifier() else None
-        return handler(entry) if callable(handler) else ""
+        self._reopen = reopen
 
     def activate_later(self, entry: HistoryEntry, done: Callable[[str], None]) -> None:
-        self.run_later(history_mod.default_action(entry), entry, done)
-
-    def run_later(self, action: str, entry: HistoryEntry, done: Callable[[str], None]) -> None:
-        """界面线程上用这个：那句话经 ``done`` 给回来（也在界面线程上）。
-
-        快的动作（终端）当场做完；``SLOW`` 里的放后台线程，一次只做一件，
+        """界面线程上用这个。快的（终端、桌面版）当场做完；``session_reopen.SLOW`` 里的放后台线程，一次只做一件，
         上一件还没回来就当场说明，不排队。"""
-        action = self._action_for(action, entry)
-        if action not in self.SLOW:
-            done(self.run(action, entry))
+        detail = session_reopen.detail_of(entry)
+        if history_mod.default_action(entry) not in session_reopen.SLOW:
+            done(self._reopen(detail).message)
             return
         if self._off_ui is None:
             self._off_ui = OffUi(name="pet-session-history-action")
-
-        def finish(result) -> None:
-            text, found = result
-            if found and self._note_workspace is not None:
-                self._note_workspace(entry.key, found)       # 历史只能在界面线程上改
-            done(text)
-
-        work = (lambda: self._vscode(entry)) if action == "vscode" else (lambda: (self._do_folder(entry), {}))
-        if not self._off_ui.start(work, finish, on_error=("", {})):
+        if not self._off_ui.start(lambda: self._reopen(detail).message, done, on_error=t("menu.session.couldn_t_jump_there")):
             done(t("history.status.busy"))
-
-    def _do_client(self, entry: HistoryEntry) -> str:
-        from .client_chats import CLIENTS
-
-        return CLIENTS[entry.agent].open(entry.session_id).message
-
-    def _do_terminal(self, entry: HistoryEntry) -> str:
-        argv = history_mod.terminal_resume_argv(entry, which=self._which, wsl=self._wsl)
-        if argv is None or not self._popen(argv):
-            return t("history.result.no_terminal")
-        return t("history.result.resumed", label=entry.label)
-
-    def _do_vscode(self, entry: HistoryEntry) -> str:
-        text, found = self._vscode(entry)
-        if found and self._note_workspace is not None:
-            self._note_workspace(entry.key, found)
-        return text
-
-    def _vscode(self, entry: HistoryEntry) -> tuple[str, dict]:
-        """（那句话, 顺路从 VS Code 状态库找回来的工作区）。不碰历史：可以在后台线程里跑。"""
-        detail = self._detail(entry)
-        found: dict = {}
-        if not entry.workspace:
-            # 改之前记下的老会话没有工作区：VS Code 关掉的窗口留下的状态库里还能找到（几十毫秒）
-            try:
-                found = self._find_workspace(entry.session_id, wsl=entry.is_wsl, distro=entry.distro)
-            except Exception:  # noqa: BLE001 - 只是少一条线索
-                log.debug("最近的对话：从 VS Code 状态库找工作区失败", exc_info=True)
-                found = {}
-            if found:
-                detail.extra["workspace"] = found
-        if self._open_vscode(detail):
-            label = (detail.extra.get("workspace") or {}).get("label") or entry.folder or entry.cwd
-            return t("history.result.opened_vscode", path=label), found
-        if self._do_folder(entry) == "":
-            return t("history.result.no_code_opened_folder"), found
-        return t("history.result.no_code_no_folder"), found
-
-    def _do_folder(self, entry: HistoryEntry) -> str:
-        path = claude_session_jump.explorer_path(self._detail(entry))
-        return "" if path and self._open_path(path) else t("history.result.no_folder")

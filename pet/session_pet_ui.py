@@ -37,7 +37,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import claude_hooks, claude_session_info, claude_session_jump, session_card_themes
+from . import claude_hooks, claude_session_info, claude_session_jump, session_card_themes, session_reopen
+from .claude_session_history import default_action
 from .claude_session_info import SessionDetail
 from .client_chats import CLIENTS
 from . import ui_fonts
@@ -934,7 +935,6 @@ class SessionPetActions(QObject):
         self.vscode_resumer = claude_session_jump.resume_in_vscode   # 冻结鱼：开工作区 + 插件深链重开对话
         self.desktop_raiser = claude_session_jump.raise_desktop      # 冻结的桌面版对话没记下桌面版 id：调出桌面版
         self.workspace_finder = claude_session_jump.workspace_from_storage   # 老会话：从 VS Code 的状态库找回工作区
-        self._history_actions = None                         # 冻结鱼：在终端里 claude --resume（懒建）
         self._folder_runner = OffUi(self, name="session-folder")   # WSL 里的文件夹：经共享打开，不在界面线程上等
         QTimer.singleShot(_ICON_WARM_DELAY_MS, self, self._warm_host_icons)
 
@@ -1115,59 +1115,44 @@ class SessionPetActions(QObject):
         return self.resume_key(key) if key else False
 
     def resume_key(self, key: tuple[str, str]) -> bool:
-        """把一个进程已不在的对话重新开起来：桌面版开的走深链；VS Code 开的聚焦 / 打开工作区再发插件深链
-        （只开文件夹看到的是空的新对话——实机 2026-11-02）；其余在那个目录开终端 ``claude --resume``。
-        进程一回来，清单里就有它，鱼自然解冻。"""
+        """把一个进程已不在的对话重新开起来（去哪开、怎么开在 ``session_reopen``）。进程一回来，清单里就有它，鱼自然解冻。"""
         if key[0] in self.client_openers:
             return self.jump_key(key)
-        info = self._controller.describe(key) or {}
         entry = self._controller.history_entry(key) if hasattr(self._controller, "history_entry") else None
-        host = str((entry.host_session if entry is not None else "") or info.get("host_session") or "")
-        entrypoint = str((entry.entrypoint if entry is not None else "") or info.get("entrypoint") or "")
-        if entrypoint == claude_session_info.ENTRY_DESKTOP:
-            if host:
-                ok = self.uri_opener(claude_session_jump._DESKTOP_URI.format(session=host))
-                self._say(key, t("menu.session.opened_in_desktop") if ok else t("menu.session.couldn_t_open_desktop"))
-                return bool(ok)
-            # 历史是扫 transcript 回填的，只知道入口、不知道桌面版那边的 id：把桌面版调出来让用户点，
-            # 绝不落到下面的终端 claude --resume（用户 2026-11-14：「为什么跳到了 cmd？」）
-            result = self.desktop_raiser()
-            self._say(key, result.message)
-            return bool(result.ok)
-        if entrypoint == claude_session_info.ENTRY_VSCODE:
-            detail = self._detail_for_key(key)
-            if detail is None or not detail.cwd:
-                self._say(key, t("menu.session.no_record"))
-                return False
-            detail.entrypoint = detail.entrypoint or entrypoint
-            if entry is not None:
-                detail.distro = detail.distro or entry.distro
-            self._say(key, t("menu.session.reopening_in_vs_code"))
-
-            def work() -> None:
-                try:
-                    if not detail.extra.get("workspace"):
-                        # 改之前就冻结的老会话没记工作区：VS Code 关掉的窗口留下的状态库里还能找到
-                        found = self.workspace_finder(detail.session_id, wsl=detail.is_wsl, distro=detail.distro)
-                        if found:
-                            detail.extra["workspace"] = found
-                            if shiboken6.isValid(self):
-                                self._detail_ready.emit(key, detail)        # 顺手记进历史
-                    result = self.vscode_resumer(detail)      # 聚焦 / 开工作区要等一两秒
-                except Exception:
-                    log.exception("在 VS Code 里重开会话失败")
-                    result = claude_session_jump.JumpResult(False, t("menu.session.couldn_t_reopen_vs_code"))
-                if shiboken6.isValid(self):
-                    self._jump_done.emit(key, result)
-
-            threading.Thread(target=work, name="session-resume", daemon=True).start()
-            return True
-        if entry is None:
+        detail = self._detail_for_key(key) or (session_reopen.detail_of(entry) if entry is not None else None)
+        if detail is None:
             self._say(key, t("menu.session.no_record"))
             return False
-        from .claude_session_history import default_action
-        # 用 VS Code 打开 / 打开文件夹可能要碰 WSL 共享：不在界面线程上等，那句话做完再说
-        self._history_runner().run_later(default_action(entry), entry, lambda text, key=key: self._say(key, text))
+        if entry is not None:                    # 历史里那一行才是能 ``--resume`` 的目录和它的来源
+            detail.cwd = entry.cwd or detail.cwd
+            detail.entrypoint = entry.entrypoint or detail.entrypoint
+            detail.distro = detail.distro or entry.distro
+        host = (entry.host_session if entry is not None else "") or (self._controller.describe(key) or {}).get("host_session")
+        detail.extra = {**detail.extra, "host_session": str(host or "")}
+
+        def reopen():
+            return session_reopen.reopen(detail, uri=self.uri_opener, raise_app=self.desktop_raiser,
+                                         find_workspace=self.workspace_finder, resume_vscode=self.vscode_resumer)
+
+        if default_action(detail) not in session_reopen.SLOW:
+            result = reopen()
+            self._say(key, result.message)
+            return bool(result.ok)
+        self._say(key, t("menu.session.reopening_in_vs_code"))
+
+        def work() -> None:
+            recorded = bool(detail.extra.get("workspace"))
+            try:
+                result = reopen()                # 聚焦 / 开工作区要等一两秒
+            except Exception:
+                log.exception("重开会话失败")
+                result = claude_session_jump.JumpResult(False, t("menu.session.couldn_t_reopen_vs_code"))
+            if shiboken6.isValid(self):
+                if detail.extra.get("workspace") and not recorded:
+                    self._detail_ready.emit(key, detail)        # 顺路找回来的工作区记进历史
+                self._jump_done.emit(key, result)
+
+        threading.Thread(target=work, name="session-resume", daemon=True).start()
         return True
 
     def open_in_desktop(self, sprite) -> bool:
@@ -1177,15 +1162,9 @@ class SessionPetActions(QObject):
         info = self._controller.describe(key) or {}
         entry = self._controller.history_entry(key) if hasattr(self._controller, "history_entry") else None
         host = str((entry.host_session if entry is not None else "") or info.get("host_session") or "")
-        ok = bool(host) and self.uri_opener(claude_session_jump._DESKTOP_URI.format(session=host))
+        ok = bool(host) and self.uri_opener(claude_session_jump.desktop_uri(host))
         self._say(key, t("menu.session.opened_in_desktop") if ok else t("menu.session.couldn_t_open_desktop"))
         return bool(ok)
-
-    def _history_runner(self):
-        if self._history_actions is None:
-            from .session_history_service import SessionHistoryActions
-            self._history_actions = SessionHistoryActions()
-        return self._history_actions
 
     def open_folder(self, sprite) -> bool:
         key = self._controller.key_of(sprite)

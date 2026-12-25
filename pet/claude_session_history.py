@@ -35,7 +35,7 @@ from typing import Callable, Iterable
 from . import claude_hooks, claude_launchers, claude_session_info
 from .claude_session_info import CLIENT_AGENTS
 from .i18n import t
-from .claude_session_info import ENTRY_CLI, ENTRY_VSCODE
+from .claude_session_info import ENTRY_CLI, ENTRY_DESKTOP, ENTRY_VSCODE
 
 log = logging.getLogger(__name__)
 
@@ -446,10 +446,13 @@ def scan_wsl(*, runner=claude_hooks.run_wsl, max_age_days: int = DEFAULT_MAX_AGE
 
 
 # ---------------------------------------------------------------- 恢复
-def default_action(entry: HistoryEntry) -> str:
-    """点一行做什么：Antigravity / Gemini 的 → 去客户端点开；VS Code 里开的 → 打开那个工作区；其余 → 在终端里恢复。"""
-    if entry.in_client:
+def default_action(entry) -> str:
+    """一个进程已不在的对话去哪重开（执行在 ``session_reopen``）：``client`` / ``desktop`` / ``vscode`` / ``terminal``。
+    ``entry`` 是 ``HistoryEntry`` 或 ``SessionDetail``，只看来自哪个通道、从哪个入口开的。"""
+    if entry.agent in CLIENT_AGENTS:
         return "client"
+    if entry.entrypoint == ENTRY_DESKTOP:
+        return "desktop"
     return "vscode" if entry.entrypoint == ENTRY_VSCODE else "terminal"
 
 

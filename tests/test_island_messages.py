@@ -287,6 +287,26 @@ def test_hidden_fish_feedback_bubble_is_recorded_once_even_after_the_alert(tmp_p
         _close(shell)
 
 
+def test_clicking_a_message_of_a_closed_desktop_chat_brings_up_the_desktop_app_not_a_terminal(tmp_path):
+    from functools import partial
+
+    from pet import session_reopen
+    from pet.claude_session_jump import JumpResult
+    from pet.session_history_service import SessionHistoryActions
+
+    sid = "11111111-aaaa-4bbb-8ccc-000000000001"
+    shell = _shell(tmp_path, history_entries=[("claude", sid, {"title": "t", "cwd": "C:/code/repo", "entrypoint": "claude-desktop"})])
+    started = []
+    shell._session_history_actions = SessionHistoryActions(partial(
+        session_reopen.reopen, start=lambda argv: started.append(argv) or True, raise_app=lambda: JumpResult(True, "调出了桌面版")))
+    try:
+        message = shell._message_log().record("干完活啦", agent="claude", session_id=sid, title="t")
+        shell._on_island_message_activated(message.uid)
+        assert started == [] and shell.island._message_panel.header.text().startswith("调出了桌面版")
+    finally:
+        _close(shell)
+
+
 def test_clicking_a_message_switches_to_a_live_chat_and_menu_actions_edit_the_log(tmp_path):
     shell = _shell(tmp_path, sessions=[_LIVE])
     try:

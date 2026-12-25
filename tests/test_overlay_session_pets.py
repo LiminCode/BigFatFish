@@ -1008,7 +1008,7 @@ def test_frozen_fish_menu_offers_resume_instead_of_jump(shell, persistent, monke
     menu.deleteLater()
 
 
-def test_a_frozen_desktop_fish_without_its_host_id_brings_up_claude_desktop_not_a_terminal(shell, persistent):
+def test_a_frozen_desktop_fish_without_its_host_id_brings_up_claude_desktop_not_a_terminal(shell, persistent, monkeypatch):
     """User 2026-11-14: 「跳到对话」 on a Claude desktop conversation opened a cmd window. The history row came
     from a transcript scan, which knows the entrypoint but not the desktop-side id, so the resume fell through
     to ``claude --resume`` in a terminal. A desktop conversation lives in the desktop app: bring that up."""
@@ -1020,21 +1020,14 @@ def test_a_frozen_desktop_fish_without_its_host_id_brings_up_claude_desktop_not_
     persistent.reconcile()
     sprite = _session_pets(shell)[0]
     actions = SessionPetActions(shell, persistent, anchor_factory=lambda s: None)
-    opened, ran, raised = [], [], []
+    opened, raised = [], []
     actions.uri_opener = lambda uri: opened.append(uri) or True
-
-    class _Runner:
-        def run(self, action, entry):
-            ran.append(action)
-            return "opened a terminal"
-
-    actions._history_actions = _Runner()
+    monkeypatch.setattr("pet.session_reopen.subprocess.Popen", lambda *a, **k: pytest.fail("never a terminal for a desktop conversation"))
     actions.desktop_raiser = lambda: raised.append(True) or JumpResult(True, "switched to Claude desktop")
     menu = build_session_pet_menu(shell, sprite, actions)
     labels = [a.text() for a in menu.actions() if not a.isSeparator()]
     assert "在 Claude 桌面版重开这个对话" in labels and "在终端里恢复这个对话" not in labels
     assert actions.jump(sprite) is True
-    assert ran == [], "never a terminal for a desktop conversation"
     assert raised == [True] and opened == []
     menu.deleteLater()
 
