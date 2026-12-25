@@ -1704,13 +1704,141 @@ def test_upgrade_round_provisions_one_clip_and_rescans(tmp_path, monkeypatch):
         lib.shutdown()
 
 
-def test_lock_contention_does_not_permanently_abandon_other_library(tmp_path, monkeypatch):
-    """锁被占（另一实例 / 同进程先拿到的库）：有界重试——锁一松开立刻补上。
+def _record_workers(monkeypatch) -> list:
+    """记下本用例里真正建出来的供给线程（一个线程 = 一轮供给）。"""
+    created: list = []
+    real_worker = fp.FrameseqProvisionWorker
 
-    三宠三库在同一个素材根上各自排期，QLockFile 只有先到的能跑；而库的首跑入口
-    ``maybe_provision_frameseq`` 每库一个进程只排一次。没有重试，另外那些角色在
-    这次启动里就再也不会供给（审计口径："锁失败永久放弃别的角色"）。
+    class _RecordingWorker(real_worker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            created.append(self)
+
+    monkeypatch.setattr(fp, "FrameseqProvisionWorker", _RecordingWorker)
+    return created
+
+
+def _block_on_clip(monkeypatch, blocked: str) -> tuple[threading.Event, threading.Event]:
+    """桩 ffmpeg：转到 ``blocked`` 这段就卡住，直到进程被 terminate；其余照常转。
+
+    返回 ``(已卡住, 已终止)`` 两个事件。终止之后再转这一段不再卡。
     """
+    _install_fake_ffmpeg(monkeypatch)
+    normal_popen = fp._popen
+    started, terminated = threading.Event(), threading.Event()
+
+    def _popen(argv, **kwargs):
+        name = Path(argv[argv.index("-i") + 1]).stem
+        if name != blocked or terminated.is_set():
+            return normal_popen(argv, **kwargs)
+        started.set()
+        return _GatedConvertProc(terminated)
+
+    monkeypatch.setattr(fp, "_popen", _popen)
+    return started, terminated
+
+
+def test_sibling_libraries_share_one_provision_round(tmp_path, monkeypatch):
+    """同一角色开几条鱼都只跑一轮供给，每条鱼都认得新转出来的帧序列。"""
+    videos, _frameseq = _make_pack(
+        tmp_path, {"idle": ["x.webm"], "random": ["r.webm"]})
+    _light_clips(monkeypatch)
+    monkeypatch.setattr(fp, "PROVISION_DELAY_MS", 0)
+    monkeypatch.setattr(fp, "PROVISION_LOCK_RETRY_DELAY_MS", 1)
+    calls = _install_fake_ffmpeg(monkeypatch)
+    created = _record_workers(monkeypatch)
+    libs = [MovieLibrary(asset_dir=videos, prewarm_enabled=False) for _ in range(3)]
+    # 另一个角色 id 指着同一套素材：不共享映射对象，照样要学到新世代
+    libs.append(MovieLibrary(character_id="other", asset_dir=videos, prewarm_enabled=False))
+    try:
+        assert libs[3]._frameseq_dirs is not libs[0]._frameseq_dirs
+        for lib in libs:
+            lib.maybe_provision_frameseq()
+        _pump_until(lambda: all(set(lib._frameseq_dirs) == {"x", "r"} for lib in libs))
+        late = MovieLibrary(asset_dir=videos, prewarm_enabled=False)   # 之后才出现的鱼
+        libs.append(late)
+        late.maybe_provision_frameseq()
+        _pump_events(0.3)
+        assert len(created) == 1
+        assert len(calls) == 2
+        assert set(late._frameseq_dirs) == {"x", "r"}
+    finally:
+        for lib in libs:
+            lib.shutdown()
+
+
+def test_provision_moves_to_sibling_when_owner_leaves(tmp_path, monkeypatch):
+    """负责供给的鱼中途离开：另一条接着转；离开前已转好的那段也要进映射。"""
+    videos, _frameseq = _make_pack(tmp_path, {"idle": ["x.webm", "y.webm"]})
+    _light_clips(monkeypatch)
+    monkeypatch.setattr(fp, "PROVISION_DELAY_MS", 0)
+    started, terminated = _block_on_clip(monkeypatch, "y")
+    created = _record_workers(monkeypatch)
+    owner = MovieLibrary(asset_dir=videos, prewarm_enabled=False)
+    heir = MovieLibrary(asset_dir=videos, prewarm_enabled=False)
+    try:
+        owner.maybe_provision_frameseq()
+        heir.maybe_provision_frameseq()
+        _pump_until(started.is_set)                     # x 已转好，卡在 y
+        monkeypatch.setattr(fp, "ffmpeg_exe", lambda: None)   # 接手的一轮自己转不出新的
+        owner.shutdown()
+        _pump_until(lambda: set(heir._frameseq_dirs) == {"x"})
+        assert len(created) == 2
+    finally:
+        terminated.set()
+        owner.shutdown()
+        heir.shutdown()
+
+
+def test_provision_restarts_after_cancelled_session_end(tmp_path, monkeypatch):
+    """关机被取消：再次请求供给时从头排期，不因为上一轮被停掉就永久不转。"""
+    videos, _frameseq = _make_pack(tmp_path, {"idle": ["x.webm", "y.webm"]})
+    _light_clips(monkeypatch)
+    monkeypatch.setattr(fp, "PROVISION_DELAY_MS", 0)
+    started, terminated = _block_on_clip(monkeypatch, "y")
+    lib = MovieLibrary(asset_dir=videos, prewarm_enabled=False)
+    try:
+        lib.maybe_provision_frameseq()
+        _pump_until(started.is_set)
+        set_session_ending(True)
+        lib.stop_all_clips()                            # 会话结束入口：取消在飞的一轮
+        lib.maybe_provision_frameseq()                  # 关机期间：不排期
+        _pump_events(0.1)
+        assert lib._frameseq_worker is None
+
+        set_session_ending(False)
+        lib.maybe_provision_frameseq()
+        _pump_until(lambda: set(lib._frameseq_dirs) == {"x", "y"})
+    finally:
+        set_session_ending(False)
+        terminated.set()
+        lib.shutdown()
+
+
+def test_provision_restarts_when_session_end_stopped_it_early(tmp_path, monkeypatch):
+    """闸门自己让一轮提前收手（没走取消）时，同样不算"本进程已经跑过"。"""
+    videos, _frameseq = _make_pack(tmp_path, {"idle": ["x.webm"]})
+    _light_clips(monkeypatch)
+    monkeypatch.setattr(fp, "PROVISION_DELAY_MS", 0)
+    calls = _install_fake_ffmpeg(monkeypatch)
+    created = _record_workers(monkeypatch)
+    lib = MovieLibrary(asset_dir=videos, prewarm_enabled=False)
+    try:
+        lib.maybe_provision_frameseq()
+        set_session_ending(True)                        # 排期已在途，线程起来就撞上闸门
+        _pump_until(lambda: bool(created) and lib._frameseq_worker is None)
+        assert calls == []
+
+        set_session_ending(False)
+        lib.maybe_provision_frameseq()
+        _pump_until(lambda: set(lib._frameseq_dirs) == {"x"})
+    finally:
+        set_session_ending(False)
+        lib.shutdown()
+
+
+def test_lock_contention_held_elsewhere_is_retried(tmp_path, monkeypatch):
+    """锁被另一个进程占着：有界重试，锁一松开就补上；对方转好的也要重扫进来。"""
     videos, frameseq = _make_pack(tmp_path, {"idle": ["x.webm"]})
     frameseq.mkdir(parents=True, exist_ok=True)
     _light_clips(monkeypatch)

@@ -228,3 +228,50 @@ def test_warm_allowed_reflects_switch_and_hidden_pause(tmp_path, monkeypatch):
         assert lib.warm_allowed() is True
     finally:
         lib.shutdown()
+
+
+def test_low_priority_warm_runs_again_after_cancelled_shutdown(tmp_path, monkeypatch):
+    """关机闸门期间跑掉的一批不算完成：关机取消后 resume_warm 会重新排期。"""
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    from pet.webm_clip import set_session_ending
+
+    app = QApplication.instance() or QApplication([])
+    lib = _make_lib(tmp_path, monkeypatch)
+    try:
+        lib._low_warm_timer.setInterval(0)
+        set_session_ending(True)
+        lib._warm_low_priority_background()
+        deadline = time.monotonic() + 10.0
+        while lib._low_warm_in_flight and time.monotonic() < deadline:
+            time.sleep(0.005)
+        app.processEvents()
+        assert not any(clip.warmed_meta for clip in lib.movies().values())
+        assert not lib._low_warm_timer.isActive(), "关机期间不反复排期"
+
+        set_session_ending(False)
+        lib.resume_warm()
+        while not lib._low_first_frames_done and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.005)
+        assert lib.movie("写代码").warmed_meta
+    finally:
+        set_session_ending(False)
+        lib.shutdown()
+
+
+def test_priority_names_use_loaded_manifest(tmp_path):
+    """预热分类必须与运行分类同一 manifest 口径：外部角色包用 manifest 声明分类时，
+    预热不得按无 manifest 分叉——否则点击动画不进 pinned 高优，首次点击同步
+    ffmpeg 解码卡顿（pinned 机制要消灭的正是这条路径）。"""
+    lib = library_mod.MovieLibrary.__new__(library_mod.MovieLibrary)
+    lib._shared = None
+    lib._manifest = {"aaa": {}, "bbb": {}}
+    lib.manifest = {"clicks": ["aaa"], "idle": "bbb"}
+    lib.folder_map = {}
+    lib.folder_files = None
+    high, low = lib._priority_names()
+    assert "aaa" in high, "manifest 声明的点击动画必须进高优预热"
+    assert "bbb" in low

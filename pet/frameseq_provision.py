@@ -157,10 +157,10 @@ unlink 而不是一整趟编码。成本对比见 PR 报告的性能分析。
   —— ``events/balance/*.webm`` 的世代目录在三层，旧的两层扫描永远看不到它（既不
   会被采纳，也永远不清扫）；范围键 ``世代目录.parent / stem`` 与 ``clip_base_dir``
   对齐。供给范围 = 热集 + random + events。
-- 多实例互斥：frameseq 根目录 QLockFile（``.converting.lock``），拿不到锁
-  直接放弃本轮（另一实例在转），不等待；**库侧据此有界重试**
-  （``PROVISION_LOCK_RETRY_*`` + ``library._retry_frameseq_provision_after_lock``），
-  否则同进程里抢不到锁的其它角色（三宠三库）在这次启动里再也不会供给。
+- 多进程互斥：frameseq 根目录 QLockFile（``.converting.lock``，命令行转换工具拿的是
+  同一把），拿不到锁直接放弃本轮、不等待；库侧据此有界重试
+  （``PROVISION_LOCK_RETRY_*``）。同一进程里的几个库不靠这把锁分工：一个帧序列根只由
+  一个库跑一轮（``library._ProvisionRun``）。
 - 会话结束冻结纪律（docs/architecture.md）：每个 clip 转换前查 ``pet.webm_clip.session_ending()``，
   置位即停止后续；**探针之后、``_popen`` 之前再查一次**（半成品清理 + mkdir +
   fps 探测自己就派生一次 ffmpeg，这段窗口里置位必须仍拦得住）；library 收尾
@@ -255,7 +255,7 @@ SUPPLY_PRIORITY: tuple[str, ...] = ("idle", "move")
 LOSSY_PRIORITY: tuple[str, ...] = ("events", "random")
 MIGRATION_CLIPS_PER_ROUND = 1
 ROUND_BUDGET_S = 120.0
-# 锁被占（另一实例 / 同进程里先拿到锁的库）时库侧的有界重试：首个退让 4s、逐次翻倍、
+# 锁被另一个进程占着时库侧的有界重试：首个退让 4s、逐次翻倍、
 # 封顶 60s，最多 PROVISION_LOCK_RETRY_LIMIT 次——拿不到就等下次启动，不无限轮询。
 PROVISION_LOCK_RETRY_LIMIT = 8
 PROVISION_LOCK_RETRY_DELAY_MS = 4000
@@ -2235,6 +2235,8 @@ class ProvisionReport:
     failed: int = 0
     retired: int = 0
     locked: bool = False
+    # 会话结束 / 取消让这一轮提前收手：不算跑完，库侧之后可以重新排期
+    interrupted: bool = False
     # 本轮无事可做（范围内都有可用世代、无待清扫、无回朝旧账）：worker 立即结束，
     # 库侧据此不做收尾 rescan（rescan 要重算源哈希）
     idle: bool = False
@@ -2292,7 +2294,12 @@ def provision_once(videos_dir: Path | str, frameseq_root: Path | str, *,
       名额，不是"探测过"名额）。已转产物一个字节不删。
     """
     report = ProvisionReport()
-    if provision_disabled() or session_ending():
+
+    def stopping() -> bool:
+        return session_ending() or (cancelled is not None and cancelled())
+
+    if provision_disabled() or stopping():
+        report.interrupted = stopping()
         return report
     root = Path(frameseq_root)
     try:
@@ -2325,9 +2332,7 @@ def provision_once(videos_dir: Path | str, frameseq_root: Path | str, *,
         backoff = read_backoff(root)          # 一次读表，本轮内只查内存
         started = clock()
         for index, (webm, out_dir) in enumerate(plan):
-            if cancelled is not None and cancelled():
-                break
-            if session_ending():
+            if stopping():
                 break  # issue #111：置位后不再为后续 clip 派生 ffmpeg
             if clock() - started >= round_seconds:
                 report.budget_stopped = True
@@ -2395,6 +2400,7 @@ def provision_once(videos_dir: Path | str, frameseq_root: Path | str, *,
                 report.deferred_disk,
                 '，本轮迁移配额已用' if report.migrations else '')
     finally:
+        report.interrupted = stopping()
         lock.unlock()
     return report
 
@@ -2418,6 +2424,7 @@ class FrameseqProvisionWorker(QThread):
         self._proc_lock = threading.Lock()
         self._proc: object | None = None
         self.report = ProvisionReport()
+        self.done = False   # run() 走完：``report`` 已是最终结果
 
     def cancel(self) -> None:
         """置取消谓词 + 终止在飞 ffmpeg（幂等，任意线程可调用）。"""
@@ -2452,4 +2459,5 @@ class FrameseqProvisionWorker(QThread):
         except Exception:
             logger.debug('帧序列供给线程异常结束', exc_info=True)
         finally:
+            self.done = True
             self.finished_work.emit()
