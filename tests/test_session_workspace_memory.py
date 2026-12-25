@@ -37,7 +37,7 @@ DEPLOY = OpenWorkspace("deploy", ("/home/u/Github/charts", "/home/u/Github/shop_
                        wsl=True, multi_root=True)
 DEPLOY_WINDOW = Window(6, 10, "deploy (Workspace) [WSL: Ubuntu-24.04] - values.yaml", CODE)
 UNTITLED_FILE = "c:/Users/me/AppData/Roaming/Code/Workspaces/1793934561968/workspace.json"
-UNTITLED_ROOTS = ["/home/u/Github-2/ath-core", "/home/u/Github/shop_cloud"]
+UNTITLED_ROOTS = ["/home/u/Github-2/api-core", "/home/u/Github/shop_cloud"]
 
 
 def _record(owner: OpenWorkspace) -> dict:
@@ -222,7 +222,7 @@ def test_loading_a_frozen_card_backfills_the_workspace_from_vscodes_state(monkey
 
 # ---------------------------------------------------------------- 未命名的 WSL 工作区
 
-UNTITLED_JSON = json.dumps({"folders": [{"uri": WSL + "/home/u/Github-2/ath-core"},
+UNTITLED_JSON = json.dumps({"folders": [{"uri": WSL + "/home/u/Github-2/api-core"},
                                         {"uri": "vscode-remote://wsl+ubuntu-24.04/home/u/Github/shop_cloud"}],
                             "remoteAuthority": "wsl+ubuntu-24.04", "settings": {}})
 

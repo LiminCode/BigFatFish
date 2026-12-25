@@ -697,7 +697,7 @@ def test_hierarchy_and_colour_topics_wear_a_stable_tone_and_the_prompt_is_labell
     strings = json.loads(render.report_payload(report, page="sessions"))["strings"]
     script = (render.bundle(render.SESSIONS_MODULES).split("(function () {\n  if (typeof document")[0] +
               f"\nvar S = {json.dumps(strings)}, row = {json.dumps(row)};"
-              "\nvar names = ['PROJ-12', 'BigFatFish', 'limin', 'oncall', 'ath-core', 'gateway', 'license', 'probe'];"
+              "\nvar names = ['PROJ-12', 'BigFatFish', 'alice', 'oncall', 'api-core', 'gateway', 'license', 'probe'];"
               "\nreturn JSON.stringify({html: rowHtml(row, S, {now: 0}), tone: topicTone(row.topic), again: topicTone(row.topic),"
               " tones: names.map(topicTone), blank: topicTone('')});")
     out = _evaluate(engine, script)

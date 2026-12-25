@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """灵动岛展开卡片的两行文字（标题行 / 详情行）：放不下就折行，绝不被卡片边缘裁掉。
 
-实机（2026-10-11）：详情行「dsh-pet-indesktop 项目检查 · 工作中 ｜ DataPipelineLag…」
+实机（2026-10-11）：详情行「big-fish-desktop1 项目检查 · 工作中 ｜ SampleReportRow…」
 是不换行、不省略的单行 QLabel，会话标题一长就从右边溢出、显示不全。
 """
 
@@ -19,7 +19,7 @@ from pet.text_wrap import wrap_lines
 app = QApplication.instance() or QApplication([])
 
 _HEADLINE = "Claude Code · 1 个在干活 · 2 个休息中"
-_LONG_DETAIL = "dsh-pet-indesktop 项目检查 · 工作中 ｜ DataPipelineLagIncreaseInvestigation · 休息中 等 3 个"
+_LONG_DETAIL = "big-fish-desktop1 项目检查 · 工作中 ｜ SampleReportRowOrderingInvestigation · 休息中 等 3 个"
 
 
 def _font(px: int = 11) -> QFont:
@@ -147,7 +147,7 @@ def test_card_grows_when_every_row_is_full_and_shrinks_back(tmp_path, monkeypatc
     island = _island(tmp_path)
     try:
         _expand(island)
-        island.set_card_text(_HEADLINE, "dsh-pet · 工作中")
+        island.set_card_text(_HEADLINE, "big-pet · 工作中")
         island._finish_animations()
         short_height = island.height()
         assert short_height > _CAPSULE_HEIGHT
@@ -163,7 +163,7 @@ def test_card_grows_when_every_row_is_full_and_shrinks_back(tmp_path, monkeypatc
         _assert_card_text_fits(island)
 
         island.set_last_message("")
-        island.set_card_text(_HEADLINE, "dsh-pet · 工作中")
+        island.set_card_text(_HEADLINE, "big-pet · 工作中")
         island._finish_animations()
         assert island.height() == short_height
     finally:
@@ -196,7 +196,7 @@ def test_text_too_long_for_the_card_is_elided_with_the_full_text_on_hover(tmp_pa
         assert island._card_detail_label.toolTip() == detail
         _assert_card_text_fits(island)
 
-        island.set_card_text(_HEADLINE, "dsh-pet · 工作中")
+        island.set_card_text(_HEADLINE, "big-pet · 工作中")
         assert island._card_detail_label.toolTip() == "", "没省略就不挂提示"
     finally:
         island.deleteLater()

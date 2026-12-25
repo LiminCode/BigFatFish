@@ -835,7 +835,7 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
             bool(self._config.get("auto_hide_fullscreen", True)))
         self._watcher.set_cursor_enabled(
             bool(self._config.get("cursor_hidden_passthrough", True)))
-        # 预测预热提前量（config predict_prewarm_lead_ms，范围 200-600，0=关）
+        # 预测预热提前量（config predict_prewarm_lead_ms，范围 200-600）
         try:
             lead_ms = int(self._config.get("predict_prewarm_lead_ms", 350) or 350)
         except (TypeError, ValueError):

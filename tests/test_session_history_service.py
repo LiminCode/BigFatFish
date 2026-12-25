@@ -136,7 +136,7 @@ def test_rescan_is_throttled_unless_forced():
 def test_wsl_is_only_scanned_when_that_channel_is_on():
     """起 wsl.exe 会把虚拟机拉起来：没开 WSL 联动就不碰它。"""
     state = {"wsl": False}
-    service = _service(wsl=[{**_FOUND, "agent": "claude_wsl", "cwd": "/home/limin/x", "distro": "Ubuntu"}],
+    service = _service(wsl=[{**_FOUND, "agent": "claude_wsl", "cwd": "/home/me/x", "distro": "Ubuntu"}],
                        wsl_enabled=lambda: state["wsl"])
     service.rescan()
     assert service.scans == {"local": 1, "wsl": 0}
