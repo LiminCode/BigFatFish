@@ -31,6 +31,7 @@ from collections.abc import Mapping
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -52,7 +53,7 @@ _SCRIPT_MARKERS = ("claude_event_hook.ps1", "claude_event_hook.py", HOOK_SCRIPT_
 
 _HOOK_SCRIPT = r"""# dsh-pet: Claude Code 事件 hook。由肥鱼生成、每次启动刷新，请勿手改。
 # 由 hook 命令 source 执行；事件名 / Agent 名 / 输出文件经环境变量传入。
-# 只落元数据：时间戳、事件名、会话 ID、工具名、通知类型；回合边界另有对话标题、项目文件夹名、工作目录、
+# 只落元数据：时间戳、事件名、会话 ID、工具名、通知类型、停下时还有没有后台 agent 在跑；回合边界另有对话标题、项目文件夹名、工作目录、
 # 记录文件路径和模型名。提问、回答、代码、命令一概不写。
 if [ -n "${BASH_VERSION:-}" ]; then
     IFS= read -r -n 4096 _dp_in || :
@@ -83,6 +84,14 @@ case ${DSH_PET_EVENT:-} in
     Notification)
         _dp_pick notification_type
         [ -z "$_dp_v" ] || _dp_rec="$_dp_rec,\"ntype\":\"$_dp_v\"" ;;
+    Stop)
+        # 还在跑的后台任务排在整段回答后面，得读到末尾。只认 agent 和 workflow：它们干完会把会话叫起来；
+        # 后台命令可能是一直开着的开发服务器。回答里照抄的同样字样带着转义的引号，对不上。
+        _dp_end=$_dp_in$(tail -c 65536)
+        case $_dp_end in
+            *'"background_tasks":['*'"type":"subagent"'*|*'"background_tasks":['*'"type":"workflow"'*)
+                _dp_rec="$_dp_rec,\"bg\":1" ;;
+        esac ;;
 esac
 _dp_ts=${EPOCHREALTIME:-}
 [ -n "$_dp_ts" ] || _dp_ts=$(date +%s)
@@ -133,7 +142,7 @@ esac
 # 慢（每事件起一次 PowerShell），但字段与 sh 脚本对齐。
 _PS_HOOK_SCRIPT = (
     "param([string]$EventName = 'unknown', [string]$Agent = 'claude')\n"
-    "$tool = ''; $sid = ''; $ntype = ''\n"
+    "$tool = ''; $sid = ''; $ntype = ''; $bg = $false\n"
     "if ([Console]::IsInputRedirected) {\n"
     "  try {\n"
     "    $raw = [Console]::In.ReadToEnd()\n"
@@ -142,6 +151,7 @@ _PS_HOOK_SCRIPT = (
     "      if ($j.tool_name) { $tool = [string]$j.tool_name }\n"
     "      if ($j.session_id) { $sid = [string]$j.session_id }\n"
     "      if ($j.notification_type) { $ntype = [string]$j.notification_type }\n"
+    "      if ($EventName -eq 'Stop') { $bg = @($j.background_tasks | Where-Object { $_.type -in 'subagent','workflow' }).Count -gt 0 }\n"
     "    }\n"
     "  } catch {}\n"
     "}\n"
@@ -149,6 +159,7 @@ _PS_HOOK_SCRIPT = (
     "$rec = [ordered]@{ ts = [DateTimeOffset]::Now.ToUnixTimeMilliseconds() / 1000.0; agent = $Agent; event = $EventName; sessionId = $sid }\n"
     "if ($tool) { $rec['tool'] = $tool }\n"
     "if ($ntype) { $rec['ntype'] = $ntype }\n"
+    "if ($bg) { $rec['bg'] = 1 }\n"
     "# ConvertTo-Json 负责全部转义，不手工拼 JSON\n"
     "Add-Content -Path $file -Value ($rec | ConvertTo-Json -Compress) -Encoding UTF8\n"
 )
@@ -481,7 +492,7 @@ class ClaudeSessionTracker:
     - ``("approval_request" | "approval_resolved", {"approvalId": ...})``：
       会话停在权限确认上 / 之后又动了。
 
-    与通用映射（``agent_link.DEFAULT_EVENT_STATE_MAP``）的三处差异，都是 Claude
+    与通用映射（``agent_link.DEFAULT_EVENT_STATE_MAP``）的差异，都是 Claude
     Code 的实际语义决定的：
 
     - ``PostToolUseFailure`` 算 **working**：工具失败（grep 没匹配、测试没过）是
@@ -489,6 +500,8 @@ class ClaudeSessionTracker:
       「那边停了」。真正的回合失败是 ``StopFailure``。
     - ``SessionStart`` **不产生状态**：自动压缩上下文会在回合中途触发它
       （``source=compact``），当成 idle 会误报完成。
+    - ``Stop`` 带着 ``bg``（停下来等自己派出去的后台 agent）仍算 **working**：它们干完会把会话叫起来，
+      这时说「等你」是误报。
     - 非忙状态只在该会话**此前确实在忙**时才上报，避免空转会话的 Stop / SessionEnd
       打扰别的会话。
     """
@@ -503,6 +516,7 @@ class ClaudeSessionTracker:
         "StopFailure": "error",
         "SessionEnd": "idle",
     }
+    _TURN_EVENTS = frozenset({"UserPromptSubmit", "Stop", "StopFailure", "SessionEnd"})
     _STATES = frozenset({"idle", "thinking", "working", "attention", "sleeping", "error"})
     #: 需要用户到 Claude Code 里点一下的通知类型
     _PROMPT_NTYPES = frozenset({"permission_prompt", "elicitation_dialog"})
@@ -517,8 +531,14 @@ class ClaudeSessionTracker:
     #: （``tool`` 每次工具调用都变，单独上报会把呈现层刷爆）。
     _EXTRA_KEYS = ("cwd", "transcript", "tool", "model")
 
-    def __init__(self) -> None:
+    #: 等后台 agent 的会话这么久没有一个事件，就当它们不会回来了（agent 被用户停掉时什么都不报）。
+    #: 前台命令最长跑 10 分钟，agent 还在干活的话不会静这么久。
+    QUIET_AGENTS_S = 15 * 60.0
+
+    def __init__(self, *, clock=time.monotonic) -> None:
+        self._clock = clock
         self._busy: dict[str, str] = {}       # 会话 ID → thinking / working
+        self._agents: dict[str, float] = {}   # 停下来等后台 agent 的会话 → 它（或那些 agent）上一个事件的时刻
         self._waiting: set[str] = set()       # 停在权限确认上的会话
         # 已「出场」的会话（提过问 / 被看到在干活）→ {"phase", "title", "project"}。
         # 逐会话呈现（会话小鱼）的数据源，与上面收敛成 Agent 级状态的记账互不影响。
@@ -535,6 +555,7 @@ class ClaudeSessionTracker:
 
     def reset(self) -> None:
         self._busy.clear()
+        self._agents.clear()
         self._waiting.clear()
         self._sessions.clear()
         self._extras.clear()
@@ -557,6 +578,12 @@ class ClaudeSessionTracker:
 
     def any_busy(self) -> bool:
         return bool(self._busy)
+
+    def quiet_sessions(self) -> list[str]:
+        """说是在等后台 agent、却静了 ``QUIET_AGENTS_S`` 的会话：该按停下处理。停在权限确认上的本来就没动静，不算。"""
+        now = self._clock()
+        return [sid for sid, seen in self._agents.items()
+                if now - seen >= self.QUIET_AGENTS_S and sid not in self._waiting]
 
     def session_ids(self) -> list[str]:
         """记着的全部会话（已出场的 + 还占着「忙」的），存活核对用。"""
@@ -661,6 +688,7 @@ class ClaudeSessionTracker:
         info = self._sessions.pop(sid, None)
         self._extras.pop(sid, None)
         self._registry_missed.pop(sid, None)
+        self._agents.pop(sid, None)
         self._hooked.discard(sid)
         if info is not None:
             self._updates.append({"sessionId": sid, **info, "phase": "gone"})
@@ -696,6 +724,13 @@ class ClaudeSessionTracker:
             return out
         if record.get("tool"):
             self._note_extra(sid, tool=self._label(record.get("tool")))
+        left_agents = event == "Stop" and bool(record.get("bg"))
+        if left_agents:
+            self._agents[sid] = self._clock()
+        elif event in self._TURN_EVENTS or record.get("ntype") == "idle_prompt":
+            self._agents.pop(sid, None)
+        elif sid in self._agents:
+            self._agents[sid] = self._clock()      # agent 用工具、要批准，都报在这个会话名下
         if event == "Notification":
             ntype = str(record.get("ntype") or "")
             if ntype in self._PROMPT_NTYPES:
@@ -717,6 +752,8 @@ class ClaudeSessionTracker:
         else:
             explicit = str(record.get("state") or "")
             state = explicit if explicit in self._STATES else self._EVENT_STATE.get(event, "")
+            if left_agents:
+                state = "working"
             if sid in self._waiting:
                 # 停在确认上的会话又有动静：用户已经答复（没有专门的「已答复」事件）
                 self._waiting.discard(sid)

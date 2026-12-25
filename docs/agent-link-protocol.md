@@ -120,12 +120,16 @@ Agent 侧（写方）                          肥鱼侧（读方）
 
 两个通道共用 `ClaudeCodeMonitor`，纯逻辑在 `pet/claude_hooks.py`。
 
-- **hook 脚本**：`agent-events/claude_event_hook.sh`，POSIX sh，由 hook 命令 `source` 执行，只用 shell 内建命令；事件名 / Agent 名 / 输出文件经环境变量（`DSH_PET_EVENT` / `DSH_PET_AGENT` / `DSH_PET_OUT`）传入，所以两个通道是同一份脚本。Windows 上 Claude Code 用 Git Bash 跑 hook（命令带 `"shell": "bash"`）；找不到 Git Bash 才回退到 PowerShell 脚本。脚本只读 stdin 的前 4096 字节：需要的字段都排在最前面，而 `PostToolUse` 的载荷可以有几百 KB。
+- **hook 脚本**：`agent-events/claude_event_hook.sh`，POSIX sh，由 hook 命令 `source` 执行，只用 shell 内建命令；事件名 / Agent 名 / 输出文件经环境变量（`DSH_PET_EVENT` / `DSH_PET_AGENT` / `DSH_PET_OUT`）传入，所以两个通道是同一份脚本。Windows 上 Claude Code 用 Git Bash 跑 hook（命令带 `"shell": "bash"`）；找不到 Git Bash 才回退到 PowerShell 脚本。脚本只读 stdin 的前 4096 字节：需要的字段都排在最前面，而 `PostToolUse` 的载荷可以有几百 KB。只有 `Stop` 另读末尾 64 KB（见下一条「停下来等后台 agent」）。
 - **注入的事件**：`PreToolUse` / `PostToolUse` / `PostToolUseFailure` / `Stop` / `StopFailure` / `SessionStart` / `SessionEnd` / `UserPromptSubmit` / `Notification`。hook 全部同步执行——事件顺序即落盘顺序（异步 hook 会让 `Stop` 抢在迟到的工具事件前面）。
 - **多会话收敛**（`ClaudeSessionTracker`）：按 `sessionId` 分别记「忙 / 不忙」，Agent 级状态 = 任一会话在忙。一个会话收工而别的还在忙时只弹一条提示，不切待机；最后一个会话收工才走完整的完成流程。
 - **与 §2.4 通用映射的差异**：`PostToolUseFailure` 算 `working`（工具失败后回合照常继续，回合失败是 `StopFailure`）；`SessionStart` 不产生状态（自动压缩上下文会在回合中途触发它）；非忙状态只在该会话此前确实在忙时才上报。
+- **停下来等后台 agent**：Claude 派出后台 agent 后会先结束这一回合，它们干完再把会话叫起来。这时的 `Stop` 带着还在跑的 `background_tasks`（Claude Code 自己给的，2.1.310 核对过），
+  脚本只记一个 `"bg":1`，收敛器让会话留在 `working`：不算收工，没有「等你」。只认 `subagent` 和 `workflow`——后台命令可能是一直开着的开发服务器，定时唤醒也不算。
+  收场靠下一个不带 `bg` 的 `Stop`、`idle_prompt`（后台 agent 还在时 Claude Code 不发它）；桌面版不发 `idle_prompt`，所以另有保底：15 分钟没有任何事件就按收工处理。
+  旧版 Claude Code 没有这个字段，行为照旧。代价：Claude 一边派 agent 一边问了你问题时，要等 agent 干完才报「等你」。
 - **等待批准**：`Notification` 且 `ntype` 为 `permission_prompt` / `elicitation_dialog` → 挂一条常驻提示；同一会话的下一个事件到来即视为已答复（Claude Code 没有「用户已答复」事件）。`ntype: idle_prompt` 用来释放被 Esc 打断的会话（打断不发 `Stop`），挂着的提示也一并收掉。
-- **会话标签（`SessionMeta`）**：`UserPromptSubmit` 与 `Stop` 两个回合边界上，脚本在事件行之后再追加一行 `{"event":"SessionMeta","sessionId":…,"project":…,"title":…}`。`project` 是工作目录的最后一段；`title` 取自 transcript（hook 输入的 `transcript_path`）末尾 128KB：有用户改的名字（`custom-title`）就用它的最后一个，没有才用最后一个自动标题（`ai-title`），取不到为空。两个值都是原样截出的 JSON 字符串片段，截到第一个反斜杠为止（不带转义序列）；单独成行是为了拼坏时只丢这一行。这是脚本里唯一的额外开销：每回合两次、各一次 `tail`（实测 Git Bash +55ms、WSL +5ms，2026-10-10，3MB transcript）；工具事件不读 transcript。
+- **会话标签（`SessionMeta`）**：`UserPromptSubmit` 与 `Stop` 两个回合边界上，脚本在事件行之后再追加一行 `{"event":"SessionMeta","sessionId":…,"project":…,"title":…}`。`project` 是工作目录的最后一段；`title` 取自 transcript（hook 输入的 `transcript_path`）末尾 128KB：有用户改的名字（`custom-title`）就用它的最后一个，没有才用最后一个自动标题（`ai-title`），取不到为空。两个值都是原样截出的 JSON 字符串片段，截到第一个反斜杠为止（不带转义序列）；单独成行是为了拼坏时只丢这一行。这是脚本里主要的额外开销：每回合两次、各一次 `tail`（实测 Git Bash +55ms、WSL +5ms，2026-10-10，3MB transcript）；工具事件不读 transcript。
 - **逐会话更新**：收敛器另出一路 `session_update(agent_key, {sessionId, phase, title, project, …})`，`phase ∈ working / waiting / resting / gone`，
   供会话小鱼和灵动岛用；`SessionMeta` 另带 `cwd`、`transcript`、`model`，有值才出现。主肥鱼走的 Agent 级状态管线不受影响。
   小鱼的生灭、认领、冻结、详情卡见 [会话小鱼](session-fish.md)，跳转见 [跳到对话](session-jump.md)，岛上的会话汇总见 [灵动岛](island.md)。
