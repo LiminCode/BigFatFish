@@ -114,7 +114,6 @@ def seed_slot_config_from_main(config_dir: Path | str, slot_id: int) -> bool:
     seed["version"] = 4
     # 副槽不继承主肥鱼的位置/屏幕，避免新鱼叠在旧鱼身上；自启仍仅主槽。
     seed["autostart_wanted"] = False
-    seed["harness_autostart"] = False
     # 生小肥鱼大小策略：开启继承 → 跟主配置 scale 走，默认再小一号
     # （spawn_smaller_than_main，主、小一眼可分）；
     # 关闭继承 → 用主配置里给“小肥鱼”单独选择的 spawn_scale。
@@ -359,7 +358,6 @@ def pid_alive(pid: int) -> bool:
             # 句柄打得开 ≠ 进程还活着：进程被 TerminateProcess 后，只要还有人
             # 持着它的句柄（如父进程的 Popen 尚未 reap），进程对象不会销毁，
             # OpenProcess 一路成功。只有退出码仍是 STILL_ACTIVE 才算存活。
-            # 同 pet/harness_launcher.py::_windows_pid_alive 的既有判定口径。
             code = wintypes.DWORD()
             if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
                 return False

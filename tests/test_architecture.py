@@ -253,7 +253,7 @@ def _read(name: str) -> str:
 
 
 def test_pure_logic_modules_do_not_import_qt():
-    # statutory_holidays（放假日查询，余额的峰谷计价用）和 general_settings（设置表在没有 Qt 的进程里直接用它）同样零 Qt。
+    # general_settings（设置表在没有 Qt 的进程里直接用它）同样零 Qt。
     # 2026-09-23 加入 overlay_settings_command：D12 指令通道的写/读/消费与拓扑门
     # 必须零 Qt——独立设置进程（pet/__main__.py --settings）禁止导入 pet.app/
     # overlay_shell，env 读取的唯一实现只能落在两侧都能 import 的轻模块里。
@@ -261,7 +261,7 @@ def test_pure_logic_modules_do_not_import_qt():
     # 导入它；线程和信号在 reading_service 那一层。
     for name in (
         "collision.py", "physics.py",
-        "statutory_holidays.py", "general_settings.py", "overlay_settings_command.py", "reading.py",
+        "general_settings.py", "overlay_settings_command.py", "reading.py",
     ):
         src = _read(name)
         assert "PySide6" not in src, f"{name} 引入了 Qt 依赖，破坏纯函数层定位"

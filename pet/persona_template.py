@@ -15,13 +15,10 @@ TEMPLATE_VERSION = "persona-phrases/v1"
 VARIABLES = {
     "name": "Agent 展示名称（所有事件都会注入）",
     "command": "命令文本（减法退役兼容位：上游已不落盘，恒自动隐藏；仅为不戳破旧自定义台词保留声明）",
-    "label": "标签（approval.tool/activity.*=工具中文标签；approval.generic、question.*、model_access.*、failure.*=会话标签，上游提供时可用）",
+    "label": "标签（approval.tool/activity.*=工具中文标签；approval.generic、question.*、failure.*=会话标签，上游提供时可用）",
     "body": "问题内容（question.one；含 header 前缀）",
-    "count": "数量（question.many=问题数；model_access.many=连续模型访问失败次数）",
+    "count": "数量（question.many=问题数）",
     "reasons": "判断原因（减法退役兼容位：检测器已删，恒自动隐藏）",
-    "detail": "桥接安装失败详情（bridge.install.failed）",
-    "event": "未知事件名（bridge.unknown；bridge 写出但肥鱼当前版本不认识的事件名）",
-    "text": "余额查询结果文本（balance.result）",
     "tool": "原始工具名（activity.*）",
     "toolName": "审批原始工具名（approval.*；上游记录提供时可用）",
     "argsKey": "工具参数摘要键（减法退役兼容位：同 command，恒自动隐藏）",
@@ -29,25 +26,20 @@ VARIABLES = {
     "step": "turn 内步骤序号（activity.*；上游记录提供时可用）",
     "sessionName": "会话名（当前会话自身的标题/名字，来自会话元数据 sessionName；仅解析出真实名称时才注入，独立于 projectName——绝不拼组合串，无元数据时占位符自动隐藏，不会回退成 sessionId）",
     "projectName": "会话所属项目名（含 sessionId 的弹窗均可用；上游记录提供时可用）",
-    "errorCode": "错误码（model_access.*、failure.*、llm_error.*；上游记录提供时可用；llm_error 为上游真实码如 bad_response_status_code）",
-    "errorMessage": "错误信息原文（model_access.*、failure.*、llm_error.*；上游记录提供时可用）",
-    "errorKind": "错误分类（llm_error.*：api=AI API 请求失败；上游记录提供时可用）",
-    "consecutiveRetryCount": "已连续模型访问失败次数（model_access.*；连续模型访问失败事件累计，非 turn 内重试序号，上游记录提供时可用）",
-    "retry": "本轮重试序号（model_access.*、llm_error.*；单次事件的重试步号，非累计次数，上游记录提供时可用）",
-    "retries": "本轮已重试次数（failure.*；turn 内累计，与 retry/consecutiveRetryCount 不同，上游记录提供时可用）",
+    "errorCode": "错误码（failure.*；上游记录提供时可用）",
+    "errorMessage": "错误信息原文（failure.*；上游记录提供时可用）",
+    "retries": "本轮已重试次数（failure.*；turn 内累计，上游记录提供时可用）",
     "retryExhausted": "是否重试耗尽（failure.*；上游记录提供时可用）",
     "failureType": "失败类型（failure.*：model_retry_exhausted=模型重试耗尽 / tool_failed=工具最终失败；上游记录提供时可用）",
 }
 
-# 上游记录字段——以桥接插件源码（integrations/dsh-pet-bridge/index.js）逐事件
-# writeRecord/writeRecordDedup 实际写出的字段为准（2026-10 减法后核实）：
-#   公共: ts/agent/event 恒有；sessionId 存在时补 projectName/sessionName（session/meta）
+# 上游记录字段：监视器转发的事件记录里会有的字段（各 Agent 不一定都给）。
+#   公共: ts/agent/event；有会话时补 sessionId/projectName/sessionName
 #   Pet 侧注入: agent_key（_remember_dialogue_record）
-#   脱敏口径：消息正文/命令/参数指纹/结果摘要不落盘（不落即不可得）；
 #   command/argsKey/reasons 保留为 LEGACY_HIDDEN_PARAMETERS 兼容位——模板仍可
 #   宣称（不戳破用户旧台词），运行时恒不注入、渲染端自动隐藏。
-# 审批/提问/模型访问失败/硬失败/工具类文案与记录同轮触发，这些字段可靠；状态机
-# 触发的文案（start/thinking/agent.*/done.* 等）不保证拿到记录，勿依赖。
+# 审批/提问/硬失败/工具类文案与记录同轮触发，这些字段可靠；状态机触发的文案
+# （start/thinking/agent.*/done.* 等）不保证拿到记录，勿依赖。
 BASE_FIELDS = ("ts", "agent", "agent_key", "event", "sessionId", "projectName", "sessionName", "label")
 UPSTREAM_FIELDS = {
     "base": BASE_FIELDS,
@@ -57,8 +49,6 @@ UPSTREAM_FIELDS = {
     "approval/resolved": ("rpcId", "approvalId", "outcome", "sessionId"),
     "question/requested": ("rpcId", "callId", "sessionId", "questions"),
     "question/resolved": ("rpcId", "callId", "sessionId"),
-    "model_access": ("errorCode", "errorMessage", "consecutiveRetryCount", "retry", "sessionId"),
-    "llm_error": ("errorCode", "errorMessage", "errorKind", "retry"),
     "execution/failed": ("failureType", "errorCode", "errorMessage", "retries", "retryExhausted"),
 }
 DISPLAY_HINTS = {
@@ -72,24 +62,15 @@ DISPLAY_HINTS = {
     "agent.missing": "暂时没有检测到本机安装 {name}。",
     "approval.generic": "{name} 有审批等你决定。",
     "approval.tool": "{name} 在请求审批：{label}",
-    "balance.loading": "让我看看余额…",
-    "balance.result": "余额情况：{text}",
-    "bridge.install.failed": "{name} 的通信桥没有装好：{detail}",
-    "bridge.install.pending": "正在给 {name} 接上通信桥…",
-    "bridge.install.success": "{name} 的联动插件安装完成。",
     "bridge.uninstall.failed": "{name} 的通信桥没有完全卸载，需要手动检查。",
-    "bridge.unknown": "检测到未知的桥接事件（{event}），bridge 可能需要更新或重装。",
     "done.attention": "{name} 停下来了，结果请主人确认。",
     "done.success": "{name} 这一轮完成啦。",
     "failure.generic": "{name} 本轮运行失败，请检查后再运行。",
     "failure.retry": "{name} 本轮多次重试后仍未成功。",
     "failure.tool": "{name} 本轮工具执行失败。",
-    "llm_error.api": "AI 服务暂时没有回应。",
     "question.empty": "{name} 在等你回答。",
     "question.many": "{name} 有 {count} 个问题等你回答。",
     "question.one": "{name} 在问你：{body}",
-    "model_access.many": "模型访问失败已连续 {count} 次，请稍后再试。",
-    "model_access.one": "模型访问失败，请稍后再试。",
     "start": "{name} 开始干活啦～",
     "thinking": "{name} 正在认真想办法……",
 }
@@ -102,27 +83,23 @@ EVENT_SOURCES = {
     "agent.attention": ("状态机 attention（Stop / SubagentStop / state=attention）",),
     "agent.error": ("状态机 error（PostToolUseFailure / StopFailure / state=error）",),
     "agent.missing": ("Agent 监视器本地检测",),
-    "bridge.install.pending": ("Pet 桥接安装流程",), "bridge.install.success": ("Pet 桥接安装流程",),
-    "bridge.install.failed": ("Pet 桥接安装流程",), "bridge.uninstall.failed": ("Pet 桥接卸载流程",),
-    "bridge.unknown": ("DSH 桥接未知事件（Monitor 本地识别）",),
+ "bridge.uninstall.failed": ("Pet 桥接卸载流程",),
     "approval.tool": ("approval/request（兼容旧名 approval/requested）",),
     "approval.generic": ("approval/request（兼容旧名 approval/requested）",),
     "question.empty": ("question/requested", "tool/call(ask_user_question)"),
     "question.one": ("question/requested", "tool/call(ask_user_question)"),
     "question.many": ("question/requested", "tool/call(ask_user_question)"),
-    "model_access.one": ("model_access 事件（bridge，上游模型访问失败）",), "model_access.many": ("model_access 事件（bridge，上游模型访问失败）",),
-    "llm_error.api": ("llm_error（bridge）",),
     "done.success": ("状态机 idle（SessionEnd / turn/end / task_complete / state=idle）",),
     "done.attention": ("状态机 attention（Stop / SubagentStop）",),
     "failure.retry": ("execution/failed",), "failure.tool": ("execution/failed",), "failure.generic": ("execution/failed",),
-    "balance.loading": ("Pet 内置余额查询",), "balance.result": ("Pet 内置余额查询",),
+
 }
 
 # 每个事件的一句话场景描述（写给 AI 看的语义说明，写入 entries[].description）。
 # 关键：显式区分「进行中提示（activity.*/start/thinking）」与「出错场景
-# （failure.*/llm_error.*/model_access.*/agent.error 等）」——failure.tool 是
+# （failure.*/agent.error 等）」——failure.tool 是
 # 「工具调用出错」，不是“工具执行中”；approval.tool 是「待审批的工具调用」。
-# 另标注 Pet 公共事件（balance/bridge 等，不随 Agent 路由，应写 global）。
+# 另标注 Pet 公共事件（bridge 等，不随 Agent 路由，应写 global）。
 EVENT_DESCRIPTIONS: dict[str, str] = {
     "start": "Agent 开始工作（进行中状态提示，非出错）",
     "thinking": "Agent 正在思考（进行中状态提示，非出错）",
@@ -134,26 +111,17 @@ EVENT_DESCRIPTIONS: dict[str, str] = {
     "agent.attention": "Agent 需要用户处理/注意（状态提示）",
     "agent.error": "Agent 出错或异常（错误场景）",
     "agent.missing": "本机未检测到该 Agent 安装",
-    "bridge.install.pending": "正在安装联动通信桥（Pet 公共事件，应写 global）",
-    "bridge.install.success": "联动通信桥安装完成（Pet 公共事件，应写 global）",
-    "bridge.install.failed": "联动通信桥安装失败（Pet 公共事件，应写 global）",
     "bridge.uninstall.failed": "联动通信桥卸载失败（Pet 公共事件，应写 global）",
-    "bridge.unknown": "bridge 写出的未知事件——当前肥鱼不认识它，提示用户更新/重装 bridge（Pet 公共事件，应写 global）",
     "approval.tool": "Agent 请求审批一次工具调用（等待用户决策；不是工具已执行）",
     "approval.generic": "通用审批等待用户决定",
     "question.empty": "Agent 提问：等待用户从选项选择",
     "question.one": "Agent 提问：单个问题等待回答",
     "question.many": "Agent 提问：多个问题等待回答",
-    "model_access.one": "模型访问失败：单次（服务端限流 / 过载，错误场景）",
-    "model_access.many": "模型访问失败：连续多次（服务端限流 / 过载，错误场景）",
-    "llm_error.api": "AI 服务出错（错误场景）",
     "done.success": "本轮任务完成（收尾）",
     "done.attention": "任务停下等待用户确认（收尾）",
     "failure.retry": "本轮多次重试后仍失败（错误场景）",
     "failure.tool": "工具执行失败——Agent 调用工具时出错（错误场景；不是「正在执行工具」的过程提示）",
     "failure.generic": "本轮运行通用失败（错误场景）",
-    "balance.loading": "余额查询中提示（Pet 公共事件，应写 global）",
-    "balance.result": "余额查询结果（Pet 公共事件，应写 global；占位符 {text}）",
 }
 
 # 每个事件 key 由其对应的上游方法（调用点）显式注入的参数——这是该弹窗
@@ -174,20 +142,13 @@ PARAMETERS: dict[str, tuple[str, ...]] = {
     "activity.default": ("name", "tool", "label", "command", "argsKey", "callId", "step",
                          "sessionName", "projectName"),
     "agent.attention": ("name",), "agent.error": ("name",),
-    "agent.missing": ("name",), "bridge.install.pending": ("name",),
-    "bridge.install.success": ("name",), "bridge.install.failed": ("name", "detail"),
+    "agent.missing": ("name",),
     "bridge.uninstall.failed": ("name",),
-    "bridge.unknown": ("name", "event"),
     "approval.tool": ("name", "label", "toolName", "sessionName", "projectName"),
     "approval.generic": ("name", "toolName", "sessionName", "projectName", "label"),
     "question.empty": ("name", "sessionName", "projectName", "label"),
     "question.one": ("name", "body", "sessionName", "projectName", "label"),
     "question.many": ("name", "count", "sessionName", "projectName", "label"),
-    "model_access.one": ("count", "errorCode", "errorMessage", "consecutiveRetryCount", "retry",
-                       "sessionName", "projectName"),
-    "model_access.many": ("count", "errorCode", "errorMessage", "consecutiveRetryCount", "retry",
-                        "sessionName", "projectName"),
-    "llm_error.api": (),
     "done.success": ("name",), "done.attention": ("name",),
     "failure.retry": ("name", "failureType", "errorCode", "errorMessage", "retries", "retryExhausted",
                       "sessionName", "projectName"),
@@ -195,7 +156,6 @@ PARAMETERS: dict[str, tuple[str, ...]] = {
                      "sessionName", "projectName"),
     "failure.generic": ("name", "failureType", "errorCode", "errorMessage", "retries", "retryExhausted",
                         "sessionName", "projectName"),
-    "balance.loading": (), "balance.result": ("text",),
 }
 
 # 条件可用参数：调用点仅在上游记录提供该字段（非空/为 null）时才注入；缺失时
@@ -212,7 +172,7 @@ LEGACY_HIDDEN_PARAMETERS: tuple[str, ...] = ("command", "argsKey", "reasons")
 # tool/argsKey/command/callId/step/sessionId——target/ok 仅存在于 tool/result
 # 与 watchdog reasoning 记录，活动气泡在 tool/call 同轮触发时拿不到，不得宣称。
 # label 同名双义：activity.*/approval.tool 的 label=工具中文标签（保证注入，
-# 不含会话标签）；approval.generic、question.*、model_access.*、failure.*
+# 不含会话标签）；approval.generic、question.*、failure.*
 # 的 label=会话标签（条件注入）。
 CONDITIONAL_PARAMETERS: dict[str, tuple[str, ...]] = {
     # command/argsKey 为减法脱敏的兼容位：桥接自 2026-10 起不再落盘这两个字段，
@@ -227,10 +187,6 @@ CONDITIONAL_PARAMETERS: dict[str, tuple[str, ...]] = {
     "question.empty": ("sessionName", "projectName", "label"),
     "question.one": ("sessionName", "projectName", "label"),
     "question.many": ("sessionName", "projectName", "label"),
-    "model_access.one": ("errorCode", "errorMessage", "consecutiveRetryCount", "retry",
-                       "sessionName", "projectName"),
-    "model_access.many": ("errorCode", "errorMessage", "consecutiveRetryCount", "retry",
-                        "sessionName", "projectName"),
     "failure.retry": ("failureType", "errorCode", "errorMessage", "retries", "retryExhausted",
                       "sessionName", "projectName"),
     "failure.tool": ("failureType", "errorCode", "errorMessage", "retries", "retryExhausted",
@@ -245,7 +201,7 @@ CONDITIONAL_PARAMETERS: dict[str, tuple[str, ...]] = {
 EXPORT_GUIDE: dict[str, Any] = {
     "这是什么": (
         "本文件是肥鱼「表达风格」一键导出的角色台词模板（格式 persona-phrases/v1），"
-        "覆盖肥鱼自言自语、Agent 状态、审批、提问、错误、模型访问失败等全部弹窗/气泡文案。"
+        "覆盖肥鱼自言自语、Agent 状态、审批、提问、错误等全部弹窗/气泡文案。"
         "本段（_说明）只是给人或 AI 阅读的注释，导入时会被自动忽略，整段删除也不影响使用。"
     ),
     "怎么改（最常用）": [
@@ -255,7 +211,7 @@ EXPORT_GUIDE: dict[str, Any] = {
         "每种弹窗能代入的字段 = 它对应上游方法显式注入的参数，见各 entries 的 parameters："
         "未标注的参数保证会被替换；标注「上游记录提供时可用」的条件参数，在上游未提供/为空/为 null 时会自动隐藏"
         "（占位符不会原样露出，无需自己写回退）。"
-        "upstream 是上游事件记录附带字段，审批/提问/模型访问失败/硬失败/工具类文案在事件触发时可读，其他场景不保证有值。",
+        "upstream 是上游事件记录附带字段，审批/提问/硬失败/工具类文案在事件触发时可读，其他场景不保证有值。",
         "3. 想整体换风格：改 mode（legacy=默认模式 / whale_maid=鲸鱼娘女仆模式 / custom=自定义台词），"
         "并顺带改 name / description；导入后会自动切到「自定义台词」。",
         "4. 想精确改某一句：到 entries 按 key 找到同一项，参考 sources（什么事件触发）与 parameters（该项可用变量），"
@@ -265,9 +221,9 @@ EXPORT_GUIDE: dict[str, Any] = {
     ],
     "Agent 专属配置（agents 层）": (
         "custom 模式下运行时会按「正在活动的 Agent」选台词：agents[该Agent][事件] → global(顶层 phrases)[事件] → 内置默认，"
-        "逐级兜底、留空即继承上一层。顶层 agents 的每个键就是一个 Agent（dsh/claude/cursor/opencode/自定义 Agent 等），"
+        "逐级兜底、留空即继承上一层。顶层 agents 的每个键就是一个 Agent（claude/cursor/opencode/自定义 Agent 等），"
         "值为 {事件key: [候选文案数组]}，键名与顶层 phrases 完全一致、可全部或只挑几个事件配置。"
-        "注意：余额查询、桥接安装/卸载等 Pet 公共事件不随 Agent 路由，请写在顶层 phrases（global），不要在 agents 里写。"
+        "注意：联动卸载失败等 Pet 公共事件不随 Agent 路由，请写在顶层 phrases（global），不要在 agents 里写。"
     ),
     "顶层字段涵义": {
         "_说明": "本段注释，导入时忽略，可保留或删除。",
@@ -276,7 +232,7 @@ EXPORT_GUIDE: dict[str, Any] = {
         "name": "这套台词的名字，仅作标识，可随意修改。",
         "description": "整份模板用途的一句话说明，可随意修改或删除。",
         "variables": "各事件保证可用的 {变量} 占位符及含义，写文案时对照参考，一般无需改动。",
-        "upstream": "上游事件记录附带字段（{任意字段}、{payload.xx}、{data.xx} 等）；审批/提问/模型访问失败/硬失败/工具类文案在事件触发时可读，其他场景不保证有值，依赖时请写好留空回退。",
+        "upstream": "上游事件记录附带字段（{任意字段}、{payload.xx}、{data.xx} 等）；审批/提问/硬失败/工具类文案在事件触发时可读，其他场景不保证有值，依赖时请写好留空回退。",
         "phrases": "核心编辑区：事件 key → 候选文案数组（编辑方法见上方『怎么改』）。",
         "entries": "逐事件明细表，与 phrases 一一对应：列出每个 key 的触发来源 sources、可用变量 parameters 与示例 displayHint，"
         "方便人/AI 弄清每句台词在什么场景出现、能写哪些信息。",
@@ -293,13 +249,11 @@ EXPORT_GUIDE: dict[str, Any] = {
         "start / thinking": "Agent 开始工作 / 思考中。",
         "activity.read / search / edit / run / default": "干活过程：读取文件 / 搜索 / 编辑代码 / 运行测试 / 其他工具。",
         "agent.attention / error / missing": "Agent 状态：需要你处理 / 出错 / 尚未检测到。",
-        "approval.tool / generic": "审批：工具审批 / 通用审批（请到 DSH 界面处理）。",
+        "approval.tool / generic": "审批：工具审批 / 通用审批。",
         "question.empty / one / many": "提问：无选项等待选择 / 单个问题 / 多个问题。",
-        "model_access.one / many、llm_error.api": "模型访问失败（单次/连续） / AI 服务出错。",
         "done.success / done.attention": "收尾：任务完成 / 停下等你确认。",
         "failure.retry / tool / generic": "本轮失败：重试后仍失败 / 工具执行失败 / 通用失败。",
-        "bridge.*": "联动桥接的安装/卸载提示（bridge.unknown=bridge 写出肥鱼不认识的未知事件，提示更新/重装）。",
-        "balance.loading / balance.result": "余额查询：查询中提示 / 查询结果。",
+        "bridge.uninstall.failed": "联动卸载没有完全成功的提示。",
     },
     "用 AI / 角色卡自动改写（推荐）": (
         "这份 JSON 的设计意图就是交给 AI 来写台词：把它发给支持「角色卡」/自定义人格设定的 AI"
@@ -349,7 +303,7 @@ def build_persona_template(config: dict[str, Any] | None, agent_keys=None) -> di
         ),
         "variables": copy.deepcopy(VARIABLES),
         "upstream": {
-            "description": "模板渲染会自动合并最近一条上游事件记录的字段（审批/提问/模型访问失败/工具/失败类文案与记录同轮触发，字段可靠；状态机与本地检测触发的文案不保证有记录），并保留完整对象于 payload/data。显式别名（如 name、command）优先。",
+            "description": "模板渲染会自动合并最近一条上游事件记录的字段（审批/提问/工具/失败类文案与记录同轮触发，字段可靠；状态机与本地检测触发的文案不保证有记录），并保留完整对象于 payload/data。显式别名（如 name、command）优先。",
             "fields": copy.deepcopy(UPSTREAM_FIELDS),
             "wildcards": ["{任意顶层字段}", "{payload.嵌套字段}", "{data.嵌套字段}", "{questions[0][options][0][label]}"],
             "privacy": "仅建议展示脱敏后的状态/元数据；不要把代码、命令全文或文件内容写入模板文案。",

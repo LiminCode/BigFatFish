@@ -196,9 +196,6 @@ def test_dialogue_key_params_match_runtime_call_sites():
     assert "callId" in DIALOGUE_KEY_PARAMS["activity.read"]
     assert "target" not in DIALOGUE_KEY_PARAMS["activity.read"]
     assert "ok" not in DIALOGUE_KEY_PARAMS["activity.read"]
-    assert {"errorCode", "errorMessage", "consecutiveRetryCount", "retry"} <= set(
-        DIALOGUE_KEY_PARAMS["model_access.one"])
-    assert "dsh.writeback.failed" not in DIALOGUE_KEY_PARAMS, "回写链已删，其文案键不得残留"
 
 
 def test_dialogue_template_export_carries_the_lines_on_screen(qapp, tmp_path):
@@ -303,7 +300,7 @@ def test_dialogue_global_edits_read_and_preserve_unified_preset(qapp, tmp_path):
     cfg.set("dialogue_mode", "custom")
     cfg.set("dialogue_phrases", {
         "global": {"start": ["全局默认 start"], "thinking": ["全局默认 thinking"]},
-        "agents": {"dsh": {"thinking": ["DSH thinking"]}},
+        "agents": {"opencode": {"thinking": ["OpenCode thinking"]}},
     })
     cfg.save()
 
@@ -324,7 +321,7 @@ def test_dialogue_global_edits_read_and_preserve_unified_preset(qapp, tmp_path):
     phrases = reloaded.get("dialogue_phrases")
     assert phrases["global"]["start"] == ["新的全局 start"]
     assert phrases["global"]["thinking"] == ["全局默认 thinking"]
-    assert phrases["agents"]["dsh"]["thinking"] == ["DSH thinking"]
+    assert phrases["agents"]["opencode"]["thinking"] == ["OpenCode thinking"]
 
 
 def test_dialogue_scope_switch_edits_agent_delta(qapp, tmp_path):
@@ -343,12 +340,12 @@ def test_dialogue_scope_switch_edits_agent_delta(qapp, tmp_path):
     dialog = ModernSettingsDialog(cfg, include_ai=False)
     try:
         assert dialog.dialogue_scope_select.currentData() == ""
-        # 切到 DSH 专属层
-        dialog.dialogue_scope_select.setCurrentData("dsh")
-        # flush+load 后编辑区为空（dsh 尚无覆盖）→ 填 start 差异
+        # 切到 OpenCode 专属层
+        dialog.dialogue_scope_select.setCurrentData("opencode")
+        # flush+load 后编辑区为空（该层尚无覆盖）→ 填 start 差异
         assert dialog.dialogue_phrase_edits["start"].toPlainText() == ""
-        dialog.dialogue_phrase_edits["start"].setPlainText("DSH 专属 start")
-        # 切回 global：dsh 层已缓存，global 内容不变
+        dialog.dialogue_phrase_edits["start"].setPlainText("OpenCode 专属 start")
+        # 切回 global：该层已缓存，global 内容不变
         dialog.dialogue_scope_select.setCurrentData("")
         assert dialog.dialogue_phrase_edits["start"].toPlainText() == "全局 start"
 
@@ -360,9 +357,9 @@ def test_dialogue_scope_switch_edits_agent_delta(qapp, tmp_path):
     reloaded = Config(tmp_path / "appdata")
     phrases = reloaded.get("dialogue_phrases")
     assert phrases["global"]["start"] == ["全局 start"]
-    assert phrases["agents"]["dsh"]["start"] == ["DSH 专属 start"]
-    # 未覆盖的 thinking 不进 dsh delta
-    assert "thinking" not in phrases["agents"]["dsh"]
+    assert phrases["agents"]["opencode"]["start"] == ["OpenCode 专属 start"]
+    # 未覆盖的 thinking 不进该层 delta
+    assert "thinking" not in phrases["agents"]["opencode"]
 
 
 def test_import_dialogue_template_with_agents_populates_scopes(qapp, tmp_path, monkeypatch):
@@ -387,7 +384,7 @@ def test_import_dialogue_template_with_agents_populates_scopes(qapp, tmp_path, m
             "mode": "custom",
             "phrases": {"start": ["全局 start"]},
             "agents": {
-                "dsh": {"start": ["导入的 DSH start"], "thinking": ["导入的 DSH thinking"]},
+                "opencode": {"start": ["导入的 OpenCode start"], "thinking": ["导入的 OpenCode thinking"]},
             },
         }
         dialog.dialogue_template_import_edit.setPlainText(json.dumps(template, ensure_ascii=False))
@@ -395,10 +392,10 @@ def test_import_dialogue_template_with_agents_populates_scopes(qapp, tmp_path, m
 
         # 编辑区当前在 global scope → 显示顶层 phrases
         assert dialog.dialogue_phrase_edits["start"].toPlainText() == "全局 start"
-        # 切到 dsh scope → 显示导入的 agents delta
-        dialog.dialogue_scope_select.setCurrentData("dsh")
-        assert dialog.dialogue_phrase_edits["start"].toPlainText() == "导入的 DSH start"
-        assert dialog.dialogue_phrase_edits["thinking"].toPlainText() == "导入的 DSH thinking"
+        # 切到 opencode scope → 显示导入的 agents delta
+        dialog.dialogue_scope_select.setCurrentData("opencode")
+        assert dialog.dialogue_phrase_edits["start"].toPlainText() == "导入的 OpenCode start"
+        assert dialog.dialogue_phrase_edits["thinking"].toPlainText() == "导入的 OpenCode thinking"
     finally:
         dialog.deleteLater()
 
@@ -416,16 +413,16 @@ def test_dialogue_agent_scope_restore_and_public_rows_hidden(qapp, tmp_path):
     cfg.set("dialogue_mode", "custom")
     cfg.set("dialogue_phrases", {
         "global": {"start": ["全局 start"]},
-        "agents": {"dsh": {"start": ["DSH start"], "thinking": ["DSH thinking"]}},
+        "agents": {"opencode": {"start": ["OpenCode start"], "thinking": ["OpenCode thinking"]}},
     })
-    cfg.set("dialogue_last_scope", "dsh")
+    cfg.set("dialogue_last_scope", "opencode")
     dialog = ModernSettingsDialog(cfg, include_ai=False)
     try:
-        # 恢复上次编辑层：下拉停在 dsh，编辑框载入该层专属文案
-        assert dialog.dialogue_scope_select.currentData() == "dsh"
-        assert dialog.dialogue_phrase_edits["start"].toPlainText() == "DSH start"
+        # 恢复上次编辑层：下拉停在 opencode，编辑框载入该层专属文案
+        assert dialog.dialogue_scope_select.currentData() == "opencode"
+        assert dialog.dialogue_phrase_edits["start"].toPlainText() == "OpenCode start"
         # Agent 层隐藏公共事件行；Agent 事件行可见
-        public_row = dialog.findChild(SettingRow, "settingRow_dialogue_balance.result")
+        public_row = dialog.findChild(SettingRow, "settingRow_dialogue_bridge.uninstall.failed")
         agent_row = dialog.findChild(SettingRow, "settingRow_dialogue_start")
         assert public_row is not None and public_row.isHidden()
         assert agent_row is not None and not agent_row.isHidden()

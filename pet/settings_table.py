@@ -539,7 +539,7 @@ def _notes_prompt(language: str) -> Setting:
 
 
 #: ``agent_link`` 一个配置键分五组，按配置全景的账号带和磁贴分：本机联动 / WSL 联动（公司带）/ 会话小鱼 / 最近的对话 /
-#: 会话提示音（2026-11-21 从设置窗口「互动」搬来）。每组的 ``not_editable`` = 其余四组的键 + 五组都不给改的（见 _AGENT_LINK_ELSEWHERE）。
+#: 会话提示音（2026-11-21 从设置窗口「互动」搬来）。每组的 ``not_editable`` = 其余四组的键。
 _AGENT_LINK_GROUPS = {
     "link_win": ("claude", "antigravity", "gemini_app", "cursor", "opencode", "custom_agents"),
     "link_wsl": ("claude_wsl",),
@@ -549,9 +549,6 @@ _AGENT_LINK_GROUPS = {
     "link_sounds": ("sound_enabled", "sound_start_enabled", "sound_start_path", "sound_attention_enabled", "sound_attention_path",
                     "sound_done_enabled", "sound_done_path", "sound_error_enabled", "sound_error_path", "sound_volume",
                     "sound_cooldown_seconds", "waiting_callout_enabled", "waiting_callout_seconds", "waiting_next_enabled"),
-}
-_AGENT_LINK_ELSEWHERE = {
-    "dsh": "DSH 联动的菜单项 2026-10-14 下线；从页面打开只会起一个没有桥接插件的监视器，所以不给开（要不要整个删掉另议）",
 }
 
 #: 提示音的可选值：内置的几个（``builtin:<id>``，表在 click_sound）；「自定义…」填音频文件的完整路径。
@@ -597,7 +594,7 @@ def _agent_link_normalize(raw: Any) -> dict:
 
 
 def _agent_link_not_editable(own: str) -> dict:
-    out = dict(_AGENT_LINK_ELSEWHERE)
+    out: dict[str, str] = {}
     for group_id, keys in _AGENT_LINK_GROUPS.items():
         if group_id != own:
             out.update({key: f"「{group_id}」那一组里改" for key in keys})
@@ -864,9 +861,6 @@ GROUPS: tuple[Group, ...] = (
                 hint="settings.dlg.current_time_today_usage_tokens"),
         Setting("show_status", "toggle", depends_on="enabled", text="settings.dlg.show_status_lights",
                 hint="settings.dlg.show_claude_code_session_count"),
-        Setting("card_source", "choice", choices=isl.CARD_SOURCES, live_choices=isl.old_card, depends_on="enabled",
-                labels=(("auto", "settings.pet.auto"), ("claude", "settings.pet.claude_code_sessions")),
-                text="settings.dlg.card_content", hint="settings.dlg.what_expanded_card_shows_auto"),
         Setting("click_action", "choice", choices=isl.CLICK_ACTIONS, depends_on="enabled",
                 labels=(("expand", "settings.dlg.expand_quick_card"), ("toggle_pet", "settings.dlg.show_hide_fish")),
                 text="settings.dlg.click_action", hint="settings.dlg.clicking_capsule_either_expands_quick"),

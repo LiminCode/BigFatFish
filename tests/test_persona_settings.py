@@ -18,10 +18,10 @@ def test_dialogue_last_scope_roundtrip(tmp_path):
     """设置页「记住上次编辑层」：dialogue_last_scope 走默认值/白名单持久化。"""
     cfg = Config(base=tmp_path)
     assert cfg.get("dialogue_last_scope") == ""
-    cfg.set("dialogue_last_scope", "dsh")
+    cfg.set("dialogue_last_scope", "opencode")
     cfg.save()
     loaded = Config(base=tmp_path)
-    assert loaded.get("dialogue_last_scope") == "dsh"
+    assert loaded.get("dialogue_last_scope") == "opencode"
 
 
 def test_bad_mode_and_phrase_types_are_repaired(tmp_path):
@@ -47,7 +47,7 @@ def test_unified_preset_phrases_survive_normalize(tmp_path):
             "thinking": ["全局思考"],
         },
         "agents": {
-            "dsh": {"start": ["DSH 专属开始"]},
+            "opencode": {"start": ["OpenCode 专属开始"]},
             "claude": {"thinking": 42},  # 非法值须被清掉，但结构保留
         },
     }
@@ -57,7 +57,7 @@ def test_unified_preset_phrases_survive_normalize(tmp_path):
     assert isinstance(cleaned.get("global"), dict)
     assert cleaned["global"]["start"] == ["全局开始"]
     assert isinstance(cleaned.get("agents"), dict)
-    assert cleaned["agents"]["dsh"]["start"] == ["DSH 专属开始"]
+    assert cleaned["agents"]["opencode"]["start"] == ["OpenCode 专属开始"]
     # claude 仅含非法 42 → 该 agent 无任何有效覆盖，整键被清理（delta 空无意义）
     assert "claude" not in cleaned["agents"]
 
@@ -75,56 +75,14 @@ def test_legacy_placeholder_fields_migrate_to_new_names(tmp_path):
             "failure.tool": ["工具错误正文：{errorText}，码 {errorCode}"],
         },
         "agents": {
-            "dsh": {"failure.generic": "来源 {source} / {errorText}"},
+            "opencode": {"failure.generic": "来源 {source} / {errorText}"},
         },
     })
     cfg._normalize_pet_settings()
     phrases = cfg.get("dialogue_phrases")
     assert phrases["global"]["failure.retry"] == "本轮失败，来源是{failureType}"
     assert phrases["global"]["failure.tool"] == ["工具错误正文：{errorMessage}，码 {errorCode}"]
-    assert phrases["agents"]["dsh"]["failure.generic"] == "来源 {failureType} / {errorMessage}"
-
-
-def test_legacy_event_keys_migrate_to_semantic_names(tmp_path):
-    """用户自定义文案里的旧事件键一次性迁移：rate_limit.one/many → model_access.*。
-
-    事件键按语义命名（不留状态码痕迹）；内置 preset JSON 直接改源文件，
-    用户已保存的 dialogue_phrases 由加载期迁移兜底——否则旧键文案会变成
-    永远取不到的死键（用户看到的仍是旧文案，改新文案却不生效）。
-    """
-    cfg = Config(base=tmp_path)
-    cfg.set("dialogue_phrases", {
-        "global": {
-            "rate_limit.one": ["被限流了老文案"],
-            "rate_limit.many": "已连续限流 {count} 次",
-        },
-        "agents": {
-            "dsh": {"rate_limit.one": "DSH 专属限流文案"},
-        },
-    })
-    cfg._normalize_pet_settings()
-    phrases = cfg.get("dialogue_phrases")
-    assert "rate_limit.one" not in phrases["global"]
-    assert "rate_limit.many" not in phrases["global"]
-    assert phrases["global"]["model_access.one"] == ["被限流了老文案"]
-    assert phrases["global"]["model_access.many"] == "已连续限流 {count} 次"
-    assert "rate_limit.one" not in phrases["agents"]["dsh"]
-    assert phrases["agents"]["dsh"]["model_access.one"] == "DSH 专属限流文案"
-
-
-def test_event_key_migration_prefers_new_key_when_both_present(tmp_path):
-    """新旧键并存时以新配置为准：旧键丢弃，不合并、不留别名。"""
-    cfg = Config(base=tmp_path)
-    cfg.set("dialogue_phrases", {
-        "global": {
-            "model_access.one": ["新文案"],
-            "rate_limit.one": ["旧文案"],
-        },
-    })
-    cfg._normalize_pet_settings()
-    phrases = cfg.get("dialogue_phrases")
-    assert phrases["global"]["model_access.one"] == ["新文案"]
-    assert "rate_limit.one" not in phrases["global"]
+    assert phrases["agents"]["opencode"]["failure.generic"] == "来源 {failureType} / {errorMessage}"
 
 
 def test_placeholder_migration_idempotent_and_noop_on_fresh(tmp_path):
@@ -150,11 +108,11 @@ def test_phrase_lookup_prefers_agent_delta_over_global():
             "thinking": ["全局 thinking"],
         },
         "agents": {
-            "dsh": {"start": ["DSH start"]},
+            "opencode": {"start": ["OpenCode start"]},
         },
     }
-    assert phrase_for_agent(preset, "dsh", "start") == ["DSH start"]
-    assert phrase_for_agent(preset, "dsh", "thinking") == ["全局 thinking"]
+    assert phrase_for_agent(preset, "opencode", "start") == ["OpenCode start"]
+    assert phrase_for_agent(preset, "opencode", "thinking") == ["全局 thinking"]
     assert phrase_for_agent(preset, "claude", "start") == ["全局 start"]
     assert phrase_for_agent(preset, "claude", "missing_event") is None
 
@@ -164,14 +122,14 @@ def test_phrase_lookup_accepts_flat_legacy_phrases():
     from pet.persona_phrases import phrase_for_agent
 
     flat = {"start": ["旧 start"], "thinking": ["旧 thinking"]}
-    assert phrase_for_agent(flat, "dsh", "start") == ["旧 start"]
+    assert phrase_for_agent(flat, "opencode", "start") == ["旧 start"]
     assert phrase_for_agent(flat, "claude", "thinking") == ["旧 thinking"]
 
 
 def test_phrase_lookup_non_agent_only_reads_global():
     """非 Agent 场景（agent_key=""）绝不查 agents 层，只查 global。
 
-    非 Agent 事件（self_talk/balance.* 等）只应存在于 global；运行时它们由
+    非 Agent 事件（self_talk 等）只应存在于 global；运行时它们由
     agent_key="" 的调用点渲染，天然绕过 agents 层。agents 层误存非 Agent 事件
     由 UI/导入层约束（ticket 04），不在渲染层维护事件分类。
     """
@@ -179,7 +137,7 @@ def test_phrase_lookup_non_agent_only_reads_global():
 
     preset = {
         "global": {"self_talk": ["只有 global"]},
-        "agents": {"dsh": {"start": ["DSH start"]}},
+        "agents": {"opencode": {"start": ["OpenCode start"]}},
     }
     assert phrase_for_agent(preset, "", "self_talk") == ["只有 global"]
 
@@ -198,10 +156,10 @@ def test_picker_custom_for_agent_renders_delta_then_global():
             "thinking": ["全局 thinking"],
         },
         "agents": {
-            "dsh": {"start": ["DSH {name} start"]},
+            "opencode": {"start": ["OpenCode {name} start"]},
         },
     }
-    assert picker.custom_for_agent(preset, "dsh", "start", "fb", name="DSH") == "DSH DSH start"
+    assert picker.custom_for_agent(preset, "opencode", "start", "fb", name="OpenCode") == "OpenCode OpenCode start"
     assert picker.custom_for_agent(preset, "claude", "start", "fb", name="Claude Code") == "全局 Claude Code start"
     assert picker.custom_for_agent(preset, "claude", "thinking", "fb") == "全局 thinking"
     assert picker.custom_for_agent(preset, "claude", "no_such_event", "回退") == "回退"
@@ -214,6 +172,6 @@ def test_picker_custom_for_agent_non_agent_ignores_agents():
     picker = PhrasePicker()
     preset = {
         "global": {"self_talk": ["global 自说自话"]},
-        "agents": {"dsh": {"self_talk": ["不该命中"]}},
+        "agents": {"opencode": {"self_talk": ["不该命中"]}},
     }
     assert picker.custom_for_agent(preset, "", "self_talk", "fb") == "global 自说自话"

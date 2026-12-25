@@ -6,11 +6,11 @@ def test_render_template_exposes_future_upstream_fields_and_nested_payload():
     text = render_template(
         "{name}|{errorCode}|{payload.pluginId}|{data.reason}|{missing}",
         {
-            "name": "DSH",
+            "name": "OpenCode",
             "payload": {"pluginId": "p1", "reason": "retry", "errorCode": "E1"},
         },
     )
-    assert text == "DSH|E1|p1|retry|{missing}"
+    assert text == "OpenCode|E1|p1|retry|{missing}"
 
 
 def test_render_template_supports_list_index_and_format_spec():

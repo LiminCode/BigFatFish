@@ -193,7 +193,7 @@ def test_shared_agent_link_single_manager_fans_out(tmp_path, app, monkeypatch):
         # 「全体跳舞」动画扇出：state_applied 忙状态 → request_link_anim 到两可见窗
         primary_win.bubbles.clear()
         second_win.bubbles.clear()
-        mgr._on_agent_state("dsh", "working", gen=0)
+        mgr._on_agent_state("opencode", "working", gen=0)
         assert primary_win.anims, "主窗应收到联动动画"
         assert second_win.anims, "第二窗应收到联动动画（全体跳舞）"
 
@@ -500,9 +500,9 @@ def test_proxy_interaction_approval_fans_out_without_buttons(tmp_path, app):
     _, mgr = _make_proxy_manager(tmp_path, [w1, w2])
     try:
         mgr._pending_interactions["itest"] = {
-            "kind": "approval", "text": "DSH 有审批等你决定，请到 DSH 界面处理～",
+            "kind": "approval", "text": "OpenCode 有审批等你决定，去它那边处理一下～",
             "rpc_id": "rpc-1", "alert_id": "interaction:itest",
-            "session_id": "s1", "agent_key": "dsh",
+            "session_id": "s1", "agent_key": "opencode",
         }
         mgr._show_interaction_bubble("itest")
         assert w1.alerts, "审批应经 show_alert 展示"

@@ -397,14 +397,13 @@ def test_agent_link_is_five_groups_on_one_config_key():
     assert groups["link_wsl"].zone == "work" and groups["link_wsl"].available is not None and groups["link_wsl"].unavailable_text
     assert {groups[g].zone for g in ("link_win", "session_fish", "session_history", "link_sounds")} == {"personal"}
     assert groups["link_wsl"].available() == bool(claude_hooks.wsl_exe())
-    # 每个键恰好在一组里能改，另外四组写明去哪改；dsh 在五组里都只说明不给改（自定义 Agent 2026-11-20 起在 link_win 里改，
+    # 每个键恰好在一组里能改，另外四组写明去哪改；（自定义 Agent 2026-11-20 起在 link_win 里改，
     # 音效 2026-11-21 起在 link_sounds 里改）
     produced = set(st.flatten(_clean_agent_link_data({})))
     declared = {s.id for g in groups.values() for s in g.settings}
     assert declared <= produced and len(declared) == sum(len(g.settings) for g in groups.values())
     for g in groups.values():
         assert set(g.not_editable) == produced - {s.id for s in g.settings}, g.id
-    assert all("dsh" in g.not_editable for g in groups.values())
     for key in ("sound_enabled", "sound_volume", "sound_start_path"):
         assert all(key in g.not_editable for gid, g in groups.items() if gid != "link_sounds"), key
     custom = next(s for s in groups["link_win"].settings if s.id == "custom_agents")
@@ -483,7 +482,7 @@ def test_link_sounds_is_the_fifth_agent_link_group_with_a_switch_a_sound_and_a_p
     # 别的四组都写明了提示音在这一组改；这一组之外不再有「M7 搬」的借口
     for other in ("link_win", "link_wsl", "session_fish", "session_history"):
         assert "link_sounds" in st.group(other).not_editable["sound_enabled"]
-    assert "sound_enabled" not in group.not_editable and "dsh" in group.not_editable
+    assert "sound_enabled" not in group.not_editable
 
 
 def test_the_spoken_waiting_reminder_is_a_switch_and_a_wait_of_its_own_in_the_same_group():

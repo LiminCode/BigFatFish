@@ -178,25 +178,6 @@ class _NoThread:
 
 
 # ---------------------------------------------------------------- A3 定时余额
-def test_show_balance_uses_overlay_host(tmp_path, monkeypatch):
-    """``show_balance`` 的 ``parent or instance.win`` 在 overlay 恒 None → 回退壳。"""
-    shell, inst, overlay = _make_overlay_app(tmp_path)
-    try:
-        overlay.overlay.show()
-        monkeypatch.setattr(app_mod.threading, "Thread", _NoThread)
-        monkeypatch.setattr(shell.config, "resolve_api_key", lambda provider: "")
-        assert shell._balance_busy is False
-
-        shell.show_balance()
-
-        assert shell._balance_busy is True, "余额链路在 overlay 下被提前 return 掉了"
-        app.processEvents()          # 派发 singleShot 的"让我看看余额…"气泡
-        assert "余额" in _bubble_text(overlay)
-        # 异步结果回填同样走壳（缓存/网络两条路径共用 _show_balance_payload）
-        shell._balance_bridge.done.emit(True, {"text": "余额 12.34", "info": {"total": 12.34}})
-        assert "12.34" in _bubble_text(overlay)
-    finally:
-        _teardown(overlay)
 
 
 # ---------------------------------------------------------------- A4 预热开关
@@ -290,7 +271,7 @@ def test_win_consumers_stay_safe_with_overlay_host(tmp_path):
 
     ``app.win`` 只有三处消费（三个提醒服务之外）：
 
-    - ``win.agent_link_manager``：壳持有的是同一个共享 agent_link（DSH 离线收口照常）；
+    - ``win.agent_link_manager``：壳持有的是同一个共享 agent_link；
     - ``open_todo_panel``：壳是 QObject，不能当 QDialog 的 parent（必须回落 None）。
     """
     shell, inst, overlay = _make_overlay_app(tmp_path)

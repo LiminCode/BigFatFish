@@ -250,7 +250,6 @@ class ModernSettingsDialog(QDialog):
         root.addLayout(body, 1)
 
         self._build_pet_controls()
-        # 「随肥鱼启动 dsh 服务」「自启目标」2026-10-14 从设置页下线（DeepSeek Harness 不再暴露入口；配置键保留）
 
         general_content = QWidget()
         general_layout = QVBoxLayout(general_content)
@@ -268,8 +267,6 @@ class ModernSettingsDialog(QDialog):
         # 拓扑收口：「单进程多开」实验开关已从设置页移除，4.4b 起配置键
         # `experimental_single_process_spawn` 本身也随多进程多宠退役层删除
         # （进程内多窗是唯一多宠形态，不再是可切换的实验开关）。
-        # 「余额与服务状态」（DeepSeek 余额刷新 / 峰谷文案 / 峰谷颜色）2026-10-14 从设置页下线：用不到 DeepSeek 了；
-        # 配置键与余额代码保留（见 docs/adr/0012-retire-the-entry-keep-the-code.md）。
         general_layout.addStretch(1)
         self._add_page(t("settings.dlg.general"), "settings", self._page_shell(t("settings.dlg.general"), general_content))
 
@@ -537,7 +534,7 @@ class ModernSettingsDialog(QDialog):
         self.menu_template_select.setCurrentData(str(self.config.get("context_menu_template", "modern") or "modern"))
         menu_available_actions = set(MENU_ACTIONS.ids)
         if not self.include_ai:
-            menu_available_actions.difference_update({"chat", "balance"})
+            menu_available_actions.discard("chat")
         self.menu_available_actions = frozenset(menu_available_actions)
         menu_enabled_actions = set(menu_available_actions)
         if not self.config.get("menu_easter_egg", DEFAULT_MENU_EASTER_EGG).get("enabled", True):
@@ -1002,7 +999,7 @@ class ModernSettingsDialog(QDialog):
         # 行数预算原因），页内用任务标签分成「点击与音效 / 自言自语」两个同级任务；
         # 行不进 all_rows 快照，因此不需要 claim，也不会掉进「待分类（开发期）」。
         interaction = settings_interaction.build_interaction_domain(self)
-        # 点击音效 4 行与 click_self_talk / click_balance / click_talk_bindings
+        # 点击音效 4 行与 click_self_talk / click_talk_bindings
         # 同享 click_ 前缀，按 2026-09-17 定稿口径整组留在 interaction 域。
         menu = SettingsTabContainer(self)
         menu.addTab(
@@ -1106,7 +1103,6 @@ class ModernSettingsDialog(QDialog):
         automation_layout.insertWidget(insert_at, phrases_box)
         # 顶层顺序：Agent 联动 → VS Code 工作区 → 文案风格 → 自定义台词。
         # 必须在上面的插入全部做完之后再插，否则会被后来的 insertWidget(0, ...) 挤下去。
-        # 「消费统计」（DeepSeek 余额差）2026-10-13 下线：Claude 没有余额接口，用量看灵动岛的「今日用量」
         automation_layout.insertWidget(0, agent_box)
         automation_layout.insertWidget(1, SettingsSection(t("settings.dlg.vs_code_workspaces"), settings_vscode.workspace_rows(self), automation))
 

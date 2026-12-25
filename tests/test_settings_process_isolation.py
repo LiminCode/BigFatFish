@@ -151,23 +151,23 @@ def test_run_settings_disables_ai_page_without_chat_module(tmp_path, monkeypatch
 def test_standalone_save_merges_external_disk_change(tmp_path):
     """主进程中途改盘 → 设置页保存不覆盖该键（standalone 保存前 reload）。
 
-    用设置页不暴露的 pnpm_bin 做探针：没有 reload 的话内存里的旧空值会把
+    用设置页不暴露的 character_aliases 做探针：没有 reload 的话内存里的旧空值会把
     外部改动写回覆盖掉（回归点）。
     """
     from pet.modern_settings_dialog import ModernSettingsDialog
 
     _qapp()
     config = Config(base=tmp_path)
-    assert config.get("pnpm_bin") == ""
+    assert config.get("character_aliases") == {}
     dialog = ModernSettingsDialog(config, include_ai=False, standalone=True)
     try:
         external = Config(base=tmp_path)
-        external.set("pnpm_bin", "C:/tools/pnpm.cmd")
+        external.set("character_aliases", {"shenshen": "探针"})
         assert external.save()
         assert dialog._write_config()
-        assert config.get("pnpm_bin") == "C:/tools/pnpm.cmd"
+        assert config.get("character_aliases") == {"shenshen": "探针"}
         on_disk = json.loads(Path(config.path).read_text(encoding="utf-8"))
-        assert on_disk["pnpm_bin"] == "C:/tools/pnpm.cmd"
+        assert on_disk["character_aliases"] == {"shenshen": "探针"}
     finally:
         dialog.deleteLater()
 
@@ -184,14 +184,14 @@ def test_config_watcher_reloads_and_applies_external_change(tmp_path):
     try:
         shell._apply_external_config_change = lambda: applied.append(1)
         external = Config(base=tmp_path)
-        external.set("pnpm_bin", "C:/tools/pnpm.cmd")
+        external.set("character_aliases", {"shenshen": "探针"})
         assert external.save()
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline and not applied:
             app.processEvents()
             time.sleep(0.02)
         assert applied, "外部写盘后 watcher 未触发应用链"
-        assert shell.config.get("pnpm_bin") == "C:/tools/pnpm.cmd"
+        assert shell.config.get("character_aliases") == {"shenshen": "探针"}
     finally:
         shell._teardown_config_watcher()
 
@@ -237,7 +237,6 @@ def test_apply_external_config_change_fans_out_to_all_instances(tmp_path, monkey
     shell = _bare_shell(Config(base=tmp_path))
     shell._instances = [_Inst(), _Inst()]
     shell._sync_dynamic_island = lambda: None
-    shell._apply_balance_timer = lambda: None
     shell._sync_todo_service = lambda: None
     shell._sync_chime_service = lambda: None
     monkeypatch.setattr(app_mod, "_mac_set_dock_icon_visible", lambda *a, **k: None)

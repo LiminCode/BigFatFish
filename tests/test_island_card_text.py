@@ -93,7 +93,7 @@ def _expand(island) -> None:
 
 def _text_of_width(island, factor: float) -> str:
     """一段在详情行字体下约等于「卡片可用宽度 × factor」的文字（各平台字体宽度不同，按实测凑）。"""
-    label = island._card_tier_label
+    label = island._card_detail_label
     label.ensurePolished()
     metrics = QFontMetrics(label.font())
     target = (island._card_width() - 34) * factor
@@ -104,7 +104,7 @@ def _text_of_width(island, factor: float) -> str:
 
 
 def _assert_card_text_fits(island) -> None:
-    for label in (island._card_balance_label, island._card_tier_label, island._card_message_label):
+    for label in (island._card_headline_label, island._card_detail_label, island._card_message_label):
         metrics = QFontMetrics(label.font())
         lines = label.text().split("\n")
         assert all(metrics.horizontalAdvance(line) <= label.width() for line in lines), \
@@ -121,14 +121,14 @@ def test_long_session_detail_is_fully_visible_in_the_card(tmp_path):
     try:
         _expand(island)
         detail = _text_of_width(island, 1.6)      # 截图里那一行：比卡片宽出一大截
-        island.set_balance_info(detail, _HEADLINE)
+        island.set_card_text(_HEADLINE, detail)
         island._finish_animations()
         app.processEvents()
 
-        shown = island._card_tier_label.text()
+        shown = island._card_detail_label.text()
         assert "\n" in shown, "一行放不下：折行"
         assert _squash(shown) == _squash(detail), "被卡片边缘裁掉的后半句必须看得到"
-        assert island._card_tier_label.toolTip() == ""
+        assert island._card_detail_label.toolTip() == ""
         _assert_card_text_fits(island)
     finally:
         island.deleteLater()
@@ -146,23 +146,23 @@ def test_card_grows_when_every_row_is_full_and_shrinks_back(tmp_path, monkeypatc
     island = _island(tmp_path)
     try:
         _expand(island)
-        island.set_balance_info("dsh-pet · 工作中", _HEADLINE)
+        island.set_card_text(_HEADLINE, "dsh-pet · 工作中")
         island._finish_animations()
         short_height = island.height()
         assert short_height > _CAPSULE_HEIGHT
 
         island.set_last_message("最近一条消息也很长" * 20)
         headline = _text_of_width(island, 1.0)    # 标题行字号更大：这么长一定折成两行
-        island.set_balance_info(_text_of_width(island, 2.6), headline)
+        island.set_card_text(headline, _text_of_width(island, 2.6))
         island._finish_animations()
         app.processEvents()
-        assert island._card_tier_label.text().count("\n") == 2
-        assert island._card_balance_label.text().count("\n") == 1
+        assert island._card_detail_label.text().count("\n") == 2
+        assert island._card_headline_label.text().count("\n") == 1
         assert island.height() > short_height
         _assert_card_text_fits(island)
 
         island.set_last_message("")
-        island.set_balance_info("dsh-pet · 工作中", _HEADLINE)
+        island.set_card_text(_HEADLINE, "dsh-pet · 工作中")
         island._finish_animations()
         assert island.height() == short_height
     finally:
@@ -173,8 +173,8 @@ def test_headline_with_every_phase_also_fits(tmp_path):
     island = _island(tmp_path)
     try:
         _expand(island)
-        island.set_balance_info(
-            "work (WSL) · 等你批准", "Claude Code · 12 个等你批准 · 23 个在干活 · 34 个休息中")
+        island.set_card_text(
+            "Claude Code · 12 个等你批准 · 23 个在干活 · 34 个休息中", "work (WSL) · 等你批准")
         island._finish_animations()
         app.processEvents()
         _assert_card_text_fits(island)
@@ -187,16 +187,16 @@ def test_text_too_long_for_the_card_is_elided_with_the_full_text_on_hover(tmp_pa
     try:
         _expand(island)
         detail = _text_of_width(island, 6.0)
-        island.set_balance_info(detail, _HEADLINE)
+        island.set_card_text(_HEADLINE, detail)
         island._finish_animations()
         app.processEvents()
 
-        assert island._card_tier_label.text().endswith("…")
-        assert island._card_tier_label.toolTip() == detail
+        assert island._card_detail_label.text().endswith("…")
+        assert island._card_detail_label.toolTip() == detail
         _assert_card_text_fits(island)
 
-        island.set_balance_info("dsh-pet · 工作中", _HEADLINE)
-        assert island._card_tier_label.toolTip() == "", "没省略就不挂提示"
+        island.set_card_text(_HEADLINE, "dsh-pet · 工作中")
+        assert island._card_detail_label.toolTip() == "", "没省略就不挂提示"
     finally:
         island.deleteLater()
 
@@ -208,7 +208,7 @@ def test_long_last_message_takes_at_most_two_lines_and_is_not_clipped(tmp_path):
     try:
         _expand(island)
         island.set_last_message("最近一条 AI 回复也很长的时候，这一行最多两行，超出的部分省略。" * 4)
-        island.set_balance_info(_text_of_width(island, 2.6), _HEADLINE)
+        island.set_card_text(_HEADLINE, _text_of_width(island, 2.6))
         island._finish_animations()
         app.processEvents()
 
@@ -223,10 +223,10 @@ def test_session_titles_are_never_parsed_as_rich_text(tmp_path):
     """会话标题是用户输入：带尖括号也按原样显示。"""
     island = _island(tmp_path)
     try:
-        island.set_balance_info("<b>fix</b> login · 工作中", _HEADLINE)
-        assert island._card_tier_label.text() == "<b>fix</b> login · 工作中"
+        island.set_card_text(_HEADLINE, "<b>fix</b> login · 工作中")
+        assert island._card_detail_label.text() == "<b>fix</b> login · 工作中"
         from PySide6.QtCore import Qt
 
-        assert island._card_tier_label.textFormat() == Qt.TextFormat.PlainText
+        assert island._card_detail_label.textFormat() == Qt.TextFormat.PlainText
     finally:
         island.deleteLater()

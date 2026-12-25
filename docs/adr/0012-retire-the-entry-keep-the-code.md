@@ -2,6 +2,9 @@
 
 日期：2026-10-14
 
+> 2026-12-24 起作废：[0035](0035-drop-dsh-harness-and-balance.md) 改成「下线就连代码一起删」，并删掉了余额、Harness、DSH 联动。
+> 歌词与唱歌联动还在用，保留。
+
 ## 背景
 
 本项目围绕 Claude Code，从上游带来的一些功能不再需要入口：DeepSeek 余额与 Harness、DSH 开关、本地音乐播放器的启动、

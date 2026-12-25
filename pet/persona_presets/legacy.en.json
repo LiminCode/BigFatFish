@@ -49,40 +49,10 @@
     "Please confirm whether {name} in session {sessionName} may run {label}.",
     "{name} is waiting in session {sessionName} for approval to use {toolName}."
   ],
-  "balance.loading": [
-    "Checking the balance, one moment.",
-    "Fetching the current balance.",
-    "Balance lookup in progress."
-  ],
-  "balance.result": [
-    "Current balance: {text}",
-    "Balance lookup done: {text}",
-    "Balance received: {text}"
-  ],
-  "bridge.install.failed": [
-    "The bridge for {name} failed to install: {detail}",
-    "Something went wrong connecting {name}: {detail}",
-    "The bridge component for {name} did not install; please check: {detail}"
-  ],
-  "bridge.install.pending": [
-    "Installing the bridge for {name}.",
-    "Connecting {name}, one moment.",
-    "The bridge component for {name} is being installed."
-  ],
-  "bridge.install.success": [
-    "The bridge for {name} is installed.",
-    "{name} is bridged successfully.",
-    "The bridge component for {name} is ready."
-  ],
   "bridge.uninstall.failed": [
     "The bridge for {name} was not fully removed.",
     "Leftovers of the {name} bridge remain; please check.",
     "Uninstalling the {name} bridge did not finish completely."
-  ],
-  "bridge.unknown": [
-    "Unknown bridge event ({event}); the bridge may need an update or reinstall.",
-    "The bridge sent an event I don't recognise ({event}); please update or reinstall the bridge plugin.",
-    "The bridge wrote an event “{event}” this version doesn't know; update or reinstall the bridge."
   ],
   "done.attention": [
     "{name} has stopped; please confirm the result.",
@@ -108,21 +78,6 @@
     "In session {sessionName}, a tool run by {name} failed.",
     "{name} hit an error calling a tool in session {sessionName}: {errorMessage}",
     "A tool run by {name} in session {sessionName} failed; failure type: {failureType}, error code {errorCode}."
-  ],
-  "llm_error.api": [
-    "The AI service is having trouble right now.",
-    "The model request failed; please try again later.",
-    "The AI service isn't responding; check the network or the service status."
-  ],
-  "model_access.many": [
-    "Model access in session {sessionName} has failed {count} times in a row; please try again later.",
-    "Session {sessionName} has {consecutiveRetryCount} consecutive model access failures; error code {errorCode}.",
-    "Model access attempt {retry} in session {sessionName} still failed: {errorMessage}"
-  ],
-  "model_access.one": [
-    "This model access in session {sessionName} failed; please try again later.",
-    "Model access in session {sessionName} didn't go through; error code {errorCode}.",
-    "Model access attempt {retry} in session {sessionName} failed: {errorMessage}"
   ],
   "question.empty": [
     "In session {sessionName}, {name} is waiting for your choice.",

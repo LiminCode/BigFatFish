@@ -107,63 +107,6 @@ def test_island_survives_no_chat_packaging_variant(tmp_path, monkeypatch):
         app.processEvents()
 
 
-def test_quiet_balance_refresh_paths(tmp_path, monkeypatch):
-    """卡片展开静默刷新：无 Key 明示 / 缓存命中直接用 / 后台查询只更新岛。"""
-    import hashlib
-    import time as _time
-    from types import SimpleNamespace
-
-    app = _qapp()
-    shell = _make_shell(tmp_path)
-    shell._balance_busy = False
-    shell._balance_cache = None
-    shell._balance_cache_path = Path(shell.config.dir) / "balance_cache.json"
-    try:
-        shell._sync_dynamic_island()
-        island = shell.island
-
-        provider = SimpleNamespace(id="p", base_url="http://x", api_key="", verify_ssl=True)
-        monkeypatch.setattr(shell.config, "chat_settings",
-                            lambda: SimpleNamespace(active_config=provider))
-        monkeypatch.setattr(shell.config, "resolve_api_key", lambda _p: "")
-
-        # 1) 未配置 API Key → 明确提示，不再停留 "余额 --"
-        island.expand_card()  # card_expanded → _quiet_balance_refresh
-        assert island._balance_text.startswith("未配置 API Key")
-
-        # 2) 有 Key + 新鲜内存缓存 → 直接命中，不起后台查询
-        provider.api_key = "sk-test"
-        monkeypatch.setattr(shell.config, "resolve_api_key", lambda _p: "sk-test")
-        digest = hashlib.sha256(b"sk-test").hexdigest()[:12]
-        provider_key = "|".join(["p", "http://x", digest])
-        shell._balance_cache = (_time.monotonic(), {"text": "余额 ¥9.9", "info": {}}, provider_key)
-        shell._quiet_balance_refresh()
-        assert island._balance_text == "余额 ¥9.9"
-
-        # 3) 无缓存 → 后台查询：结果回来只更新岛卡片（不冒泡/不播动画）
-        island._finish_animations()  # 展开动画落定（动画表停），隔离基线
-        assert not island._anim_timer.isActive()
-        shell._balance_cache = None
-        shell._quiet_balance_last = None
-
-        def fake_worker(bridge, base_url, api_key, verify_ssl, provider_key='', **_kw):
-            bridge.done.emit(True, {"text": "余额 ¥8.8", "info": {}})
-
-        monkeypatch.setattr(shell, "_balance_worker", fake_worker)
-        shell._quiet_balance_refresh()
-        for _ in range(50):
-            QApplication.processEvents()
-            _time.sleep(0.02)
-            if island._balance_text == "余额 ¥8.8":
-                break
-        assert island._balance_text == "余额 ¥8.8"
-        assert not island._anim_timer.isActive()  # 静默路径不播动画
-    finally:
-        shell._balance_busy = False
-        _teardown_shell(shell)
-        app.processEvents()
-
-
 def test_toggle_pet_from_island_routes_to_overlay_shell():
     """GPT 审查阻断：overlay 拓扑 instances[].win 恒为 None，岛单击显隐
     必须路由到 OverlayShell._toggle_pet_visible（否则岛永远调不动肥鱼）。"""
@@ -443,17 +386,10 @@ class _FakeSessionRegistry:
         return list(self._sessions)
 
 
-def _card_shell(tmp_path, monkeypatch, *, source: str, claude_on: bool, sessions=()):
+def _card_shell(tmp_path, monkeypatch, *, sessions=()):
     from types import SimpleNamespace
 
-    shell = _make_shell(tmp_path, card_source=source)
-    shell._balance_busy = False
-    shell._balance_cache = None
-    shell._balance_cache_path = Path(shell.config.dir) / "balance_cache.json"
-    agent_cfg = dict(shell.config.get("agent_link"))
-    agent_cfg["claude"] = claude_on
-    agent_cfg["claude_wsl"] = False         # 默认开（Windows）：「联动关着」要两个通道都关
-    shell.config.set("agent_link", agent_cfg)
+    shell = _make_shell(tmp_path)
     provider = SimpleNamespace(id="p", base_url="http://x", api_key="", verify_ssl=True)
     monkeypatch.setattr(shell.config, "chat_settings", lambda: SimpleNamespace(active_config=provider))
     asked: list = []
@@ -467,77 +403,35 @@ def _card_shell(tmp_path, monkeypatch, *, source: str, claude_on: bool, sessions
 _WORKING = {"agent": "claude", "sessionId": "abc", "phase": "working", "title": "Fix login loop", "project": "p"}
 
 
-def test_card_shows_claude_sessions_when_the_claude_link_is_on(tmp_path, monkeypatch):
-    """开着 Claude Code 联动的人看的是会话，不是 DeepSeek 余额——也就不再去要 API Key。"""
+def test_card_shows_the_claude_sessions(tmp_path, monkeypatch):
+    """展开卡片显示各会话的状态，纯本地数据，不去要 API Key。"""
     _qapp()
-    shell, asked = _card_shell(tmp_path, monkeypatch, source="auto", claude_on=True, sessions=[_WORKING])
+    shell, asked = _card_shell(tmp_path, monkeypatch, sessions=[_WORKING])
     try:
         shell.island.expand_card()
-        assert shell.island._balance_text == "Claude Code · 1 个在干活"
-        assert shell.island._balance_tier_text == "Fix login loop · 工作中"
-        assert asked == [], "Claude 模式不碰 API Key"
-    finally:
-        _teardown_shell(shell)
-
-
-def test_card_keeps_the_balance_when_the_claude_link_is_off(tmp_path, monkeypatch):
-    _qapp()
-    shell, asked = _card_shell(tmp_path, monkeypatch, source="auto", claude_on=False)
-    try:
-        shell.island.expand_card()
-        assert shell.island._balance_text.startswith("未配置 API Key")
-        assert asked == [1]
-    finally:
-        _teardown_shell(shell)
-
-
-def test_card_source_can_be_pinned_either_way(tmp_path, monkeypatch):
-    _qapp()
-    shell, _ = _card_shell(tmp_path, monkeypatch, source="balance", claude_on=True, sessions=[_WORKING])
-    try:
-        shell.island.expand_card()
-        assert shell.island._balance_text.startswith("未配置 API Key")
-    finally:
-        _teardown_shell(shell)
-
-    other = tmp_path / "other"
-    other.mkdir()
-    shell, _ = _card_shell(other, monkeypatch, source="claude", claude_on=False)
-    try:
-        shell.island.expand_card()
-        assert shell.island._balance_text == "Claude Code · 没有在用的会话"
-    finally:
-        _teardown_shell(shell)
-
-
-def test_balance_updates_do_not_overwrite_the_claude_card(tmp_path, monkeypatch):
-    """余额自动刷新的结果回来时，卡片正在显示 Claude 会话：不许被顶成余额。"""
-    _qapp()
-    shell, _ = _card_shell(tmp_path, monkeypatch, source="claude", claude_on=True, sessions=[_WORKING])
-    try:
-        shell.island.expand_card()
-        shell._update_island_balance({"text": "余额 ¥9.9"}, animate=False)
-        assert shell.island._balance_text == "Claude Code · 1 个在干活"
+        assert shell.island._card_headline == "Claude Code · 1 个在干活"
+        assert shell.island._card_detail == "Fix login loop · 工作中"
+        assert asked == [], "卡片不碰 API Key"
     finally:
         _teardown_shell(shell)
 
 
 def test_card_follows_session_changes(tmp_path, monkeypatch):
     _qapp()
-    shell, _ = _card_shell(tmp_path, monkeypatch, source="claude", claude_on=True, sessions=[_WORKING])
+    shell, _ = _card_shell(tmp_path, monkeypatch, sessions=[_WORKING])
     try:
         shell.island.expand_card()
         shell._overlay_shell.session_pets._sessions = [dict(_WORKING, phase="waiting")]
         shell._on_claude_sessions_changed()
-        assert shell.island._balance_text == "Claude Code · 1 个等你批准"
+        assert shell.island._card_headline == "Claude Code · 1 个等你批准"
     finally:
         _teardown_shell(shell)
 
 
-def test_capsule_counts_follow_session_changes_whatever_the_card_shows(tmp_path, monkeypatch):
-    """胶囊上的会话计数与卡片内容来源无关：卡片钉成余额也照样计数。"""
+def test_capsule_counts_follow_session_changes(tmp_path, monkeypatch):
+    """胶囊上的会话计数跟着会话变。"""
     _qapp()
-    shell, _ = _card_shell(tmp_path, monkeypatch, source="balance", claude_on=True, sessions=[_WORKING])
+    shell, _ = _card_shell(tmp_path, monkeypatch, sessions=[_WORKING])
     try:
         shell._on_claude_sessions_changed()
         assert shell.island._session_counts == [("working", "1 工作中")]
@@ -559,7 +453,7 @@ def test_island_shows_the_api_key_verdict(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     _qapp()
-    shell, _ = _card_shell(tmp_path, monkeypatch, source="auto", claude_on=False)
+    shell, _ = _card_shell(tmp_path, monkeypatch)
     try:
         monitor = shell._api_key_monitor
         assert monitor is not None and monitor._running, "岛开着就体检"
@@ -579,46 +473,6 @@ def test_island_shows_the_api_key_verdict(tmp_path, monkeypatch):
         shell.config.set("dynamic_island", data)
         shell._sync_dynamic_island()
         assert not monitor._running, "岛关了就不再体检（不白发请求）"
-    finally:
-        _teardown_shell(shell)
-
-
-def test_legacy_topology_has_no_session_registry_and_falls_back_to_balance(tmp_path, monkeypatch):
-    _qapp()
-    shell, _ = _card_shell(tmp_path, monkeypatch, source="claude", claude_on=True)
-    shell._overlay_shell = None
-    try:
-        shell.island.expand_card()
-        assert shell.island._balance_text.startswith("未配置 API Key")
-    finally:
-        _teardown_shell(shell)
-
-
-def test_card_source_is_normalised(tmp_path):
-    cfg = Config(base=tmp_path)
-    assert cfg.get("dynamic_island")["card_source"] == "auto"
-    for raw, expected in (("claude", "claude"), ("balance", "balance"), ("nonsense", "auto"), (None, "auto")):
-        data = dict(cfg.get("dynamic_island"))
-        data["card_source"] = raw
-        cfg.set("dynamic_island", data)
-        cfg.save()
-        assert Config(base=tmp_path).get("dynamic_island")["card_source"] == expected
-
-
-def test_balance_card_does_not_query_a_claude_provider(tmp_path, monkeypatch):
-    """聊天服务商换成 Claude 后：没有余额接口可查，不发请求、不显示 DeepSeek 峰谷。"""
-    from types import SimpleNamespace
-
-    _qapp()
-    shell, asked = _card_shell(tmp_path, monkeypatch, source="balance", claude_on=False)
-    provider = SimpleNamespace(id="c", base_url="https://api.anthropic.com", api_format="auto",
-                               api_key="", verify_ssl=True)
-    monkeypatch.setattr(shell.config, "chat_settings", lambda: SimpleNamespace(active_config=provider))
-    try:
-        shell.island.expand_card()
-        assert shell.island._balance_text == "Claude API"
-        assert "DeepSeek" not in shell.island._balance_tier_text
-        assert asked == []
     finally:
         _teardown_shell(shell)
 

@@ -10,7 +10,7 @@ feature flag 门控（flag 关 = 每窗各自创建）；该键已随退役层�
 - **agent_link**：AppShell 持有一个共享 ``AgentLinkManager``，经 ``MultiWindowProxy``
   把呈现事件扇出到所有**可见**窗（保持「全体跳舞」语义）；单个窗口关闭/隐藏/切换
   角色不关停共享监视器（``shutdown/pause/resume`` 为 no-op），真正的收口只在
-  进程级 ``stop_all()``。dsh 插件安装授权弹窗随之只弹一次（进程级）。
+  进程级 ``stop_all()``。hooks 安装授权弹窗随之只弹一次（进程级）。
 - **全屏 watcher**：一份探测线程（1Hz 全屏 + 20Hz 光标轮询）→ 广播到各窗；
   ``MultiWindowProxy`` 只在「任一窗仍需要」时才继续轮询（G1 守卫保留）。
 """
@@ -142,7 +142,7 @@ class MultiWindowProxy:
                 w.hide_bubble()
 
     def clear_alerts(self) -> None:
-        """清空所有窗的提醒队列并关闭当前提醒（DSH 离线/重启收口）。"""
+        """清空所有窗的提醒队列并关闭当前提醒。"""
         for w in self._windows():
             method = getattr(w, "clear_alerts", None)
             if callable(method):

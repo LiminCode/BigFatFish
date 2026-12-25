@@ -312,7 +312,7 @@ def test_claude_permission_prompt_shows_a_sticky_alert_and_clears_it(tmp_path):
     assert len(win.alerts) == 1
     text, alert_id = win.alerts[0]
     assert "Claude Code (WSL)" in text
-    assert "DSH" not in text, "Claude Code 的权限确认不在 DSH 界面里处理"
+    assert "DSH" not in text
 
     mgr._on_approval_resolved("claude_wsl", approval)
     assert win.resolved == [alert_id]
@@ -515,7 +515,6 @@ def _cleanup(tmp_path, monkeypatch, *, enabled: bool) -> tuple[dict, list]:
     calls: list = []
     monkeypatch.setattr("pet.autostart.disable", lambda: True)
     monkeypatch.setattr("pet.agent_link.ClaudeCodeMonitor.uninstall_hooks", classmethod(lambda cls: True))
-    monkeypatch.setattr("pet.agent_link.DshMonitor.uninstall_bridge", classmethod(lambda cls: True))
     monkeypatch.setattr("pet.agent_link.ClaudeCodeMonitor.uninstall_wsl_hooks",
                         classmethod(lambda cls, **k: (calls.append(1), True)[1]))
     monkeypatch.setattr(uninstall_cleanup, "other_instances_use_agent", lambda config, key: False)

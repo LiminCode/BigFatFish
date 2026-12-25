@@ -82,3 +82,4 @@ PR 满足下面**任意一条**才新增一份 ADR：
 | [0032](0032-chat-reads-the-vault-clone.md) | 聊天直接读个人知识库的 git 克隆，不再另外下载 zip 副本；登录 / 密码类和 `4-Work/` 读不到 |
 | [0033](0033-the-board-replaces-the-islands-chat-list.md) | 灵动岛不再列对话，会话看板是唯一的列表；背后的那份记录留着，冻结鱼和消息跳转要用 |
 | [0034](0034-secrets-go-in-through-the-page.md) | 密钥从配置全景的页面存进系统钥匙串，只进不出：页面只见末 4 位，审计只记「改过」 |
+| [0035](0035-drop-dsh-harness-and-balance.md) | 下线就连代码一起删；DSH 联动、Harness 启动器、DeepSeek 余额整个删掉（推翻 0012） |

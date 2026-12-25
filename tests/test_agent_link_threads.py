@@ -42,7 +42,7 @@ def wait_until(pred, timeout=10.0):
     return False
 
 
-def _make_monitor(tmp_path, key="dsh"):
+def _make_monitor(tmp_path, key="opencode"):
     cfg_dir = tmp_path / "cfg"
     cfg_dir.mkdir(parents=True, exist_ok=True)
     mon = BaseAgentMonitor(key, cfg_dir)
@@ -112,7 +112,7 @@ class TestWorkerLifecycle:
 
         win = DummyWin()
         mgr = AgentLinkManager(win, cfg, min_interval=0.0)
-        mon = mgr.monitors["dsh"]
+        mon = mgr.monitors["opencode"]
         mon._POLL_INTERVAL_S = 0.05
         # 先建空事件文件再启动：tailer backfill 防护只在文件存在时完成，
         # 否则启动后首轮读取会把启动间隙写入的内容当历史跳过
@@ -138,7 +138,7 @@ class TestWorkerLifecycle:
         # 停止：当前代次立即作废，旧代次信号被拒收
         mon.stop()
         n_after_stop = len(win.switched)
-        mon.state_event.emit(AgentEvent(agent="dsh", kind="state", state="working", gen=gen1))  # 迟到旧信号（直发=同步派发）
+        mon.state_event.emit(AgentEvent(agent="opencode", kind="state", state="working", gen=gen1))  # 迟到旧信号（直发=同步派发）
         app.processEvents()
         assert len(win.switched) == n_after_stop         # 被丢弃
         # 重启后新代次正常
@@ -161,13 +161,13 @@ class TestWorkerLifecycle:
 
         win = DummyWin()
         mgr = AgentLinkManager(win, cfg, min_interval=0.0)
-        mon = mgr.monitors["dsh"]
+        mon = mgr.monitors["opencode"]
         mon._POLL_INTERVAL_S = 0.05
         assert mon.start() is True
         gen = mon._emit_gen
         mon.stop()
         # stop 后带 stop 前代次的信号到达：必须被拒（_emit_gen 已作废为 -1）
-        mon.state_event.emit(AgentEvent(agent="dsh", kind="state", state="working", gen=gen))
+        mon.state_event.emit(AgentEvent(agent="opencode", kind="state", state="working", gen=gen))
         app.processEvents()
         assert win.switched == []
 
@@ -196,18 +196,18 @@ class TestWorkerLifecycle:
         """manager.shutdown：广播停止 + 共享截止，全部 monitor 停掉。"""
         cfg = Config(base=tmp_path)
         mgr = AgentLinkManager(None, cfg)
-        dsh = mgr.monitors["dsh"]
+        oc = mgr.monitors["opencode"]
         op = mgr.monitors["opencode"]
-        dsh._POLL_INTERVAL_S = 0.05
+        oc._POLL_INTERVAL_S = 0.05
         op._POLL_INTERVAL_S = 0.05
-        dsh.start()
+        oc.start()
         op.start()
-        assert dsh._running and op._running
+        assert oc._running and op._running
         t0 = time.monotonic()
         mgr.shutdown()
         assert time.monotonic() - t0 < 3.0  # 共享截止，不是每个串行 2s
-        assert not dsh._running and not op._running
-        assert not dsh._worker.is_alive() and not op._worker.is_alive()
+        assert not oc._running and not op._running
+        assert not oc._worker.is_alive() and not op._worker.is_alive()
 
     def test_worker_does_not_poll_immediately_on_start(self, tmp_path):
         """worker 首轮先等一个周期：启动瞬间不抢读（直调 _poll 的测试 seam）。"""
@@ -238,7 +238,7 @@ class TestDestroyedFallback:
         不 close / 管理器被 GC）→ monitor C++ 随父链删除 → worker 必须退出。"""
         cfg = Config(base=tmp_path)
         mgr = AgentLinkManager(None, cfg)
-        mon = mgr.monitors["dsh"]
+        mon = mgr.monitors["opencode"]
         mon._POLL_INTERVAL_S = 0.05
         mon.start()
         worker = mon._worker
@@ -378,7 +378,7 @@ class TestCloseEventStopsMonitors:
         win = make_pet_window(tmp_path, "b9-close")
         # Phase 1：默认 Agent 联动全关，窗口不会自动创建管理器；测试显式装配。
         mgr = win._ensure_agent_link_manager()
-        mon = mgr.monitors["dsh"]
+        mon = mgr.monitors["opencode"]
         mon._POLL_INTERVAL_S = 0.05
         mon.start()
         assert mon._worker.is_alive()
@@ -501,8 +501,8 @@ class TestManagerDeterministicTeardown:
         """过继后 manager 存活到进程退出：自带单发定时器必须全部停掉，
         否则滞留定时器会在后续无关时刻触发槽函数。"""
         mgr = AgentLinkManager(None, Config(base=tmp_path))
-        mgr._schedule_done_check("dsh")
-        timer = mgr._done_pending.get("dsh")
+        mgr._schedule_done_check("opencode")
+        timer = mgr._done_pending.get("opencode")
         assert timer is not None and timer.isActive()
         mgr.shutdown()
         assert not timer.isActive(), "shutdown 必须停掉完成确认定时器"

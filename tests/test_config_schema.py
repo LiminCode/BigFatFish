@@ -30,21 +30,14 @@ from pet.config import Config
 # "for key in (...)" 元组一致；任何增删必须同步更新本快照）。
 RELOAD_WHITELIST_SNAPSHOT = frozenset(
     {
-        "agent_cost_enabled",
         "animation_gap_seconds",
         "auto_hide_fullscreen",
         "autostart_wanted",
-        "balance_refresh_minutes",
-        "balance_tier_color_enabled",
-        "balance_tier_label_idle",
-        "balance_tier_label_peak",
-        "balance_tier_labels_mode",
         "character",
         "character_aliases",
         "character_profiles",
         "chat_always_on_top",
         "chat_follow_pet",
-        "click_show_balance",
         "click_show_self_talk",
         "click_sound_enabled",
         "click_sound_pack",
@@ -72,8 +65,6 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "first_frame_cache_max_mb",
         "golden_spin_direct",
         "golden_spin_on_click",
-        "harness_autostart",
-        "harness_launch_target",
         "idle_low_fps_enabled",
         "idle_low_fps_threshold",
         "lock_position",
@@ -93,7 +84,6 @@ RELOAD_WHITELIST_SNAPSHOT = frozenset(
         "on_top",
         "pet_opacity",
         "playback_speed",
-        "pnpm_bin",
         "predict_prewarm_lead_ms",
         "bubble_text_scale",
         "rx",
@@ -219,13 +209,13 @@ def test_special_cased_keys_are_the_only_difference(tmp_path):
 
 
 # ---------------------------------------------------------------- #129 脏值归一化
-# 音乐关联 / 消费统计这 5 个键此前只在默认值 dict 与 reload 白名单里登记，
+# 音乐关联这几个键此前只在默认值 dict 与 reload 白名单里登记，
 # 没进 _normalize_pet_settings：数值键的脏值会让设置页构造直接抛
 # ValueError（float('abc') 打死整个设置页），字符串布尔被 bool() 误开
 # （bool('false') is True，歌词功能自己打开）。下面固定这两条修复。
 
-def _dirty_music_cost_config(tmp_path):
-    """把 5 个键写成脏值落盘，再走真实加载路径（reload + _normalize_pet_settings）。"""
+def _dirty_music_config(tmp_path):
+    """把这几个键写成脏值落盘，再走真实加载路径（reload + _normalize_pet_settings）。"""
     cfg_dir = tmp_path / config_mod.APP_DIR_NAME
     cfg_dir.mkdir(parents=True, exist_ok=True)
     (cfg_dir / "config.json").write_text(
@@ -236,7 +226,6 @@ def _dirty_music_cost_config(tmp_path):
                 "music_lyric_lead_seconds": "abc",
                 "music_lyric_cache_limit": -5,
                 "music_sing_grace_seconds": "oops",
-                "agent_cost_enabled": "yes",
             },
             ensure_ascii=False,
         ),
@@ -245,14 +234,13 @@ def _dirty_music_cost_config(tmp_path):
     return Config(base=tmp_path)
 
 
-def test_dirty_music_and_cost_keys_are_normalized(tmp_path):
+def test_dirty_music_keys_are_normalized(tmp_path):
     """脏 config.json 加载后：布尔判真、数值有类型且落在可用区间内。"""
     from pet.music_lyric_controller import LEAD_MAX_SECONDS, LEAD_MIN_SECONDS
 
-    cfg = _dirty_music_cost_config(tmp_path)
+    cfg = _dirty_music_config(tmp_path)
 
     assert cfg.data["music_lyric_enabled"] is False, "'false' 不得被 bool() 误开"
-    assert cfg.data["agent_cost_enabled"] is True
     assert isinstance(cfg.data["music_lyric_lead_seconds"], float)
     assert LEAD_MIN_SECONDS <= cfg.data["music_lyric_lead_seconds"] <= LEAD_MAX_SECONDS
     assert isinstance(cfg.data["music_sing_grace_seconds"], float)
@@ -261,8 +249,8 @@ def test_dirty_music_and_cost_keys_are_normalized(tmp_path):
     assert cfg.data["music_lyric_cache_limit"] >= 1
 
 
-def test_set_normalizes_music_and_cost_keys(tmp_path):
-    """set() 的归一化名单同样要覆盖这 5 键（设置页写回的值不得绕过钳制）。"""
+def test_set_normalizes_music_keys(tmp_path):
+    """set() 的归一化名单同样要覆盖这几个键（设置页写回的值不得绕过钳制）。"""
     cfg = Config(base=tmp_path)
 
     cfg.set("music_lyric_lead_seconds", "abc")
@@ -273,11 +261,9 @@ def test_set_normalizes_music_and_cost_keys(tmp_path):
     assert isinstance(cfg.data["music_sing_grace_seconds"], float)
     cfg.set("music_lyric_enabled", "false")
     assert cfg.data["music_lyric_enabled"] is False
-    cfg.set("agent_cost_enabled", "yes")
-    assert cfg.data["agent_cost_enabled"] is True
 
 
-def test_dirty_music_and_cost_config_does_not_break_settings_page(tmp_path):
+def test_dirty_music_config_does_not_break_settings_page(tmp_path):
     """设置页（settings_pet_controls）面对脏配置必须能构造出来。"""
     from PySide6.QtWidgets import QApplication
 
@@ -285,7 +271,7 @@ def test_dirty_music_and_cost_config_does_not_break_settings_page(tmp_path):
     from pet.music_lyric_controller import LEAD_MAX_SECONDS, LEAD_MIN_SECONDS
 
     QApplication.instance() or QApplication([])
-    cfg = _dirty_music_cost_config(tmp_path)
+    cfg = _dirty_music_config(tmp_path)
 
     dialog = ModernSettingsDialog(cfg, include_ai=False)
 

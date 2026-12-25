@@ -174,7 +174,7 @@ Token 与知识库同步 / GitHub 连接器共用（钥匙串 `connector/github`
 | 进程 / 任务栏里的名字 | `BigFish` | `app_identity.APP_NAME`、`APP_USER_MODEL_ID` |
 
 上游旧名 `dsh-pet-standalone`（`LEGACY_APP_DIR_BASE`）**只用于认旧数据**，新写入一律用新名字。
-有意没改的是别的字符串：与 DSH 插件约定的桥目录 `dsh-pet-bridge`、环境变量 `DSH_PET_*`。
+有意没改的是环境变量 `DSH_PET_*`：已经注入到 Claude Code 设置里的 hooks 用着它们。
 改 `APP_USER_MODEL_ID` 会让用户钉在任务栏上的图标失效。
 
 ### 从旧名字升级的迁移规则

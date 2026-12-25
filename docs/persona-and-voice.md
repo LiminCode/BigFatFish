@@ -11,7 +11,7 @@
 | `pet/persona_phrases.py` | 内置预设加载（`builtin_phrases`）、`PhrasePicker`（轮换 + 渲染）、`phrase_for_agent`（专属 → 全局）、`render_template` |
 | `pet/persona_presets/*.json` | 内置两套台词的数据：`legacy.json`、`whale_maid.json` 及各自的 `.en.json` |
 | `pet/persona_template.py` | 事件 schema 真源（`PARAMETERS` / `EVENT_SOURCES` / `DISPLAY_HINTS` / `CONDITIONAL_PARAMETERS`）；`build_persona_template` 生成导出文档 |
-| `pet/agent_link.py`（`_dialogue`）、`pet/app.py`（`_persona_text`） | 两个渲染分派点：Agent 联动气泡 / 余额等应用级气泡 |
+| `pet/agent_link.py`（`_dialogue`） | 渲染分派点：Agent 联动气泡 |
 | `pet/settings_pet_controls.py` | 设置页台词编辑区：只读预览、「改成我的台词」、模板导入导出 |
 | `pet/settings_help.py` | `help_row` / `help_section`：设置页里默认收起的说明节 |
 | `pet/voice_chime.py` | 报时纯逻辑（零 Qt、零 edge_tts）：调度、文本、`quote_pool` / `pick_quote`、音色清单 |
@@ -29,7 +29,7 @@
 | 哪一套 | 存在哪 | 怎么起作用 | 经过模型 |
 |---|---|---|---|
 | 对话人设 | `config.json` 的 `chat.default_system_prompt`、`chat.about_user`；全局一份，**不随服务商切换** | 人设三选一（调用方给的 > 角色包自带的 > 用户在配置全景「人设与我」里写的，清空 = 内置的 `chat_persona.BUILTIN_PERSONA`），「关于我」总是追加在后面。影响对话窗、快速对话、灵动岛对话 | 是 |
-| 气泡台词模板 | `dialogue_mode`（`legacy` / `whale_maid` / `custom`）、`dialogue_phrases`；内置两套在 `pet/persona_presets/` | 固定文字 + 占位符。只管 Agent 联动气泡（开始 / 思考 / 活动 / 审批 / 提问 / 完成 / 出错 / 模型访问失败 / 桥接）与余额结果 | 否 |
+| 气泡台词模板 | `dialogue_mode`（`legacy` / `whale_maid` / `custom`）、`dialogue_phrases`；内置两套在 `pet/persona_presets/` | 固定文字 + 占位符。只管 Agent 联动气泡（开始 / 思考 / 活动 / 审批 / 提问 / 完成 / 出错 / hooks 卸载失败） | 否 |
 | 其他固定文字 | `self_talk_texts`（自言自语）、角色绑定的点击台词、语音报时台词、会话「等你」的那一句（文案键 `session.callout.*`） | 各自直接读，**不看表达风格** | 否 |
 | 不走人设的 AI 任务 | 各自固定提示词：[公司侧](work-assistant.md)的工作简报 / Slack 关注 / 工作笔记，[个人侧](personal-assistant.md)的个人简报 | 与人设无关 | 是 |
 
@@ -60,7 +60,7 @@ legacy / whale_maid : 内置预设[key]                        → 调用方传�
 - `legacy` 也是 JSON 预设，**不透传调用方原文案**；默认模式下气泡说什么由数据文件决定。
 - 自定义模式下某事件留空，回退到的是代码里的兜底文案，**不是**「默认模式」预设那句（两者措辞不同）。设置页文案已照实写；要改成按预设回退是另一个决定。
 - `dialogue_phrases` 是两层：`global` + `agents[agent_key]`（只存差异）。旧式扁平 `{事件: [...]}` 当作 `global`。`Config._normalize_pet_settings` 清洗并删掉空的覆盖。
-- 专属层**只在 `custom` 模式读**，且只对把 `agent_key` 传给 `_dialogue()` 的转述事件生效：`start`、`thinking`、`activity.*`、`done.*`、`agent.attention`、`agent.error`。审批 / 提问 / 失败 / 模型访问失败这些「对你说」的事件，以及 `bridge.*`、`agent.missing`、余额，只走 `global`。
+- 专属层**只在 `custom` 模式读**，且只对把 `agent_key` 传给 `_dialogue()` 的转述事件生效：`start`、`thinking`、`activity.*`、`done.*`、`agent.attention`、`agent.error`。审批 / 提问 / 失败这些「对你说」的事件，以及 `bridge.*`、`agent.missing`，只走 `global`。
 - 同一事件多条时轮换，避免同一个键连续重复。
 - 占位符只能用该事件在 `PARAMETERS` 里声明的字段，越界会原样露出 `{xxx}`。条件字段（`CONDITIONAL_PARAMETERS`）上游没给时自动隐藏。
 - **模板变量的真相在代码里**：`pet/persona_template.py` 的 `VARIABLES` / `PARAMETERS` / `CONDITIONAL_PARAMETERS` / `EVENT_DESCRIPTIONS`。

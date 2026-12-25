@@ -228,7 +228,7 @@ def test_click_expands_card_and_buttons_emit(tmp_path):
     island = _island(tmp_path)
     try:
         island.show()
-        island.set_balance_info("高峰 → 23:00", "余额 ¥12.34")
+        island.set_card_text("Claude Code · 2 工作中", "登录循环 · 工作中")
         island.set_last_message("我吃了三碗饭")
         got = {"toggle": 0, "chat": 0, "settings": 0}
         island.toggle_pet_requested.connect(lambda: got.__setitem__("toggle", 1))
@@ -241,7 +241,7 @@ def test_click_expands_card_and_buttons_emit(tmp_path):
         state = island._debug_state()
         assert state["mode"] == "expanded"
         assert state["card_visible"] is True
-        assert island._card_balance_label.text() == "余额 ¥12.34"
+        assert island._card_headline_label.text() == "Claude Code · 2 工作中"
         assert island._card_message_label.text() == "我吃了三碗饭"
 
         island._card_toggle_btn.click()
@@ -299,7 +299,7 @@ def test_notify_event_starts_animation_only_when_enabled(tmp_path):
         island.deleteLater()
 
 
-def test_bump_and_agent_active(tmp_path):
+def test_bump_squashes_and_settles(tmp_path):
     _qapp()
     island = _island(tmp_path)
     try:
@@ -314,11 +314,6 @@ def test_bump_and_agent_active(tmp_path):
         assert island._kick_x == 0.0 and island._kick_y == 0.0
         assert island._squish == 1.0
 
-        island.set_agent_active(True)  # dsh 开工：弹一下（状态图标只表达 API，不再变蓝）
-        assert island._agent_active is True
-        assert island._debug_state()["animating"] is True
-        island.set_agent_active(False)
-        assert island._agent_active is False
     finally:
         island.hide()
         island.deleteLater()
