@@ -4,8 +4,8 @@
     .venv/Scripts/python.exe tools/mem_report.py p180-base p180-cut1 p480-base p480-cut1
     .venv/Scripts/python.exe tools/mem_report.py --all
 
-口径列取自 run.json（kind/source/seconds/env_extra/overrides），数字列取自
-summary.json（进程内 WS 或 ext_ws.csv 的进程外 WS）。同表并排即可做
+口径列取自 run.json（秒数、环境变量、配置覆盖），数字列取自
+summary.json。同表并排即可做
 「同配置同流程」的 before/after 比对。
 """
 
@@ -29,7 +29,6 @@ def _load(label: str) -> dict | None:
     census = data.get('census') or {}
     return {
         'label': label,
-        'kind': meta.get('kind', 'source'),
         'seconds': meta.get('seconds'),
         'overrides': '; '.join(meta.get('overrides', [])) or '-',
         't15': data.get('ws_t15_mb'),
@@ -60,16 +59,16 @@ def main() -> int:
                         if p.is_dir() and not p.name.startswith('appdata-'))
     rows = [row for row in (_load(label) for label in labels) if row]
     if not rows:
-        print('没有可用产物：先跑 tools/mem_run.py / tools/ext_ws_probe.py')
+        print('没有可用产物：先跑 tools/mem_run.py')
         return 1
 
-    head = ('| label | 口径 | 秒 | 覆盖 | t=15s | 稳态均值 | 稳态峰值 | 总峰值 '
+    head = ('| label | 秒 | 覆盖 | t=15s | 稳态均值 | 稳态峰值 | 总峰值 '
             '| 私有字节 | 子进程 | 线程 | clip | 残留帧 | 残留帧MB | 首帧MB '
             '| QImage MB | QPixmap |')
     print(head)
     print('|' + '---|' * 16)
     for row in rows:
-        print('| {label} | {kind} | {seconds} | {overrides} | {t15} | '
+        print('| {label} | {seconds} | {overrides} | {t15} | '
               '{late_avg} | {late_max} | {peak} | {private} | {children} | {threads} | '
               '{clips} | {qframes} | {qmb} | {first_mb} | {qimage_mb} | {qpixmap_n} |'.format(
                   overrides=row['overrides'],

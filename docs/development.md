@@ -7,7 +7,6 @@
 ```powershell
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
-.venv\Scripts\pip install edge-tts      # 可选：语音报时要出声才需要
 run.bat                                  # 或 .venv\Scripts\python.exe -m pet
 ```
 
@@ -44,8 +43,7 @@ $env:APPDATA = "$env:TEMP\bff-test-appdata"           # 别让测试碰真实配
   设置行最容易撞上它们，而且失败落在别的测试族里。改共享配置的默认值要跑全量：有测试靠旧默认值才不碰真机。
 - **测试不读写真机状态**：Claude Code 的运行清单、hooks 检查、`wsl.exe` 在 `conftest.py` 里默认关掉，要测的用例自己打开并指到
   临时目录。默认值指向真实目录的设置（笔记仓库、个人知识库的克隆）在测试里必须显式指到临时路径。
-- **给灵动岛加对外方法**后，`tests/test_single_process_shared.py` 里手写的假岛要补同名空方法；菜单测试的宿主替身对任何属性
-  都回一个返回 `None` 的函数，新的菜单建造器要把回调的返回值按空清单处理。
+- 菜单测试的宿主替身对任何属性都回一个返回 `None` 的函数，新的菜单建造器要把回调的返回值按空清单处理。
 - **断言样式令牌要明暗都认**：全量里前面的用例可能把调色板留成深色，只认浅色的断言单跑绿、全量红。
 - **同批并行的 PR 各自开新测试文件**：都往同一个文件末尾追加，合并时 git 会把两段交错拼坏。
 - **无界面平台没有中文字体**，截图里文字是方块，只能核布局和配色。看字用 `QT_QPA_PLATFORM=windows`；要给人看的卡片截图用
