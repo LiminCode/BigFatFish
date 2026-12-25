@@ -40,7 +40,8 @@ class FishMixin:
         cy = bounds.top() + ry * bounds.height()
         off_x = body.x() - sprite.rect().x()
         off_y = body.y() - sprite.rect().y()
-        return QPointF(cx - bw / 2 - off_x, cy - bh / 2 - off_y)
+        # 去掉浮点尾巴：763.9999… 画的时候会截成 763，存一次、恢复一次就挪了一个像素
+        return QPointF(round(cx - bw / 2 - off_x, 3), round(cy - bh / 2 - off_y, 3))
 
     def _sprite_geometry(self, sprite, bounds: QRect) -> dict | None:
         """sprite 当前几何 → rx/ry/facing/scale（save_position 的共用算式）。

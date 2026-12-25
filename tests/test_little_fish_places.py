@@ -159,6 +159,19 @@ def test_a_new_fish_does_not_take_the_place_of_one_that_is_still_on_its_way(boot
     assert not stranger.body_rect().intersects(back.body_rect())
 
 
+def test_saving_and_restoring_does_not_shift_a_fish_by_a_pixel(boot):
+    """比例换回坐标时差一点点（763.9999…）会被截成少一个像素：每次启动都存一次，就是每次都可能挪。"""
+    shell, _controller = boot()
+    fish = shell.sprite
+    for step in range(600):
+        fish.set_pos(QPointF(100 + step, 50 + step))
+        before = fish.body_rect().topLeft()
+        place = shell._sprite_geometry(fish, shell._bounds)
+        fish.set_pos(QPointF(0, 0))
+        fish.set_pos(shell._pos_from_ratios(place["rx"], place["ry"]))
+        assert fish.body_rect().topLeft() == before, step
+
+
 # ---------------------------------------------------------------- 那份文件
 
 def _place(rx=0.5, ry=0.5, **extra):
