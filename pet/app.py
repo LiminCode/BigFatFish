@@ -2904,6 +2904,8 @@ def main(argv: list[str] | None = None, enable_chat: bool = True) -> int:
         if stale_removed:
             logging.info("已清理 %d 个指向不存在路径的开机自启项", stale_removed)
 
+        from .context_menus.menu_styles.common import install_responsive_menu_style
+        install_responsive_menu_style(app)
         controller = AppShell(app, config, enable_chat=enable_chat, overlay_gate=overlay_gate)
         try:
             controller.start()

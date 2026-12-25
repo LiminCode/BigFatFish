@@ -296,6 +296,7 @@ def test_main_releases_gate_when_startup_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(app_mod, "_default_base", lambda: tmp_path)
     monkeypatch.setattr(app_mod, "QApplication", _FakeQApplication)
     monkeypatch.setattr("pet.app_identity.apply_app_icon", lambda _app: None)   # 画图标要真 QApplication，没有就直接崩进程
+    monkeypatch.setattr("pet.context_menus.menu_styles.common.install_responsive_menu_style", lambda _app: None)
     # 隔离真实用户配置目录与日志（Config/_setup_logging 不走 _default_base）
     monkeypatch.setattr(app_mod, "Config", lambda *a, **k: RealConfig(base=tmp_path))
     monkeypatch.setattr(app_mod, "_setup_logging", lambda _config: None)

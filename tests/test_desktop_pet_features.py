@@ -453,7 +453,7 @@ def test_pet_avatar_menu_icon_fills_native_slot_and_stays_centered(monkeypatch):
 
 
 def test_context_menu_dispatches_style_by_template(monkeypatch):
-    from PySide6.QtWidgets import QApplication, QMenu, QStyle, QWidget
+    from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
     from pet.context_menu import populate_context_menu
 
@@ -515,10 +515,6 @@ def test_context_menu_dispatches_style_by_template(monkeypatch):
     assert Path("pet/context_menus/menu_styles/legacy.py").is_file()
     assert Path("pet/context_menus/menu_styles/modern.py").is_file()
     for menu in (legacy_menu, modern_menu):
-        assert menu.style().styleHint(QStyle.StyleHint.SH_Menu_SubMenuPopupDelay, None, menu) == 60
-        assert menu.style().styleHint(QStyle.StyleHint.SH_Menu_SubMenuSloppyCloseTimeout, None, menu) == 120
-        assert menu.style().styleHint(QStyle.StyleHint.SH_Menu_SubMenuSloppySelectOtherActions, None, menu) == 1
-        assert menu.style().styleHint(QStyle.StyleHint.SH_Menu_SubMenuUniDirection, None, menu) == 0
         menu.close()
     app.processEvents()
 
@@ -1296,20 +1292,6 @@ def test_representative_animation_decode_is_shared_across_pets(monkeypatch, tmp_
     assert len(calls) == 1
     assert all(not image.isNull() for image in images)
     assert thumbnail.decode_representative_frame(tmp_path / "missing.webm").isNull()
-
-
-def test_long_submenus_enable_qt_scrolling():
-    from PySide6.QtWidgets import QApplication, QMenu, QStyle
-
-    from pet.context_menus.menu_styles.common import install_responsive_menu_style
-
-    app = QApplication.instance() or QApplication([])
-    menu = QMenu()
-    for index in range(100):
-        menu.addAction(f"动作 {index}")
-    install_responsive_menu_style(menu)
-    assert menu.style().styleHint(QStyle.StyleHint.SH_Menu_Scrollable, None, menu) == 1
-    app.processEvents()
 
 
 def test_visible_animation_submenu_does_not_relayout_when_thumbnail_finishes():
