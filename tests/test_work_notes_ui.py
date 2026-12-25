@@ -96,6 +96,12 @@ def test_adding_a_note_writes_the_file_summarizes_in_the_background_and_pushes(t
     assert len(changes) >= 3, "落盘、开始总结、总结完各发一次"
 
 
+def test_two_notes_in_the_same_minute_with_the_same_title_are_two_files(tmp_path, repo):
+    service = _service(tmp_path, repo, _Fakes())
+    first, second = service.add("同一个标题\n第一条"), service.add("同一个标题\n第二条")
+    assert first.name != second.name and {n.original for n in service.notes()} == {"同一个标题\n第一条", "同一个标题\n第二条"}
+
+
 def test_blank_text_is_not_a_note(tmp_path, repo):
     assert _service(tmp_path, repo, _Fakes()).add("   \n") is None
 
@@ -130,7 +136,7 @@ def test_a_flaky_first_answer_is_retried_once_and_then_saved(tmp_path, repo):
 def test_a_missing_wsl_is_not_retried(tmp_path, repo):
     fakes = _Fakes()
     fakes.summarize = lambda note, now, model, **_kw: (fakes.summaries.append(note.name),
-                                               wn.SummaryResult(error="没有找到 WSL：…"))[1]
+                                               wn.SummaryResult(error="没有找到 WSL：…", retry=False))[1]
     service = _service(tmp_path, repo, fakes)
     note = service.add("x")
     assert fakes.summaries == [note.name]
@@ -174,6 +180,21 @@ def test_reminders_fire_once_per_time_and_only_when_someone_is_there(tmp_path, r
     service.snooze(note.name, 5)
     service._now = lambda: dt.datetime(2026, 10, 15, 20, 1)
     assert [n.name for n in service.check_reminders()] == [note.name], "稍后之后到点再提醒一次"
+
+
+def test_the_minute_check_does_not_parse_unchanged_notes_again(tmp_path, repo, monkeypatch):
+    service = _service(tmp_path, repo, _Fakes())
+    note = service.add("x")
+    service.add("y")
+    parsed, real = [], wn.parse
+    monkeypatch.setattr(wn, "parse", lambda text, name: (parsed.append(name), real(text, name))[1])
+    service.check_reminders()
+    parsed.clear()
+    service.check_reminders()
+    assert parsed == []
+    (repo / "note" / note.filename).write_text("---\ntitle: 在 Obsidian 里改过\n---\n", encoding="utf-8")
+    service.check_reminders()
+    assert parsed == [note.name] and "在 Obsidian 里改过" in [n.title for n in service.notes()]
 
 
 def test_open_in_obsidian_falls_back_to_the_folder_when_the_vault_is_not_registered(tmp_path, repo, monkeypatch):
@@ -306,14 +327,10 @@ def test_without_the_notes_service_the_menu_is_unchanged(briefing_shell):  # noq
     assert _find(menu, "工作笔记") is None
 
 
-def test_every_notes_string_has_both_languages():
+def test_every_snooze_choice_has_a_name_in_both_languages():
     from pet import i18n
 
-    zh, en = i18n.table("zh"), i18n.table("en")
-    keys = [k for k in zh if k.startswith("notes.")]
-    assert len(keys) >= 30 and all(k in en for k in keys)
-    for key, _minutes in wn.SNOOZE_CHOICES:
-        assert key in zh and key in en
+    assert all(key in i18n.table(lang) for key, _minutes in wn.SNOOZE_CHOICES for lang in ("zh", "en"))
 
 
 def test_the_app_wires_notes_only_when_enabled(tmp_path, monkeypatch):

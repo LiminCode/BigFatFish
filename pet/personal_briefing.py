@@ -11,20 +11,18 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
-import os
 import time
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from . import state_file
 from . import work_briefing as wb
 from .i18n import t
 
 STATE_FILE = "personal-briefing.json"
 MAX_TOOL_ROUNDS = 12
 TIMEOUT_S = 300.0
-FALLBACK_SUMMARY = "今天的个人简报好了。"
 _SYSTEM_NOTE = (
     "## 个人知识库\n"
     "用户的个人知识库 AI-Base 的本地克隆就在这三个工具后面（刚拉取过，是最新的）。"
@@ -61,10 +59,6 @@ User 目录下的 Meal Log（饮食记录）当前这一周：已记录的天数
 
 @dataclass
 class PersonalBriefing(wb.Briefing):
-    model: str = ""
-    effort: str = ""
-    tokens_in: int = 0
-    tokens_out: int = 0
     files_read: list[str] = field(default_factory=list)
     pull_note: str = ""          # git pull 没成功时的原因（简报仍基于本地副本生成）
 
@@ -91,8 +85,8 @@ def parse_text(text: str) -> tuple[str, str]:
     head = first.strip().lstrip("#* ").strip()
     for mark in ("概要：", "概要:", "Summary:", "summary:"):
         if head.startswith(mark):
-            return head[len(mark):].strip().strip("*").strip() or FALLBACK_SUMMARY, rest.strip()
-    return FALLBACK_SUMMARY, stripped
+            return head[len(mark):].strip().strip("*").strip() or t("personal.briefing.fallback_summary"), rest.strip()
+    return t("personal.briefing.fallback_summary"), stripped
 
 
 def is_due(settings: dict, state: dict, now: dt.datetime) -> bool:
@@ -157,49 +151,30 @@ def generate(now: dt.datetime, settings: dict, provider, *, pull_note: str = "",
     briefing.tokens_in = int(getattr(result, "input_tokens", 0) or 0)
     briefing.tokens_out = int(getattr(result, "output_tokens", 0) or 0)
     briefing.turns = int(getattr(result, "rounds", 0) or 0)
+    if getattr(result, "stop_reason", "") == "max_tokens":
+        return briefing.fail(t("personal.error.cut_off"))
     if not markdown and not summary:
         return briefing.fail(t("personal.error.empty"))
-    briefing.ok, briefing.summary, briefing.markdown = True, summary or FALLBACK_SUMMARY, markdown or summary
+    briefing.ok, briefing.summary, briefing.markdown = True, summary, markdown or summary
     return briefing
 
 
 # ---------------------------------------------------------------- 落盘（只留最近一份）
 
 def load_state(config_dir: Path | str) -> dict:
-    try:
-        state = json.loads((Path(config_dir) / STATE_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return state if isinstance(state, dict) else {}
+    return state_file.load(Path(config_dir) / STATE_FILE)
 
 
-def _save_state(config_dir: Path | str, state: dict) -> None:
-    path = Path(config_dir) / STATE_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
-
-
-def record(config_dir: Path | str, briefing: PersonalBriefing, now: dt.datetime) -> dict:
+def record(config_dir: Path | str, briefing: PersonalBriefing, started: dt.datetime) -> dict:
+    """记下 ``started`` 那时开始的这次尝试；成功的那份替换掉上一份。"""
     state = load_state(config_dir)
-    today = now.date().isoformat()
-    attempts = int(state.get("attempts") or 0) + 1 if state.get("attempt_date") == today else 1
-    state.update(attempt_date=today, attempts=attempts, last_attempt=now.timestamp(),
-                 error="" if briefing.ok else briefing.error)
+    state_file.note_attempt(state, started, "" if briefing.ok else briefing.error)
     if briefing.ok:
-        state.update(done_date=today, briefing=asdict(briefing))
-    _save_state(config_dir, state)
+        state.update(done_date=state["attempt_date"], briefing=asdict(briefing))
+    state_file.save(Path(config_dir) / STATE_FILE, state)
     return state
 
 
 def latest(config_dir: Path | str) -> PersonalBriefing | None:
     raw = load_state(config_dir).get("briefing")
-    if not isinstance(raw, dict) or not raw.get("markdown"):
-        return None
-    known = {item.name for item in fields(PersonalBriefing)}
-    try:
-        return PersonalBriefing(**{key: value for key, value in raw.items() if key in known})
-    except (TypeError, ValueError):
-        return None
-
+    return state_file.rebuild(PersonalBriefing, raw) if isinstance(raw, dict) and raw.get("markdown") else None

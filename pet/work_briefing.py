@@ -23,13 +23,13 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import os
 import re
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
 from . import claude_hooks
+from . import state_file
 from .i18n import t
 
 CONFIG_KEY = "work_briefing"
@@ -59,8 +59,6 @@ _TOOL_RE = re.compile(r"mcp__[A-Za-z0-9_.-]+\*?")
 _WEEKDAYS = "一二三四五六日"
 _PR_FIELDS = "repository,number,title,updatedAt,isDraft,url"
 
-# 同一个服务既可能是 claude.ai 连接器，也可能是插件带来的，工具名前缀不同；两种都放行，
-# 不存在的名字写在放行名单里没有任何效果。
 #: 来源 → 放行的只读工具（前缀组, 工具名组）。同一个服务既可能是 claude.ai 连接器，也可能是插件带来的，
 #: 工具名前缀不同；两种都放行，不存在的名字写在放行名单里没有任何效果。
 _SLACK_PREFIXES = ("mcp__claude_ai_Slack__", "mcp__plugin_slack_slack__")
@@ -232,13 +230,13 @@ WslRunner = Callable[..., "tuple[int, str]"]
 
 # ---------------------------------------------------------------- 配置
 
-def normalize_time(value) -> str:
-    """``7:05`` / ``9`` → ``HH:MM``；不是一个时刻就退回默认。"""
+def normalize_time(value, default: str = DEFAULT_TIME) -> str:
+    """``7:05`` / ``9`` → ``HH:MM``；不是一个时刻就退回 ``default``。"""
     match = _TIME_RE.fullmatch(str(value if value is not None else ""))
     if not match:
-        return DEFAULT_TIME
+        return default
     hour, minute = int(match.group(1)), int(match.group(2) or 0)
-    return f"{hour:02d}:{minute:02d}" if hour < 24 and minute < 60 else DEFAULT_TIME
+    return f"{hour:02d}:{minute:02d}" if hour < 24 and minute < 60 else default
 
 
 def normalize_model(value) -> str:
@@ -320,7 +318,7 @@ def is_due(settings: dict, state: dict, now: dt.datetime) -> bool:
     if state.get("attempt_date") == today:
         if int(state.get("attempts") or 0) >= MAX_ATTEMPTS_PER_DAY:
             return False
-        if now.timestamp() - float(state.get("last_attempt") or 0.0) < RETRY_AFTER_S:
+        if not state_file.waited(state, now, RETRY_AFTER_S):
             return False
     return True
 
@@ -733,36 +731,21 @@ def generate(now: dt.datetime, model: str, *, sources: dict | None = None, run: 
 # ---------------------------------------------------------------- 落盘（只留最近一份）
 
 def load_state(config_dir: Path | str) -> dict:
-    try:
-        state = json.loads((Path(config_dir) / STATE_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return state if isinstance(state, dict) else {}
+    return state_file.load(Path(config_dir) / STATE_FILE)
 
 
-def _save_state(config_dir: Path | str, state: dict) -> None:
-    path = Path(config_dir) / STATE_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
-
-
-def record(config_dir: Path | str, briefing: Briefing, now: dt.datetime) -> dict:
-    """记下这次尝试。成功的那份替换掉上一份；失败只记次数和原因，上一份还留着看。"""
+def record(config_dir: Path | str, briefing: Briefing, started: dt.datetime) -> dict:
+    """记下 ``started`` 那时开始的这次尝试。成功的那份替换掉上一份；失败只记次数和原因，上一份还留着看。"""
     state = load_state(config_dir)
-    today = now.date().isoformat()
-    attempts = int(state.get("attempts") or 0) + 1 if state.get("attempt_date") == today else 1
-    state.update(attempt_date=today, attempts=attempts, last_attempt=now.timestamp(),
-                 error="" if briefing.ok else briefing.error)
+    state_file.note_attempt(state, started, "" if briefing.ok else briefing.error)
     # 运行记录单独存一份，每次尝试都换（失败的也留：失败时最想看的就是它）；简报本体里不再带，免得存两遍
     body = {key: value for key, value in asdict(briefing).items() if key != "trace"}
     if briefing.trace:
-        state["trace"] = {**briefing.trace, "at": now.isoformat(timespec="seconds"), "ok": briefing.ok,
+        state["trace"] = {**briefing.trace, "at": started.isoformat(timespec="seconds"), "ok": briefing.ok,
                           "turns": briefing.turns, "seconds": briefing.seconds}
     if briefing.ok:
-        state.update(done_date=today, briefing=body)
-    _save_state(config_dir, state)
+        state.update(done_date=state["attempt_date"], briefing=body)
+    state_file.save(Path(config_dir) / STATE_FILE, state)
     return state
 
 
@@ -774,10 +757,4 @@ def last_trace(config_dir: Path | str) -> dict:
 
 def latest(config_dir: Path | str) -> Briefing | None:
     raw = load_state(config_dir).get("briefing")
-    if not isinstance(raw, dict) or not raw.get("markdown"):
-        return None
-    known = {item.name for item in fields(Briefing)}
-    try:
-        return Briefing(**{key: value for key, value in raw.items() if key in known})
-    except (TypeError, ValueError):
-        return None
+    return state_file.rebuild(Briefing, raw) if isinstance(raw, dict) and raw.get("markdown") else None

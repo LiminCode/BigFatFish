@@ -63,12 +63,15 @@ class ShuffleStore:
         for key, deck in decks.items():
             if not isinstance(deck, dict):
                 continue
-            self._decks[str(key)] = {
-                "queue": [str(x) for x in deck.get("queue") or [] if isinstance(x, str)],
-                "seen": [str(x) for x in deck.get("seen") or [] if isinstance(x, str)],
-                "last": deck.get("last") if isinstance(deck.get("last"), str) else None,
-                "used": float(deck.get("used") or 0.0),
-            }
+            try:
+                self._decks[str(key)] = {
+                    "queue": [str(x) for x in deck.get("queue") or [] if isinstance(x, str)],
+                    "seen": [str(x) for x in deck.get("seen") or [] if isinstance(x, str)],
+                    "last": deck.get("last") if isinstance(deck.get("last"), str) else None,
+                    "used": float(deck.get("used") or 0.0),
+                }
+            except (TypeError, ValueError):   # 类型不对的那副牌当没存过
+                continue
 
     def detach(self) -> None:
         """此后不再落盘（内存里的进度保留）。"""

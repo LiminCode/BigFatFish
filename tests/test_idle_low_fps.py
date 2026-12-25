@@ -161,7 +161,6 @@ class TestWebMClipFrameContract:
         clip._h = 2
         try:
             clip._first_image = QImage(2, 2, QImage.Format.Format_RGBA8888)
-            clip._first_frame_done.set()
             clip._process_frame((bytes(16), 7))
             assert clip.currentFrameNumber() == 7
             clip.jumpToFrame(0)

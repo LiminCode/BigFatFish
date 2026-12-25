@@ -111,6 +111,16 @@ def test_probing_the_work_tree_finds_the_newest_edit_and_changes_with_it(world):
     assert vs.probe(world.mine).changes.deletions == 1, "删掉的文件没有修改时间可看，不能因此读不出来"
 
 
+def test_an_edit_inside_a_new_folder_is_seen_by_the_probe(world):  # noqa: F811
+    for index in range(3):
+        _write(world.mine, f"New/{index}.md", "x\n")
+    os.utime(world.mine / "New", (1000, 1000))
+    before = vs.probe(world.mine)
+    os.utime(world.mine / "New" / "1.md", (5_000_000_000, 5_000_000_000))
+    after = vs.probe(world.mine)
+    assert before.changes.files == 3 and after.newest_edit == 5_000_000_000 and after.fingerprint != before.fingerprint
+
+
 def test_a_deletion_on_its_own_still_has_a_time_so_it_is_noticed_after_the_pause(world):  # noqa: F811
     """实机上见过：只删了一篇笔记，停笔那条路一直不触发（没有文件可看修改时间），要等到下一个钟点。"""
     before = time.time()
@@ -227,6 +237,28 @@ def test_a_long_gap_between_two_ticks_is_a_wake_up(tmp_path):
     assert h.tick() is False
     assert h.tick(8 * 60) is True and h.syncer.calls == [("auto", "wake")], "睡了八小时：醒来补一次"
     assert h.tick() is False and h.tick() is False
+
+
+def test_a_run_longer_than_the_gap_is_not_taken_for_a_sleep(tmp_path):
+    pending = []
+    h = _Harness(tmp_path, enabled=True, last_run=T0 - 2 * HOUR)
+    h.service._spawn = pending.append
+    assert h.tick() is True and [h.tick() for _ in range(8)] == [False] * 8
+    pending.pop()()
+    assert h.finished == [("noop", "startup")] and h.tick() is False and h.syncer.calls == [("auto", "startup")]
+
+
+@pytest.mark.parametrize("outcome", [vs.Outcome("failed", error="could not resolve host"), vs.Outcome("busy")])
+def test_a_wake_up_run_that_did_not_get_through_is_tried_again_in_a_few_minutes(tmp_path, outcome):
+    h = _Harness(tmp_path, enabled=True, last_run=T0 - 60)
+    h.tick()
+    h.syncer.outcome = outcome
+    assert h.tick(8 * 60) is True and h.syncer.calls == [("auto", "wake")]
+    assert [h.tick() for _ in range(5)] == [False] * 4 + [True] and h.syncer.calls[-1] == ("auto", "schedule")
+    h.syncer.outcome = vs.Outcome("failed", error="could not resolve host")
+    h.tick(1)
+    if outcome.state == "failed":
+        assert [h.tick() for _ in range(20)] == [False] * 20, "还没连上：之后按周期走"
 
 
 def test_the_service_syncs_edits_once_the_user_has_stopped_and_does_not_retry_them_every_minute(tmp_path):

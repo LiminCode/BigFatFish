@@ -299,3 +299,29 @@ def test_idle_trim_timer_restarts_on_resume_warm_for_peer_library(
             lib2.shutdown()
     finally:
         lib1.shutdown()
+
+
+def test_idle_trim_runs_with_prewarm_off(tmp_path, monkeypatch):
+    """省电模式（预热关）下池级回收照跑：它管的是内存，不是预热。"""
+    lib = _make_lib(tmp_path, monkeypatch)
+    try:
+        lib.set_prewarm_enabled(False)
+        lib.schedule_low_priority_warm()
+        assert lib._idle_trim_timer.isActive()
+        assert not lib._low_warm_timer.isActive(), '预热仍然是关的'
+
+        lib.pause_warm()                       # 隐藏
+        assert not lib._idle_trim_timer.isActive()
+        lib.resume_warm()                      # 恢复显示
+        assert lib._idle_trim_timer.isActive()
+
+        lib.set_prewarm_enabled(True)
+        lib.set_prewarm_enabled(False)         # 运行中打开省电模式
+        assert lib._idle_trim_timer.isActive()
+
+        lib.pause_warm()
+        lib.set_prewarm_enabled(True, visible=False)
+        lib.set_prewarm_enabled(False, visible=False)
+        assert not lib._idle_trim_timer.isActive(), '隐藏期间不因为改设置而开表'
+    finally:
+        lib.shutdown()

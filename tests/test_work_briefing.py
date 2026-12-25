@@ -314,6 +314,30 @@ def test_a_failure_is_recorded_so_the_next_check_waits(tmp_path):
     assert service.check() is False, "刚失败过，隔一阵再试"
 
 
+def test_a_state_file_that_cannot_be_written_does_not_start_a_paid_run_every_minute(tmp_path):
+    service, made, _finished = _service(tmp_path)
+    home = service._config.dir
+    (home / wb.STATE_FILE).mkdir(parents=True)                     # 同名的文件夹占着：写不进去
+    assert service.check() is True
+    app.processEvents()
+    assert service.check() is False and len(made) == 1 and service.latest() is not None
+    (home / wb.STATE_FILE).rmdir()
+    wb.record(home, wb.Briefing(error="x"), TUESDAY_10)
+    assert wb.load_state(home)["done_date"] == "2026-10-12" and (home / wb.STATE_FILE).is_file(), "能写了：连内存里那份一起落盘"
+
+
+def test_a_run_that_ends_after_midnight_belongs_to_the_day_it_started(tmp_path):
+    service, _made, _finished = _service(tmp_path)
+    clock = [MONDAY_10.replace(hour=23, minute=58)]
+    service._now = lambda: clock[0]
+    generate = service._generate
+    service._generate = lambda *a, **k: (clock.__setitem__(0, TUESDAY_10.replace(hour=0, minute=1)), generate(*a, **k))[1]
+    service.generate_now()
+    app.processEvents()
+    clock[0] = TUESDAY_10
+    assert wb.load_state(service._config.dir)["done_date"] == "2026-10-12" and service.check() is True, "第二天早上那份照做"
+
+
 def test_only_one_generation_at_a_time(tmp_path):
     config = Config(tmp_path)
     pending = []

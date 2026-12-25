@@ -851,9 +851,7 @@ class BehaviorController:
     def _make_predictor(self, sprite) -> PredictivePrewarm:
         """每 sprite 一个 PredictivePrewarm（roll/warm 闭包绑定该 sprite 的库）。
 
-        should_predict 恒 True：帧序列时代预热 ~2.5ms 一帧，webm 路径的
-        warm_first_frame 本就是旧架构的预热入口；预测掷骰只掷一次、产物
-        照存（盲审 P1-1：否则稳态分布漂离 30/10/40/20）。
+        预测掷骰只掷一次、产物照存（盲审 P1-1：否则稳态分布漂离 30/10/40/20）。
         """
         def _roll(exclude):
             cats = self._categories(sprite.library)
@@ -874,8 +872,7 @@ class BehaviorController:
             except Exception:
                 pass  # 预热失败静默（播放时按需同步解码，语义同旧路径）
 
-        return PredictivePrewarm(roll=_roll, warm=_warm,
-                                 should_predict=lambda name: True)
+        return PredictivePrewarm(roll=_roll, warm=_warm)
 
     def _maybe_predict(self, sprite, st: _SpriteState) -> None:
         """墙钟适配的预测触发（语义 = PredictivePrewarm.on_frame 的

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import QApplication
 from . import slack_watch as sw
 from . import work_notes as wn
 from .i18n import t
+from .parsed_folder import ParsedFolder
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +79,7 @@ class WorkNotesService(QObject):
         self._open = opener or _open_target
         self._generation = 0
         self._busy: set[str] = set()
+        self._cache = ParsedFolder()
         self._git_lock = _GIT_LOCK
         self._last_error = ""
         self._timer = QTimer(self)
@@ -104,7 +106,7 @@ class WorkNotesService(QObject):
         return (Path(self.settings()["repo_dir"]) / ".git").exists()
 
     def notes(self) -> list[wn.Note]:
-        return wn.load_all(self.notes_dir())
+        return wn.load_all(self.notes_dir(), self._cache)
 
     def note(self, name: str) -> wn.Note | None:
         return wn.load(self.notes_dir(), name)
@@ -121,9 +123,10 @@ class WorkNotesService(QObject):
         """记一条：立刻落盘，然后后台总结。空的不记。"""
         if not str(text or "").strip():
             return None
-        note = wn.new_note(text, self._now())
+        folder, note = self.notes_dir(), wn.new_note(text, self._now())
+        note = note.replace(name=wn.unique_name(folder, note.name))
         try:
-            wn.save(self.notes_dir(), note)
+            wn.save(folder, note)
         except OSError as exc:
             self._last_error = t("notes.sync.write_failed", error=exc.strerror or exc)
             log.warning("工作笔记：写文件失败", exc_info=True)
@@ -136,18 +139,20 @@ class WorkNotesService(QObject):
         return note
 
     def add_slack_items(self, items: list[dict]) -> list[wn.Note]:
-        """Slack 关注查到的新条目各存一条（不让 Claude 再读一遍），一起推一次；同一条链接 / 同一键已经存过的跳过。
-        返回这次新存的那些。"""
-        existing = self.notes()
-        seen_links = {link for note in existing for link in note.links}
-        seen_keys = {f"{note.original.splitlines()[0]}" for note in existing if note.original}
-        folder, now, made = self.notes_dir(), self._now(), []
+        """Slack 关注查到的新条目各存一条（不让 Claude 再读一遍），一起推一次；同一条链接 / 同一键已经存过的不再存。
+        返回这几条各自的笔记（新存的，或以前存过的那份）。"""
+        def key(note: wn.Note) -> str:
+            return note.links[0] if note.links else note.original.partition("\n")[0]
+
+        known = {key: note for note in reversed(self.notes()) for key in (*note.links, note.original.partition("\n")[0])}
+        folder, now, made, found = self.notes_dir(), self._now(), [], {}
         for item in items:
             if not isinstance(item, dict) or not str(item.get("title") or "").strip():
                 continue
             note = wn.note_from_slack_item(item, now)
-            head = note.original.splitlines()[0] if note.original else ""
-            if (note.links and note.links[0] in seen_links) or (not note.links and head in seen_keys):
+            if key(note) in known:
+                stored = known[key(note)]
+                found[stored.name] = stored
                 continue
             note = note.replace(name=wn.unique_name(folder, note.name))
             try:
@@ -156,14 +161,13 @@ class WorkNotesService(QObject):
                 self._last_error = t("notes.sync.write_failed", error=exc.strerror or exc)
                 log.warning("Slack 关注：写存档文件失败", exc_info=True)
                 break
-            seen_links.update(note.links)
-            seen_keys.add(head)
+            known[key(note)] = found[note.name] = note
             made.append(note)
         if made or self._last_error:
             self.changed.emit()
         if made:
             self._start_sync(f"{self._label}: {len(made)} 条")
-        return made
+        return list(found.values())
 
     def resummarize(self, name: str) -> bool:
         note = self.note(name)
@@ -178,7 +182,14 @@ class WorkNotesService(QObject):
     def snooze(self, name: str, minutes: int) -> wn.Note | None:
         return self._update(name, lambda note: wn.snooze(note, minutes, self._now()), f"{self._label}: 稍后再提醒")
 
+    def snooze_many(self, names: list[str], minutes: int) -> None:
+        """一批一起「稍后」：各写各的文件，只推一次。"""
+        done = [self._update(name, lambda note: wn.snooze(note, minutes, self._now()), "") for name in names]
+        if any(done):
+            self._start_sync(f"{self._label}: 稍后再提醒")
+
     def _update(self, name: str, change: Callable[[wn.Note], wn.Note], message: str) -> wn.Note | None:
+        """改一条并写回；``message`` 空 = 先不推。"""
         note = self.note(name)
         if note is None:
             return None
@@ -190,7 +201,8 @@ class WorkNotesService(QObject):
             self.changed.emit()
             return None
         self.changed.emit()
-        self._start_sync(message)
+        if message:
+            self._start_sync(message)
         return updated
 
     def delete(self, name: str) -> wn.Note | None:
@@ -201,7 +213,7 @@ class WorkNotesService(QObject):
         try:
             (self.notes_dir() / note.filename).unlink()
         except OSError as exc:
-            self._last_error = f"删不掉笔记文件：{exc.strerror or exc}"
+            self._last_error = t("notes.sync.delete_failed", error=exc.strerror or exc)
             self.changed.emit()
             return None
         self._busy.discard(name)
@@ -265,10 +277,10 @@ class WorkNotesService(QObject):
         self._busy.discard(name)
         note = self.note(name)
         if note is None:
-            self.summarized.emit(name, False, "笔记文件不见了")
+            self.summarized.emit(name, False, t("notes.sync.file_gone"))
             self.changed.emit()
             return
-        if not result.ok and attempt < self.RETRIES and "WSL" not in result.error:
+        if not result.ok and attempt < self.RETRIES and result.retry:
             log.info("工作笔记：总结失败（第 %d 次），再试一次", attempt + 1)
             self._start_summary(note, attempt=attempt + 1)
             return

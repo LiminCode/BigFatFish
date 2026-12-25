@@ -65,28 +65,38 @@ def store_fun_asset(value, default: Path | str) -> str:
         return str(path)
 
 
-def _readable_image_paths(directory: Path) -> list[Path]:
-    if not directory.is_dir():
-        return []
+def _image_files(directory: Path) -> list[Path]:
+    """目录里后缀像图片的文件（只列名字，不打开）。"""
     supported = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
     try:
-        return sorted(
-            path for path in directory.iterdir()
-            if path.is_file()
-            and path.suffix.lower() in supported
-            and QImageReader(str(path)).canRead()
-        )
+        return sorted(path for path in directory.iterdir()
+                      if path.suffix.lower() in supported and path.is_file())
     except OSError:
         return []
+
+
+def _is_readable(path: Path) -> bool:
+    return QImageReader(str(path)).canRead()
 
 
 def popup_image_paths(directory: str | Path | None = None) -> list[Path]:
     fallback = oijingjing_image_path().parent
     requested = resolve_fun_asset(directory, fallback)
-    paths = _readable_image_paths(requested)
-    if paths or requested == fallback:
-        return paths
-    return _readable_image_paths(fallback)
+    return _image_files(requested) or _image_files(fallback)
+
+
+def _draw_image(directory: str | Path | None) -> Path | None:
+    """洗牌式抽一张能读的图：目录里的图全部出过一轮才重复（见 shuffle_bag）。
+
+    只打开抽中的那一张；读不了就换下一张，整个目录都读不了则改抽内置的图。
+    """
+    for paths in (popup_image_paths(directory), popup_image_paths()):
+        while paths:
+            picked = shuffle_bag.draw(shuffle_bag.POPUP, paths)
+            if _is_readable(picked):
+                return picked
+            paths.remove(picked)
+    return None
 
 
 class OjingjingWindow(QWidget):
@@ -228,14 +238,13 @@ class OjingjingWindowManager:
 
     def open_window(self, *, show: bool = True, config: dict | None = None) -> OjingjingWindow:
         config = dict(config or {})
-        paths = popup_image_paths(config.get("image_dir"))
-        if not paths:
+        image = _draw_image(config.get("image_dir"))
+        if image is None:
             raise FileNotFoundError(t("fun_image.ui.no_readable_easter_egg_image", parent=oijingjing_image_path().parent))
         if show:
             self.restore_all()
-        # 洗牌式：目录里的图全部出过一轮才重复（见 shuffle_bag）
         window = OjingjingWindow(
-            shuffle_bag.draw(shuffle_bag.POPUP, paths), self.close_all, self._forget,
+            image, self.close_all, self._forget,
             title=str(config.get("title") or "厉害了我的鲸"),
         )
         offset = (len(self.windows) % 7) * 24

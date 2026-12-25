@@ -82,13 +82,13 @@ def test_clean_drops_garbage_and_clamps():
     assert items[1]["date"] == ""
 
 
-def test_clean_dedupes_ids_and_caps_limit():
+def test_clean_dedupes_ids_and_keeps_every_item():
     raw = [
         {"title": f"t{i}", "kind": "daily", "time": "10:00", "id": "same"}
         for i in range(TODO_ITEMS_LIMIT + 5)
     ]
     items = clean_todo_items(raw)
-    assert len(items) == TODO_ITEMS_LIMIT
+    assert [item["title"] for item in items] == [f"t{i}" for i in range(TODO_ITEMS_LIMIT + 5)]
     ids = [item["id"] for item in items]
     assert len(set(ids)) == len(ids)
 
@@ -294,8 +294,52 @@ def test_store_roundtrip(tmp_path):
 def test_store_missing_and_corrupt(tmp_path):
     store = TodoStore(todo_items_path(tmp_path))
     assert store.load() == []
-    store.path.write_text("{not json", encoding="utf-8")
-    assert store.load() == []
+    for damaged in ("{not json", "[]"):
+        store.path.write_text(damaged, encoding="utf-8")
+        assert store.load() == []
+        assert store.set_aside.read_text(encoding="utf-8") == damaged and not store.path.exists(), "坏了的改名留着"
+        store.set_aside.unlink()
+
+
+def test_a_file_that_cannot_be_read_is_never_overwritten(tmp_path):
+    """文件在但读不到（这里拿同名文件夹代替被占用）：不写、手上的条目不丢，读得到了就用它里面的。"""
+    _qapp()
+    app = _FakeApp(tmp_path)
+    path = todo_items_path(app.config.dir)
+    path.mkdir(parents=True)
+    service = TodoReminderService(app)
+    service.apply_config()
+    assert service.set_items([new_todo_item("新的", "daily", "10:00")]) is False
+    assert str(path) in service.save_error and path.is_dir()
+    path.rmdir()
+    TodoStore(path).save([new_todo_item("原来的", "daily", "10:00")])
+    service._on_tick(now=datetime(2026, 9, 4, 9, 0))
+    assert [item["title"] for item in service.items()] == ["原来的"]
+    assert service.set_items([*service.items(), new_todo_item("新的", "daily", "10:00")]) and len(TodoStore(path).load()) == 2
+
+
+def test_a_full_list_drops_reminders_that_are_over_and_never_the_new_one(tmp_path, monkeypatch):
+    calls = _capture_warnings(monkeypatch)
+    app, panel = _make_panel(tmp_path)
+    over = [{**new_todo_item(f"过了{day}", "once", "09:00", f"2026-08-{day:02d}"), "enabled": False, "fired_due_slot": "x"}
+            for day in (3, 2)]
+    off = {**new_todo_item("自己停用的", "once", "09:00", "2026-08-01"), "enabled": False}
+    live = [new_todo_item(f"t{i}", "daily", "10:00") for i in range(TODO_ITEMS_LIMIT - 3)]
+    assert app.todo_service.set_items([*over, off, *live])
+
+    def add(title):
+        panel.begin_add()
+        panel._title_edit.setText(title)
+        panel._save_btn.click()
+        return [item["title"] for item in app.todo_service.items()]
+
+    titles = add("新的一条")
+    assert titles[-1] == "新的一条" and titles[:2] == ["过了3", "自己停用的"] and len(titles) == TODO_ITEMS_LIMIT
+    add("再一条")
+    assert calls == []
+    titles = add("第三条")
+    assert "第三条" not in titles and "自己停用的" in titles and str(TODO_ITEMS_LIMIT) in calls[-1][1]
+    assert not panel._editor_card.isHidden() and panel._title_edit.text() == "第三条", "没存上：草稿留着"
 
 
 def test_store_payload_version(tmp_path):

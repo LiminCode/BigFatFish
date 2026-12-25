@@ -120,19 +120,19 @@ ffmpeg 取帧进程，撞上的概率接近 100%。
 **规则**：收到会话结束通知后，**不再派生任何 ffmpeg 进程**，已有的 reader 停掉。
 
 **关机可以被取消**：`WM_QUERYENDSESSION` 只是询问；别的程序拦下时，随后的 `WM_ENDSESSION` 带 `wParam=0`。
-这时放开闸门、把停掉的动画和 tick 接回来、把单实例锁拿回来（2026-12-24 起；以前会一直冻到重启肥鱼）。
+这时放开闸门、把停掉的动画和 tick 接回来、重排被打断的帧序列转换、把单实例锁拿回来（2026-12-24 起；以前会一直冻到重启肥鱼）。
 
 | 部件 | 位置 | 要点 |
 |---|---|---|
-| 闸门 | `pet/webm_clip.py`：`session_ending()` / `set_session_ending()` | 四条派生路径全部先查它：播放 reader、首帧预解码、元数据探测、ffmpeg 可执行文件探测。`start()` 返回 `False`，复用「启动被拒」的既有降级 |
+| 闸门 | `pet/webm_clip.py`：`session_ending()` / `set_session_ending()` | 派生路径全部先查它：播放 reader、首帧预解码、元数据探测、ffmpeg 可执行文件探测、菜单缩略图取帧、帧序列供给。`start()` 返回 `False`，复用「启动被拒」的既有降级 |
 | 预热 | `pet/library.py`：`stop_all_clips()` | 关机时只 `stop()`，不 join、不登记孤儿 |
 | 探测 | `pet/session_watcher.py` | 应用级原生事件过滤器抓 `WM_QUERYENDSESSION` / `WM_ENDSESSION`，Qt 的 `commitDataRequest` 兜底（普通退出不走这条路）。只读 `MSG` 的 `message` 字段，命中才解引用。全进程只装一个，由 `OverlayShell` 持有。恒返回 `(False, 0)`：只观测，不拦关机。同一个过滤器还处理锁屏 / 解锁和挂起 / 恢复 |
 | 肥鱼 | `OverlayShell._on_session_end()` / `_on_session_resumed()` | 停掉主库和每只肥鱼自己那份素材库的全部 clip，停 tick，发 `session_ending`；取消时反过来，发 `session_resumed` |
 | 应用外壳 | `AppShell._on_session_end()` / `_on_session_resumed()` | 放开 / 收回单实例锁 |
 
 - 关机时**不做**会话保存、写盘、解锁：既不必要，又拖长清理窗口。
-- **新增任何 ffmpeg 派生点必须放在闸门里。** `tests/test_session_end_ffmpeg_guard.py` 按源码清单检查，
-  漏了直接红。
+- **新增任何 ffmpeg 派生点必须放在闸门里。** `tests/test_session_end_ffmpeg_guard.py` 按源码检查
+  `webm_clip.py` 和 `animation_thumbnail.py`；写在别的文件里的它看不到，要把那个文件加进清单。
 - 闸门只管 ffmpeg。别处派生的进程（联动、启动器）理论上有同样的问题，出现同类报告时按同一个闸门收编。
 - 真机验收：起肥鱼后运行 `python scripts/verify_session_end_shutdown.py`（投递与系统关机同号的消息，
   断言日志里出现停止记录、之后没有新的 ffmpeg 进程），再真的注销一次。

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""多开实例位置避让（runtime 标记）、spawn offset 与角色名别名测试。"""
+"""角色别名：设置、持久化、恢复默认，以及显示名的取法。"""
 from __future__ import annotations
 
 
@@ -29,7 +29,7 @@ def test_character_alias_roundtrip(tmp_path):
 
 
 def test_character_display_name_prefers_alias(tmp_path):
-    """显示名统一解析：用户别名优先，未设置时回退目录显示名（识屏身份提示同源）。"""
+    """显示名统一解析：用户别名优先，未设置时回退目录显示名。"""
     from pet import catalog
 
     cfg = Config(base=tmp_path)

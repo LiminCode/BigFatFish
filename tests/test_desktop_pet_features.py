@@ -791,18 +791,15 @@ def test_ojingjing_uses_popup_directory_random_images_and_drag_helpers(monkeypat
     app.processEvents()
 
 
-def test_ojingjing_invalid_empty_or_unreadable_directory_falls_back(tmp_path):
+def test_ojingjing_missing_or_empty_directory_falls_back(tmp_path):
     import pet.fun_image_popup as popup_mod
 
     fallback = popup_mod.oijingjing_image_path().parent
     missing = tmp_path / "missing"
     empty = tmp_path / "empty"
     empty.mkdir()
-    unreadable = tmp_path / "unreadable"
-    unreadable.mkdir()
-    (unreadable / "broken.jpg").write_bytes(b"not-an-image")
 
-    for configured in (missing, empty, unreadable):
+    for configured in (missing, empty):
         paths = popup_mod.popup_image_paths(configured)
         assert paths
         assert all(path.parent == fallback for path in paths)

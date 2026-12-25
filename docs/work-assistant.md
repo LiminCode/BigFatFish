@@ -143,8 +143,8 @@ flowchart LR
   （`owner/repo#12` 与 `repo#12` 两种写法都映射）；工单的站点地址代码手里没有，只从正文里模型已写出的
   `https://<站点>/browse/<编号>` 认，并且只给**已出现在链接里的项目前缀**补（`UTF-8` 这类像编号的词不会中招），一个工单链接
   都没有就一个也不补。已经是链接、行内代码、裸地址的片段原样不动。Slack 与日历的链接只能靠模型。
-- **概要用提醒队列而不是普通气泡**（`show_alert`，带「查看 / 知道了」，留到点掉为止）：早上那一下人不一定在看。窗口开着时
-  不再冒气泡。[灵动岛](island.md)最右的按钮有 `hidden / idle / unread` 三态；没开自动生成也从没生成过的人看不到它；未读不
+- **概要用提醒队列而不是普通气泡**（`show_alert`，带「查看 / 知道了」，留到点掉为止）：早上那一下人不一定在看。浏览器里正开着
+  简报页时不再冒。[灵动岛](island.md)最右的按钮有 `hidden / idle / unread` 三态；没开自动生成也从没生成过的人看不到它；未读不
   落盘，重启即回到普通样子。
 
 ### Slack 关注
@@ -163,12 +163,12 @@ flowchart LR
 - 只放行简报名单里 Slack 的读取工具（`allowed_tools` 按 `slack` 过滤），拒绝名单沿用简报的。
 - **约定的 JSON**：`{"summary", "items": [{title, from, link, urgency}], "error"}`。取第一个 `{` 到最后一个 `}`（容忍代码围栏
   和前后的话）；`link` 只认 `https://`；最多 8 条。
-- **只报新的**：每条的键是链接，没有链接就是「来源|标题」。状态文件的 `alerted` 只保留「这次结果里还在的」+「这次新冒的」
-  （最多 200 个）——还在等你的旧条目被再次列出时不会再吵，处理完不再出现时键随之忘掉。没有新键就安静。
+- **只报新的**：每条的键是链接，没有链接就是「来源|标题」。状态文件的 `alerted` 留着提醒过的最近 200 个键：模型这次漏了、
+  下次又列出来的旧条目不会再吵一遍。没有新键就安静。
 - 自动检查失败只记进状态文件；手动检查失败才冒一句。
 - **存档**：新条目各存成仓库 `slack/` 下一条笔记（`add_slack_items`，不再调用模型），存入口再按已存文件的链接 / 首行去重
   一次（状态文件被清也不会重复存）。要工作笔记开着才存。总提醒的按钮是「查看 / 稍后 1 小时 / 知道了」；稍后 = 给这批
-  写上 `remind_at`，到点由笔记那套提醒逐条再冒。
+  写上 `remind_at`（以前就存过的也算），一起推一次，到点由笔记那套提醒逐条再冒。
 
 ### 工作笔记
 
@@ -180,19 +180,22 @@ flowchart LR
   目录清空会被 `work_notes.normalize` 退回默认目录，所以页面上清空目录会被拒（`rejected`），要换回默认就填默认路径。
 - **格式**：`note/YYYY-MM-DD-HHMM-<slug>.md`，frontmatter + `# 标题` + `## 原文` / `## AI 摘要` / `## 提醒` 三节。frontmatter
   读写是自写的最小子集（不引 PyYAML）。用户在 Obsidian 里手改过的文件要读得回来：缺节、缺字段、没 frontmatter 都容忍。
-- **原文逐字不动**；总结只改 frontmatter 和后两节。总结后标题换成 Claude 概括的，但**文件名永不跟着改**（改名要处理
+- **原文逐字不动**，用户自己加的小节和 frontmatter 字段也留着；总结、「完成」「稍后」只改自己那几行。总结后标题换成 Claude 概括的，但**文件名永不跟着改**（改名要处理
   `git mv`、已有链接和已推送的路径）。
 - **流程**：`add()` 原子落盘 → 立刻推一次（总结可能失败，原文不能因此留在本地）→ 后台线程 `summarize` → 回 GUI 线程后
   **重新读文件再合并**（那几十秒里用户可能在 Obsidian 改过）→ 再推一次。总结失败自动再试 1 次（没有 WSL 不重试），两次都
   失败才冒气泡。
 - Claude 只返回一个 JSON（`title / summary / details / remind_at / reason / tags`），文件由肥鱼写；过去的 `remind_at` 丢弃。
   每条笔记的模型、token、费用、用时写进 frontmatter；费用是 Claude Code 按标价报的数，公司席位是订阅，只作参考。
-- **提醒**：每分钟一次，到点 + 未完成 + 人在（没锁屏、10 分钟内动过键鼠）→ 留到点掉为止的提醒「查看 / 稍后 1 小时 / 完成」。
+- **提醒**：每分钟一次（没变的笔记不重读：1000 条约 2 ms，全部重读要 140 ms），到点 + 未完成 + 人在（没锁屏、10 分钟内动过键鼠）→ 留到点掉为止的提醒「查看 / 稍后 1 小时 / 完成」。
   `work-notes.json` 记 `{笔记名: 提醒时间}`，同一时间点只提醒一次；「稍后」或重新总结改了时间就算新的一次。
 - **副本放 Windows、git 经 WSL 跑**：肥鱼直接读写 NTFS 上的副本（默认位置见 `work_notes.default_repo_dir`）；提交推送经
   `wsl.exe` 在 `/mnt/c/…` 里跑（`wsl_path` 换路径）。副本要设 `core.filemode false`、`core.autocrlf false`。
-  每次只 `git add -A -- note slack .obsidian`，有变化才提交，然后 `pull --rebase && push`；`.obsidian/workspace*.json` 由仓库
+  每次只提交 `note` / `slack` / `.obsidian` 里的改动（目录不在就跳过，仓库里别的改动不碰）；`.obsidian/workspace*.json` 由仓库
   自己的 `.gitignore` 挡掉（窗口布局每点一下都变）。DrvFs 上 `git status` 0.08 s，一次完整推送约 3.5 s，全在后台线程。
+- **拉取不丢东西**（和个人侧的 `personal_vault.pull` 同一套）：用户自己的 rebase / merge 没做完就什么都不动；没提交的改动和远端
+  撞在同一处，先用 `git merge-tree` 试出来、不动工作区（WSL 里的 git 要 2.38 以上，更老的没有这次试合）；本地提交和远端冲突，
+  撤回自己起的那次 rebase，提交留在本地。三种都在页面上说原因，要用户到终端里处理。
 - **git 锁是进程级的**（`_GIT_LOCK`）：「笔记」与「Slack 关注」是同一仓库上的两个 `WorkNotesService`（`folder="note"` /
   `"slack"`，`label` 是提交说明前缀），各用一把锁会撞 `.git/index.lock`。只有笔记那个服务启动 30 秒后 `pull` 一次。
 - **Obsidian**：仓库目录在 `%APPDATA%\obsidian\obsidian.json` 里登记成库时，用 `obsidian://open?vault=<库名>&file=<目录>/<文件>`
@@ -235,7 +238,7 @@ flowchart LR
 
 ## 外部格式依赖
 
-- **`claude -p --output-format json` 的结果记录**：输出里最后一个带 `result` 键的 JSON 行（登录 shell 可能在前后打别的字，
+- **`claude -p` 的结果记录**（简报和工作笔记用 `stream-json --verbose`，Slack 关注用 `json`）：输出里最后一个带 `result` 键的 JSON 行（登录 shell 可能在前后打别的字，
   `_result_record` 从后往前找）。用到 `result`、`is_error`、`subtype`、`num_turns`、`permission_denials[].tool_name`、
   `modelUsage.<模型>.{inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens}`、`total_cost_usd`，没有
   `modelUsage` 时退回 `usage`。输入 token = 输入 + 缓存读 + 缓存写。

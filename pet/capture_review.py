@@ -15,19 +15,18 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import capture_inbox as ci
 from . import capture_organize as co
+from . import state_file
+from .parsed_folder import ParsedFolder
 
 LADDER = (1, 3, 7, 14, 30, 90, 180)
 ANSWERS = ("remember", "fuzzy", "forgot")
-DEFAULT_BATCH = 5
 STATE_FILE = "capture-review.json"
-_FIELDS = ("next", "interval", "count", "lapses")
 _FLOW_RE = re.compile(r"^review:\s*\{(.*)\}\s*$")
 _PAIR_RE = re.compile(r"\s*([A-Za-z_]+)\s*:\s*([^,]*)")
 _HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
@@ -121,25 +120,13 @@ def read_note(root: Path, path: Path) -> ReviewNote | None:
                       state["lapses"], _section(body, "要点"), _section(body, "我的话"))
 
 
-def notes(repo_dir: str | Path) -> list[ReviewNote]:
-    """笔记目录里所有带 ``review`` 的笔记（README 不算）。目录不在就是空。"""
+def notes(repo_dir: str | Path, cache: ParsedFolder | None = None) -> list[ReviewNote]:
+    """笔记目录里所有带 ``review`` 的笔记（README 不算）。目录不在就是空。``cache``：反复读的带上它，没变的文件不重新解析。"""
     root = Path(repo_dir)
-    try:
-        paths = sorted(p for p in (root / co.NOTES_DIR).iterdir() if p.is_file() and p.suffix.lower() == ".md" and p.name.lower() != "readme.md")
-    except OSError:
-        return []
-    out = []
-    for path in paths:
-        try:
-            note = read_note(root, path)
-        except OSError:
-            continue
-        if note is not None:
-            out.append(note)
-    return out
+    return (cache or ParsedFolder()).read(root / co.NOTES_DIR, lambda path: None if path.name.lower() == "readme.md" else read_note(root, path))
 
 
-def due(items: list[ReviewNote], today: dt.date, *, limit: int = DEFAULT_BATCH) -> tuple[list[ReviewNote], int]:
+def due(items: list[ReviewNote], today: dt.date, *, limit: int = co.DEFAULT_REVIEW_BATCH) -> tuple[list[ReviewNote], int]:
     """今天这一轮（最多 ``limit`` 条：``lapses`` 多的在前，再按 ``next`` 早的）和一共到期几条。"""
     ready = sorted((n for n in items if n.next <= today), key=lambda n: (-n.lapses, n.next, n.path))
     return ready[:max(1, int(limit))], len(ready)
@@ -181,19 +168,16 @@ def write_grade(repo_dir: str | Path, rel_path: str, answer: str, today: dt.date
         raw = target.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise ReviewError("missing") from exc
-    newline = "\r\n" if "\r\n" in raw else "\n"
-    text = raw.replace("\r\n", "\n")
-    front = co._split_front(text)
-    span = _review_span(front[0]) if front else None
+    front = co._split_front(raw.replace("\r\n", "\n"))
+    lines = raw.split("\n")                          # 每行带着自己的 \r：别的行一个字节都不变
+    span = _review_span([line.removesuffix("\r") for line in lines[1:len(front[0]) + 1]]) if front else None
     state = _state(span[2]) if span else None
     if state is None:
         raise ReviewError("no_review")
     review = grade(state, answer, today)
-    lines = front[0]
-    lines[span[0]:span[1]] = [_line(review)]
-    head_end = text.find("\n---", 3)
-    updated = "---\n" + "\n".join(lines) + text[head_end:]
-    ci._write(target, updated.replace("\n", newline).encode("utf-8"))
+    start, end = span[0] + 1, span[1] + 1
+    lines[start:end] = [_line(review) + ("\r" if lines[start].endswith("\r") else "")]
+    ci._write(target, "\n".join(lines).encode("utf-8"))
     return review
 
 
@@ -205,11 +189,7 @@ EMPTY_MARKS = {"daily": "", "random_date": "", "random_at": "", "random_done": "
 
 
 def load_state(config_dir: str | Path) -> dict:
-    try:
-        data = json.loads((Path(config_dir) / STATE_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    data = data if isinstance(data, dict) else {}
+    data = state_file.load(Path(config_dir) / STATE_FILE)
     pending = data.get("pending")
     return {"date": str(data.get("date") or ""), "done": _int(data.get("done")),
             "pending": [str(p) for p in pending] if isinstance(pending, list) else [],
@@ -224,9 +204,7 @@ def mark(config_dir: str | Path, **marks: str) -> dict:
 
 
 def _save(config_dir: str | Path, state: dict) -> dict:
-    path = Path(config_dir) / STATE_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    ci._write(path, json.dumps(state, ensure_ascii=False, indent=1).encode("utf-8"))
+    state_file.save(Path(config_dir) / STATE_FILE, state)
     return state
 
 

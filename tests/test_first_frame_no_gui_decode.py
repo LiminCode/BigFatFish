@@ -55,7 +55,7 @@ def test_jump_to_frame_cold_never_decodes_or_waits(app):
     t0 = time.monotonic()
     assert clip.jumpToFrame(0) is True
     assert time.monotonic() - t0 < 0.5, "jumpToFrame 不得等待首帧解码"
-    assert clip._current_pixmap is None  # 旧帧由窗口层顶着（_rebuild_frame 空帧跳过）
+    assert clip.currentPixmap() is None  # 旧帧由 sprite 顶着
     time.sleep(0.3)  # 给任何（不应存在的）后台动作留窗口
     assert clip.decode_count == 0, "jumpToFrame 冷路径不得触发任何首帧解码"
     clip.cleanup()
@@ -100,7 +100,7 @@ def test_cached_first_frame_path_unchanged(app):
     clip = _RecordingClip("dummy.webm")
     clip._first_image = QImage(2, 2, QImage.Format.Format_RGBA8888)
     assert clip.jumpToFrame(0) is True
-    assert clip._current_pixmap is not None
+    assert clip.currentPixmap() is not None
     assert clip.decode_count == 0
     clip.cleanup()
     app.processEvents()

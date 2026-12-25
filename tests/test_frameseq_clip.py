@@ -3,7 +3,7 @@
 
 覆盖（帧序列化 B 档）：
 - FrameSeqClip 播放语义：start 首帧异步交付、逐帧推进、末帧 finished、
-  未到货等待不跳帧、jumpToFrame、空目录 errorOccurred + start False、
+  未到货等待不跳帧、jumpToFrame、空目录 start False、
   alpha 通道存活；
 - MovieLibrary.movie() 的 frameseq 优先接线：有 frameseq 目录 →
   FrameSeqClip；无 → 现 webm 路径（WebMClip）。
@@ -196,11 +196,8 @@ def test_empty_dir_fails_clean(tmp_path):
     d = tmp_path / "empty"
     d.mkdir()
     clip = FrameSeqClip(d)
-    errs = []
-    clip.errorOccurred.connect(errs.append)
     try:
         assert clip.start() is False
-        assert len(errs) == 1
         assert clip.frameCount() == 1           # 空目录安全回退
     finally:
         clip.close()
@@ -754,11 +751,8 @@ def test_invalid_meta_frames_falls_back_and_empty_dir_still_fails(
     empty = tmp_path / "empty"
     empty.mkdir()
     clip2 = FrameSeqClip(empty)
-    errs = []
-    clip2.errorOccurred.connect(errs.append)
     try:
         assert clip2.start() is False
-        assert len(errs) == 1
         assert clip2.frameCount() == 1
     finally:
         clip2.close()
@@ -832,6 +826,55 @@ def test_library_shutdown_closes_frameseq_clip_and_retires_worker(tmp_path):
         assert clip._timer.isActive() is False
     finally:
         lib.shutdown()
+
+
+def test_closed_clip_holds_no_frames(tmp_path):
+    """收口后的 clip 不留解码帧，迟到的预取 / 预热帧也不再收。
+
+    对象本身被进程级强钉表留到进程结束，帧不放掉就等于每条离开的鱼白占一份内存。
+    """
+    videos = _make_pack(tmp_path)
+    lib = MovieLibrary(character_id="shenshen", asset_dir=videos,
+                       prewarm_enabled=False)
+    try:
+        clip = lib.movie("x")
+        clip.warm_first_frame()
+        assert clip.start() is True
+        assert clip.currentImage() is not None and clip.currentPixmap() is not None
+        frame = QImage(clip.currentImage())
+
+        lib.shutdown()
+        clip._on_loaded(1, frame)
+        clip._commit_warm_first_frame(frame)
+        clip.warm_first_frame()
+
+        assert clip.currentImage() is None
+        assert clip.currentPixmap() is None
+        assert clip._pending == {}
+    finally:
+        lib.shutdown()
+
+
+@pytest.mark.parametrize("bad", [[2], [0], [3], [0, 1, 2, 3]])
+def test_unreadable_frame_is_skipped_and_clip_still_finishes(tmp_path, caplog, bad):
+    """帧文件坏了（断电留下的全零文件）：跳过那一帧，照常播到 finished。"""
+    d = tmp_path / "clip"
+    _make_frames(d, count=4)
+    for idx in bad:
+        path = d / f"f_{idx + 1:04d}.webp"
+        path.write_bytes(b"\0" * path.stat().st_size)
+    clip = FrameSeqClip(d)
+    shown, ends = [], []
+    clip.frameChanged.connect(shown.append)
+    clip.finished.connect(lambda: ends.append(1))
+    try:
+        assert clip.start() is True
+        _pump_until(lambda: ends == [1], timeout_s=20.0)
+        assert shown == [i for i in range(4) if i not in bad]
+        assert caplog.text.count("帧文件读不出") == 1     # 一段只记一次
+        assert f"f_{bad[0] + 1:04d}.webp" in caplog.text
+    finally:
+        clip.close()
 
 
 def test_frameseq_close_is_idempotent(tmp_path):

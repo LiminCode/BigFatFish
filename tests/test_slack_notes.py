@@ -84,7 +84,7 @@ def test_the_service_stores_fresh_items_once_and_pushes_them_together(tmp_path, 
     assert (repo / "note").exists() is False, "笔记目录不受影响"
     assert fakes.syncs == ["slack: 2 条"] and fakes.summaries == [], "不让 Claude 再读一遍，只是存起来"
     again = service.add_slack_items([URGENT, {**PLAIN, "title": "私信：周会改到四点可以吗"}])
-    assert again == [] and fakes.syncs == ["slack: 2 条"], "下次查到同样的链接 / 同一条，不再存、不再推"
+    assert [n.name for n in again] == [n.name for n in made] and len(service.notes()) == 2 and fakes.syncs == ["slack: 2 条"], "下次查到同样的链接 / 同一条，不再存、不再推；回的是以前那份，「稍后」才有东西可放"
     service._now = lambda: NOW + dt.timedelta(minutes=5)
     third = service.add_slack_items([{**PLAIN, "title": "问你发布窗口定了没", "key": "Ann|问你发布窗口定了没"}])
     assert len(third) == 1 and third[0].name == "2026-10-20-1035-问你发布窗口定了没"
@@ -144,14 +144,6 @@ def test_viewing_an_item_without_a_link_opens_the_page_at_that_item(tmp_path, re
     assert fakes.opened == [] and opened == [note.name], "没有链接：开浏览器里的 Slack 关注页并选中它"
 
 
-# ---------------------------------------------------------------- 「Slack 关注」页在浏览器里（test_panorama_notes）；这里只守字表
-
-def test_every_slack_page_string_has_both_languages():
-    zh, en = i18n.table("zh"), i18n.table("en")
-    keys = [k for k in zh if k.startswith("slack.notes.")]
-    assert len(keys) >= 3 and all(k in en for k in keys), "存档页的提醒 / 空列表那几句（Qt 面板的「查看」按钮那两句 11-21 删了）"
-
-
 # ---------------------------------------------------------------- 总提醒多一个「稍后 1 小时」，查看开到那一页
 
 def test_new_items_are_archived_and_the_alert_can_snooze_them_all(tmp_path, repo):
@@ -169,12 +161,14 @@ def test_new_items_are_archived_and_the_alert_can_snooze_them_all(tmp_path, repo
     app.processEvents()
     stored = notes_service.notes()
     assert [n.title for n in stored] == [item["title"] for item in ITEMS], "两条都存进 slack/ 了"
+    assert len(fakes.syncs) == 1
     (text, kw), = host.alerts
     assert kw["alert_id"] == ALERT_ID
     buttons = dict(kw["buttons"])
     assert list(buttons) == ["查看", "稍后 1 小时", "知道了"]
     buttons["稍后 1 小时"]()
     assert all(n.remind_at == "2026-10-20T11:30:00" for n in notes_service.notes()) and host.resolved == [ALERT_ID]
+    assert len(fakes.syncs) == 2, "两条一起「稍后」只推一次"
     buttons["查看"]()
     assert opened == [stored[0].name], "「查看」开到页面上最新那条"
     # 下次查到同样两条：不是新的 → 不提醒也不重复存

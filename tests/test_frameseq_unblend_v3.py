@@ -73,7 +73,9 @@ def _reference_full_frame(im: Image.Image) -> Image.Image:
     rectified = fp.unblend_rgba(im)
     neighbor, reach = fp.neighbor_color_map(rectified)
     mask = fp.pull_mask(rectified, neighbor, reach)
-    rectified = fp.pull_white_contamination(rectified, neighbor, mask)
+    if mask.getbbox() is not None:
+        rectified = Image.merge("RGBA", (*Image.composite(
+            neighbor, rectified.convert("RGB"), mask).split(), rectified.split()[3]))
     return fp.erode_alpha(rectified)
 
 
@@ -251,24 +253,6 @@ def test_pull_band_edges_are_exact():
     assert values[fp.UNBLEND_PULL_MIN_ALPHA:fp.UNBLEND_PULL_MAX_ALPHA] == \
         [255] * (fp.UNBLEND_PULL_MAX_ALPHA - fp.UNBLEND_PULL_MIN_ALPHA)
     assert values[fp.UNBLEND_PULL_MAX_ALPHA:] == [0] * (256 - fp.UNBLEND_PULL_MAX_ALPHA)
-
-
-def test_pull_replaces_color_and_leaves_alpha_bit_exact():
-    """``pull_white_contamination`` 是纯函数：只换颜色、alpha 一位不动、入参不改。"""
-    source = _frame(DARK)
-    rectified = fp.unblend_rgba(source)
-    neighbor, reach = fp.neighbor_color_map(rectified)
-    mask = fp.pull_mask(rectified, neighbor, reach)
-    before = rectified.copy()
-
-    out = fp.pull_white_contamination(rectified, neighbor, mask)
-
-    assert list(rectified.get_flattened_data()) == list(before.get_flattened_data())
-    assert list(out.split()[3].get_flattened_data()) == \
-        list(rectified.split()[3].get_flattened_data())
-    assert mask.getbbox() is not None                                 # 确实有像素要收
-    assert fp.pull_white_contamination(rectified, neighbor,
-                                       Image.new("L", rectified.size, 0)) is rectified
 
 
 # ---------------------------------------------------------------- 裁剪等价 / 全帧

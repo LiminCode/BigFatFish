@@ -43,10 +43,8 @@ _SNOOZE_MINUTES = {minutes for _key, minutes in wn.SNOOZE_CHOICES}
 
 
 def _when(value: str) -> str:
-    try:
-        return f"{dt.datetime.fromisoformat(value):%m-%d %H:%M}"
-    except (TypeError, ValueError):
-        return ""
+    when = wn.parse_iso(value)
+    return f"{when:%m-%d %H:%M}" if when else ""
 
 
 def note_dict(note: wn.Note, *, busy: bool, now: dt.datetime) -> dict:

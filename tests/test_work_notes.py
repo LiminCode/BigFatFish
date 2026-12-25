@@ -9,10 +9,16 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
 from pet import work_notes as wn
+from tests.test_vault_sync import _commit_and_push, _git, _write, world  # noqa: F401 - world 是 fixture
 
 NOW = dt.datetime(2026, 10, 15, 19, 40, 0)
 SLACK = "https://acme.slack.com/archives/C0123/p1760000000000100"
@@ -85,6 +91,90 @@ def test_parse_tolerates_a_note_edited_by_hand_in_obsidian():
     assert note.original == "原文第一行\n\n原文第二行 [[某个笔记]] #tag"
     assert note.summary == "一句话" and note.details == "- 要点 1"
     assert note.remind_at == "" and note.links == []
+
+
+_BY_HAND = (
+    "---\n"
+    "created: 2026-10-15T19:40:00\n"
+    "title: 登录报错\n"
+    "aliases: [login, 登录]\n"
+    "status: open\n"
+    "remind_at: \"\"\n"
+    "tags: [work/note, 随手]\n"
+    "cssclasses:\n- wide\n"
+    "---\n"
+    "# 登录报错\n\n"
+    "## 原文\n\n有人报了个错\n\n## 复现步骤\n\n1. 点登录\n\n## 提醒\n\n原文里自己的提醒\n\n"
+    "## AI 摘要\n\n（还没有总结）\n\n"
+    "## 提醒\n\n（无）\n我自己加的一句\n\n"
+    "## 我的补充\n\n周三问过了\n"
+)
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+def test_writing_a_note_back_keeps_everything_the_user_wrote(tmp_path, eol):
+    """原文里可以有「## 」标题；用户在 Obsidian 里加的小节、frontmatter 键、列表写法都留着：每一行原样，只有该变的几行变。"""
+    path = tmp_path / "n.md"
+    path.write_bytes(_BY_HAND.replace("\n", eol).encode("utf-8"))
+    note = wn.load(tmp_path, "n")
+    assert note.original == "有人报了个错\n\n## 复现步骤\n\n1. 点登录\n\n## 提醒\n\n原文里自己的提醒"
+    assert note.tags == ["work/note", "随手"] and note.summary == ""
+
+    wn.save(tmp_path, wn.snooze(note, 60, NOW))
+    wn.save(tmp_path, wn.apply_summary(wn.load(tmp_path, "n"), wn.SummaryResult(
+        ok=True, title="登录 500", summary="登录接口报 500", details="- 找人看日志", remind_at="2026-10-16T09:00:00",
+        reason="明早看", tags=["bug"], model="m"), NOW))
+    wn.save(tmp_path, wn.finish(wn.load(tmp_path, "n")))
+    text = path.read_bytes().decode("utf-8")
+    assert text.count("\n") == text.count(eol), "换行符没有变成混着的"
+    after, before = text.split(eol), _BY_HAND.split("\n")
+    gone = [line for line in before if line not in after]
+    assert gone == ["title: 登录报错", "status: open", "tags: [work/note, 随手]", "# 登录报错", "（还没有总结）"]
+    assert text.replace(eol, "\n").endswith("## AI 摘要\n\n**登录接口报 500**\n\n- 找人看日志\n\n"
+                                            "## 提醒\n\n（无）\n我自己加的一句\n\n## 我的补充\n\n周三问过了\n")
+    back = wn.load(tmp_path, "n")
+    assert (back.title, back.status, back.tags, back.original) == ("登录 500", "done", ["work/note", "随手", "bug"], note.original)
+
+
+def test_an_edited_note_reads_back_the_same_as_a_freshly_rendered_one(tmp_path):
+    note = wn.new_note("看一下\n\n## AI 摘要\n\n粘进来的旧摘要", NOW)
+    wn.save(tmp_path, note)
+    done = wn.apply_summary(wn.load(tmp_path, note.name), wn.SummaryResult(
+        ok=True, summary="s", details="- a\n\n- b", remind_at="2026-10-16T09:00:00", reason="r: 1", tags=["x"], model="m", seconds=2.0), NOW)
+    wn.save(tmp_path, done)
+    assert wn.load(tmp_path, note.name) == done == wn.parse(wn.render(done), note.name)
+    assert done.original == note.original
+
+
+@pytest.mark.parametrize(("text", "original"), [
+    ("随手写的一句\n", "随手写的一句\n"), ("# 标题\n\n正文\n\n## 小节\n\n更多\n", "# 标题\n\n正文\n\n## 小节\n\n更多\n"),
+    ("---\ntitle: 标题\n---\n# 标题\n\n正文\n", "正文"), ("\ufeff---\ntitle: 标题\n---\n正文\n", "正文")])
+def test_a_file_the_user_created_can_be_snoozed_without_losing_a_line(tmp_path, text, original):
+    (tmp_path / "n.md").write_text(text, encoding="utf-8")
+    note = wn.load(tmp_path, "n")
+    assert note.original == original
+    wn.save(tmp_path, wn.snooze(note, 60, NOW))
+    after = (tmp_path / "n.md").read_text(encoding="utf-8")
+    assert wn.load(tmp_path, "n").remind_at == "2026-10-15T20:40:00" and all(line in after for line in text.splitlines())
+
+
+def test_headings_in_the_answer_cannot_split_the_file():
+    result = wn.parse_summary(_claude_json({"summary": "s", "details": "## 提醒\n- a\n# b"}), NOW)
+    assert result.details == "### 提醒\n- a\n### b"
+
+
+def test_a_time_with_a_zone_is_compared_as_local_time():
+    utc = (NOW - dt.timedelta(minutes=1)).astimezone(dt.timezone.utc)
+    note = wn.new_note("x", NOW).replace(remind_at=utc.isoformat())
+    assert note.remind_dt == NOW - dt.timedelta(minutes=1) and wn.due_reminders([note], {}, NOW) == [note]
+    answer = _claude_json({"summary": "s", "remind_at": (NOW + dt.timedelta(hours=1)).astimezone(dt.timezone.utc).isoformat()})
+    assert wn.parse_summary(answer, NOW).remind_at == "2026-10-15T20:40:00"
+
+
+def test_a_file_that_is_not_utf8_does_not_hide_the_others(tmp_path):
+    wn.save(tmp_path, wn.new_note("好的", NOW))
+    (tmp_path / "bad.md").write_bytes("坏的".encode("gbk"))
+    assert [n.title for n in wn.load_all(tmp_path)] == ["好的"] and wn.load(tmp_path, "bad") is None
 
 
 def test_notes_are_saved_atomically_and_listed_newest_first(tmp_path):
@@ -235,20 +325,75 @@ def test_windows_paths_become_mnt_paths_for_wsl():
     assert wn.wsl_path("/home/me/repo") == "/home/me/repo"
 
 
-def test_sync_adds_commits_pulls_and_pushes_only_the_note_folder():
-    calls = []
+def _bash() -> str:
+    """git 自带的那个 bash；Windows 上 PATH 里的 ``bash`` 可能是 WSL 的，不能用。"""
+    if sys.platform != "win32":
+        return shutil.which("bash") or ""
+    for folder in Path(shutil.which("git") or "").parents:
+        if (folder / "bin" / "bash.exe").exists():
+            return str(folder / "bin" / "bash.exe")
+    return ""
+
+
+@pytest.fixture
+def notes_repo(world):  # noqa: F811
+    """笔记仓库的两个克隆，命令真的在 bash 里跑一遍。``sync(...)`` / ``pull()`` 对着 ``world.mine``。"""
+    bash = _bash()
+    if not bash:
+        pytest.skip("没有 bash")
 
     def run(args, *, input_text=None, timeout=None):
-        calls.append(args[-1])
-        return 0, "ok"
+        proc = subprocess.run([bash, "-c", re.sub(r"/mnt/([a-z])/", r"/\1/", args[-1])], capture_output=True, timeout=60)
+        return proc.returncode, proc.stdout.decode("utf-8", "replace")
 
-    ok, _out = wn.sync({"repo_dir": r"C:\Users\me\WorkSpace\AI-Base-Memory"}, "note: 加一条", run=run)
-    assert ok
-    cmd = calls[-1]
-    assert cmd.startswith("cd '/mnt/c/Users/me/WorkSpace/AI-Base-Memory' && ")
-    assert "git add -A -- 'note' 'slack' '.obsidian'" in cmd, "笔记和 Obsidian 库配置一起推" and "git commit -q -m 'note: 加一条'" in cmd
-    assert "git pull -q --rebase" in cmd and "git push -q" in cmd
-    assert cmd.index("git add") < cmd.index("git commit") < cmd.index("git pull") < cmd.index("git push")
+    settings = {"repo_dir": str(world.mine)}
+    world.sync_notes = lambda message="note: 加一条": wn.sync(settings, message, run=run)
+    world.pull_notes = lambda: wn.pull(settings, run=run)
+    return world
+
+
+def test_sync_commits_only_the_note_folders_and_brings_in_the_remote(notes_repo):
+    repo = notes_repo
+    _commit_and_push(repo.cloud, "Notes/b.md", "from the other machine\n")
+    _write(repo.mine, "note/n.md", "a note\n")                      # slack/ 和 .obsidian/ 都还不存在
+    _write(repo.mine, "INDEX.md", "# index\nstill writing\n")
+    _git(repo.mine, "add", "INDEX.md")
+    assert repo.sync_notes()[0]
+    assert repo.remote_log()[:2] == ["note: 加一条", "from the cloud"]
+    assert _git(repo.remote, "show", "--name-only", "--format=", "main") == "note/n.md"
+    assert "still writing" in (repo.mine / "INDEX.md").read_text(encoding="utf-8") and (repo.mine / "Notes/b.md").exists()
+    (repo.mine / "note/n.md").unlink()
+    assert repo.sync_notes("note: 删除") == (True, "") and repo.remote_log()[0] == "note: 删除"
+    assert repo.sync_notes() == (True, "") and repo.pull_notes() == (True, ""), "没有变化不提交，也不算失败"
+
+
+def test_a_conflict_in_a_note_is_backed_out_and_the_next_note_is_not_swept_into_it(notes_repo):
+    repo = notes_repo
+    _commit_and_push(repo.cloud, "note/n.md", "theirs\n")
+    _write(repo.mine, "note/n.md", "ours\n")
+    for _again in range(2):
+        ok, reason = repo.sync_notes()
+        assert not ok and "冲突" in reason
+        assert (repo.mine / "note/n.md").read_text(encoding="utf-8") == "ours\n" and not (repo.mine / ".git/rebase-merge").exists()
+        assert _git(repo.mine, "rev-parse", "--abbrev-ref", "HEAD") == "main"
+        _write(repo.mine, "note/n2.md", "the next note\n")
+    assert _git(repo.remote, "show", "main:note/n.md") == "theirs"
+
+
+def test_a_rebase_in_progress_and_a_colliding_edit_stop_the_sync_before_anything_moves(notes_repo):
+    repo = notes_repo
+    _commit_and_push(repo.cloud, "Notes/a.md", "line one\nTHEIRS\nline three\n")
+    _write(repo.mine, "Notes/a.md", "line one\nOURS\nline three\n")
+    ok, reason = repo.pull_notes()
+    assert not ok and "没提交的改动" in reason and "OURS\n" in (repo.mine / "Notes/a.md").read_text(encoding="utf-8")
+    assert _git(repo.mine, "stash", "list") == ""
+    _git(repo.mine, "commit", "-qam", "ours")
+    subprocess.run(["git", "-C", str(repo.mine), "pull", "-q", "--rebase"], capture_output=True)
+    _write(repo.mine, "note/n.md", "a note\n")
+    before = _git(repo.mine, "status", "--porcelain")
+    for ok, reason in (repo.sync_notes(), repo.pull_notes()):
+        assert not ok and "没做完" in reason
+    assert _git(repo.mine, "status", "--porcelain") == before and (repo.mine / ".git/rebase-merge").exists()
 
 
 def test_sync_reports_git_failures_with_the_tail_of_the_output():

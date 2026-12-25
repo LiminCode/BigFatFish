@@ -22,15 +22,7 @@
   非节流路径含超时丢帧尝试。
 - ``webm.queue_drop``：非节流路径队列满丢帧计数（节流路径绝不丢帧）。
 - ``webm.poll_empty``：消费端空转计数（取帧队列空：解码未跟上/未开始）。
-- ``webm.consume``：主线程消费转换 RGBA→QImage→QPixmap 耗时。
-- ``rebuild.calls``：_rebuild_frame 实际进入次数（movie 非空即计）。
-- ``rebuild.skip``：快路径跳过计数（同 movie 同帧同签名，整条链未执行）。
-- ``rebuild.total``：帧重建整条路径耗时（skip/重建成功路径都计）。
-- ``rebuild.scale``：重建路径 CPU 转换链耗时（toImage→镜像→预乘→
-  Smooth 缩放→fromImage）。
-- ``rebuild.mask``：_sync_mask 掩码生成耗时（canvas 绘制 + createAlphaMask
-  + QRegion）。
-- ``paint.draw``：paintEvent 全段耗时（含 slingshot/squash 附加绘制）。
+- ``webm.consume``：主线程消费转换 RGBA→QImage 耗时。
 
 零开销论证（默认关闭）：
 - 产品代码里的每个打点形如 ``if perfstats.ENABLED: ...``：关闭时每帧

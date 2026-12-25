@@ -80,6 +80,16 @@ def test_write_grade_changes_only_the_review_line(tmp_path):
     assert "review: {next: 2026-11-27, interval: 1, count: 4, lapses: 2}\n---" in text and "  interval: 7" not in text
 
 
+def test_write_grade_keeps_the_line_ending_of_every_other_line(tmp_path):
+    path = _note(tmp_path, "a", review="{next: 2026-11-26, interval: 3, count: 2, lapses: 1}")
+    raw = (tmp_path / path).read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n", 3)        # 前三行 CRLF，后面 LF
+    (tmp_path / path).write_bytes(raw)
+    cr.write_grade(tmp_path, path, "remember", TODAY)
+    before, after = raw.split(b"\n"), (tmp_path / path).read_bytes().split(b"\n")
+    assert len(before) == len(after) and [old for old, new in zip(before, after) if old != new] == [
+        line for line in before if line.startswith(b"review:")]
+
+
 def test_write_grade_refuses_paths_outside_the_notes_and_notes_without_review(tmp_path):
     _note(tmp_path, "plain", review="")
     (tmp_path / "secret.md").write_text("---\nreview: {next: 2026-11-26, interval: 1, count: 0, lapses: 0}\n---\n", encoding="utf-8")

@@ -12,6 +12,7 @@ import datetime as dt
 import logging
 import os
 import threading
+from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -60,11 +61,12 @@ class PersonalService(QObject):
     capture_saved = Signal(str)
     synced = Signal(bool, str)
     changed = Signal()
-    _done = Signal(int, object, bool)
-    _sync_done = Signal(int, bool, str)
+    _done = Signal(int, object, bool, object)
+    _sync_done = Signal(int, bool, str, object, bool)
 
     STARTUP_DELAY_MS = 25_000
     CHECK_INTERVAL_MS = 60_000
+    RETRY_DELAY_MS = 30 * 60_000        # 随手记没推上去：隔这么久自己再试
 
     def __init__(self, config, *, generate: Callable | None = None, pull: Callable | None = None,
                  sync: Callable | None = None, write: Callable | None = None, spawn: Callable | None = None,
@@ -83,13 +85,18 @@ class PersonalService(QObject):
         self._token = token or pv.github_token
         self._provider = provider or (lambda: resolve_chat_provider(config))
         self._generation = 0
+        self._sync_generation = 0        # 只有 stop() 会让在飞的推送作废；生成简报不影响它
         self._busy = False
         self._busy_model = ""
         self._busy_effort = ""
-        self._git_lock = threading.Lock()
+        self._git_lock = pv.VAULT_LOCK
         self._sync_state = "idle"        # idle / pushing / pushed / failed
         self._sync_error = ""
         self._pushed_at = ""
+        self._unpushed: list[str] = []      # 上次没推上去的那几个文件（可能还没提交）：下次一起带上
+        self._retry = QTimer(self)
+        self._retry.setSingleShot(True)
+        self._retry.timeout.connect(self._retry_sync)
         self._last_capture = ""      # 最近一条记下的笔记（相对仓库）：状态行说「已写进 …」
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.check)
@@ -134,11 +141,6 @@ class PersonalService(QObject):
         return self._sync_error
 
     @property
-    def git_lock(self) -> threading.Lock:
-        """这个克隆上的 git 一次只跑一条：随手记的推送和整理任务（``CaptureOrganizer``）共用。"""
-        return self._git_lock
-
-    @property
     def last_capture(self) -> str:
         return self._last_capture
 
@@ -153,7 +155,9 @@ class PersonalService(QObject):
 
     def stop(self) -> None:
         self._timer.stop()
+        self._retry.stop()
         self._generation += 1
+        self._sync_generation += 1
         self._busy = False
 
     def check(self) -> bool:
@@ -176,7 +180,7 @@ class PersonalService(QObject):
         except Exception as exc:  # noqa: BLE001 - 没装聊天模块 / 没有服务商
             briefing = pb.PersonalBriefing(error=f"{t('personal.error.not_claude')}（{type(exc).__name__}）",
                                            generated_at=now.replace(microsecond=0).isoformat())
-            self._record(briefing)
+            pb.record(self._config.dir, briefing, now)
             self.finished.emit(briefing, manual)
             return False
         self._generation += 1
@@ -198,7 +202,7 @@ class PersonalService(QObject):
             except Exception as exc:  # noqa: BLE001 - 任何失败都算「这次没生成」，线程不许带病退出
                 briefing = pb.PersonalBriefing(error=t("personal.service.error_while_generating_name", name__=type(exc).__name__))
             try:
-                self._done.emit(generation, briefing, manual)
+                self._done.emit(generation, briefing, manual, now)
             except RuntimeError:
                 pass  # 应用正在退出
 
@@ -210,17 +214,11 @@ class PersonalService(QObject):
             return False
         return True
 
-    def _record(self, briefing: pb.PersonalBriefing) -> None:
-        try:
-            pb.record(self._config.dir, briefing, self._now())
-        except OSError:
-            log.exception("个人简报：写状态文件失败")
-
-    def _on_done(self, generation: int, briefing, manual: bool) -> None:
+    def _on_done(self, generation: int, briefing, manual: bool, started: dt.datetime) -> None:
         if generation != self._generation:
             return
         self._busy = False
-        self._record(briefing)
+        pb.record(self._config.dir, briefing, started)
         log.info("个人简报%s：%s · 思考 %s · 用时 %.0f 秒 · 输入 %d / 输出 %d tokens · 工具 %d 轮 · 读了 %d 个文件%s",
                  "生成完成" if briefing.ok else "生成失败", briefing.model, briefing.effort, briefing.seconds,
                  briefing.tokens_in, briefing.tokens_out, briefing.turns, len(briefing.files_read),
@@ -250,18 +248,26 @@ class PersonalService(QObject):
         self._start_sync(repo_dir, paths)
         return paths[0]
 
-    def _start_sync(self, repo_dir: str, paths: list[str]) -> None:
-        generation, sync, lock, now, token = self._generation, self._sync, self._git_lock, self._now(), self._token
+    def _retry_sync(self) -> None:
+        """自己再试一次：没提交的补上，已经提交的推出去。还是不行也不再冒气泡，状态行一直写着。"""
+        self._start_sync(self.settings()["repo_dir"], [], quiet=True)
+
+    def _start_sync(self, repo_dir: str, paths: list[str], *, quiet: bool = False) -> None:
+        self._retry.stop()
+        paths = self._unpushed = [*self._unpushed, *paths]          # 上次没推上去的一起带上
+        generation, sync, lock, now, token = self._sync_generation, self._sync, self._git_lock, self._now(), self._token
         self._set_sync("pushing", "")
 
         def run() -> None:
             with lock:
                 try:
-                    ok, out = sync(repo_dir, paths, now, token=token())
+                    # 等锁的时候可能已经整理走了：不在收件箱里的，整理那次会自己提交
+                    here = [path for path in paths if (Path(repo_dir) / path).is_file()]
+                    ok, out = sync(repo_dir, here, now, token=token())
                 except Exception as exc:  # noqa: BLE001
                     ok, out = False, t("personal.service.error_while_committing_name", name__=type(exc).__name__)
             try:
-                self._sync_done.emit(generation, ok, out)
+                self._sync_done.emit(generation, ok, out, paths, quiet)
             except RuntimeError:
                 pass
 
@@ -269,18 +275,21 @@ class PersonalService(QObject):
             self._spawn(run)
         except Exception:  # noqa: BLE001
             log.exception("随手记：启动 git 线程失败")
-            self._set_sync("failed", "thread")
+            self._set_sync("failed", t("personal.service.no_thread"))
 
-    def _on_sync_done(self, generation: int, ok: bool, out: str) -> None:
-        if generation != self._generation:
+    def _on_sync_done(self, generation: int, ok: bool, out: str, paths, quiet: bool) -> None:
+        if generation != self._sync_generation:
             return
         if ok:
+            self._unpushed = [path for path in self._unpushed if path not in paths]
             self._pushed_at = f"{self._now():%H:%M}"
             self._set_sync("pushed", "")
         else:
             log.warning("随手记：git 失败：%s", out[-200:])
             self._set_sync("failed", out[-200:])
-        self.synced.emit(ok, "" if ok else out)
+            self._retry.start(self.RETRY_DELAY_MS)
+        if ok or not quiet:
+            self.synced.emit(ok, "" if ok else out)
 
     def _set_sync(self, state: str, error: str) -> None:
         self._sync_state, self._sync_error = state, error

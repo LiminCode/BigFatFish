@@ -157,6 +157,29 @@ def test_a_capture_that_could_not_be_organized_is_not_retried_every_hour(setup):
     assert later
 
 
+def test_a_capture_held_back_is_remembered_even_when_the_push_failed(setup):
+    repo, config, organize, service, events = setup
+    held = _capture(repo)[0]
+    organize.result = co.Result(state="failed", error="push failed", organized=1, held=[(held, "unreadable")])
+    assert service.check() is True and _wait(lambda: len(events) == 2)
+    assert set(co.load_held(config.dir)) == {held} and service.check() is False
+
+
+def test_captures_left_after_a_run_are_picked_up_a_few_minutes_later(setup):
+    """跑的时候又记下的一条：等的那几分钟到点时还在忙，不能就这么等到下一个整点。"""
+    repo, _config, organize, service, events = setup
+    paths = _capture(repo)
+
+    def organized_one(*args, **kwargs):
+        (repo / paths[0]).unlink(missing_ok=True)
+        ci.write_capture(repo, "another one", [], NOW.replace(minute=40), fallback="随手记")
+        return organize(*args, **kwargs)
+
+    service._organize = organized_one
+    assert service.check() is True and _wait(lambda: len(events) == 2)
+    assert service.capture_timer_ms() == 2 * 60_000
+
+
 def test_no_provider_finishes_with_a_failure_instead_of_starting(setup):
     repo, config, organize, _service, _events = setup
     service = CaptureOrganizer(config, organize=organize, spawn=lambda job: job(), now=lambda: NOW, token=lambda: "",
