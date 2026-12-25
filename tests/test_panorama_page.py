@@ -418,6 +418,15 @@ def test_every_link_asks_vs_code_for_a_new_window(engine):
         assert len(links) == 1 and links[0].endswith(NEW_WINDOW) and links[0].count("?") == 1, (node, links)
 
 
+def test_links_escape_what_would_cut_the_path_short(engine):
+    """路径里的 ``#``、``?``、``%`` 原样放进网址，VS Code 收到的就不是这个文件了。"""
+    i18n.set_language("zh")
+    graph = sources.build(samples.facts())
+    node = next(n for n in graph["nodes"] if n["id"] == "md_win")
+    node["source"]["path"] = "C:\\work\\50% #1?\\笔记 a.md"
+    assert f'href="vscode://file/C:/work/50%25%20%231%3F/%E7%AC%94%E8%AE%B0%20a.md{NEW_WINDOW}"' in _details(engine, graph, "md_win", "undefined")
+
+
 def test_windows_links_keep_their_shape_and_a_wsl_link_without_a_distro_is_not_offered(engine):
     i18n.set_language("zh")
     graph = sources.build(samples.facts())
@@ -436,7 +445,9 @@ def _memory(engine, graph: dict, steps: str, *, open_file: bool = True) -> dict:
     data = json.dumps({"memory": graph["memory"]}, ensure_ascii=False)
     opener = "function (store, title, path) { opened.push([store, title, path]); }" if open_file else "null"
     return _evaluate(engine, FAKE_DOM + render.bundle(("util.js", "memory.js")) + f"""
-        var opened = [];
+        var opened = [], box = document.getElementById('memory'), pressed = null;
+        box.addEventListener = function (type, fn) {{ pressed = fn; }};
+        var press = function (what) {{ pressed({{target: {{closest: function (sel) {{ return sel === what ? {{dataset: {{}}}} : null; }}}}}}); }};
         var m = memory({data}, {strings}, {{}}, {opener});
         {steps}
         return JSON.stringify({{hidden: document.getElementById('memory').hidden, html: document.getElementById('memory').innerHTML}});""")
@@ -469,9 +480,22 @@ def test_memory_panel_offers_view_only_for_files_this_machine_can_open(engine):
 def test_memory_panel_can_show_only_what_is_flagged(engine):
     i18n.set_language("zh")
     graph = sources.build(samples.facts())
-    html = _memory(engine, graph, "m.open(true);")["html"]
+    html = _memory(engine, graph, "m.open(); press('[data-only]');")["html"]
     assert "番茄的发布流程" not in html and "我的规矩" not in html and "本机测试方法" in html
     assert "看全部" in html and "只看有标记的" not in html
+    again = _memory(engine, graph, "m.open(); press('[data-only]'); press('[data-close]'); m.open();")["html"]
+    assert "番茄的发布流程" in again, "重新打开从全部看起"
+
+
+def test_an_open_memory_panel_follows_a_redraw_and_keeps_its_filter(engine):
+    """来了新数据，图整个重画、面板换成新的一份：开着的面板要跟着换内容，「只看有标记的」照旧。"""
+    i18n.set_language("zh")
+    graph = sources.build(samples.facts())
+    fresh = json.dumps({"memory": {"sides": []}})
+    redraw = f"m.open(); press('[data-only]'); memory({fresh}, " + json.dumps(render.page_strings(), ensure_ascii=False) + ", {}, null);"
+    html = _memory(engine, graph, redraw)["html"]
+    assert "没有读到记忆" in html and "本机测试方法" not in html and "看全部" in html
+    assert _memory(engine, graph, "")["html"] == "", "没打开过：不画"
 
 
 def test_memory_panel_escapes_names_and_descriptions(engine):
@@ -487,7 +511,7 @@ def test_memory_panel_escapes_names_and_descriptions(engine):
 def test_memory_panel_closes_and_survives_a_graph_without_memory(engine):
     i18n.set_language("zh")
     graph = sources.build(samples.facts())
-    closed = _memory(engine, graph, "m.open(); m.close();")
+    closed = _memory(engine, graph, "m.open(); press('[data-close]');")
     assert closed["hidden"] is True and closed["html"] == ""
     empty = _memory(engine, {"memory": {"sides": []}}, "m.open();")
     assert "没有读到记忆" in empty["html"]
@@ -928,7 +952,9 @@ function done(value, failed) {
 }
 var api = function (path) { requests.push(path); var r = replies.shift();
   if (r === undefined) return {then: function () { return this; }};          // 服务把「等更新的」挂着：谁也不会被调到
-  return r === 'gone' ? done(new Error('gone'), true) : done(r, false); };
+  if (r === 'gone' || r === 'refused') { var error = new Error(r); if (r === 'refused') error.status = 403; return done(error, true); }
+  return done(r, false); };
+function tick() { timers.shift()(); }
 api.post = function (path, body) { posted.push({path: path, body: body}); return done({status: 200, body: {state: 'opened'}}, false); };
 var S = {viewer_close: '关闭', viewer_loading: '正在读取…', timeline_newtab: '在新页面打开', timeline_failed: '时间轴读不出来',
          activity: '时间轴', activity_working: '正在打开…', activity_opened: '已在浏览器里打开'};
@@ -938,7 +964,7 @@ function payload(rev, html) { return {revision: rev, report: {title: '时间轴'
 
 
 def _timeline(engine, steps: str) -> dict:
-    return _evaluate(engine, FAKE_DOM + TIMELINE_HARNESS + render.bundle(("util.js", "repair.js", "timeline.js")) + steps +
+    return _evaluate(engine, FAKE_DOM + TIMELINE_HARNESS + render.bundle(("util.js", "client.js", "repair.js", "timeline.js")) + steps +
                      "\nvar box = document.getElementById('timeline'), det = document.getElementById('detail');"
                      "return JSON.stringify({requests: requests, posted: posted, html: box.innerHTML, shown: box.hidden === false,"
                      " detailHidden: det.hidden === true, timers: timers.length});")
@@ -983,9 +1009,23 @@ def test_closing_the_timeline_brings_the_details_back_and_ignores_late_answers(e
     assert late["html"] == ""
 
 
-def test_a_timeline_that_cannot_be_read_says_so_and_stops_asking(engine):
+def test_a_timeline_that_cannot_be_reached_says_so_and_tries_again(engine):
     out = _timeline(engine, "replies = ['gone']; var tl = timelinePanel(api, S); tl.openFrom(faceButton);")
-    assert out["shown"] and "时间轴读不出来" in out["html"] and out["requests"] == ["/api/report/activity"]
+    assert out["shown"] and "时间轴读不出来" in out["html"] and out["requests"] == ["/api/report/activity"] and out["timers"] == 1
+    back = _timeline(engine, "replies = ['gone', payload(1, 'ROWS')]; var tl = timelinePanel(api, S); tl.openFrom(faceButton); tick();")
+    assert "ROWS" in back["html"] and back["requests"] == ["/api/report/activity", "/api/report/activity", "/api/report/activity?after=1"]
+    dropped = _timeline(engine, "replies = [payload(3, 'ROWS'), 'gone']; var tl = timelinePanel(api, S); tl.openFrom(faceButton);")
+    assert "ROWS" in dropped["html"] and dropped["timers"] == 1, "看着的时候断了：最后一份留着"
+    closed = _timeline(engine, "replies = ['gone']; var tl = timelinePanel(api, S); tl.openFrom(faceButton); tl.close(); tick();")
+    assert closed["requests"] == ["/api/report/activity"] and closed["html"] == "", "关了就不再试"
+
+
+def test_a_refused_timeline_stops_asking_and_a_hidden_tab_does_not_wait(engine):
+    refused = _timeline(engine, "replies = ['refused']; var tl = timelinePanel(api, S); tl.openFrom(faceButton);")
+    assert "时间轴读不出来" in refused["html"] and refused["timers"] == 0, "令牌作废：再敲门也没用"
+    hidden = _timeline(engine, "document.visibilityState = 'hidden'; replies = [payload(3, 'ROWS')];"
+                               "var tl = timelinePanel(api, S); tl.openFrom(faceButton);")
+    assert hidden["requests"] == ["/api/report/activity"] and "ROWS" in hidden["html"]
 
 
 def test_without_a_service_the_timeline_panel_never_opens(engine):

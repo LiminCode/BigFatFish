@@ -18,6 +18,14 @@ export function passes(item, filters, hideDone) {
   return filters.some(function (f) { return f === 'bug' ? item.bug : f === 'upd' ? item.upd : item.p === +f.slice(1); });
 }
 
+/* 记下勾掉了哪几条：键 = prefix（哪份报告）+ stamp（哪次生成）。同一份报告以前那几次的顺手清掉——不会再打开了，留着只会越攒越多 */
+export function saveDone(store, prefix, stamp, done) {
+  var key = prefix + stamp, old = [];
+  store.setItem(key, JSON.stringify(done));
+  for (var i = 0; i < store.length; i++) { var name = store.key(i); if (name !== key && String(name).indexOf(prefix) === 0) old.push(name); }
+  old.forEach(function (name) { store.removeItem(name); });
+}
+
 function countText(strings, key, count) { return esc(String(strings[key] || '{n}').replace('{n}', count)); }
 
 export function navTiles(sections, strings) {

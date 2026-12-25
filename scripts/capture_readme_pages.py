@@ -238,7 +238,7 @@ def reading_provider(lang: str):
     Path.is_dir = lambda self: True if self == root / reading.INBOX_DIR else is_dir(self)
     service = SimpleNamespace(snapshot=lambda: {"settings": {"reading_dir": str(root), "minimax_model": "speech-2.8-hd",
                                                              "minimax_voice": tts_settings.normalize({})["minimax_voice"],
-                                                             "paste_dir": "", "paste_model": "",
+                                                             "paste_dir": "", "paste_model": "", "paste_voice": "", "inbox_voice": "",
                                                              "reading_warn_gb": 5, "reading_cache_mb": 300},
                                                 "job": None, "last": None, "cache_dir": "cache"},
                               adopt=lambda _inbox, _shelf: None)
@@ -297,6 +297,12 @@ class _Port:
 
     def report_page(self, _name):
         return self.page
+
+    def report_icon(self, _name):
+        return ""
+
+    def report_title(self, _name):
+        return ""
 
     def report(self, _name, after, _wait):
         if after is None:

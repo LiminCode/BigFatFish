@@ -601,6 +601,36 @@ def test_writing_a_next_step_survives_a_repaint_and_saves_on_enter(engine):
     assert 'id="note-in"' not in cancelled["dom"]["board"] and len(cancelled["requests"]) == 2
 
 
+def test_a_repaint_leaves_the_focus_where_it_is_and_the_caret_where_it_was(engine):
+    """开着「下一步」输入框时搜索、来新数据都会重画：只有正在这个框里打字才把焦点和光标还给它。"""
+    watch = (f"\nvar note = document.getElementById('note-in'), carets = []; note.focus = function () {{ carets.push('focus'); }};"
+             f"\nnote.setSelectionRange = function (from, to) {{ carets.push([from, to]); }}; click('board', 'note-edit', '{B}');")
+    said = "\ndocument.getElementById('status').textContent = JSON.stringify(carets);"
+    page = [_payload(_report()), HANG]
+    opened = _page(engine, page, watch + said)["dom"]["status"]
+    assert json.loads(opened) == ["focus", [15, 15]], "刚打开：光标在末尾"
+    searching = _page(engine, page, watch + "\ncarets = []; document.activeElement = document.getElementById('search'); search('o');" + said)
+    assert json.loads(searching["dom"]["status"]) == [] and 'id="note-in"' in searching["dom"]["board"], "人在搜索框里：不抢焦点"
+    typing = _page(engine, page, watch + "\ncarets = []; note.value = 'rerun the tests'; note.selectionStart = 5; note.selectionEnd = 9;"
+                   "\ndocument.activeElement = note; search('o');" + said)
+    assert json.loads(typing["dom"]["status"]) == ["focus", [5, 9]]
+
+
+def test_new_data_waits_for_an_unfinished_ime_word_in_the_next_step_box(engine):
+    """拼音打到一半时重画，输入框换成新的，那个字就没了：等这个词上了屏再画。"""
+    newer = _report()
+    newer["sections"][0]["rows"][0]["title"] = "renamed meanwhile"
+    steps = (f"\nclick('board', 'note-edit', '{B}'); var asked = [];"
+             "\n_docListeners.compositionstart({target: {id: 'note-in'}});"
+             "\nresponses.push(" + _payload(newer, 2) + "); responses.push({hang: true});\ntick();"
+             "\nasked.push(document.getElementById('board').innerHTML.indexOf('renamed meanwhile') >= 0);"
+             "\n_docListeners.compositionend({target: {id: 'note-in'}});"
+             "\nasked.push(document.getElementById('board').innerHTML.indexOf('renamed meanwhile') >= 0);"
+             "\ndocument.getElementById('status').textContent = JSON.stringify(asked);")
+    out = _page(engine, [_payload(_report()), '{"status": 204}'], steps)
+    assert json.loads(out["dom"]["status"]) == [False, True]
+
+
 def test_a_row_says_how_long_ago_and_a_parked_one_says_until_when(engine):
     report = _report()
     row = report["sections"][1]["rows"][0]

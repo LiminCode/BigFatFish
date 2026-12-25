@@ -74,8 +74,9 @@ function detail(id) { const box = document.getElementById('detail');
   /* 「在 VS Code 打开」。WSL 里的路径走远程链接：VS Code 默认把它当文件夹开，结尾带 :行号 才当文件——
      不带的话点一个文件会开出空白窗口。是目录（src.dir）就不带。发行版名字没探到时不给链接，只留路径。
      两种链接都带 ?windowId=_blank：让 VS Code 开一个新窗口，而不是把文件塞进手头正开着的那个项目里。 */
-  const target = !src.path ? '' : src.env !== 'wsl' ? 'vscode://file/' + src.path.replace(/\\/g, '/')
-    : src.distro ? `vscode://vscode-remote/wsl+${src.distro}${src.path}${src.dir ? '' : ':1'}` : '';
+  const enc = path => encodeURI(path.replace(/\\/g, '/')).replace(/#/g, '%23').replace(/\?/g, '%3F');
+  const target = !src.path ? '' : src.env !== 'wsl' ? 'vscode://file/' + enc(src.path)
+    : src.distro ? `vscode://vscode-remote/wsl+${src.distro}${enc(src.path)}${src.dir ? '' : ':1'}` : '';
   const link = target && target + '?windowId=_blank';
   /* 要处理的（坏了、待授权、警告）在前，这台机器上没有的垫底；探测不到的和正常的不分先后，保持数据给的顺序 */
   const rank = r => r.state === 'off' ? 2 : r.state === 'ok' || r.state === 'unknown' || r.state === 'live' ? 1 : 0;

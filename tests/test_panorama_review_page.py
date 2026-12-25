@@ -244,7 +244,7 @@ var listenDom = function () { var el = document.getElementById; return {hidden: 
   statusClass: el('listen-status').className, src: P.src || '', audioHidden: P.hidden, rate: P.playbackRate, speeds: el('speeds').innerHTML,
   speedsHidden: el('speeds').hidden, made: made, revoked: revoked, plays: plays, confirms: confirms}; };
 var listen = function () { clicks['listen-btn:click'](); };
-var inside = {closest: function (selector) { return selector === '.listen' ? {} : null; }};
+var inside = {closest: function (selector) { return selector.indexOf('.listen') >= 0 ? {} : null; }};
 """
 NOTHING_NEW = '{"status": 204}'
 HANG = '{"hang": true}'
@@ -361,6 +361,11 @@ def test_the_review_shortcuts_still_work_and_leave_the_player_its_own_keys(engin
                              "preventDefault: function () { prevented++; }});")
     assert "point one" not in in_player["dom"]["card"], "焦点在播放器 / 倍速上：空格是它们自己的，不翻卡"
     assert "point one" in _listen_page(engine, page, "\nkey(' ');")["dom"]["card"], "别处的空格照旧看答案"
+    on_push = ("\nvar kept = 0, button = {closest: function (selector) { return selector.indexOf('button') >= 0 ? {} : null; }};"
+               "\n_docListeners.keydown({key: 'Enter', target: button, preventDefault: function () { kept++; }});"
+               "\ndocument.getElementById('status').textContent = 'taken ' + kept;")
+    pushing = _listen_page(engine, page, on_push)["dom"]
+    assert "point one" not in pushing["card"] and pushing["status"] == "taken 0", "焦点在「再推一次」上：回车是按下它，不翻卡"
     graded = '{"status": 200, "data": {"op": "grade", "state": "graded", "next": "2026-11-29", "interval": 3}}'
     by_key = _listen_page(engine, [*page, graded], "\nkey(' '); _docListeners.keydown({key: '2', target: inside, preventDefault: function () {}});")
     assert by_key["requests"][-1]["body"] == {"op": "grade", "path": by_key["requests"][-1]["body"]["path"], "answer": "fuzzy"}, "1 2 3 在哪都打分"

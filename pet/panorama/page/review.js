@@ -150,9 +150,9 @@ export function cardHtml(card, revealed, busy, left, S) {
   document.addEventListener('keydown', function (event) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     var key = event.key;
-    /* 焦点在「朗读」那一条里（播放器、倍速、朗读按钮）：空格 / 回车是它们自己的（播放 / 暂停、按下按钮），不拿来翻卡 */
-    var inListen = event.target && event.target.closest && event.target.closest('.listen');
-    if ((key === ' ' || key === 'Enter') && inListen) return;
+    /* 焦点在按钮、链接、播放器上：空格 / 回车是它们自己的（按下、播放 / 暂停），不拿来翻卡 */
+    var control = event.target && event.target.closest && event.target.closest('button, a, input, .listen');
+    if ((key === ' ' || key === 'Enter') && control) return;
     if ((key === ' ' || key === 'Enter') && !revealed) { event.preventDefault(); reveal(); return; }
     var c = card(), i = ['1', '2', '3'].indexOf(key);
     if (c && i >= 0 && c.choices && c.choices[i]) { event.preventDefault(); grade(c.choices[i].answer); }
