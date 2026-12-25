@@ -238,7 +238,7 @@ def parse_wsl_scan(text: str) -> list[dict]:
         if item is not None:
             found.append(item)
 
-    for line in text.splitlines():
+    for line in text.replace("\r\n", "\n").split("\n"):        # 不用 splitlines：正文里的 U+2028 也会被它当成换行
         if line.startswith("@@distro "):
             distro = line[len("@@distro "):].strip()
         elif line.startswith("@@file "):
@@ -271,7 +271,7 @@ def last_reply(text: str) -> str:
     """一段记录尾部里 Claude 在**主对话**里说的最后一段文字（一条记录只放一个内容块，取最靠后的文字块）。
     子代理的（``isSidechain``）、出错提示（``isApiErrorMessage``）、Claude Code 自己补位的（模型 ``<synthetic>``）不算。
     没有就是空。"""
-    for line in reversed(text.splitlines()):
+    for line in reversed(text.split("\n")):
         if '"assistant"' not in line or not line.startswith("{"):
             continue
         try:

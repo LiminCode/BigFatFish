@@ -243,6 +243,11 @@ def test_the_wsl_scan_reads_the_last_reply_too():
     block = _wsl_block(SID_A, NOW, title="T") + '\n"lastReply":"**Done**: tests \\"green\\"\\nnext: merge"'
     assert sb.parse_wsl_scan("@@distro d\n" + block)[0]["last_reply"] == 'Done: tests "green" next: merge'
     assert sb.parse_wsl_scan("@@distro d\n" + _wsl_block(SID_A, NOW))[0]["last_reply"] == ""
+
+
+def test_a_unicode_line_separator_inside_a_reply_does_not_cut_the_record():
+    line = json.dumps({"type": "assistant", "message": {"model": "m", "content": [{"type": "text", "text": "one\u2028two"}]}}, ensure_ascii=False)
+    assert sb.last_reply(line).split() == ["one", "two"]
     script = sb.WSL_SCAN_SCRIPT
     assert '"lastReply":' in script and '"isSidechain":true' in script and '"isApiErrorMessage":true' in script, \
         "发行版里那一段只挑主对话里 Claude 自己的文字"

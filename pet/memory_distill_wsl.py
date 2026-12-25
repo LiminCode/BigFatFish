@@ -163,7 +163,7 @@ def read_files(paths: Iterable[str], runner: WslRunner = claude_hooks.run_wsl) -
     found: dict[str, str] = {}
     current: str | None = None
     lines: list[str] = []
-    for line in out.splitlines():
+    for line in out.replace("\r\n", "\n").split("\n"):        # 不用 splitlines：正文里的 U+2028 也会被它当成换行
         if line.startswith(FILE_MARK + " "):
             if current is not None:
                 found[current] = "\n".join(lines).strip()

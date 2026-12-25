@@ -9,7 +9,8 @@
 
 后台只做 Win32 和起进程，不碰任何 Qt 对象；结果一律经排队信号 ``_done`` 回界面线程（AGENTS.md：Qt 对象留在自己的线程上）。
 同一时刻只跑一件事（``busy``）：监视的一轮还没回来就跳过这一拍，手点的回 ``busy``。帮手第一次用时编译、试一次（``probe``），
-之后整个进程复用。试不过 = 这台 Windows 的内部接口对不上：恢复停着，``unsupported`` 冒一次气泡，保存照常。
+试成了整个进程复用。试不过 = 这台 Windows 的内部接口对不上（或刚登录、系统还没就绪）：恢复停着、保存照常，下一次恢复时再试。
+手点的在结果里说；启动后的监视由 ``unsupported`` 冒一次气泡。
 
 信号 ``started(手动?)`` / ``finished(Report, 手动?)`` 和别的定时服务同一个样子，运行记录直接接在上面（``run_recording``）。
 """
@@ -54,9 +55,9 @@ def vscode_storage_path() -> Path:
     return Path(os.environ.get("APPDATA", "")) / "Code" / "User" / "globalStorage" / "storage.json"
 
 
-def read_vscode_workspaces(path: Path | None = None) -> list[dl.Workspace]:
+def read_vscode_workspaces() -> list[dl.Workspace]:
     try:
-        return dl.vscode_workspaces(json.loads((path or vscode_storage_path()).read_text(encoding="utf-8")))
+        return dl.vscode_workspaces(json.loads(vscode_storage_path().read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return []
 
@@ -177,11 +178,14 @@ class DesktopLayoutService(QObject):
         return self._watch is not None
 
     def _get_backend(self) -> backend.Backend:
-        """（后台线程）第一次用时编译并试一次帮手，之后复用。"""
+        """（后台线程）第一次用时编译并试一次帮手，试成了之后复用；没试成的不记，下一次再试。"""
         with self._backend_lock:
-            if self._backend is None:
-                self._backend = self._probe()
-            return self._backend
+            if self._backend is not None:
+                return self._backend
+            source = self._probe()
+            if source.can_move:
+                self._backend = source
+            return source
 
     # ---------------------------------------------------------- 什么时候做
     def start(self) -> None:
@@ -370,12 +374,11 @@ class DesktopLayoutService(QObject):
         if what == "save":
             self.saved.emit(result, manual)
             return
-        if isinstance(result, Report) and result.state == "skipped" and result.error != "session ending" \
-                and not self._said_unsupported:
-            self._said_unsupported = True
-            self.unsupported.emit(result.error)
         if what == "watch":
             if isinstance(result, Report) and result.state == "skipped":
+                if result.error != "session ending" and not self._said_unsupported:
+                    self._said_unsupported = True
+                    self.unsupported.emit(result.error)
                 self._finish_watch()
             return
         log.info("桌面布局：立即恢复：%s · 挪 %d · 钉 %d · 本来就在 %d · 没出现 %d · 失败 %d · %.1f 秒", result.state, result.moved,

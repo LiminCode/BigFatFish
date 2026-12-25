@@ -71,6 +71,8 @@ def test_open_windows_are_read_from_vscodes_own_record():
     assert workspace.roots == ("/home/u/Github/api-gateway", "/home/u/Github/shop_cloud",
                                "/srv/shared/charts", "/home/u/odd/name")
 
+    assert workspace.distro == "ubuntu-24.04" and known["BigFatFish"].distro == ""
+
     local = known["BigFatFish"]
     assert not local.wsl and not local.multi_root and local.roots == ("c:/Users/me/Github/BigFatFish",)
     assert known["My Notes"].roots == ("c:/Users/me/My Notes",), "地址里的转义要还原"
@@ -170,6 +172,14 @@ def test_jumping_to_a_session_in_a_multi_folder_workspace_focuses_that_window():
     desk = _Desk()
     result = sj.jump(_detail(), **desk.kwargs)
     assert result.ok and desk.log == [("focus", 2), URI], "不许去跑 code 命令——那会新开一个窗口"
+
+
+def test_a_title_that_contains_the_separator_is_still_recognised():
+    windows = [Window(7, 10, "core-lib [WSL: Ubuntu-24.04] - other", CODE),
+               Window(8, 10, "core-lib [WSL: Ubuntu-24.04] - fix login - part 2", CODE)]
+    desk = _Desk(windows)
+    assert sj.jump(_detail(cwd="/home/u/nowhere/core-lib", title="fix login - part 2"), **desk.kwargs).ok
+    assert desk.log[0] == ("focus", 8)
 
 
 def test_among_same_named_windows_the_one_showing_this_conversation_wins():

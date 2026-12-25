@@ -20,6 +20,7 @@ from pet.claude_session_jump import Window
     (["✳ Fix the login redirect loop", "✳ Fix the login redirect"], ("Fix the login redirect",), 1),  # 全等优先
     (["✳ shop-api-3f", "pwsh"], ("没对上的标题", "shop-api-3f"), 0),              # 标题对不上用名字
     (["Ubuntu-24.04", "pwsh"], ("Fix the login redirect",), None),
+    (["✳ Fix", "✳ [Q4] fix parser"], ("[Q4] fix parser",), 1),                     # 标题自己以符号开头
     (["✳ ab", "x"], ("ab",), None),                                                 # 太短的不认
 ])
 def test_the_tab_showing_this_conversation_is_picked(names, hints, index):
