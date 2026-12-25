@@ -37,7 +37,8 @@ class AuditLog:
 
     def _lines(self) -> list[str]:
         try:
-            return [line for line in self.path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            # 不用 splitlines()：它还会在 U+2028、U+0085 这些字符处断开，而台词 / 提示词里可以有它们
+            return [line for line in self.path.read_text(encoding="utf-8").split("\n") if line.strip()]
         except (OSError, UnicodeDecodeError):
             return []
 

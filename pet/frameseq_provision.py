@@ -189,6 +189,7 @@ from typing import Callable, Iterable, Sequence
 
 from PySide6.QtCore import QLockFile, QThread, Signal
 
+from .config import atomic_replace_with_retry
 from .webm_clip import session_ending
 
 try:  # 与 webm_clip 同一依赖口：不可用时供给静默 no-op（播放同样会降级）
@@ -1471,7 +1472,7 @@ def unblend_frames_in_place(frames_dir: Path | str, *,
                 rectified = unblend_v3(frame)
             rectified.save(part, format="WEBP", lossless=WEBP_LOSSLESS,
                            exact=WEBP_EXACT, method=WEBP_METHOD)
-            os.replace(part, path)
+            atomic_replace_with_retry(part, path)     # 杀毒软件会扫刚写好的帧，那一下改名被拒
         except (OSError, ValueError) as exc:
             skipped += 1
             _discard(part)

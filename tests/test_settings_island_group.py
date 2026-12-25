@@ -195,38 +195,3 @@ def test_the_page_form_draws_every_item(tmp_path, language):
         assert f'data-row="{key}"' in html, key
     assert "settings." not in html and "auto</option>" not in html.split('data-row="icon"')[1].split("</select>")[0], \
         "图标的值是一长串路径，选项上只写文字"
-
-
-# ───────────────────────── 设置窗口 ─────────────────────────
-
-def test_the_settings_window_keeps_one_jump_row_and_never_writes_the_keys(tmp_path, monkeypatch):
-    from pet import modern_settings_dialog as settings_mod
-    from pet import overlay_settings_command as command
-    from pet.settings_widgets import SettingRow
-
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    config = Config(tmp_path)
-    dialog = settings_mod.ModernSettingsDialog(config, include_ai=True)
-    try:
-        labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-        page = dialog.pages.widget(labels.index("桌面组件"))
-        assert [row.objectName() for row in page.findChildren(SettingRow)] == ["settingRow_island_moved"]
-        assert not [name for name in vars(dialog) if name.startswith("island_") and name != "island_open_panorama"]
-        sent = []
-        monkeypatch.setattr(command, "write_command", lambda directory, name, **extra: sent.append((name, extra)) or True)
-        dialog.island_open_panorama.click()
-        assert sent == [(command.CMD_OPEN_PANORAMA, {"focus": "island"})]
-        for query in ("信息槽内容", "果冻墙", "主题色"):
-            dialog.search_edit.setText(query)
-            app.processEvents()
-            assert [r.objectName() for r in dialog._search_matches] == ["settingRow_island_moved"], query
-        dialog.search_edit.setText("")
-        written = []
-        original = config.set
-        monkeypatch.setattr(config, "set", lambda key, value: (written.append(key), original(key, value))[1])
-        assert dialog._write_config()
-        assert written and not {"dynamic_island", "character_aliases"} & set(written)
-    finally:
-        dialog.reject()
-        dialog.deleteLater()
-        app.processEvents()

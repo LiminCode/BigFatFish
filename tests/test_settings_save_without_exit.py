@@ -199,3 +199,33 @@ def test_in_process_host_applies_settings_as_soon_as_they_are_saved():
 
     assert applied == ["apply", "precache"]
     assert owner.modern_settings_dialog is dialog, "窗口还开着"
+
+
+def test_the_click_sound_switch_saves_at_once_and_only_itself(dialog):
+    """点击音效的开关拨一下就存（运行中的鱼马上静音）：开着窗时别处改的设置照旧。"""
+    _change_elsewhere(dialog, lambda cfg: cfg.set("pet_opacity", 55))
+    was = dialog.click_sound_check.isChecked()
+    dialog.click_sound_check.setChecked(not was)
+
+    assert (_on_disk(dialog, "click_sound_enabled"), _on_disk(dialog, "pet_opacity")) == (not was, 55)
+
+
+@pytest.fixture
+def cannot_write(monkeypatch):
+    """盘写不进去；提示框记下来不弹。"""
+    warned = []
+    monkeypatch.setattr(settings_mod.QMessageBox, "warning", lambda *args, **kwargs: warned.append(args[2]))
+    monkeypatch.setattr(Config, "save", lambda self, *args, **kwargs: False)
+    return warned
+
+
+@pytest.mark.parametrize("leave", ["reject", "close"])
+def test_a_failed_save_keeps_the_window_and_the_edits(dialog, cannot_write, leave):
+    """Esc / 右上角关窗也会保存：没存上就不关，改过的还在窗口里。"""
+    dialog.show()
+    dialog.no_move_check.setChecked(True)
+    getattr(dialog, leave)()
+
+    assert len(cannot_write) == 1, "说一次为什么没关"
+    assert dialog.isVisible() and dialog.finished_results == []
+    assert dialog.no_move_check.isChecked()

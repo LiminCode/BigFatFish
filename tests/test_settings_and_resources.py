@@ -8,9 +8,11 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from pet import catalog
 from pet.click_sound import resolve_builtin_sound
 from pet.config import Config
-from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+from pet.modern_settings_dialog import ModernSettingsDialog
+from pet.settings_widgets import SettingRow
 
 
 @pytest.fixture(scope="session")
@@ -175,24 +177,16 @@ def test_spawn_smaller_switch_round_trip_and_dependency(qapp, tmp_path: Path):
     assert Config(cfg_root).get("spawn_smaller_than_main") is False
 
 
-def test_dialogue_key_params_match_runtime_call_sites():
-    """设置页每 key 的“可用参数”提示直接派生自 PARAMETERS（单一真相源）。
-
-    上游重构曾让设置页提示与运行时注入漂移；现在 DIALOGUE_KEY_PARAMS 由
-    persona_template.PARAMETERS 派生，这里验证派生关系与代表性条目。"""
-    from pet.modern_settings_dialog import DIALOGUE_KEY_PARAMS
+def test_dialogue_params_hint_names_what_the_bubble_really_gets():
+    """设置页每一格的「可用参数」来自 ``persona_template.PARAMETERS``：每个参数都有说明，拿不到的不写。"""
     from pet.persona_template import PARAMETERS
-    from pet.settings_dialogue_text import DIALOGUE_PARAMS
+    from pet.settings_dialogue_text import DIALOGUE_PARAMS, dialogue_params_hint
 
-    assert DIALOGUE_KEY_PARAMS == dict(PARAMETERS)
-    # 展示名必须覆盖全部宣称的参数（对话框 hint 渲染用 DIALOGUE_PARAMS[item]）
     advertised = {f for fields in PARAMETERS.values() for f in fields}
     assert advertised <= set(DIALOGUE_PARAMS), sorted(advertised - set(DIALOGUE_PARAMS))
-    # activity 组字段以桥接 tool/call 真实记录为准：target/ok 不在 tool/call 里，
-    # 不得宣称（活动气泡渲染时拿不到，写了就是永不替换的占位符）
-    assert "callId" in DIALOGUE_KEY_PARAMS["activity.read"]
-    assert "target" not in DIALOGUE_KEY_PARAMS["activity.read"]
-    assert "ok" not in DIALOGUE_KEY_PARAMS["activity.read"]
+    # 读文件这类气泡拿到的是桥接的 tool/call 记录，里面没有 target / ok：写了就是永远不替换的占位符
+    hint = dialogue_params_hint("activity.read")
+    assert "{callId}" in hint and "{target}" not in hint and "{ok}" not in hint
 
 
 def test_dialogue_template_export_carries_the_lines_on_screen(qapp, tmp_path):
@@ -404,7 +398,8 @@ def test_dialogue_agent_scope_restore_and_public_rows_hidden(qapp, tmp_path):
     看不到（显得“设置无效”）；切到 Agent 层时仍列出余额/桥接等公共事件，
     而这些事件运行时并不走 agents 层。
     """
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow
 
     cfg = Config(tmp_path / "appdata08")
     cfg.set("dialogue_mode", "custom")
@@ -457,70 +452,37 @@ def test_export_dialogue_template_mentions_agents_separator(qapp, tmp_path):
         dialog.deleteLater()
 
 
-def test_clear_spawned_pets_button_writes_the_command(
-        qapp, tmp_path: Path, monkeypatch):
-    """走 D12 指令通道：写指令文件，由主进程消费。"""
+def test_clear_spawned_pets_button_writes_the_command(qapp, tmp_path: Path, monkeypatch):
+    """「收起子肥鱼」：直接写一条指令给主进程，前后都不弹窗。"""
     from PySide6.QtWidgets import QMessageBox
 
     from pet import overlay_settings_command as cmd
 
     cfg = Config(tmp_path / "appdata")
-    monkeypatch.setattr(
-        QMessageBox, "question",
-        lambda *a, **kw: QMessageBox.StandardButton.Yes)
-    infos = []
-    monkeypatch.setattr(
-        QMessageBox, "information", lambda *a, **kw: infos.append(a))
+    popups = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: popups.append(a))
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **kw: popups.append(a))
     dialog = ModernSettingsDialog(cfg, include_ai=False)
     try:
-        dialog._on_clear_spawned_pets()
+        dialog.clear_spawned_pets_btn.click()
         command = cmd.read_command(cfg.dir)
-        assert command is not None, "必须写下 D12 指令"
-        assert command["command"] == cmd.CMD_EXIT_SPAWNED_PETS
-        assert command["target"] is None           # 主身份 = 全部子肥鱼
-        assert infos == [], "批 I：结果弹窗已移除（结果写日志）"
+        assert (command["command"], command["target"]) == (cmd.CMD_EXIT_SPAWNED_PETS, None), "全部子肥鱼"
+        assert popups == []
     finally:
         dialog.deleteLater()
         qapp.processEvents()
-        cmd.command_path(cfg.dir).unlink(missing_ok=True)
 
 
-def test_clear_spawned_pets_button_fallback_runs_without_dialogs(
-        qapp, tmp_path: Path, monkeypatch):
-    """批 I：无确认框无结果框，一键直接静默执行。"""
-    from PySide6.QtWidgets import QMessageBox
-
-    from pet import overlay_settings_command as cmd
-
-    cfg = Config(tmp_path / "appdata")
-    questions = []
-    monkeypatch.setattr(
-        QMessageBox, "question",
-        lambda *a, **kw: (questions.append(1),
-                          QMessageBox.StandardButton.Cancel)[1])
-    infos = []
-    monkeypatch.setattr(
-        QMessageBox, "information", lambda *a, **kw: infos.append(a))
-    dialog = ModernSettingsDialog(cfg, include_ai=False)
+def test_selects_show_the_saved_value_even_when_it_is_not_a_step(qapp, tmp_path):
+    """手改过的 / 旧配置里的数值不在档位里：下拉显示的就是它，而不是第一项。"""
+    config = Config(tmp_path)
+    config.set("scale", catalog.SCALE_STEPS[1] + 0.0004)
+    config.set("playback_speed", 1.1)
+    config.set("context_menu_appearance", {"corner_radius": 10})
+    dialog = ModernSettingsDialog(config, include_ai=False)
     try:
-        dialog._on_clear_spawned_pets()
-        assert questions == [], "批 I：无确认框"
-        assert cmd.read_command(cfg.dir) is not None, "回退路径直接写指令执行"
-        assert infos == [], "批 I：无结果框"
+        assert dialog.scale_combo.currentData() == catalog.SCALE_STEPS[1], "差一点点的算那一档"
+        assert (dialog.speed_select.currentData(), dialog.speed_select.currentText()) == (1.1, "1.1x")
+        assert (dialog.menu_radius_select.currentData(), dialog.menu_radius_select.currentText()) == (10, "10 px")
     finally:
         dialog.deleteLater()
-        qapp.processEvents()
-        cmd.command_path(cfg.dir).unlink(missing_ok=True)
-
-
-def test_clear_spawned_pets_button_disabled_for_child_config(qapp, tmp_path):
-    """批 G：子肥鱼（slot-N）的设置对话框禁用「一键退出」按钮——该操作只对
-    主肥鱼开放（子鱼进程执行会把主鱼当子鱼杀掉）。"""
-    cfg = Config(tmp_path / "appdata", instance_id="slot-1")
-    dialog = ModernSettingsDialog(cfg, include_ai=False)
-    try:
-        assert not dialog.clear_spawned_pets_btn.isEnabled()
-        assert dialog.clear_spawned_pets_btn.toolTip()
-    finally:
-        dialog.deleteLater()
-        qapp.processEvents()

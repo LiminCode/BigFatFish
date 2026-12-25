@@ -531,38 +531,16 @@ def test_windows_ojingjing_children_do_not_intercept_hover():
     app.processEvents()
 
 
-def test_windows_settings_has_no_orphan_macos_dock_toggle(tmp_path, monkeypatch):
+@pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
+def test_the_settings_window_has_no_switch_outside_a_row(tmp_path, monkeypatch, platform):
+    """别的平台专属的开关不能建了却没放进设置行：会游离在窗口左上角。"""
     from PySide6.QtWidgets import QApplication
 
     import pet.modern_settings_dialog as settings_mod
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    config = Config(tmp_path)
-    config.set("show_dock_icon", False)
-    dialog = settings_mod.ModernSettingsDialog(config, include_ai=False)
-
-    assert not any(
-        isinstance(child, settings_mod.ToggleSwitch)
-        for child in dialog.children()
-    ), "所有开关都必须被设置行接管，不能游离在窗口左上角"
-    # Dock 图标这一项 2026-12-20 搬到配置全景（general 组）：这扇窗保存时不许把它写回去
-    dialog._save()
-    assert config.get("show_dock_icon") is False
-    app.processEvents()
-
-
-# Linux 回归：Windows 专属开关不得在非 Windows 平台创建后游离到设置窗左上角。
-def test_linux_settings_has_no_orphan_windows_cursor_passthrough_toggle(tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QApplication
-
-    import pet.modern_settings_dialog as settings_mod
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = settings_mod.ModernSettingsDialog(Config(tmp_path), include_ai=False)
 
@@ -570,7 +548,6 @@ def test_linux_settings_has_no_orphan_windows_cursor_passthrough_toggle(tmp_path
         isinstance(child, settings_mod.ToggleSwitch)
         for child in dialog.children()
     ), "所有开关都必须被设置行接管，不能游离在窗口左上角"
-
     dialog.close()
     app.processEvents()
 
@@ -618,6 +595,19 @@ def test_animation_icon_applier_updates_action_and_cleans_worker():
     # 菜单已销毁：槽必须静默返回，不访问已删 C++ 对象
     menu.deleteLater()
     app.processEvents()
+
+
+def test_a_thumbnail_that_fails_to_decode_still_reports_back():
+    """不报到的话，后面排着的动画就都不解了。"""
+    from pet.context_menus.shared import _AnimationIconWorker
+
+    def broken(_name):
+        raise OSError("bad file")
+
+    worker, seen = _AnimationIconWorker(broken, "待机"), []
+    worker.signals.ready.connect(seen.append)
+    worker.run()
+    assert seen == [None]
 
 
 def test_store_fun_asset_keeps_bundled_paths_relative(tmp_path):
@@ -764,7 +754,7 @@ def test_modern_settings_close_autosaves(tmp_path, monkeypatch):
 
 def test_settings_stylesheet_has_dark_overrides(monkeypatch):
     """深色系统下新版设置必须追加深色覆盖段（白底白字不可读问题）。"""
-    from pet.modern_settings_dialog import _settings_stylesheet
+    from pet.settings_theme_qss import _settings_stylesheet
 
     from pet.settings_theme_qss import METRO_TOKENS
 
@@ -790,7 +780,8 @@ def test_settings_window_uses_the_explicit_dark_appearance_on_a_light_system(
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod, "_system_dark", lambda: False)
+    monkeypatch.setattr("pet.window_theme._system_dark", lambda: False)
+    monkeypatch.setattr("pet.settings_theme_qss._system_dark", lambda: False)
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     config = Config(tmp_path)
     config.set("context_menu_appearance", {"theme": "dark"})

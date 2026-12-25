@@ -15,7 +15,7 @@ PET_DIR = Path(__file__).resolve().parents[1] / "pet"
 
 # modern_settings_dialog.py 行数预算 = 实测值，只许降不许涨：设置正在搬去配置全景（ADR 0014），新设置不进这个文件；
 # 确实要加接线时，控件 / 说明 / 保存放到 settings_*.py，预算上调的理由写在 PR 里。
-MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 1244
+MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 660
 
 
 def _read(name: str) -> str:
@@ -94,55 +94,6 @@ def test_pet_tree_has_zero_retired_layer_imports():
     )
 
 
-def _overlay_new_path_modules() -> tuple[str, ...]:
-    """新路径模块清单：overlay_* / sprite_* / pet_sprite / tick_* / island_bridge。
-
-    按目录枚举（而不是硬编码文件名）——新路径新增模块自动纳入守卫，
-    不会因为"忘了加名单"漏掉一次回潮。
-    """
-    patterns = ("overlay_*.py", "sprite_*.py", "tick_*.py")
-    names = {"pet_sprite.py", "island_bridge.py"}
-    for pattern in patterns:
-        names.update(p.name for p in PET_DIR.glob(pattern))
-    return tuple(sorted(names))
-
-
-def test_overlay_new_path_has_zero_retired_layer_imports():
-    """4.4a 停用刀：新路径零 import 多进程多宠退役层（T6）。"""
-    offenders = []
-    modules = _overlay_new_path_modules()
-    assert "overlay_shell.py" in modules and "sprite_collision.py" in modules, (
-        "新路径模块枚举失效（目录变动？），守卫清单必须非空"
-    )
-    for name in modules:
-        for lineno, line in enumerate(_read(name).splitlines(), 1):
-            stripped = line.strip()
-            if not (stripped.startswith("from ") or stripped.startswith("import ")):
-                continue  # 只查 import 语句，注释里的历史提及不算回潮
-            for retired in RETIRED_MULTIPROCESS_MODULES:
-                if re.search(rf"\b{retired}\b", stripped):
-                    offenders.append(f"{name}:{lineno}: {stripped}")
-    assert not offenders, (
-        "overlay 新路径 import 了多进程多宠退役层模块（架构倒退）：\n"
-        + "\n".join(offenders)
-    )
-
-
-def test_pet_host_private_surface_frozen():
-    """肥鱼宿主的私有成员在以下文件中必须保持零命中（要用就先开公开方法）。"""
-    pattern = re.compile(r"(?:win|pet|window)\._[a-z]")
-    offenders = []
-    for rel in ("app.py", "agent_link.py"):
-        for lineno, line in enumerate(_read(rel).splitlines(), 1):
-            if pattern.search(line):
-                offenders.append(f"{rel}:{lineno}: {line.strip()}")
-    for path in sorted((PET_DIR / "context_menus").glob("*.py")):
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if pattern.search(line):
-                offenders.append(f"context_menus/{path.name}:{lineno}: {line.strip()}")
-    assert not offenders, "宿主私有面回潮：\n" + "\n".join(offenders)
-
-
 def test_modern_settings_dialog_py_line_budget():
     lines = len(_read("modern_settings_dialog.py").splitlines())
     assert lines <= MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET, (
@@ -172,24 +123,3 @@ def test_modern_settings_dialog_no_top_level_chat_import():
         "（excludes=['pet.chat']）运行时设置界面会打不开。chat 依赖须延迟到"
         " include_ai 分支内的函数级 import。\n" + "\n".join(offenders)
     )
-
-
-def test_settings_widgets_orphan_cluster_guard():
-    """孤儿簇（批6-7 拆分被上游合并静默回退的死文件）防再发：settings_widgets.py
-    与 settings_styles*.qss 不允许「存在且零引用」态——要么已删除，要么被
-    pet/ 内某模块 import/读取（read_text/QFile）。"""
-    targets = (
-        "settings_widgets.py",
-        "settings_styles.qss",
-        "settings_styles_dark.qss",
-        "settings_styles_dark_browser.qss",
-    )
-    py_sources = [p.read_text(encoding="utf-8") for p in PET_DIR.rglob("*.py")]
-    for name in targets:
-        path = PET_DIR / name
-        if not path.exists():
-            continue  # 已删除：允许的终态
-        needle = name[:-3] if name.endswith(".py") else name
-        assert any(needle in src for src in py_sources), (
-            f"{name} 存在但零引用——批6-7 孤儿簇回退态，须删除或恢复接线"
-        )

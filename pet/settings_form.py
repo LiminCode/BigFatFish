@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from . import autostart as autostart_mod
-from . import settings_config_backup, settings_vscode
+from . import settings_config_backup, settings_little_fish, settings_vscode
 from .config import DEFAULT_SELF_TALK_TEXTS, merge_changes
 from .fun_image_popup import oijingjing_image_path, store_fun_asset
 from .menu_layout import load_default_menu_layout
@@ -72,7 +72,7 @@ def collect(dialog) -> dict:
         "dialogue_mode": str(d.dialogue_mode_select.currentData() or "legacy"),
         "dialogue_phrases": _dialogue_phrases(d),
         # 记住上次编辑层：下次打开设置直接回到该 Agent 专属层（未知值回落全局）
-        "dialogue_last_scope": str(getattr(d, "_dialogue_scope", "") or ""),
+        "dialogue_last_scope": d._dialogue_scope,
         "todo_reminder_enabled": d.todo_reminder_check.isChecked(),
         "todo_reminder_lead_minutes": int(d.todo_reminder_lead_spin.value()),
         "context_menu_appearance": {
@@ -129,6 +129,8 @@ def write_changes(dialog, form: dict) -> None:
         if key == "dialogue_phrases" and not layered and not value["agents"]:
             value = value["global"]         # 旧的单层存法：没有 Agent 专属台词就还按单层存
         config.set(key, value)
+    if settings_little_fish.is_little_fish(config):
+        return
     # 自启的真相在系统里，这个键只记「用户要不要」：没动过开关就跟着系统现在的状态走
     toggled = dialog.autostart_check.isChecked() != dialog._autostart_initial
     config.set("autostart_wanted", dialog.autostart_check.isChecked() if toggled else autostart_mod.is_enabled())

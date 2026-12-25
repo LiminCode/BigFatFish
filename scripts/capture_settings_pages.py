@@ -17,11 +17,8 @@ from PySide6.QtWidgets import QApplication, QScrollArea, QWidget  # noqa: E402
 
 from pet import modern_settings_dialog as settings_mod  # noqa: E402
 from pet.config import Config  # noqa: E402
-from pet.modern_settings_dialog import (  # noqa: E402
-    ModernSettingsDialog,
-    SettingRow,
-    SettingsTabContainer,
-)
+from pet.modern_settings_dialog import ModernSettingsDialog  # noqa: E402
+from pet.settings_widgets import SettingRow, SettingsTabContainer  # noqa: E402
 
 
 def _safe_filename(label: str) -> str:
@@ -68,21 +65,16 @@ def _apply_extreme_copy(dialog: ModernSettingsDialog) -> None:
 
 
 def _expand_toggle_dependencies(dialog: ModernSettingsDialog) -> None:
-    """Expose every macOS-available dependent group for visual acceptance."""
+    """Turn on every switch that hides other rows."""
     for toggle in (
         dialog.self_talk_check,
         dialog.menu_translucent_check,
-        dialog.island_enabled_check,
-        dialog.island_icon_check,
-        dialog.island_info_check,
         dialog.egg_enabled_check,
         dialog.collision_enabled_check,
         dialog.collision_sound_check,
         dialog.click_sound_check,
-        dialog.agent_sound_check,
     ):
         toggle.setChecked(True)
-    dialog.island_info_mode_select.setCurrentData("custom")
 
 
 def capture(args: argparse.Namespace) -> None:

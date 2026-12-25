@@ -714,7 +714,8 @@ def test_settings_roundtrip_todo_prefs(tmp_path):
     """设置对话框读写 todo_reminder 两键，且两行归入「待办提醒」section。"""
     from PySide6.QtWidgets import QLabel
 
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow, SettingsSection
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow, SettingsSection
 
     _qapp()
     cfg_root = tmp_path / "appdata"
@@ -740,7 +741,7 @@ def test_settings_roundtrip_todo_prefs(tmp_path):
 
         row = dialog.findChild(SettingRow, "settingRow_todo_reminder_enabled")
         assert row is not None
-        assert section_title(row) == "待办提醒"  # 显式 claim，不落「待分类」
+        assert section_title(row) == "待办提醒"
     finally:
         dialog.deleteLater()
 

@@ -12,11 +12,13 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest
 from PySide6.QtCore import QObject, QPointF, Qt, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 import tests.test_overlay_window_capabilities as cap
+from pet.i18n import t
 from pet.pet_sprite import INTERACTION_THROWN, PetSprite
 from pet.sprite_menu_facade import SpriteMenuFacade, build_sprite_full_menu
 
@@ -159,7 +161,7 @@ def test_play_once_binds_named_clip(tmp_path):
     shell, lib = _make_shell(tmp_path)
     facade = SpriteMenuFacade(shell)
     try:
-        assert facade.switch_clip("act1") is None or True
+        facade.switch_clip("act1")
         assert shell.sprite._clip_name == "act1"
         assert lib._clips["act1"].started is True
     finally:
@@ -246,5 +248,55 @@ def test_switch_character_swaps_library(tmp_path):
         assert shell._config.get("character") == "nova"
         assert old_lib.shutdown_calls == 1
         assert shell.behavior.state_of(shell.sprite) is None  # forget 已重置
+    finally:
+        shell._delete_runtime_marker()
+
+
+@pytest.mark.parametrize("template", ["legacy", "modern"])
+def test_turning_autostart_off_in_the_menu_records_the_wish(tmp_path, monkeypatch, template):
+    """不记的话，下次启动会以为是别人关的，冒一句「开机自启被关掉了」。"""
+    from pet import autostart
+
+    monkeypatch.setattr(autostart, "is_enabled", lambda: True)
+    monkeypatch.setattr(autostart, "set_enabled", lambda on: True)
+    shell, _ = _make_shell(tmp_path, {"context_menu_template": template, "autostart_wanted": True})
+    try:
+        menu = build_sprite_full_menu(shell)
+        _find_recursive(menu, t("menu.shared.start_at_sign")).setChecked(False)
+        assert shell._config.get("autostart_wanted") is False
+    finally:
+        shell._delete_runtime_marker()
+
+
+def _find_recursive(menu, label):
+    for action in menu.actions():
+        if action.text() == label:
+            return action
+        found = _find_recursive(action.menu(), label) if action.menu() is not None else None
+        if found is not None:
+            return found
+    return None
+
+
+def test_animation_thumbnails_of_two_characters_with_the_same_name_do_not_mix(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from pet import animation_thumbnail
+
+    def decode(path):
+        image = QImage(4, 4, QImage.Format.Format_ARGB32)
+        image.fill(0xFFFF0000 if "red" in str(path) else 0xFF0000FF)
+        return image
+
+    monkeypatch.setattr(animation_thumbnail, "decode_representative_frame", decode)
+    shell, lib = _make_shell(tmp_path)
+    try:
+        facade = SpriteMenuFacade(shell)
+        colors = []
+        for character in ("red", "blue"):
+            lib.clip_path = lambda name, character=character: Path(character) / f"{name}.webm"
+            facade.animation_icon_image("待机")
+            colors.append(facade.animation_icon_cached_image("待机").pixelColor(0, 0).name())
+        assert colors == ["#ff0000", "#0000ff"]
     finally:
         shell._delete_runtime_marker()

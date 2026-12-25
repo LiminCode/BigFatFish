@@ -568,6 +568,25 @@ def test_convert_clip_atomic_publish_and_stamp(tmp_path, monkeypatch):
     assert fp.is_complete(out_dir, sha=fp.source_sha256(webm)) is True
 
 
+def test_a_frame_file_held_for_a_moment_does_not_cost_the_whole_clip(tmp_path, monkeypatch):
+    """杀毒软件扫刚写好的帧时改名会被拒（WinError 5）：稍等再试，不把整段作废。"""
+    videos, frameseq = _make_pack(tmp_path, {"idle": ["a.webm"]})
+    webm = videos / "idle" / "a.webm"
+    _install_fake_ffmpeg(monkeypatch)
+    real_replace, refused = os.replace, []
+
+    def _replace(src, dst):
+        if str(src).endswith(fp.FRAME_PART_SUFFIX) and len(refused) < 2:
+            refused.append(src)
+            raise PermissionError(13, "Access is denied")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", _replace)
+    out_dir = fp.clip_out_dir(webm, videos, frameseq)
+    assert fp.convert_clip(webm, out_dir) == (True, "")
+    assert len(refused) == 2 and len(list(out_dir.glob("f_*.webp"))) == FRAME_COUNT
+
+
 def test_convert_clip_ffmpeg_argv_is_frozen(tmp_path, monkeypatch):
     """ffmpeg 参数固化：bgra 直通 + libvpx-vp9 解码 + -nostdin，一项都不许少。"""
     videos, frameseq = _make_pack(tmp_path, {"idle": ["a.webm"]})

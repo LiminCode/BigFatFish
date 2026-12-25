@@ -171,7 +171,7 @@ def test_search_works_on_english_labels(tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------- 导入时求值的表：显示时跟随语言
 def test_static_tables_follow_the_language():
-    from pet import modern_settings_dialog as dlg
+    from pet import settings_dialogue_text as dlg
     from pet import settings_pet_controls as pc
     from pet.settings_widgets import AUDIO_NAME_FILTER, IMAGE_NAME_FILTER, domain_label
 

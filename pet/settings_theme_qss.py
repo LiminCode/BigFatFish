@@ -28,7 +28,6 @@ QDialog {{
 }}
 QFrame#sidebarPane {{ background: {sidebar}; border: none; }}
 QStackedWidget {{ background: {page}; }}
-QWidget#aiSettingsContent {{ background: transparent; }}
 QLineEdit#settingsSearch {{
     min-height: 30px;
     padding: 0 8px;
@@ -172,7 +171,7 @@ QPushButton#advancedSectionToggle:pressed {{ background: {tile_hover}; color: {t
 QPushButton#advancedSectionToggle:focus {{ border: 2px solid {accent}; border-left: 4px solid {accent}; }}
 QSplitter::handle {{ background: transparent; }}
 QToolButton {{ color: {text}; }}
-QCheckBox, QRadioButton, QComboBox, QListWidget, QTreeWidget, QTableView {{ color: {text}; }}
+QCheckBox, QListWidget, QTreeWidget {{ color: {text}; }}
 """
 
 _DARK_BROWSER_OVERRIDE = """

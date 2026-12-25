@@ -2,13 +2,16 @@
 """Palette-aware icons shared by both context-menu themes."""
 from __future__ import annotations
 
+from functools import lru_cache
 from math import cos, pi, sin
 
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBitmap, QBrush, QColor, QIcon, QImageReader, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
+from PySide6.QtGui import QBitmap, QBrush, QColor, QIcon, QImage, QImageReader, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion
 from PySide6.QtWidgets import QMenu, QStyle
+
+from ..i18n import t
 
 
 CUSTOM_ICON_SUFFIXES = frozenset({
@@ -46,36 +49,44 @@ def custom_icon_file_error(path: str | Path) -> str:
     """Return a user-facing validation error, or an empty string when valid."""
     candidate = Path(path).expanduser()
     if not candidate.is_file():
-        return "请选择存在的图片文件"
+        return t("menu.icon_file.missing")
     if candidate.suffix.lower() not in CUSTOM_ICON_SUFFIXES:
-        return "仅支持 PNG、JPG、WebP、BMP、GIF 和 TIFF 图片"
+        return t("menu.icon_file.type")
     try:
         if candidate.stat().st_size > CUSTOM_ICON_MAX_BYTES:
-            return "图片文件不能超过 5 MB"
+            return t("menu.icon_file.too_big")
     except OSError:
-        return "无法读取图片文件"
+        return t("menu.icon_file.unreadable")
     reader = QImageReader(str(candidate))
     if not reader.canRead() or not reader.size().isValid():
-        return "图片内容无效或无法解码"
+        return t("menu.icon_file.broken")
     return ""
 
 
 def custom_file_menu_icon(widget, spec: dict, size: int = 18) -> QIcon:
     """Render a validated local image into the square menu icon slot."""
     path = Path(str(spec.get("path") or "")).expanduser()
-    if custom_icon_file_error(path):
-        return QIcon()
-    reader = QImageReader(str(path))
-    image = reader.read()
-    if image.isNull():
-        return QIcon()
     mode = "cover" if spec.get("display") == "cover" else "contain"
-    dpr = widget.devicePixelRatioF() or 1.0
+    try:
+        modified = path.stat().st_mtime_ns
+    except OSError:
+        return QIcon()
+    drawn = _draw_custom_icon(path, modified, mode, size, widget.devicePixelRatioF() or 1.0)
+    return QIcon() if drawn.isNull() else QIcon(QPixmap.fromImage(drawn))
+
+
+@lru_cache(maxsize=64)
+def _draw_custom_icon(path: Path, _modified: int, mode: str, size: int, dpr: float) -> QImage:
+    """画好的图标留着：菜单每开一次都要它，原图可以有 5 MB。文件改过（``_modified`` 变了）就重画。"""
+    if custom_icon_file_error(path):
+        return QImage()
+    source = QImageReader(str(path)).read()
+    if source.isNull():
+        return QImage()
     pixels = max(1, round(size * dpr))
-    canvas = QPixmap(pixels, pixels)
+    canvas = QImage(pixels, pixels, QImage.Format.Format_ARGB32_Premultiplied)
     canvas.setDevicePixelRatio(dpr)
     canvas.fill(Qt.GlobalColor.transparent)
-    source = QPixmap.fromImage(image)
     target_mode = (
         Qt.AspectRatioMode.KeepAspectRatioByExpanding
         if mode == "cover"
@@ -88,13 +99,12 @@ def custom_file_menu_icon(widget, spec: dict, size: int = 18) -> QIcon:
     painter = QPainter(canvas)
     scaled_width = scaled.width() / dpr
     scaled_height = scaled.height() / dpr
-    painter.drawPixmap(
-        round((size - scaled_width) / 2),
-        round((size - scaled_height) / 2),
+    painter.drawImage(
+        QPoint(round((size - scaled_width) / 2), round((size - scaled_height) / 2)),
         scaled,
     )
     painter.end()
-    return QIcon(canvas)
+    return canvas
 
 
 def _icon_theme(widget) -> tuple[str, bool]:

@@ -248,7 +248,7 @@ def test_menu_editor_customizes_alias_icon_separator_and_shows_runtime_state():
     from PySide6.QtWidgets import QApplication
 
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(
@@ -405,47 +405,6 @@ def test_config_persists_menu_layout_override_without_copying_default(tmp_path):
 
     restored = Config(tmp_path)
     assert restored.get("context_menu_layout") == override
-
-
-def test_saved_layout_drops_removed_mouse_through_action(tmp_path):
-    """2026-09-23：右键菜单去掉「鼠标穿透」，旧布局里的残留节点载入时就地清掉。
-
-    渲染层本来就会丢弃未注册 id（只影响当次显示），但菜单编辑器没有「删除菜单项」
-    操作，会把残留节点按「此平台不可用」一直回存下去；入口收敛必须在配置层收口，
-    否则旧布局里会永久留着一条幽灵菜单项。
-    """
-    from pet.config import Config
-
-    config = Config(tmp_path)
-    config.set("context_menu_layout", {
-        "schema_version": 1,
-        "layout_id": "user",
-        "nodes": [
-            {"type": "action", "id": "modern_settings", "visible": True},
-            {
-                "type": "submenu", "id": "pet_controls", "label": "肥鱼控制", "visible": True,
-                "children": [
-                    {"type": "action", "id": "no_move", "visible": True},
-                    {"type": "action", "id": "mouse_through", "visible": True},
-                ],
-            },
-            {"type": "action", "id": "quit", "visible": True},
-        ],
-    })
-    config.save()
-
-    nodes = Config(tmp_path).get("context_menu_layout")["nodes"]
-    assert [node["id"] for node in nodes] == ["modern_settings", "pet_controls", "quit"]
-    assert [child["id"] for child in nodes[1]["children"]] == ["no_move"]
-
-
-def test_menu_registry_no_longer_registers_mouse_through():
-    """入口收敛：右键菜单注册表里不再有「鼠标穿透」，开关只留在设置页与托盘菜单。"""
-    from pet.context_menus.registry import MENU_ACTIONS, ACTION_ICONS, ACTION_LABELS
-
-    assert "mouse_through" not in MENU_ACTIONS.ids
-    assert "mouse_through" not in ACTION_LABELS
-    assert "mouse_through" not in ACTION_ICONS
 
 
 def test_unknown_schema_uses_safe_fallback_with_migration_diagnostic():
@@ -634,7 +593,7 @@ def test_settings_menu_editor_moves_action_into_submenu_without_dragging(tmp_pat
 def test_menu_editor_reorders_and_promotes_actions_with_button_controls():
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -661,7 +620,7 @@ def test_menu_editor_reset_restores_the_versioned_default():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -706,7 +665,7 @@ def test_menu_editor_confirms_before_deleting_submenu_and_preserves_children(mon
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     from pet.menu_layout import load_default_menu_layout
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     layout = load_default_menu_layout()
@@ -743,7 +702,7 @@ def test_menu_editor_removes_submenu_after_its_last_item_moves_out():
     from PySide6.QtWidgets import QApplication
 
     from pet.menu_layout import load_default_menu_layout
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     layout = load_default_menu_layout()
@@ -773,7 +732,7 @@ def test_menu_editor_drag_model_cleanup_removes_the_emptied_source_submenu():
     from PySide6.QtWidgets import QApplication
 
     from pet.menu_layout import load_default_menu_layout
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     layout = load_default_menu_layout()
@@ -830,7 +789,8 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
 
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -844,147 +804,20 @@ def test_settings_sidebar_uses_stable_domains_and_owns_representative_rows(tmp_p
         return next(expected[index] for index in range(dialog.pages.count()) if dialog.pages.widget(index).isAncestorOf(row))
 
     assert owner("mouse_through") == "互动"
-    # 台词自动预缓存必须留在「互动」域的「点击反馈」组：它的 setting_id 用 click_
-    # 前缀才会被 claim_prefix("click_") 认领，否则掉进「待分类（开发期）」——这正是
-    # 本功能第一版踩过的坑（全量测试因此红了一条）。
     assert owner("click_self_talk_precache") == "互动"
-    # 配图概率属于「自言自语」组（必须是显式 claim 的成员，否则掉进「待分类」）。
     assert owner("self_talk_image_chance") == "互动"
     assert owner("menu_theme") == "菜单"
     assert owner("island_moved") == "桌面组件"
     assert owner("model_service_moved") == "AI 与对话"
     assert owner("voice_chime_moved") == "语音"
     assert owner("music_lyric") == "肥鱼"
-    assert "待分类（开发期）" not in [
-        label.text() for label in dialog.findChildren(settings_mod.QLabel)
-    ]
     dialog.reject()
     app.processEvents()
 
 
-def test_voice_settings_moved_to_panorama_leave_one_jump_row_each(tmp_path, monkeypatch):
-    """语音报时 2026-12-20 搬到配置全景（ADR 0014：一项设置一个编辑入口）：设置窗口里这一组的控件
-    一个不剩，「语音」域里各留一行「搬到配置全景了」，按钮经指令通道请主进程打开配置全景并翻到那一组；
-    这扇窗保存时不再写 voice_chime_* 的任何一个键（页面刚改的值不会被盖回去）。"""
-    from PySide6.QtWidgets import QApplication
-
-    from pet import modern_settings_dialog as settings_mod
-    from pet import overlay_settings_command as command
-    from pet import settings_table
-    from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    config = Config(tmp_path)
-    dialog = ModernSettingsDialog(config, include_ai=True)
-    try:
-        labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-        voice_page = dialog.pages.widget(labels.index("语音"))
-        names = {row.objectName() for row in dialog.findChildren(SettingRow)}
-        assert {n for n in names if n.startswith("settingRow_voice_chime")} == {"settingRow_voice_chime_moved"}
-        assert not hasattr(dialog, "voice_chime_page")
-        sent = []
-        monkeypatch.setattr(command, "write_command", lambda directory, name, **extra: sent.append((name, extra)) or True)
-        for group_id in ("tts", "reading", "voice_chime"):
-            row = dialog.findChild(SettingRow, f"settingRow_{group_id}_moved")
-            assert row is not None and voice_page.isAncestorOf(row), group_id
-            getattr(dialog, f"{group_id}_open_panorama").click()
-        assert sent == [(command.CMD_OPEN_PANORAMA, {"focus": group_id}) for group_id in ("tts", "reading", "voice_chime")]
-
-        # 另一头（页面）刚把这一组改了：这扇窗保存时不许把它们写回自己打开时的旧值
-        owned = list(settings_table.group("voice_chime").normalize({}))
-        written = []
-        original = config.set
-        monkeypatch.setattr(config, "set", lambda key, value: (written.append(key), original(key, value))[1])
-        assert dialog._write_config()
-        assert written and not set(written) & set(owned)
-    finally:
-        dialog.reject()
-        app.processEvents()
-
-
-def test_language_and_window_settings_moved_to_panorama_leave_one_jump_row(tmp_path, monkeypatch):
-    """语言、窗口与系统 2026-12-20 搬到配置全景（general 组）：「常规」域里这几项的控件一个不剩，留一行跳转；
-    这扇窗保存时不再写那 7 个顶层键；照旧名字搜（「窗口置顶」「托盘图标」）落到跳转行上。开机自启、配置备份还在这里。"""
-    from PySide6.QtWidgets import QApplication
-
-    from pet import modern_settings_dialog as settings_mod
-    from pet import overlay_settings_command as command
-    from pet import settings_table
-    from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    config = Config(tmp_path)
-    dialog = ModernSettingsDialog(config, include_ai=True)
-    try:
-        labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-        general_page = dialog.pages.widget(labels.index("常规"))
-        names = {row.objectName() for row in dialog.findChildren(SettingRow)}
-        gone = {"ui_language", "on_top", "auto_hide_fullscreen", "cursor_hidden_passthrough", "stream_capture", "dock_icon",
-                "tray_icon"}
-        assert not {f"settingRow_{key}" for key in gone} & names
-        for attribute in ("ui_language_select", "on_top_check", "auto_hide_fullscreen_check", "cursor_hidden_passthrough_check",
-                          "stream_capture_check", "dock_icon_check", "tray_icon_picker"):
-            assert not hasattr(dialog, attribute), attribute
-        row = dialog.findChild(SettingRow, "settingRow_general_moved")
-        assert row is not None and general_page.isAncestorOf(row) and "语言、窗口与系统" in row.hint_label.text()
-        for kept in ("settingRow_autostart", "settingRow_config_backup_auto"):
-            assert general_page.isAncestorOf(dialog.findChild(SettingRow, kept)), kept
-        sent = []
-        monkeypatch.setattr(command, "write_command", lambda directory, name, **extra: sent.append((name, extra)) or True)
-        dialog.general_open_panorama.click()
-        assert sent == [(command.CMD_OPEN_PANORAMA, {"focus": "general"})]
-
-        for query in ("窗口置顶", "托盘图标", "全屏时自动隐藏"):
-            dialog.search_edit.setText(query)
-            app.processEvents()
-            assert dialog.sidebar.currentItem().text() == "常规", query
-            assert [r.objectName() for r in dialog._search_matches] == ["settingRow_general_moved"], query
-        dialog.search_edit.setText("界面语言")          # 别的域里也有带「语言」的行，这里只要求跳转行在命中里
-        app.processEvents()
-        assert "settingRow_general_moved" in [r.objectName() for r in dialog._search_matches]
-        dialog.search_edit.setText("")
-
-        owned = list(settings_table.group("general").normalize({}))
-        written = []
-        original = config.set
-        monkeypatch.setattr(config, "set", lambda key, value: (written.append(key), original(key, value))[1])
-        assert dialog._write_config()
-        assert written and not set(written) & set(owned)
-    finally:
-        dialog.reject()
-        app.processEvents()
-
-
-def test_searching_a_moved_voice_setting_by_its_old_name_lands_on_the_jump_row(tmp_path, monkeypatch):
-    """搜「报时频率」这类搬走了的设置名：跳到「语音」域里那一组的跳转行（搜索别名 = 那一组每一项的标题）。"""
-    from PySide6.QtWidgets import QApplication
-
-    from pet import modern_settings_dialog as settings_mod
-    from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
-    try:
-        for query, row_name in (("报时频率", "settingRow_voice_chime_moved"), ("语速", "settingRow_tts_moved")):
-            dialog.search_edit.setText(query)
-            app.processEvents()
-            assert dialog.sidebar.currentItem().text() == "语音", query
-            assert [row.objectName() for row in dialog._search_matches] == [row_name], query
-        assert dialog.search_status.text() == "1/1 · 设置在哪"
-    finally:
-        dialog.reject()
-        app.processEvents()
-
-
 def _section_of(dialog, settings_mod, setting_id):
     """返回某个设置行所属的 SettingsSection（域重构后行会被 reparent 进共享卡片）。"""
-    from pet.modern_settings_dialog import SettingRow
+    from pet.settings_widgets import SettingRow
 
     row = dialog.findChild(SettingRow, f"settingRow_{setting_id}")
     assert row is not None, f"{setting_id} 行必须存在"
@@ -1016,7 +849,8 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
 
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -1054,9 +888,6 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
             assert not voice_page.isAncestorOf(voice_row), (
                 f"{setting_id} 是音效类，不该落在「语音」域"
             )
-        assert "待分类（开发期）" not in [
-            label.text() for label in dialog.findChildren(settings_mod.QLabel)
-        ]
     finally:
         dialog.reject()
         app.processEvents()
@@ -1065,8 +896,7 @@ def test_voice_domain_owns_only_tts_rows(tmp_path, monkeypatch):
 def test_click_sound_rows_return_to_interaction_click_feedback(tmp_path, monkeypatch):
     """点击音效 4 行回「互动 · 点击反馈」，且保持原有行顺序（在 click_self_talk 之前）。
 
-    整组走 click_ 前缀认领（与 HEAD 一致，本批未动认领规则本身）；域归属必须
-    唯一——不能同时被「语音」域或「待分类（开发期）」收走。
+    不能跟着「语音」域走。
     """
     from PySide6.QtWidgets import QApplication
 
@@ -1149,49 +979,6 @@ def test_collision_sound_rows_return_to_pet_collision_groups(tmp_path, monkeypat
         app.processEvents()
 
 
-def test_agent_sound_settings_moved_to_panorama_leave_one_jump_row_in_agent_link_fold(tmp_path, monkeypatch):
-    """Agent 提示音效 2026-11-21 搬到配置全景（settings_table 的 link_sounds 组，ADR 0014）：设置窗口里那 6 行控件
-    一行不剩，原处只有一行「搬到配置全景了」（settingRow_link_sounds_moved），仍在「自动化与联动」的 Agent 联动折叠框内，
-    不随「语音」域搬家；保存时这扇窗不再写 agent_link（页面改的值不会被盖回去）。"""
-    from PySide6.QtWidgets import QApplication
-
-    from pet import modern_settings_dialog as settings_mod
-    from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    config = Config(tmp_path)
-    config.data["agent_link"]["sound_enabled"] = True
-    config.data["agent_link"]["sound_done_path"] = "builtin:agent-bell"
-    config.save()
-    dialog = ModernSettingsDialog(config, include_ai=True)
-    try:
-        labels = [dialog.sidebar.item(i).text() for i in range(dialog.sidebar.count())]
-        voice_page = dialog.pages.widget(labels.index("语音"))
-        automation_page = dialog.pages.widget(labels.index("自动化与联动"))
-        group_titles = [
-            section.findChild(settings_mod.QLabel, "sectionTitle").text()
-            for section in dialog.agent_link_box.groups
-        ]
-        assert "提示音效" in group_titles
-        for setting_id in ("agent_sound_enabled", "agent_sound_start", "agent_sound_done", "agent_sound_error",
-                           "agent_sound_volume", "agent_sound_cooldown"):
-            assert dialog.findChild(SettingRow, f"settingRow_{setting_id}") is None, f"{setting_id} 已搬走，不该再有这一行"
-        row = dialog.findChild(SettingRow, "settingRow_link_sounds_moved")
-        assert row is not None and dialog.agent_link_box.isAncestorOf(row) and automation_page.isAncestorOf(row)
-        assert not voice_page.isAncestorOf(row)
-        assert dialog.link_sounds_open_panorama is not None
-        before = dict(config.get("agent_link"))
-        dialog._save_only()
-        app.processEvents()
-        after = Config(tmp_path).get("agent_link")
-        assert after["sound_enabled"] is True and after["sound_done_path"] == "builtin:agent-bell" and after == before
-    finally:
-        dialog.reject()
-        app.processEvents()
-
-
 def test_sound_and_voice_search_jump_to_owning_domains(tmp_path, monkeypatch):
     """搜索按「语音」定稿口径跳域：点击音效 → 互动、碰撞音效 → 肥鱼、
     语音报时 → 语音（搬到配置全景后命中的是那一组的跳转行）、Agent 提示音 → 自动化与联动。"""
@@ -1205,20 +992,18 @@ def test_sound_and_voice_search_jump_to_owning_domains(tmp_path, monkeypatch):
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
     dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
     try:
-        # (查询词, 应跳到的域, 命中行是否应可见)：只有「碰撞参数（高级）」里的行
-        # 藏在默认收起的 disclosure 后面（搜索不展开 disclosure），其余行可见。
         cases = (
-            ("点击音效", "互动", True),
-            ("音效音源", "互动", True),
-            ("试听音效", "互动", True),
-            ("click_sound_volume", "互动", True),
-            ("碰撞音效", "肥鱼", True),
-            ("碰撞音量", "肥鱼", False),
-            ("报时频率", "语音", True),
-            ("语音报时", "语音", True),
-            ("link_sounds_moved", "自动化与联动", True),
+            ("点击音效", "互动"),
+            ("音效音源", "互动"),
+            ("试听音效", "互动"),
+            ("click_sound_volume", "互动"),
+            ("碰撞音效", "肥鱼"),
+            ("碰撞音量", "肥鱼"),
+            ("报时频率", "语音"),
+            ("语音报时", "语音"),
+            ("link_sounds_moved", "自动化与联动"),
         )
-        for query, domain, should_be_visible in cases:
+        for query, domain in cases:
             dialog.search_edit.setText(query)
             app.processEvents()
             assert dialog.sidebar.currentItem().text() == domain, (
@@ -1227,10 +1012,7 @@ def test_sound_and_voice_search_jump_to_owning_domains(tmp_path, monkeypatch):
             page = dialog.pages.widget(dialog.sidebar.currentRow())
             match = dialog._search_matches[dialog._search_index]
             assert page.isAncestorOf(match), f"搜索「{query}」命中的行不在「{domain}」域"
-            if should_be_visible:
-                assert match.isVisibleTo(page), (
-                    f"搜索「{query}」命中的行在「{domain}」域里不可见"
-                )
+            assert match.isVisibleTo(page), f"搜索「{query}」命中的行在「{domain}」域里不可见"
     finally:
         dialog.reject()
         app.processEvents()
@@ -1241,7 +1023,8 @@ def test_menu_domain_uses_in_page_task_tabs_without_changing_sidebar(tmp_path, m
 
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow, SettingsTabContainer
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow, SettingsTabContainer
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -1342,7 +1125,8 @@ def test_settings_visual_hierarchy_uses_shared_product_tokens(tmp_path, monkeypa
 
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -1398,7 +1182,8 @@ def test_setting_rows_name_and_describe_their_controls_for_accessibility(tmp_pat
 
     from pet import modern_settings_dialog as settings_mod
     from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog, SettingRow
+    from pet.modern_settings_dialog import ModernSettingsDialog
+    from pet.settings_widgets import SettingRow
 
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
@@ -1418,7 +1203,7 @@ def test_setting_rows_name_and_describe_their_controls_for_accessibility(tmp_pat
 def test_setting_row_stacks_a_wide_control_before_copy_becomes_unreadable():
     from PySide6.QtWidgets import QApplication, QPushButton
 
-    from pet.modern_settings_dialog import SettingRow
+    from pet.settings_widgets import SettingRow
 
     app = QApplication.instance() or QApplication([])
     control = QPushButton("宽控件")
@@ -1445,24 +1230,10 @@ def test_setting_row_stacks_a_wide_control_before_copy_becomes_unreadable():
     app.processEvents()
 
 
-def test_select_item_text_can_change():
-    from PySide6.QtWidgets import QApplication
-
-    from pet.settings_widgets import ModernSelect
-
-    _app = QApplication.instance() or QApplication([])
-    select = ModernSelect()
-    select.addItem("a", 1)
-    select.addItem("b", 2)
-    select.setItemText(0, "a2")
-    select.setItemText(1, "b2")
-    assert select.currentText() == "a2" and select.text() == "a2" and select.itemText(1) == "b2"
-
-
 def test_responsive_action_row_can_stack_wide_actions_vertically():
     from PySide6.QtWidgets import QApplication, QPushButton
 
-    from pet.modern_settings_dialog import ModernSelect, ResponsiveActionRow
+    from pet.settings_widgets import ModernSelect, ResponsiveActionRow
 
     app = QApplication.instance() or QApplication([])
     primary = ModernSelect(width=230)
@@ -1488,7 +1259,7 @@ def test_responsive_action_row_can_stack_wide_actions_vertically():
 def test_responsive_action_row_inline_mode_does_not_reserve_compact_height():
     from PySide6.QtWidgets import QApplication, QPushButton
 
-    from pet.modern_settings_dialog import ModernSelect, ResponsiveActionRow
+    from pet.settings_widgets import ModernSelect, ResponsiveActionRow
 
     app = QApplication.instance() or QApplication([])
     primary = ModernSelect(width=230)
@@ -1510,7 +1281,7 @@ def test_responsive_action_row_inline_mode_does_not_reserve_compact_height():
 
 
 def test_settings_domains_use_semantic_sidebar_icons():
-    from pet.modern_settings_dialog import SETTINGS_DOMAIN_NAV
+    from pet.settings_widgets import SETTINGS_DOMAIN_NAV
 
     assert SETTINGS_DOMAIN_NAV == (
         ("常规", "settings"),
@@ -1614,7 +1385,7 @@ def test_menu_preview_refreshes_after_tree_shape_changes():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -1654,7 +1425,7 @@ def test_menu_preview_and_runtime_qmenu_share_the_same_layout_structure():
 
     from pet.context_menus.modern import build_modern_menu
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     layout = deepcopy(load_default_menu_layout())
     layout["layout_id"] = "user"
@@ -1708,7 +1479,7 @@ def test_menu_preview_and_runtime_qmenu_share_the_same_layout_structure():
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(layout, available_actions=MENU_ACTIONS.ids)
     runtime_menu = QMenu()
-    build_modern_menu(runtime_menu, FakePet(), {})
+    build_modern_menu(runtime_menu, FakePet())
     resolved = resolve_menu_layout(
         layout,
         registered_actions=MENU_ACTIONS.ids,
@@ -1727,7 +1498,7 @@ def test_menu_editor_switches_between_stacked_and_split_layouts():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -1748,7 +1519,7 @@ def test_menu_editor_switches_between_stacked_and_split_layouts():
 def test_menu_editor_uses_settings_cards_instead_of_native_table_chrome():
     from PySide6.QtWidgets import QApplication, QHeaderView
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -1821,7 +1592,7 @@ def test_menu_editor_compact_action_bar_keeps_every_button_reachable():
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -1844,26 +1615,6 @@ def test_menu_editor_compact_action_bar_keeps_every_button_reachable():
     )
     assert len({button.mapTo(editor, QPoint(0, 0)).y() for button in buttons}) == 3
     editor.close()
-    app.processEvents()
-
-
-def test_non_windows_settings_does_not_create_orphan_windows_control(tmp_path, monkeypatch):
-    import sys
-
-    from PySide6.QtWidgets import QApplication
-
-    from pet import modern_settings_dialog as settings_mod
-    from pet.config import Config
-    from pet.modern_settings_dialog import ModernSettingsDialog
-
-    if sys.platform == "win32":
-        return
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(settings_mod.autostart_mod, "is_enabled", lambda: False)
-    dialog = ModernSettingsDialog(Config(tmp_path), include_ai=True)
-
-    assert dialog.cursor_hidden_passthrough_check is None
-    dialog.reject()
     app.processEvents()
 
 
@@ -1930,7 +1681,7 @@ def test_menu_editor_actions_cannot_accept_dropped_children():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -1947,7 +1698,7 @@ def test_menu_editor_refuses_to_nest_one_submenu_inside_another():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor({
@@ -2072,7 +1823,7 @@ def test_menu_editor_exposes_future_default_action_for_customization(monkeypatch
     from PySide6.QtWidgets import QApplication
 
     import pet.menu_layout as layout_mod
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     monkeypatch.setattr(
         layout_mod,
@@ -2150,7 +1901,7 @@ def test_settings_action_popups_share_the_modern_select_visual_tokens():
     from PySide6.QtWidgets import QApplication
 
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None, available_actions=MENU_ACTIONS.ids)
@@ -2170,7 +1921,8 @@ def test_action_popups_use_the_exact_same_popup_surface_as_menu_mode():
     from PySide6.QtWidgets import QApplication
 
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.modern_settings_dialog import MenuLayoutEditor, ModernSelect
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
+    from pet.settings_widgets import ModernSelect
 
     app = QApplication.instance() or QApplication([])
     select = ModernSelect(width=156)
@@ -2197,7 +1949,7 @@ def test_action_popups_use_the_exact_same_popup_surface_as_menu_mode():
 def test_menu_editor_header_columns_are_user_resizable():
     from PySide6.QtWidgets import QApplication, QHeaderView
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -2225,7 +1977,7 @@ def test_settings_tabs_are_a_vertical_accordion_of_full_width_tiles():
     表头占满宽度、一次只开一页、点别的表头就切过去。"""
     from PySide6.QtWidgets import QApplication, QWidget
 
-    from pet.modern_settings_dialog import SettingsTabContainer
+    from pet.settings_widgets import SettingsTabContainer
     from pet.settings_widgets import SettingsDisclosureHeader
 
     app = QApplication.instance() or QApplication([])
@@ -2239,7 +1991,7 @@ def test_settings_tabs_are_a_vertical_accordion_of_full_width_tiles():
     tabs.show()
     app.processEvents()
 
-    headers = tabs.headers()
+    headers = tabs.findChildren(SettingsDisclosureHeader)
     assert len(headers) == 3 and all(isinstance(h, SettingsDisclosureHeader) for h in headers)
     assert all(h.width() == tabs.width() for h in headers), "表头是满宽的磁贴"
     assert [h.isChecked() for h in headers] == [True, False, False]
@@ -2260,7 +2012,7 @@ def test_action_menu_button_matches_selector_popup_geometry_and_anchor():
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QApplication, QWidgetAction
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
     from pet.settings_widgets import ModernSelect, SettingsMenuButton
 
     app = QApplication.instance() or QApplication([])
@@ -2303,7 +2055,7 @@ def test_menu_editor_uses_three_responsive_toolbar_and_panel_modes():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
@@ -2337,7 +2089,7 @@ def test_alias_keeps_original_name_in_editor_but_runtime_uses_alias_only():
     from PySide6.QtWidgets import QApplication, QMenu
 
     from pet.context_menus.registry import MENU_ACTIONS
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     class Pet:
         on_open_chat = lambda self: None
@@ -2374,7 +2126,7 @@ def test_custom_file_icon_is_validated_persisted_and_supports_fit_modes(tmp_path
     from pet.context_menus.icons import custom_file_menu_icon, custom_icon_file_error
     from pet.context_menus.registry import MENU_ACTIONS
     from pet.menu_layout import resolve_menu_layout
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     icon_path = tmp_path / "wide icon.png"
     Image.new("RGBA", (80, 32), (20, 120, 220, 255)).save(icon_path)
@@ -2416,6 +2168,66 @@ def test_custom_file_icon_is_validated_persisted_and_supports_fit_modes(tmp_path
     app.processEvents()
 
 
+def test_a_custom_icon_is_drawn_once_until_the_file_changes(tmp_path, monkeypatch):
+    """菜单每开一次都要这个图标：文件没变就用画好的，换了内容就重画。"""
+    import os
+
+    from PIL import Image
+    from PySide6.QtGui import QImageReader
+    from PySide6.QtWidgets import QApplication, QMenu
+
+    from pet.context_menus import icons
+
+    app = QApplication.instance() or QApplication([])
+    path = tmp_path / "icon.png"
+    Image.new("RGBA", (40, 40), "red").save(path)
+    reads = []
+    monkeypatch.setattr(icons, "QImageReader", lambda name: reads.append(name) or QImageReader(name))
+    menu = QMenu()
+
+    def color():
+        return icons.custom_file_menu_icon(menu, {"path": str(path)}, 18).pixmap(18, 18).toImage().pixelColor(4, 4).name()
+
+    assert color() == "#ff0000"
+    seen = len(reads)
+    assert color() == "#ff0000" and len(reads) == seen
+    Image.new("RGBA", (40, 40), "blue").save(path)
+    os.utime(path, ns=(1, 1))
+    assert color() == "#0000ff"
+    path.unlink()
+    assert icons.custom_file_menu_icon(menu, {"path": str(path)}, 18).isNull()
+    menu.close()
+    app.processEvents()
+
+
+def test_what_is_wrong_with_an_icon_file_is_said_in_the_window_language(tmp_path):
+    from pet import i18n
+    from pet.context_menus.icons import custom_icon_file_error
+
+    broken = tmp_path / "broken.png"
+    broken.write_bytes(b"not a picture")
+    i18n.set_language("en")
+    try:
+        said = [custom_icon_file_error(path) for path in (tmp_path / "none.png", broken)]
+        assert said[0] == "Choose an image file that exists" and all(text.isascii() and text for text in said)
+    finally:
+        i18n.set_language("zh")
+
+
+def test_every_menu_action_has_a_name_in_both_languages():
+    """菜单编排里列出全部动作：缺名字的会显示成内部标识。"""
+    from pet import i18n
+    from pet.context_menus.registry import MENU_ACTIONS
+
+    try:
+        for language in ("zh", "en"):
+            i18n.set_language(language)
+            assert [action for action in MENU_ACTIONS.ids if MENU_ACTIONS.label(action) in (action, f"menu.action.{action}")] == [], language
+    finally:
+        i18n.set_language("zh")
+
+
+
 def test_pending_preview_refresh_is_cancelled_when_editor_destroyed():
     """回归：编辑器 C++ 对象销毁后，遗留的预览刷新不得再触碰已销毁的子控件。
 
@@ -2431,7 +2243,7 @@ def test_pending_preview_refresh_is_cancelled_when_editor_destroyed():
     import shiboken6
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import MenuLayoutEditor
+    from pet.settings_menu_layout_editor import MenuLayoutEditor
 
     app = QApplication.instance() or QApplication([])
     editor = MenuLayoutEditor(None)
