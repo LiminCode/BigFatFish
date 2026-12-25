@@ -6,24 +6,18 @@ certifi>=2024.0.0
 pycaw>=0.0.13; platform_system == "Windows"
 tzdata>=2024.1
 # 语音报时（pet/voice_chime_service.py）的在线 TTS：edge-tts 走微软免费在线
-# 语音服务合成 mp3 后缓存播放。缺失时服务降级为仅气泡提示（不崩溃），但
-# 打包版用户无法自行 pip 安装——所以在此声明为运行时依赖，并在三个构建
-# 脚本里配 --collect-all edge_tts（它用 importlib.metadata 取版本、子模块
-# 存在动态导入，PyInstaller 静态分析收不全）。
+# 语音服务合成 mp3 后缓存播放。缺失时服务降级为仅气泡提示（不崩溃）。
 edge-tts>=6.1.10
 
-# Claude 通道（pet/chat/anthropic_provider.py）：AI 对话与识屏走 Anthropic Messages API
+# Claude 通道（pet/chat/anthropic_provider.py）：AI 对话走 Anthropic Messages API
 # 时用的官方 SDK。按需导入——没装它时其它服务商照常可用，只有选了 Claude 才报错。
-# 1.x 起基于 httpx2（不是 httpx）。**打包尚未验证**：三个构建脚本还没有为它
-# （及 pydantic / httpx2 / jiter）配收集项，打包版在验证前不保证 Claude 通道可用。
+# 1.x 起基于 httpx2（不是 httpx）。
 anthropic>=1.0
 
 # —— 歌词显示（可选）——
 # 「显示歌词」功能靠 Windows 系统媒体控制（SMTC）读取当前播放的曲目。
 # 不装不影响桌宠本体：歌词能力探测返回不可用，
 # 设置页的歌词开关置灰并说明原因，其余功能一切照旧。
-# 打包侧无需登记 hiddenimports：winrt 子模块由静态 import 连带收集（旧注释
-# 「必须登记，否则漏收」与实测矛盾，已删；复验证据见下面 winrt-Windows.Media 条）。
 winrt-Windows.Media.Control>=3.0; platform_system == "Windows"
 winrt-Windows.Foundation>=3.0; platform_system == "Windows"
 winrt-Windows.Foundation.Collections>=3.0; platform_system == "Windows"
@@ -40,25 +34,17 @@ winrt-Windows.ApplicationModel.Core>=3.0; platform_system == "Windows"
 # Windows.Media.MediaPlaybackType，定义它的枚举宿主包就是这一条。缺了它，
 # 访问 playback_type 会抛 AttributeError（本机未装该包时实测的正是这个错），
 # 于是"视频不当歌"静默退化成 Unknown（放行）——所以它是运行时依赖。
-#
-# 打包侧**无需新增 hiddenimports/collect**（2026-10 实测，PyInstaller 6.22.2）：
-# 只 static import winrt.windows.media.control 的冻结构建，产物里照样带上了
-# winrt/windows/media/__init__.py，frozen 程序读出的是
-# <MediaPlaybackType.MUSIC: 1>；本包此前也从未在任何构建脚本里登记过。
 winrt-Windows.Media>=3.0; platform_system == "Windows"
 
 # 歌词显示用它的「播放器进程在不在」判断来**避开 SMTC 的永久阻塞**
 # （见 pet/now_playing.py::player_process_running：进程不在就直接启动播放器、
-# 不碰 WinRT）。缺失时该判断按设计放行（宁可多试一次也不误伤），但这恰恰
-# 意味着 SMTC 卡住的那条路照旧会走——所以它是**运行时依赖**，必须在这里声明、
-# 并在三个构建脚本里 collect，否则打包版拿不到它，「避开阻塞」等于没生效。
-# 纯 Python、静态 import，PyInstaller 静态分析即可收集。
+# 不碰 WinRT）。缺失时该判断按设计放行（宁可多试一次也不误伤），
+# 但这意味着 SMTC 卡住的那条路照旧会走，所以它是运行时依赖。
 psutil>=5.9
 
 # —— 开发依赖（测试 + 静态检查）——
 # pytest：测试套件入口（README「测试与验证」与本仓库 CI 都依赖它）。
 # ruff：`ruff check pet/ tests/` 用的静态检查器（规则基线见 pyproject.toml
-# 的 [tool.ruff]，仅 F 级）。不参与运行时；声明在此使 fresh environment
-# 能按 requirements 复现静态检查（FINAL_REVIEW_GPT.md 提交卫生项，批10 补）。
+# 的 [tool.ruff]，仅 F 级）。不参与运行时。
 pytest>=8
 ruff>=0.5
