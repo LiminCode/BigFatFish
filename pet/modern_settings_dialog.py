@@ -9,8 +9,6 @@ from __future__ import annotations
 import logging
 
 import shiboken6
-
-
 from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal
 from PySide6.QtGui import (
     QFontDatabase,
@@ -83,6 +81,7 @@ class ModernSettingsDialog(QDialog):
         if settings_little_fish.is_little_fish(config):
             settings_little_fish.follow_main_look(config)
         self.include_ai = bool(include_ai)
+        self._initial_focus_assigned = False
         # standalone=True：本对话框跑在独立设置进程（python -m pet --settings）里，
         # 没有肥鱼窗口/AppShell 可依附。只影响下面几处显式分支，默认 False 时
         # 全部行为与改动前逐位一致。
@@ -416,7 +415,7 @@ class ModernSettingsDialog(QDialog):
         super().showEvent(event)
         # 兜底：未经 _present_dialog 直接 show 的路径仍要避让肥鱼
         self.move_away_from_pet()
-        if not getattr(self, "_initial_focus_assigned", False):
+        if not self._initial_focus_assigned:
             self._initial_focus_assigned = True
             self.sidebar.setFocus(Qt.FocusReason.OtherFocusReason)
 

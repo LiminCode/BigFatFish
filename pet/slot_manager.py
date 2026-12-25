@@ -198,13 +198,9 @@ def read_live_instances(
     *,
     pid_alive_fn=None,
 ) -> list[tuple[int, int, int, int, int]]:
-    """读取目录内 runtime 标记，返回存活实例 (pid, x, y, w, h) 列表。
+    """读目录里的 runtime 标记，返回还活着的 ``(pid, x, y, w, h)``；通常只有一条（一个进程画全部肥鱼）。
 
-    **pid 已确认死亡的**标记顺手删除（避免越积越多）。pid_alive_fn 可注入（测试用）。
-
-    缺陷 18：解析失败（半写文件）或字段非法（判不出 pid）的标记**只跳过、不删**
-    ——写侧此刻可能正写到一半，删掉等于把活进程的避让标记清掉；只有确认 pid
-    已死的标记才回收。
+    pid 确认已死的标记顺手删掉。解析不了、字段不对的**只跳过、不删**：主进程可能正写到一半。
     """
     alive = pid_alive_fn if pid_alive_fn is not None else pid_alive
     instances: list[tuple[int, int, int, int, int]] = []
@@ -222,7 +218,7 @@ def read_live_instances(
         except (AttributeError, TypeError, ValueError):
             continue  # 非对象 / pid 类型非法：同样只跳过不删
         if not alive(pid):
-            # pid 已确认死亡：唯一的删除时机（陈旧标记不再虚增避让计数）。
+            # 唯一的删除时机
             try:
                 f.unlink()
             except OSError:

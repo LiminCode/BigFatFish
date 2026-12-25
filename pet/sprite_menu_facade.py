@@ -1,40 +1,12 @@
 # -*- coding: utf-8 -*-
-"""SpriteMenuFacade：context_menus 建造器的 pet 形适配面（模板感知版）。
+"""SpriteMenuFacade：右键菜单的宿主，把建造器要的那些方法接到壳、被点的那只肥鱼和各控制器上。
 
-context_menus 的两套建造器都以同一套宿主方法面为输入：
-``legacy.build_legacy_menu``（扁平旧版布局）与 ``modern.build_modern_menu``
-（Menu Action Model：注册表 + 用户编排 + 图标/分组）。本类把这套面映射到
-OverlayShell + 被点 sprite + 行为控制器，使**两套建造器原样复用**——菜单结构
-只写一次（在 context_menus 里），新旧路径语义逐点一致，overlay 不再自带一份
-会漂移的硬编码布局。
+两套建造器（``context_menus.legacy`` / ``modern``）用同一个宿主；用哪一套由 ``context_menu.populate_context_menu`` 决定。
 
-模板分发与 ``pet/context_menu.py::populate_context_menu`` **同一判定**：
-``Config.context_menu_template`` → ``normalize_template_id`` →
-``load_menu_template`` → legacy 走扁平布局、modern 走注册表；样式安装（响应式
-样式 / 停留交互 / modern 外观与勾选指示）也逐条对齐，避免"设置里显示新版、
-右键出来是旧版"。
-
-路由表：
-
-    cfg/scale/change_scale/playback_speed/set_playback_speed  → 被点 sprite + 各自那份 config
-    on_open_chat / on_open_chat_settings                      → PetInstance.open_chat*
-    on_open_modern_settings                                   → OverlayShell.open_settings_for
-    on_open_todo_panel / on_voice_chime_*                     → AppShell（进程级服务）
-    toggle_agent_link                                         → agent_link_manager（共享 manager）
-    trigger_golden_spin / rename_character                    → 壳的 sprite 等价实现（作用被点 sprite）
-    set_edge_probe_enabled                                    → config（探头世界每 tick 热读）
-    set_context_menu_template / reopen_context_menu           → config + 菜单原位重开
-
-4.2c D13：菜单作用对象 = 右键命中的那一只（``sprite`` 参数）。设置入口按它
-自己的 config 身份传 ``--instance``（子肥鱼 = slot-N），「退出这只」直接接
-``OverlayShell.exit_pet(sprite)``——主宠退出时由壳负责提升列表首只子宠。
-
-批 B2：作用对象口径对齐旧版一窗一宠（菜单以 ``pet=self`` 建造，每条都作用
-本窗那一只）——读（勾选态/素材清单）与写（动画/速率/大小/拖动物理/回角落/
-黄金回旋/隐藏/看屏幕）一律取 ``self.sprite``，不再混用 ``self._shell.sprite``。
-批 B7b：逐只设置的持久化与读取都按该 sprite 自己的配置走——``cfg`` 是它的
-配置视图（子宠 = ``config-slot-N.json``，缺键回退主配置），``_persist_sprite_setting``
-写它自己的那份（主宠仍写主配置），「切换角色」也只切被点的那一只。
+菜单作用于右键点中的那一只：读（勾选、素材清单）和写（动画、速率、大小、拖动物理、回角落、黄金回旋、隐藏）都取
+``self.sprite``。``cfg`` 是它自己的配置视图（小肥鱼是 ``config-slot-N.json``，缺的键取主配置），
+``_persist_sprite_setting`` 写回它自己的那份；「肥鱼设置」按它的身份传 ``--instance``，「退出这只」接
+``OverlayShell.exit_pet(sprite)``。进程级的服务（待办、语音报时、各内容页、Agent 联动）不分是哪一只。
 """
 from __future__ import annotations
 

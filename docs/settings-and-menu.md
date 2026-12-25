@@ -8,7 +8,9 @@
 | 文件 | 职责 |
 |---|---|
 | `pet/__main__.py` | `--settings` 分流：最小 `QApplication` + `Config` + `ModernSettingsDialog`，持有 `settings.lock`；**不导入 `pet.app`** |
-| `pet/modern_settings_dialog.py` | 设置窗口本体：侧栏能力域、把各页的行按 `setting_id` 重新分节、保存；有行数预算 |
+| `pet/modern_settings_dialog.py` | 设置窗口本体：侧栏、搜索、行的显隐联动、保存与关窗；有行数预算 |
+| `pet/settings_pages.py` | 每个能力域放哪几组、每组哪几行、按什么顺序 |
+| `pet/settings_little_fish.py` | 小肥鱼的窗口放哪些行（`OWN_ROWS`） |
 | `pet/theme_tokens.py` | `METRO_TOKENS`（明 / 暗两张令牌表，**唯一的一份**）；`tokens_css()` 把它变成给[配置全景](config-panorama.md)网页的 CSS 变量。不 import Qt |
 | `pet/settings_theme_qss.py` | `metro_stylesheet(dark)`：用令牌表填出设置页的 QSS；仍可从这里 import `METRO_TOKENS` |
 | `pet/settings_widgets.py` | 共享控件：`tilt_transform` / `TiltButton` / `TiltItemDelegate`、`ToggleSwitch`、`ModernSelect`、`SettingsTabContainer`（手风琴）、`SETTINGS_DOMAIN_NAV` |
@@ -19,7 +21,7 @@
 | `pet/model_services.py` | 每个模型服务一组设置，按配置现生成（见「按配置现生成的组」）；添加和删除怎么改配置也在这里 |
 | `pet/tray_icon.py` | 自定义托盘图标的读取与裁剪（托盘、灵动岛头像共用 `fit_icon_pixmap`） |
 | `pet/menu_layout.py` | 菜单布局树：校验、把新版默认项并进用户编排、解析成可渲染的节点 |
-| `pet/menu_templates/modern-default-v1.json` | 新版菜单的默认布局树；`modern.json` / `legacy.json` 现在只提供模板切换那一项的文字 |
+| `pet/menu_templates/modern-default-v1.json` | 新版菜单的默认布局树 |
 | `pet/context_menus/registry.py` | 动作注册表 `MENU_ACTIONS`：id → 建造器 / 可用性 / 置灰原因，`ACTION_LABELS`、`ACTION_ICONS` |
 | `pet/context_menus/shared.py`、`legacy.py` | 各条目的建造器；旧版菜单的写死顺序 |
 | `pet/context_menus/menu_styles/modern.py`、`common.py` | 新版样式（圆角、阴影、描边、勾选层）；两版共用的响应与「点了不关」行为 |
@@ -60,9 +62,13 @@
 
 ### 行的归属
 
-- 设置窗口建好各页后，`_rebuild_domain_navigation` 按 `setting_id`（`settingRow_<id>`）把所有行搬进侧栏的能力域。
-  **没被认领的行会掉进「自动化与联动 → 待分类（开发期）」**，新增一行要同时在目标域里 `claim`。
-- 行会被搬家，所以页面代码要持有行对象的引用，不能在自己的页面下 `findChild`。
+- `settings_pages.build_domains` 给出每个能力域的内容：一页是几组 `(组名, 行)`，写在哪一组就出现在哪一组。新增一行就加在那里。
+- 有的行挂在开关下面：`SettingRow.visibility_dependencies` 写明哪个开关开着时才出现。搜索能搜到收着的组和被藏着的行：
+  收着的组会展开；被开关藏着的行，搜索停在那个开关上。
+- **小肥鱼（`--instance slot-N`）的窗口只放真的能给它单独设的行**：运行中的肥鱼从 `config-slot-N.json` 里只读
+  `overlay_slot_settings.PER_SLOT_SETTING_KEYS` 和 `collision_enabled`，别的键写进去也没人读。所以侧栏只有「肥鱼」「互动」两页，
+  每页顶上一句话指到主肥鱼的设置；窗口的语言和明暗跟主配置。新增一个逐只生效的键时，`OWN_ROWS` 也要加
+  （`tests/test_settings_little_fish.py` 守着两边一致）。
 - 侧栏域名的中文是内部标识（测试、`select_page`、`--settings-page` 都按它认），显示时才翻译；`select_page` 中英文域名都认。
 - `modern_settings_dialog.py` 超行数预算时把新内容拆到 `settings_<主题>.py`，不要压行。
 
@@ -73,6 +79,7 @@
 - **设置窗口保存只写这扇窗里动过的项**（`pet/settings_form.py`）。窗口开着时右键菜单、配置全景也在改设置，控件还停在旧值上；
   直接关窗也会保存，整张表写回去就把那些改动撤销了。做法：窗口建好、每次存成之后各收一次表单当底，保存时和现在的表单、
   刚重读的配置做三方合并。新加的设置行要在 `settings_form.collect` 里加一行，不加就存不下来。
+- 按 Esc、点 X、点「保存并退出」都先保存；没存上就留在窗口里并说明原因，改动还在。
 - 其余读写、备份、损坏恢复见 [配置读写](config-and-data.md)。
 
 ### 模型服务列表与 API Key
@@ -94,7 +101,7 @@
 
 ### 托盘图标自定义
 
-- 配置键 `tray_icon` 存图片的绝对路径（不复制文件）。没填、文件不在、不是图片都静默回到角色头像，设置行的说明会变成「这个文件用不了」。
+- 配置键 `tray_icon` 存图片的绝对路径（不复制文件）。没填、文件不在、不是图片都静默回到角色头像。
 - 图片只裁透明留白、等比缩放，不拉伸、不裁内容；动图取第一帧。
 - `_refresh_tray_icon_once()` 必须先问自定义图片：托盘建造时角色首帧还没解码，有一个轮询等首帧，
   只在建造时用自定义图的话，几百毫秒后会被轮询换回角色头像。
@@ -158,7 +165,7 @@
 | 「Agent 联动」里的会话小鱼 / 最近的对话选值子菜单（上限、保留天数、配色、字号、桂冠；2026-11-19） | 在配置全景「会话小鱼」「最近的对话」两组里改；菜单只剩开关和「会话小鱼设置…」。`SpriteMenuFacade` 里对应的 `set_*` 方法一起删了，别处改了由 `OverlayShell._sync_session_settings` 生效 |
 | 托盘菜单里逐只会话小鱼的子菜单（2026-12-24） | 会话小鱼自己的右键菜单、会话看板；手动生的小肥鱼照旧逐只列（`OverlayShell._pet_entries`） |
 | 灵动岛卡片里的「最近的对话」列表和它的「显示行数」设置（2026-12-23，会话看板替掉） | 记录本身（`pet/claude_session_history.py`、`pet/session_history_service.py`）和「记录最近的对话」开关、保留天数、条数：冻结的小鱼、消息记录的跳转、看板的工作区都靠它。旧配置里的 `agent_link.session_history_rows` 读入即丢 |
-| 「音乐」子菜单、网易云 / QQ 音乐播放器（找程序的模块、启动扫盘、设置页三行、`music_player_paths`） | 歌词气泡与唱歌联动（读系统媒体会话）；`pet/music_lyric.py` 仍查 QQ 音乐 / lrclib / 网易云三个公开接口（那是查词来源，与播放器无关）；`shared.py` 里的 `add_music_pause / next / prev / quit / lyric_align` 已不在任何菜单里但没删 |
+| 「音乐」子菜单、网易云 / QQ 音乐播放器（找程序的模块、启动扫盘、设置页三行、`music_player_paths`） | 歌词气泡与唱歌联动（读系统媒体会话）；`pet/music_lyric.py` 仍查 QQ 音乐 / lrclib / 网易云三个公开接口（那是查词来源，与播放器无关） |
 | 「显示本轮消费」「检查更新」「夸克网盘下载」「鼠标穿透」菜单项，设置页左下角版本号 | `__version__` 还在；鼠标穿透的入口在设置页和托盘 |
 
 - 聊天窗只有宽屏一种，外观只有背景、图片不透明度、消息卡片不透明度（配置键 `modern_chat_*`）；小手机风格、填充方式、
@@ -203,8 +210,7 @@
 - **搬一组 = 一个 PR 里做三件事**：在 `GROUPS` 里声明；从设置窗口删掉这一组的控件和保存代码（设置窗口保存时就不再碰这个键，
   页面改的值不会被它盖回去）；原处换成 `settings_moved.moved_row(dialog, "<组 id>")`——一行「搬到配置全景了」加一个按钮，
   点了经指令通道（`overlay_settings_command` 的 `open_panorama`）请主进程打开配置全景并翻到这一组。
-  这一组的「这个功能怎么运作」说明写进 `Group.help`（文案键），表单上默认收着；窗口原处不留。右键菜单里的就地开关（工作简报的「工作日自动生成 / 生成时间」）由主进程直接写，
-  不会和页面互相覆盖，暂时留着。
+  这一组的「这个功能怎么运作」说明写进 `Group.help`（文案键），表单上默认收着；窗口原处不留。
 - `settings_table.check_changes` 是写入时的校验：哪一项、什么类型、在不在可选值里，以及**功能自己的 `normalize` 认不认**
   （提交的值被它改掉了就拒）。给已登记的功能加设置项时，`normalize` 对不合法值的处理就是这一项的写入校验。
   功能把数字夹在一个范围里的，把那一对范围写进 `Setting.bounds`（单位写 `unit`）：页面画出范围，超了明说 `out_of_range`，
@@ -291,7 +297,7 @@
   - 子宠的设置页（`config-slot-N.json`）上也不再有置顶、全屏时隐藏、光标隐藏时穿透：单窗口渲染下这三项读的本来就是主配置，
     跳转行带去的也是主配置那一组。
 - **平铺的组（`Group(..., flat=True)`，2026-12-20）**：一组设置不在某个顶层键下的字典里，而是每一项就是 config.json 的一个
-  顶层键（`id` = 键名，`config_key` 留空）。设置窗口里余下的域（常规、桌面组件、互动、肥鱼）几乎全是这种键（桌面组件除外）；
+  顶层键（`id` = 键名，`config_key` 留空）。设置窗口里余下的域（常规、肥鱼、互动、菜单）几乎全是这种键；
   有了它，搬一个域**不用先做配置迁移**——键名不变，读这些键的功能代码一行不动，旧配置原样可用。
   - 读：`settings_table.stored(group, config)` 把这一组自己的顶层键凑成一个字典交给 `normalize`（键的名单 = `normalize({})` 给出的那些）；
     写：`settings_table.store(group, config, 新值, 改了的项)` 只 `config.set` 改了的那几个顶层键——同组里没改的、别的顶层键一个字不碰
@@ -349,7 +355,7 @@
 ## 设计取舍
 
 - **倾斜用 painter 变换，不用 `QGraphicsView`**：要的只是「压一下」的反馈，变换不改布局和命中；真 3D 得把控件搬进场景。
-- **换控件不换接口**：手风琴沿用旧标签容器的 API，模型服务列表沿用下拉框的方法名——搜索深链、增删改 / 保存逻辑和既有用例都不用动。
+- **换控件不换接口**：手风琴沿用旧标签容器的 API，搜索深链和既有用例都不用动。
 - **托盘图标不做缓存、不复制文件**：配置变更不频繁，缓存要处理「文件被替换」；原文件挪走后回到默认是有意的退路。
 - **有意没做**：系统 reduced-motion 探测（Qt 没有现成 API，倾斜只有几度且不自动运动）；Metro 的全大写标题和动态磁贴；
   托盘图标「居中裁成方形」；旧版菜单不画软阴影。
@@ -375,7 +381,7 @@
 | 设置窗口里有一节只剩「到配置全景里改」 | 那一组搬到配置全景了（ADR 0014），只在页面上改；按钮打开配置全景并翻到那一组 |
 | 新设置项存得进、读不回 | 键没进 `pet/config.py` 的默认值字典 |
 | 设置窗口里改了某一项，存了却没变 | 那一行没进 `settings_form.collect` |
-| 新加的行出现在「自动化与联动 → 待分类」 | `_rebuild_domain_navigation` 里没 `claim` |
+| 新加的行没出现在窗口里 | 没加进 `settings_pages.py` 的哪一组；小肥鱼的窗口里没有它是正常的（见「行的归属」） |
 | 用户说「API Key 没存上」 | 先查钥匙串条目 `provider/<id>` 在不在：Key 不进配置文件，清空输入框也不会删它 |
 | 菜单圆角外四个黑角 | 窗口在淡入后不是分层窗口了：查 `windowFlags()` 有没有 `FramelessWindowHint`。**要等淡入结束（≥ 200ms）再抓屏**，刚弹出时永远看不到；关淡入动画、DWM 圆角偏好都没用 |
 | 圆角外一圈直角阴影 | 系统阴影没关掉：查 `NoDropShadowWindowHint`（注意上面 PySide 的坑） |
