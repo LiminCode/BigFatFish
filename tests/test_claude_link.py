@@ -479,6 +479,44 @@ def test_disabling_the_wsl_link_removes_hooks_off_the_gui_thread(tmp_path, monke
     assert mgr.cfg.get("agent_link", {}).get("claude_wsl") is False
 
 
+def test_a_late_wsl_uninstall_cannot_strip_the_hooks_just_installed(tmp_path, monkeypatch):
+    """关了马上又开：卸载那条线程排在安装后面才轮到，不许把刚装好的卸掉；两件事也不许同时动同一个文件。"""
+    mgr, _win = _manager(tmp_path)
+    entered, release = threading.Event(), threading.Event()
+    log: list[str] = []
+
+    def _uninstall(cls, **_kw):
+        log.append("uninstall")
+        entered.set()
+        assert release.wait(20.0)
+        log.append("uninstalled")
+        return True
+
+    monkeypatch.setattr(ClaudeCodeMonitor, "uninstall_wsl_hooks", classmethod(_uninstall))
+    monkeypatch.setattr(ClaudeCodeMonitor, "install_wsl_hooks",
+                        classmethod(lambda cls, _file, **_kw: (log.append("install"), (True, ""))[1]))
+    mgr._uninstall_hooks("claude_wsl")
+    assert entered.wait(20.0)
+    mgr._uninstall_hooks("claude_wsl")                      # 又关了一次：这一条排在后面
+    assert mgr.install_hooks_consented("claude_wsl") == "pending"
+    release.set()
+    assert _pump_until(lambda: "install" in log and mgr._install_pending == {})
+    assert _pump_until(lambda: not any(t.name.startswith("claude-wsl-hooks") for t in threading.enumerate()))
+    assert log == ["uninstall", "uninstalled", "install"]
+
+
+def test_a_refresh_never_installs_wsl_hooks_nobody_agreed_to(tmp_path):
+    events_file = _wsl_events_file(tmp_path)
+    fake = _FakeWsl(json.dumps({"model": "x"}))
+    assert ClaudeCodeMonitor.refresh_wsl_hooks(events_file, runner=fake) == (True, "") and fake.writes == 0
+    (tmp_path / "old").mkdir()
+    ClaudeCodeMonitor.install_wsl_hooks(tmp_path / "old" / "claude_wsl.jsonl", runner=fake)
+    assert "/old/" in fake.content
+    assert ClaudeCodeMonitor.refresh_wsl_hooks(events_file, runner=fake) == (True, "")
+    assert "/old/" not in fake.content and "agent-events/claude_wsl.jsonl" in fake.content
+    assert ClaudeCodeMonitor.refresh_wsl_hooks(events_file, runner=_FakeWsl("{}", fail_read=True))[0] is False
+
+
 # ---------------------------------------------------------------- 菜单与卸载清理
 
 class _MenuPet:

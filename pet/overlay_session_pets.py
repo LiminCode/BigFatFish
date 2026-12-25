@@ -16,7 +16,7 @@ import logging
 import time
 from typing import Any, Callable
 
-from PySide6.QtCore import QObject, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 from . import claude_hooks
 from .session_fish_decisions import SessionFishDecisions
@@ -282,7 +282,8 @@ class SessionPetController(QObject):
         for key in self.AGENT_KEYS:
             signal = getattr(monitors.get(key), "session_update", None)
             if signal is not None:
-                signal.connect(self.on_session_update)
+                # 排队送：通道停掉时「离场」是在 GUI 线程上发的，不能插到监视线程已经发出、还没送到的前面
+                signal.connect(self.on_session_update, Qt.ConnectionType.QueuedConnection)
 
     def send_away(self) -> None:
         """「收起子肥鱼」：在场的全部离场，位置空着，等 ``recall``。不是「关闭这只」——不落决定，也不影响「等你回复」。"""

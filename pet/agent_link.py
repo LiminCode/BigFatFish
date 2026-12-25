@@ -339,9 +339,18 @@ class BaseAgentMonitor(QObject):
     def is_running(self) -> bool:
         return self._running
 
+    def _old_worker_gone(self) -> bool:
+        """上一个 worker 退干净了没有。已经叫停的等它一小会：平时几毫秒就退，只有卡在读 WSL 时才久。"""
+        worker = self._worker
+        if worker is not None and self._worker_stop.is_set():
+            worker.join(self._RESTART_JOIN_S)
+        if worker is None or not worker.is_alive():
+            return True
+        log.warning("Agent 监视器 [%s] 旧 worker 未退出，拒绝重启", self.agent_key)
+        return False
+
     def start(self) -> bool:
-        if self._worker is not None and self._worker.is_alive():
-            log.warning("Agent 监视器 [%s] 旧 worker 未退出，拒绝重启", self.agent_key)
+        if not self._old_worker_gone():
             return False
         if self._destroyed_conn is None:
             self._destroyed_conn = self.destroyed.connect(
@@ -388,9 +397,11 @@ class BaseAgentMonitor(QObject):
                 pass
             self._destroyed_conn = None
 
-    def stop(self) -> None:
+    def stop(self, *, wait: bool = True) -> None:
+        """``wait=False``：只叫停、不等线程退（界面上关一个开关）；它读完手头那一次自己退，读到的不再送出。"""
         self.begin_stop()
-        self.finish_stop()
+        if wait:
+            self.finish_stop()
         log.info("Agent 监视器 [%s] 已停止", self.agent_key)
 
     @classmethod
@@ -442,6 +453,7 @@ class BaseAgentMonitor(QObject):
 
     _POLL_INTERVAL_S = 1.5
     _STOP_JOIN_TIMEOUT_S = 2.0
+    _RESTART_JOIN_S = 0.2
 
     def _work_loop(self, gen: int) -> None:
         # 首轮等待一个周期，避免测试直调 _poll 与 worker 争抢 tailer。
@@ -522,17 +534,20 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
         super().__init__(agent_key, config_dir, parent)
         self._sessions = claude_hooks.ClaudeSessionTracker()
         self.adopt_from_registry = self.ADOPT_FROM_REGISTRY   # 从运行清单认领还没出场的会话（测试里关掉，别读真机的清单）
-        self._last_liveness: float | None = None      # 上次核对进程 / 认领的时刻（monotonic）；None = 还没做过
-        self._last_adopt: float | None = None
+        self._last_run_list: float | None = None      # 上次读运行清单的时刻（monotonic）；None = 这次启动后还没读过
+        self._session_lock = threading.RLock()        # 逐会话更新的发出与停止互斥：停了之后 worker 不许再发
 
     def start(self) -> bool:
         """启动时刷新 hook 脚本（脚本整体归本肥鱼所有，升级版本自动覆盖旧版）。"""
+        if not self._old_worker_gone():
+            return False                     # 它还在用会话表
         try:
             self._ensure_hook_script(self.events_file)
             self.events_file.touch(exist_ok=True)
         except Exception as exc:
             log.debug("刷新 Claude hook 脚本失败: %s", exc)
         self._sessions.reset()
+        self._last_run_list = None
         return super().start()
 
     @staticmethod
@@ -541,7 +556,8 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
 
     @staticmethod
     def _write_settings_atomic(settings_path: Path, data: dict) -> None:
-        """原子写入 settings.json（tmp + os.replace，防中途崩溃留下损坏 JSON）。"""
+        """原子写入 settings.json（tmp + os.replace，防中途崩溃留下损坏 JSON）。是软链接时换它指向的那份。"""
+        settings_path = Path(os.path.realpath(settings_path))
         tmp = settings_path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, settings_path)
@@ -598,25 +614,32 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
             log.warning("注入 Claude Code hooks 失败: %s", exc)
             return False
 
+    @staticmethod
+    def _our_groups(data: Any) -> list[dict]:
+        """settings.json 里肥鱼自己装的那几组。"""
+        hooks = data.get("hooks") if isinstance(data, dict) else None
+        return [group for groups in (hooks if isinstance(hooks, dict) else {}).values() if isinstance(groups, list)
+                for group in groups if claude_hooks.is_our_entry(group)]
+
     @classmethod
-    def refresh_hooks(cls, events_file: Path) -> bool:
+    def refresh_hooks(cls, events_file: Path) -> bool | None:
         """已注入的 hooks 指向的不是现在的事件文件（数据目录搬了家）→ 换成现在的。
 
-        返回是否改写了 settings.json。从没注入过的不动：注入要经用户同意
-        （``AgentLinkManager.set_enabled``），刷新只更新已经同意过的那几条。"""
-        try:
-            data = json.loads(cls.get_settings_path().read_text(encoding="utf-8"))
-            hooks = data.get("hooks") if isinstance(data, dict) else None
-            ours = [group for groups in (hooks or {}).values() if isinstance(groups, list)
-                    for group in groups if claude_hooks.is_our_entry(group)]
-        except (OSError, ValueError):
+        返回是否改写了 settings.json；该改却没改成（读不懂、写不进）返回 None。从没注入过的不动：
+        注入要经用户同意（``AgentLinkManager.set_enabled``），刷新只更新已经同意过的那几条。"""
+        path = cls.get_settings_path()
+        if not path.is_file():
             return False
+        try:
+            ours = cls._our_groups(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return None
         if not ours:
             return False
         expected = list(cls._local_entries(events_file).values())
         if len(ours) == len(expected) and all(group in expected for group in ours):
             return False
-        return cls.install_hooks(events_file)
+        return cls.install_hooks(events_file) or None
 
     @classmethod
     def uninstall_hooks(cls) -> bool:
@@ -670,11 +693,24 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
             }
             claude_hooks.merge_hooks(data, entries)
             if not store.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n"):
-                return False, "写入 WSL 里的 settings.json 失败"
+                return False, "写入 WSL 里的 settings.json 失败，或它刚被别处改过（没有改动它），再试一次"
             return True, ""
         except Exception as exc:
             log.warning("注入 WSL Claude Code hooks 失败: %s", exc)
             return False, str(exc) or type(exc).__name__
+
+    @classmethod
+    def refresh_wsl_hooks(cls, events_file: Path, *,
+                          runner: claude_hooks.WslRunner = claude_hooks.run_wsl) -> tuple[bool, str]:
+        """WSL 里的同一件事（见 ``refresh_hooks``；阻塞）：装过的换成现在的路径，没装过的不动。返回同 ``install_wsl_hooks``。"""
+        text = claude_hooks.WslSettingsStore(runner).read()
+        if text is None:
+            return False, "读不到 WSL 里的 ~/.claude/settings.json"
+        try:
+            installed = bool(cls._our_groups(json.loads(text) if text.strip() else {}))
+        except ValueError:
+            return False, "WSL 里的 settings.json 解析失败（没有改动它）"
+        return cls.install_wsl_hooks(events_file, runner=runner) if installed else (True, "")
 
     @classmethod
     def uninstall_wsl_hooks(cls, *, runner: claude_hooks.WslRunner = claude_hooks.run_wsl) -> bool:
@@ -742,106 +778,100 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
                 self.approval_requested.emit(self.agent_key, payload)
             elif kind == "approval_resolved":
                 self.approval_resolved.emit(self.agent_key, payload)
-        self._flush_session_updates()
+        self._flush_session_updates(gen)
 
-    def _flush_session_updates(self) -> None:
-        for update in self._sessions.take_session_updates():
-            self.session_update.emit(self.agent_key, update)
+    def _stale(self, gen: int | None) -> bool:
+        """``gen`` 那次启动已经被叫停了（None = 不在 worker 上，直接调用的）。"""
+        return gen is not None and gen != self._emit_gen
 
-    def stop(self) -> None:
-        # 通道关掉：它名下的会话全部离场（先发完再停，停了之后信号就不该再出了）
-        self._sessions.end_all()
-        self._flush_session_updates()
-        super().stop()
+    def _flush_session_updates(self, gen: int | None = None) -> None:
+        with self._session_lock:
+            if self._stale(gen):
+                return
+            for update in self._sessions.take_session_updates():
+                self.session_update.emit(self.agent_key, update)
+
+    def stop(self, *, wait: bool = True) -> None:
+        # 通道关掉：它名下的会话全部离场。锁住先叫停再发，worker 手里没发出去的就不会跟在离场后面
+        with self._session_lock:
+            self.begin_stop()
+            self._sessions.end_all()
+            for update in self._sessions.take_session_updates():
+                if update["phase"] == "gone":
+                    self.session_update.emit(self.agent_key, update)
+        super().stop(wait=wait)
 
     def _poll(self, gen: int | None = None) -> None:
         super()._poll(gen)
         self._trim_events_file()
-        self._reap_dead_sessions(gen)
-        self._adopt_registry_sessions()
+        self._sync_run_list(gen)
 
-    #: 每隔这么久核对一次会话进程是否还在
-    _LIVENESS_PERIOD_S = 60.0
+    #: 每隔这么久读一次运行清单（启动后第一轮就读：重启后空闲的会话马上回来）
+    _RUN_LIST_PERIOD_S = 60.0
 
-    def _reap_dead_sessions(self, gen: int | None) -> None:
+    def _sync_run_list(self, gen: int | None) -> None:
+        """对一遍 Claude Code 自己的运行清单（``claude_session_info.RunList``，一个进程一个文件）：先收掉进程没了的，
+        再认领还没出场的。两件事用同一次读取：WSL 那边每读一次要起一个 ``wsl.exe``。"""
+        if not self.adopt_from_registry:
+            return
+        now, last = time.monotonic(), self._last_run_list
+        if last is not None and now - last < self._RUN_LIST_PERIOD_S:
+            return
+        self._last_run_list = now
+        from . import claude_session_info
+        reader = (claude_session_info.wsl_run_list if self.agent_key == "claude_wsl"
+                  else claude_session_info.local_run_list)
+        try:
+            listed = reader()
+        except Exception:
+            log.debug("读取 Claude Code 运行清单失败", exc_info=True)
+            return
+        if self._stale(gen):
+            return                           # 读的时候通道被关了
+        self._reap_dead_sessions(listed.alive, gen)
+        self._adopt_registry_sessions(listed.sessions, gen)
+
+    def _reap_dead_sessions(self, alive: dict[str, bool | None], gen: int | None) -> None:
         """进程已经不在的会话按「已关闭」处理。
 
         Claude Code 被直接杀掉（关窗口、崩溃、断电重启）时不发 ``SessionEnd``：它的
-        会话小鱼会一直留着，忙到一半的还会让肥鱼一直停在「工作中」。这里拿 Claude
-        Code 自己的运行中会话清单核对进程（见 ``claude_session_info``）；清单里
+        会话小鱼会一直留着，忙到一半的还会让肥鱼一直停在「工作中」。清单里
         没有记录的会话不动——没有记录不等于没了。
         """
-        now = time.monotonic()
-        last = self._last_liveness
-        if last is None:
-            self._last_liveness = now
-            return
-        if now - last < self._LIVENESS_PERIOD_S:
-            return
-        self._last_liveness = now
-        ids = self._sessions.session_ids()
-        if not ids:
-            return
-        from . import claude_session_info
-        probe = (claude_session_info.wsl_liveness if self.agent_key == "claude_wsl"
-                 else claude_session_info.local_liveness)
-        try:
-            verdicts = probe(ids)
-        except Exception:
-            log.debug("核对 Claude Code 会话进程失败", exc_info=True)
-            return
-        for sid, alive in verdicts.items():
-            if alive is None:
-                # 清单里没有记录：从没见过的不动（没有记录不等于没了）；以前在清单里见过、现在连着几轮
-                # 没有的，是进程退出时清单文件被删了——被直接杀掉或肥鱼自己的无界面运行都不发 SessionEnd
+        for sid in self._sessions.session_ids():
+            if sid in alive:
+                self._sessions.mark_registry(sid)
+                if alive[sid] is not False:
+                    continue
+                log.info("Claude Code 会话进程已不在，按已关闭处理 agent=%s session=%s",
+                         self.agent_key, sid[:8])
+            else:
+                # 从没在清单里见过的不动；以前见过、现在连着几轮没有的，是进程退出时清单文件被删了——
+                # 被直接杀掉或肥鱼自己的无界面运行都不发 SessionEnd
                 if not self._sessions.registry_vanished(sid):
                     continue
                 log.info("Claude Code 会话已从运行清单消失，按已关闭处理 agent=%s session=%s",
                          self.agent_key, sid[:8])
-                self._dispatch_state({"event": "SessionEnd", "sessionId": sid}, "SessionEnd", "", gen)
-                continue
-            self._sessions.mark_registry(sid)
-            if alive is False:
-                log.info("Claude Code 会话进程已不在，按已关闭处理 agent=%s session=%s",
-                         self.agent_key, sid[:8])
-                self._dispatch_state({"event": "SessionEnd", "sessionId": sid}, "SessionEnd", "", gen)
+            self._dispatch_state({"event": "SessionEnd", "sessionId": sid}, "SessionEnd", "", gen)
 
-    #: 每隔这么久从运行清单认领一次还没出场的会话（第一轮就认：重启后空闲的会话马上回来）
-    _ADOPT_PERIOD_S = 60.0
-
-    def _adopt_registry_sessions(self) -> None:
-        """运行清单里活着、却还没出场的会话认领进来；已出场的补上只有清单里才有的事实。
+    def _adopt_registry_sessions(self, found: dict[str, dict], gen: int | None) -> None:
+        """运行清单里活着、却还没出场的会话认领进来；已出场的补上只有清单里才有的事实，从没来过 hook 事件的
+        连阶段也跟着清单走（``ClaudeSessionTracker.note_registry``）。
 
         hook 事件只在会话有动静时才来：肥鱼重启后，空闲的会话一声不响，光靠事件它们永远不出场
-        （用户 2026-11-02：「重启后只剩工作中的那只」）。清单是 Claude Code 自己写的（一个进程一个文件），
-        进程不在的条目不认——会话真关了的不会回来。"""
-        if not self.adopt_from_registry:
-            return
-        now = time.monotonic()
-        last = self._last_adopt
-        if last is not None and now - last < self._ADOPT_PERIOD_S:
-            return
-        self._last_adopt = now
-        from . import claude_session_info
-        reader = (claude_session_info.wsl_registry_sessions if self.agent_key == "claude_wsl"
-                  else claude_session_info.local_registry_sessions)
-        try:
-            found = reader()
-        except Exception:
-            log.debug("读取 Claude Code 运行清单失败", exc_info=True)
-            return
+        （用户 2026-11-02：「重启后只剩工作中的那只」）。"""
         known = set(self._sessions.session_ids())
         awaited = self._awaited_since(found, [sid for sid, item in found.items()
                                               if sid not in known and item.get("phase") == "resting"])
         for sid, item in found.items():
             facts = {key: item.get(key, "") for key in ("cwd", "transcript", "entrypoint", "host_session")}
             if sid in known:
-                self._sessions.note_registry(sid, **facts)
+                self._sessions.note_registry(sid, phase=item["phase"], **facts)
             elif self._sessions.adopt(sid, phase=item["phase"], title=item.get("title", ""),
                                       project=item.get("project", ""), awaited=awaited.get(sid, 0.0), **facts):
                 log.info("从运行清单认领 Claude Code 会话 agent=%s session=%s phase=%s",
                          self.agent_key, sid[:8], item["phase"])
-        self._flush_session_updates()
+        self._flush_session_updates(gen)
 
     def _awaited_since(self, found: dict, sids: list[str]) -> dict[str, float]:
         """刚要认领的那几个休息中的会话里，哪些的记录最后说话的是 Claude（用户还没回）、从哪一刻起
@@ -1145,6 +1175,8 @@ class AgentLinkManager(QObject):
     CHECK_HOOKS_PRESENT = True
     #: 通道起来后过这么久再查：让桌宠先出场（气泡只发给可见的窗），也不跟启动抢 wsl.exe
     _HOOKS_CHECK_DELAY_MS = 5000
+    #: 开关关了又开、旧的监视线程还没退：过这么久再试着起
+    _RESTART_RETRY_MS = 2000
     #: 要靠注入 hooks 才收得到事件的通道
     _HOOKED_AGENTS = ("claude", "claude_wsl")
 
@@ -1158,6 +1190,7 @@ class AgentLinkManager(QObject):
         _LIVE_AGENT_LINK_MANAGERS.add(self)
         self._install_token = 0
         self._install_pending: dict[str, int] = {}
+        self._wsl_hooks_lock = threading.Lock()      # WSL 里的 settings.json 一次只许一条后台线程动
         # 联动开着、hooks 在不在：通道 → 缺的事件（``()`` = 查过没缺 / 判断不了；没有键 = 还没查）。
         # 轮次在「装好了」和「通道关了」时加一：在那之前发起的检查，结果回来就是旧结论，丢掉。
         self._hooks_state: dict[str, tuple[str, ...]] = {}
@@ -1228,6 +1261,8 @@ class AgentLinkManager(QObject):
 
     def apply_config(self) -> None:
         """根据配置启停各个 Agent 监视器。"""
+        if self._shutdown:
+            return
         agent_cfg = self.cfg.get("agent_link", {})
         if not isinstance(agent_cfg, dict):
             agent_cfg = {}  # 脏配置（agent_link 不是 dict）：按全关处理，不抛
@@ -1235,16 +1270,31 @@ class AgentLinkManager(QObject):
         for key, monitor in self.monitors.items():
             should_run = bool(agent_cfg.get(key, False))
             if should_run and not monitor._running:
-                monitor.start()
-                self._schedule_hooks_check(key)
+                if monitor.start():
+                    self._schedule_hooks_check(key)
+                else:
+                    QTimer.singleShot(self._RESTART_RETRY_MS, self, self.apply_config)
             elif not should_run and monitor._running:
-                monitor.stop()
+                monitor.stop(wait=False)
+                self._forget_agent(key)
                 self._forget_hooks_state(key)
                 if key in self._HOOKED_AGENTS:
                     # 通道从别处（配置全景、设置进程）被关掉：和菜单关闭一样卸掉肥鱼自己装的 hooks（同意文案里写着
                     # 「关闭联动时会自动移除」）。只在「在跑 → 停」这一次转换上做，启动时的 apply_config 不碰文件。
                     self._uninstall_hooks(key)
         self._refresh_moved_hooks(agent_cfg)
+
+    def _forget_agent(self, agent_key: str) -> None:
+        """通道停了 / 被移除：它的状态、等着确认的完成、挂着的「等你批准」都作废。它刚才还没回待机、
+        又没有别的通道在忙，就让主肥鱼回待机——之后不会再有它的事件来做这件事了。"""
+        self._cancel_done_check(agent_key)
+        self._drop_interactions(agent_key)
+        state = self._last_raw.pop(agent_key, "")
+        self._last_applied.pop(agent_key, None)
+        self._saw_alert.discard(agent_key)
+        self._saw_error.discard(agent_key)
+        if state not in ("", "idle", "sleeping") and not self.any_busy() and self.win.isVisible():
+            self.win.request_link_idle()
 
     #: 每个监视器接进管理器的信号 → 槽；构造时和热加自定义通道时都走它，热删时按同一张表断开
     _MONITOR_SIGNALS = (
@@ -1282,6 +1332,7 @@ class AgentLinkManager(QObject):
                 continue
             if monitor._running:
                 monitor.stop()
+            self._forget_agent(key)
             self._disconnect_monitor(monitor)
             monitor.deleteLater()
             del self.monitors[key]
@@ -1352,7 +1403,7 @@ class AgentLinkManager(QObject):
             if self._other_instances_enabled("claude_wsl"):
                 log.info("其他实例仍在使用 WSL Claude 联动，保留 hooks")
             else:
-                threading.Thread(target=ClaudeCodeMonitor.uninstall_wsl_hooks, daemon=True,
+                threading.Thread(target=self._uninstall_claude_wsl_worker, args=(self._install_token,), daemon=True,
                                  name="claude-wsl-hooks-uninstall").start()
 
     def _schedule_hooks_check(self, agent_key: str) -> None:
@@ -1413,21 +1464,27 @@ class AgentLinkManager(QObject):
         """数据目录搬过家（程序改名迁移）后，把已注入的 Claude Code hooks 改到新路径。
 
         只在迁移留下待办标记时才做：平时的配置应用不读写用户的 ~/.claude/settings.json。
-        本机通道直接改；WSL 通道每步都要起 wsl.exe，放后台线程，没成功就留着标记下次再试。
+        只改用户同意装过的，没装过的不碰。本机通道直接改；WSL 通道每步都要起 wsl.exe，放后台线程。
+        哪一边没成功都留着标记，下次再试。
         """
         from .config import HOOKS_REFRESH_MARKER
 
         marker = Path(self.config_dir) / HOOKS_REFRESH_MARKER
         if not marker.exists():
             return
+        done = True
         if agent_cfg.get("claude", False):
             try:
-                if ClaudeCodeMonitor.refresh_hooks(self.monitors["claude"].events_file):
-                    log.info("Claude Code hooks 已改到新的数据目录")
+                changed = ClaudeCodeMonitor.refresh_hooks(self.monitors["claude"].events_file)
             except Exception:  # noqa: BLE001 - 附加步骤，失败不影响联动本身
                 log.exception("更新 Claude Code hooks 路径失败")
+                changed = None
+            done = changed is not None
+            if changed:
+                log.info("Claude Code hooks 已改到新的数据目录")
         if not agent_cfg.get("claude_wsl", False):
-            marker.unlink(missing_ok=True)
+            if done:
+                marker.unlink(missing_ok=True)
             return
         running = self._hooks_refresh_thread
         if running is not None and running.is_alive():
@@ -1435,9 +1492,11 @@ class AgentLinkManager(QObject):
         events_file = self.monitors["claude_wsl"].events_file
 
         def run() -> None:
-            ok, message = ClaudeCodeMonitor.install_wsl_hooks(events_file)
+            with self._wsl_hooks_lock:
+                ok, message = ClaudeCodeMonitor.refresh_wsl_hooks(events_file)
             if ok:
-                marker.unlink(missing_ok=True)
+                if done:
+                    marker.unlink(missing_ok=True)
                 log.info("WSL 里的 Claude Code hooks 已改到新的数据目录")
             else:
                 log.warning("更新 WSL 里的 Claude Code hooks 路径失败（下次启动再试）：%s", message)
@@ -1453,9 +1512,16 @@ class AgentLinkManager(QObject):
         thread.join(timeout)
         return not thread.is_alive()
 
+    def _uninstall_claude_wsl_worker(self, token: int) -> None:
+        """后台线程：卸掉 WSL 默认发行版里的 hooks。排队等到时又开过 / 又关过一次就不做，后来的那条管。"""
+        with self._wsl_hooks_lock:
+            if token == self._install_token or self._shutdown:
+                ClaudeCodeMonitor.uninstall_wsl_hooks()
+
     def _install_claude_wsl_worker(self, token: int) -> None:
         """后台线程：向 WSL 默认发行版注入 Claude Code hooks，完成后信号回主线程。"""
-        ok, msg = ClaudeCodeMonitor.install_wsl_hooks(self.monitors["claude_wsl"].events_file)
+        with self._wsl_hooks_lock:
+            ok, msg = ClaudeCodeMonitor.install_wsl_hooks(self.monitors["claude_wsl"].events_file)
         if token != self._install_token:
             log.info("WSL Claude hooks 安装结果已过期，丢弃")
             return
@@ -1951,6 +2017,9 @@ class AgentLinkManager(QObject):
 
         只提示「有审批等你决定」，不显示被审批的命令；处理要回 Agent 自己的界面。
         没有 ``approvalId`` 的关不掉，不挂。"""
+        monitor = self.monitors.get(agent_key)
+        if monitor is not None and monitor._emit_gen < 0:
+            return                               # 通道停了之后才送到：不会再有「答复了」来关它
         approval_id = str(payload.get("approvalId") or "")
         iid = f"{agent_key}:{approval_id}"
         if not approval_id or iid in self._pending_interactions:

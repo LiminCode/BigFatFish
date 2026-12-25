@@ -408,7 +408,7 @@ def test_controller_subscribes_to_both_claude_channels():
         def __init__(self):
             self.slots = []
 
-        def connect(self, slot):
+        def connect(self, slot, _how=None):
             self.slots.append(slot)
 
     class _Mon:

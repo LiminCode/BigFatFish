@@ -16,7 +16,7 @@ import pytest
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QApplication
 
-from pet.agent_link import AgentEvent, AgentLinkManager, BaseAgentMonitor
+from pet.agent_link import AgentEvent, AgentLinkManager, BaseAgentMonitor, ClaudeCodeMonitor
 from pet.config import Config
 from tests.link_host import LinkHost
 
@@ -162,6 +162,92 @@ class TestWorkerLifecycle:
         assert time.monotonic() - t0 < 3.0  # 共享截止，不是每个串行 2s
         assert not oc._running and not op._running
         assert not oc._worker.is_alive() and not op._worker.is_alive()
+
+    @pytest.fixture()
+    def slow_list(self, tmp_path, monkeypatch, app):
+        """本机 Claude Code 通道开着，它的线程正卡在读运行清单（WSL 上一次能卡几十秒）。"""
+        from pet import claude_session_info
+
+        entered, release = threading.Event(), threading.Event()
+
+        def read():
+            entered.set()
+            assert release.wait(20.0), "测试释放信号未到达"
+            session = {"phase": "working", "title": "", "project": "p", "cwd": "", "transcript": "",
+                       "entrypoint": "cli", "host_session": ""}
+            return claude_session_info.RunList({"s1": True}, {"s1": session})
+
+        monkeypatch.setattr(claude_session_info, "local_run_list", read)
+        monkeypatch.setattr(ClaudeCodeMonitor, "_POLL_INTERVAL_S", 0.02)
+        monkeypatch.setattr(ClaudeCodeMonitor, "ADOPT_FROM_REGISTRY", True)
+        monkeypatch.setattr(AgentLinkManager, "_RESTART_RETRY_MS", 20)
+        cfg = Config(base=tmp_path)
+        cfg.set("agent_link", {"claude": True, "claude_wsl": False})
+        mgr = AgentLinkManager(LinkHost(), cfg)
+        mgr.told = []
+        mgr.monitors["claude"].session_update.connect(lambda _key, update: mgr.told.append(update["phase"]))
+        assert entered.wait(20.0)
+        try:
+            yield mgr, entered, release
+        finally:
+            release.set()
+            mgr.shutdown()
+
+    @staticmethod
+    def _switch(mgr, on: bool) -> None:
+        mgr.cfg.set("agent_link", {"claude": on, "claude_wsl": False})
+        mgr.apply_config()
+
+    def test_a_reader_that_returns_after_the_stop_delivers_nothing(self, slow_list, app):
+        mgr, _entered, release = slow_list
+        monitor = mgr.monitors["claude"]
+        t0 = time.monotonic()
+        self._switch(mgr, False)
+        assert time.monotonic() - t0 < 1.0, "关一个开关不等它的线程退出：那会卡住界面"
+        release.set()
+        assert wait_until(lambda: not monitor._worker.is_alive(), timeout=20.0)
+        app.processEvents()
+        assert mgr.told == [], "通道已经关了：不许再冒出一条鱼"
+
+    def test_off_and_on_while_the_old_worker_is_stuck_ends_up_running(self, slow_list):
+        mgr, entered, release = slow_list
+        monitor = mgr.monitors["claude"]
+        self._switch(mgr, False)
+        entered.clear()
+        self._switch(mgr, True)
+        assert not monitor.is_running(), "旧线程还没退：这会儿起不来"
+        release.set()
+        assert wait_until(monitor.is_running, timeout=20.0), "旧线程一退就自己起来"
+        assert wait_until(lambda: mgr.told == ["working"], timeout=20.0), "重新起来的马上认领，不等下一分钟"
+
+    def test_switching_a_busy_channel_off_forgets_what_it_was_doing(self, tmp_path):
+        """关掉在忙的通道：主肥鱼回待机、不再接着放干活的动作，挂着的「等你批准」收掉。"""
+        class Win(LinkHost):
+            def __init__(self):
+                self.resolved, self.idle = [], 0
+
+            def resolve_alert(self, alert_id):
+                self.resolved.append(alert_id)
+
+            def request_link_idle(self):
+                self.idle += 1
+
+        cfg = Config(base=tmp_path)
+        cfg.set("agent_link", {"claude": True, "claude_wsl": False, "opencode": True})
+        mgr = AgentLinkManager(Win(), cfg)
+        mgr._on_agent_state("claude", "working", mgr.monitors["claude"]._emit_gen)
+        mgr._on_agent_state("opencode", "working", mgr.monitors["opencode"]._emit_gen)
+        mgr._on_approval_request("claude", {"approvalId": "A"})
+        cfg.set("agent_link", {"claude": False, "claude_wsl": False, "opencode": True})
+        mgr.apply_config()
+        assert len(mgr.win.resolved) == 1 and mgr.pending_interactions_for("claude") == {}
+        assert mgr.win.idle == 0 and mgr.any_busy(), "还有别的在忙"
+        mgr._on_approval_request("claude", {"approvalId": "late"})
+        assert mgr.pending_interactions_for("claude") == {}, "停掉之后才送到的请求不挂：没人会来关它"
+        cfg.set("agent_link", {"claude": False, "claude_wsl": False, "opencode": False})
+        mgr.apply_config()
+        assert mgr.win.idle == 1 and not mgr.any_busy() and mgr._last_raw == {}
+        mgr.shutdown()
 
     def test_worker_does_not_poll_immediately_on_start(self, tmp_path):
         """worker 首轮先等一个周期：启动瞬间不抢读（直调 _poll 的测试 seam）。"""
