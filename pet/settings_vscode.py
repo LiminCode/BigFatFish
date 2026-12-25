@@ -83,14 +83,10 @@ def _row_with_check(row_id, title, hint, control, edit, exists) -> SettingRow:
     return row
 
 
-def save_workspace_settings(dialog) -> None:
-    picker = getattr(dialog, "vscode_workspace_dir_picker", None)
-    spin = getattr(dialog, "vscode_menu_limit_spin", None)
-    if picker is None or spin is None:
-        return
-    previous = vw.normalize(dialog.config.get(vw.CONFIG_KEY))
-    wsl_dirs = dict(previous["wsl_dirs"])      # 本机没列出来的发行版（比如暂时卸了）：原样保留
-    for distro, edit in (getattr(dialog, "vscode_wsl_dir_edits", None) or {}).items():
-        wsl_dirs[distro] = edit.text()
-    dialog.config.set(vw.CONFIG_KEY, vw.normalize({
-        "workspace_dir": picker.text(), "wsl_dirs": wsl_dirs, "menu_limit": spin.value()}))
+def form_settings(dialog) -> dict:
+    """这几行里现在填的。只含本机列出来的发行版；没列出来的（比如暂时卸了）由保存时的合并原样保留。"""
+    return vw.normalize({
+        "workspace_dir": dialog.vscode_workspace_dir_picker.text(),
+        "wsl_dirs": {distro: edit.text() for distro, edit in dialog.vscode_wsl_dir_edits.items()},
+        "menu_limit": dialog.vscode_menu_limit_spin.value(),
+    })

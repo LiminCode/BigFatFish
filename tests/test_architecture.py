@@ -15,7 +15,7 @@ PET_DIR = Path(__file__).resolve().parents[1] / "pet"
 
 # modern_settings_dialog.py 行数预算 = 实测值，只许降不许涨：设置正在搬去配置全景（ADR 0014），新设置不进这个文件；
 # 确实要加接线时，控件 / 说明 / 保存放到 settings_*.py，预算上调的理由写在 PR 里。
-MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 1460
+MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET = 1254
 
 
 def _read(name: str) -> str:

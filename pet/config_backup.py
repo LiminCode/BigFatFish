@@ -193,7 +193,7 @@ def mark_rebuilt(config_dir, now: float | None = None) -> bool:
 def fingerprint(data: bytes) -> str:
     """配置内容的指纹：去掉位置类易变键、键排序后求 sha256。"""
     try:
-        raw = json.loads(data.decode("utf-8"))
+        raw = json.loads(data.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError):
         return ""
     if not isinstance(raw, dict):
@@ -294,7 +294,7 @@ def _get(repo: str, path: str, token: str, *, request, timeout) -> tuple[bytes, 
 
 def _as_config(data: bytes) -> dict | None:
     try:
-        raw = json.loads(data.decode("utf-8"))
+        raw = json.loads(data.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError):
         return None
     return raw if isinstance(raw, dict) else None

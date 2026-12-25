@@ -559,7 +559,6 @@ class AppShell:
         self._config_watcher = None
         self._config_reload_timer = None
         self._settings_watch_timer = None
-        self._last_config_signature = None
         self.instance = PetInstance(self, config, enable_chat=self.enable_chat)
         from .agent_link_shared import SharedSubsystems
 
@@ -942,6 +941,7 @@ class AppShell:
 
         进程内设置对话框保存后走的也是这里。
         """
+        self.config.refresh_due = False         # 这一趟就把内存里的改动全应用了，监视器不用再来一遍
         overlay_shell = self.win
         if overlay_shell is not None:
             overlay_shell.refresh_settings()
@@ -1160,8 +1160,8 @@ class AppShell:
         QFileSystemWatcher 对消失的路径会停止监视，只盯文件必丢后续事件。
         目录信号不带文件名，故 basename 过滤交给 fileChanged（带路径），
         目录信号负责换 inode 后重新 addPath、以及 settings.lock 出现/消失。
-        300ms 去抖：一次保存可能伴随目录多次变动。进程内保存同样触发——
-        去抖窗口内合并即可；finished 路径不改成走 watcher，保持原时序语义。
+        300ms 去抖：一次保存可能伴随目录多次变动。本进程自己存的盘不重读，
+        只在 ``Config.refresh_due`` 说有改动要应用时跑应用链。
         """
         if getattr(self, "_config_watcher", None) is not None:
             return
@@ -1181,15 +1181,15 @@ class AppShell:
             logging.warning("无法监视配置目录：%s", self.config.dir)
             return
         self._config_watcher = watcher
-        self._last_config_signature = self._config_signature()
         self._config_reload_timer = QTimer()
         self._config_reload_timer.setSingleShot(True)
-        self._config_reload_timer.setInterval(300)
         self._config_reload_timer.timeout.connect(self._on_config_change_debounced)
         self._settings_watch_timer = QTimer()
         self._settings_watch_timer.setInterval(3000)
         self._settings_watch_timer.timeout.connect(self._poll_settings_process)
         self._watch_config_file()
+        if self.config.disk_changed():
+            self._arm_config_reload()       # 启动时没读成（文件被占着），或启动这一阵里别处又存过
 
     def _watch_config_file(self) -> None:
         """确保 config.json 在监视列表里（os.replace 换 inode 后被 Qt 自动移除）。"""
@@ -1203,19 +1203,11 @@ class AppShell:
         except OSError:
             pass
 
-    def _config_signature(self):
-        """(mtime_ns, size) 签名：目录信号不带文件名，用它兜底判断 config 是否变了。"""
-        try:
-            stat = self.config.path.stat()
-        except OSError:
-            return None
-        return (stat.st_mtime_ns, stat.st_size)
-
-    def _arm_config_reload(self) -> None:
+    def _arm_config_reload(self, delay_ms: int = 300) -> None:
         """重启去抖窗口：窗口内的多次变动合并成一次 reload+应用。"""
         timer = getattr(self, "_config_reload_timer", None)
         if timer is not None:
-            timer.start()
+            timer.start(delay_ms)
 
     def _on_config_file_changed(self, path: str) -> None:
         if Path(path).name != self.config.path.name:
@@ -1225,7 +1217,7 @@ class AppShell:
 
     def _on_config_dir_changed(self, path: str) -> None:
         self._watch_config_file()
-        if self._config_signature() != getattr(self, "_last_config_signature", None):
+        if self.config.disk_changed():      # 目录信号不带文件名：看盘上那份是不是本进程认识的
             self._arm_config_reload()
         # 锁文件出现 = 设置进程已起来（启动窗口结束）；锁文件消失 = 设置进程
         # 退出（QLockFile 解锁即删文件）→ 立即解除气泡抑制。
@@ -1237,13 +1229,16 @@ class AppShell:
             self._mark_settings_child(False)
 
     def _on_config_change_debounced(self) -> None:
-        self.config.reload()
+        """盘上变了就并进内存，有要应用的改动才跑应用链（自己存的、说了不用应用的盘不跑）。"""
+        if self.config.disk_changed() and not self.config.reload():
+            self._arm_config_reload(3000)       # 文件还被别的程序占着：过会儿再试
+            return
+        if not self.config.refresh_due:
+            return
         try:
             self._apply_external_config_change()
         except Exception:
             logging.exception("应用外部配置变更失败")
-        finally:
-            self._last_config_signature = self._config_signature()
 
     def _teardown_config_watcher(self) -> None:
         """释放 watcher 与两个定时器（退出/测试收口共用）。"""

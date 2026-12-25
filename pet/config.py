@@ -502,8 +502,7 @@ LEGACY_APP_DIR_BASE = "dsh-pet-standalone"
 def _app_dir_name(base: str = APP_DIR_BASE) -> str:
     """打包变体的独立数据目录名；源码运行时回退到共享目录。
 
-    构建脚本（scripts/build_onedir.ps1）会在打包前生成
-    packaging/build_variant.py（VARIANT = "webm-chat" 等），
+    打包时会生成 build_variant.py（VARIANT = "webm-chat" 等），
     使 Chat / 无 Chat 等变体各自使用独立的配置目录、会话与自启项。
     """
     try:
@@ -776,17 +775,70 @@ def atomic_replace_with_retry(temp, target, attempts: int = 5) -> None:
 _LOG = logging.getLogger(__name__)
 
 
-def _read_json_dict(path: Path) -> dict | None:
-    """读出一个 JSON 对象；读不到、解析不了或不是对象都返回 None。"""
+def _parse_config(data: bytes) -> dict | None:
+    """配置文件的字节 → JSON 对象；不是 UTF-8、解析不了或不是对象都返回 None。带 BOM 的照认（PowerShell 5 存的）。"""
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = json.loads(data.decode("utf-8-sig"))
+    except ValueError:                      # UnicodeDecodeError 也是 ValueError
         return None
     return raw if isinstance(raw, dict) else None
 
 
-def _write_durably(path: Path, data: bytes) -> None:
-    """临时文件写完**刷到磁盘**再原子替换 ``path``。
+def _read_json_dict(path: Path) -> dict | None:
+    """读出一个 JSON 对象；读不到、解析不了或不是对象都返回 None。"""
+    try:
+        return _parse_config(path.read_bytes())
+    except OSError:
+        return None
+
+
+def _read_with_retry(path: Path, attempts: int = 4) -> bytes:
+    """读整个文件；别的程序正占着（杀毒软件、正在替换它的另一个进程）时等一小会儿再试，最后一次照常抛。"""
+    delay = _REPLACE_RETRY_BASE_DELAY
+    for _ in range(attempts - 1):
+        try:
+            return path.read_bytes()
+        except OSError:
+            time.sleep(delay)
+            delay *= 2
+    return path.read_bytes()
+
+
+def _file_signature(path: Path):
+    """盘上这一份的身份：（修改时间, 大小, 文件号），``os.replace`` 之后三样都不变；没有文件是 None，看不到是空元组。"""
+    try:
+        stat = os.stat(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return ()
+    return (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+
+
+_ABSENT = object()
+
+
+def merge_changes(base: dict, mine: dict, theirs: dict) -> dict:
+    """三方合并：``mine`` 相对 ``base`` 动过的（改、加、删）留 ``mine``，其余用 ``theirs``。
+    三边都是字典的值逐层往下合；列表当一个整体。"""
+    merged = dict(theirs)
+    for key in (*mine, *(k for k in base if k not in mine)):
+        was, now, other = base.get(key, _ABSENT), mine.get(key, _ABSENT), theirs.get(key, _ABSENT)
+        if now == was:
+            continue
+        if now is _ABSENT:
+            merged.pop(key, None)
+        elif isinstance(was, dict) and isinstance(now, dict) and isinstance(other, dict):
+            merged[key] = merge_changes(was, now, other)
+        else:
+            merged[key] = now
+    return merged
+
+
+def _write_durably(path: Path, data: bytes, *, unless=None):
+    """临时文件写完**刷到磁盘**再原子替换 ``path``。返回写下的那一份的签名（``_file_signature``）。
+
+    ``unless``：替换前最后问一次，说「是」就不替换、返回 None（刷盘要几毫秒，这期间别的进程可能刚写过）。
 
     2026-11-13 实机事故：只 write + os.replace 不刷盘，NTFS 先把改名记进日志、数据还在
     缓存里，两分钟后蓝屏，config.json 落成「长度对、内容全零」，桌宠按默认值重建，
@@ -799,6 +851,9 @@ def _write_durably(path: Path, data: bytes) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
+        signature = _file_signature(temp)
+        if unless is not None and unless():
+            return None
         atomic_replace_with_retry(temp, path)
         if os.name != "nt":                 # POSIX 上改名本身也要刷目录才算落盘
             fd = os.open(path.parent, os.O_RDONLY)
@@ -806,6 +861,7 @@ def _write_durably(path: Path, data: bytes) -> None:
                 os.fsync(fd)
             finally:
                 os.close(fd)
+        return signature
     finally:
         temp.unlink(missing_ok=True)
 
@@ -838,7 +894,7 @@ def keep_last_good_copy(path: Path) -> None:
         link.unlink(missing_ok=True)
 
 
-#: ``reload()`` 里**采纳盘上显式 null** 的键白名单（缺陷 15）。
+#: 读盘时**采纳盘上显式 null** 的键（缺陷 15）。
 #:
 #: 背景：设置页「恢复默认」是靠写 ``null`` 表达"撤掉覆写"（modern_settings_dialog
 #: 保存菜单编排时，用户布局等于内置默认就写 None）。旧实现把显式 null 与"键缺失"
@@ -847,10 +903,12 @@ def keep_last_good_copy(path: Path) -> None:
 #:
 #: 只把**把 None 当合法取值（= 用内置默认）**的键放进来：``context_menu_layout``
 #: 的消费者是 ``_clean_menu_layout_override`` 与菜单渲染层，None 就是"没有覆写"。
-#: 白名单外的键维持旧口径（null 视为"未提供"，保留内存现值）——它们大多是数值/
+#: 其余的键维持旧口径（null 视为"未提供"，保留内存现值）——它们大多是数值/
 #: 字符串键，消费者直接 ``float()``/``int()``/``str()`` 强转或区间夹取，采纳 None
 #: 会在运行期抛异常（"修一个键顺手炸一片"）。新增键前先确认其全部消费者吃 None。
 _NULL_ACCEPTING_KEYS = frozenset({"context_menu_layout"})
+#: 读盘时有专门处理的键；其余默认值里的键一律照盘上的值取
+_SPECIAL_KEYS = frozenset({"version", "agent_link", "chat"})
 
 
 class Config:
@@ -867,11 +925,21 @@ class Config:
         # 的）一律不动——「生小肥鱼」复用旧槽位时同样保留原槽设置。
         if self.instance_id and not self.path.exists():
             self._seed_slot_config_from_main()
-        #: 启动时 config 损坏、退回了 .bak 就记下 .bak 的路径（日志里要能看到这件事）
+        #: 启动时 config 坏了或没了、退回了 .bak 就记下 .bak 的路径（日志里要能看到这件事）
         self.recovered_from: Path | str | None = None
         #: 盘上的配置文件是否完好：重载解析成功、或本进程刚安全写完才算。只有完好时
         #: save 才把它留作 .bak——坏文件不许顶掉好的 .bak。
         self._disk_intact = False
+        #: 内存里这份是真的设置（读自盘 / 备份，或已存过盘），不是还没读到文件时的默认值
+        self._loaded = False
+        #: 最近一次读到或写下的那份文件的签名；和盘上不同 = 别的进程写过，或还没读成
+        self._disk_signature = None
+        #: 有改动要应用到运行中的肥鱼（主进程看它决定要不要跑应用链，跑完清掉）
+        self.refresh_due = False
+        #: 盘上有、本进程不认识的键：启动时就在的是退役的（下次保存消失），运行期冒出来的是新版本的
+        #: 设置进程写的（原样留着）
+        self._retired_keys: frozenset = frozenset()
+        self._foreign: dict = {}
         self.data = {
             "version": 4,
             "rx": None,
@@ -1009,12 +1077,14 @@ class Config:
             "chat": _default_chat_data(),
         }
         #: 只有构造时那次加载允许去 GitHub 拉备份（运行期重载在 GUI 线程上，不许卡网络）
+        self._normalize_pet_settings()
+        #: ``data`` 在最近一次读盘 / 存盘时的样子（深拷贝）：和它不同的就是本进程改了还没存的
+        self._synced = copy.deepcopy(self.data)
         self._startup_load = True
         try:
-            self.reload()
+            self._pull()
         finally:
             self._startup_load = False
-        self._normalize_pet_settings()
 
     def _migrate_legacy_config(self, base) -> None:
         """旧版各变体共用一个目录（改名前叫 dsh-pet-standalone）；升级后首次运行时
@@ -1060,31 +1130,74 @@ class Config:
 
         slot_manager_mod.seed_slot_config_from_main(self.dir, slot_id)
 
-    def reload(self):
-        if not self.path.is_file():
-            return
+    def disk_changed(self) -> bool:
+        """盘上那份不是本进程最近一次读到或写下的那份。"""
+        return _file_signature(self.path) != self._disk_signature
+
+    def reload(self) -> bool:
+        """把盘上的配置并进内存；本进程改了还没存的留着。读不到（文件被占着）返回 False，内存不动。"""
+        if not self._pull():
+            return False
+        if self._disk_signature is not None and not self._disk_intact:
+            self.save()                    # 运行期发现盘上坏了：内存里这份更新，写回去
+        return True
+
+    def _pull(self) -> bool:
+        """``reload`` / ``save`` 共用的读盘。文件坏了：内存里已经是真的设置就留着它，否则按 .bak → GitHub 恢复。"""
+        signature = _file_signature(self.path)      # 先取签名再读：中途又被换掉的话，下次还会认出来
+        if signature is None:
+            self._disk_signature, self._disk_intact = None, False
+            if self._startup_load and not self.instance_id:
+                raw = self._recover_from_last_good_copy()
+                if raw is not None:
+                    self._adopt(raw)
+            return True
         try:
-            text = self.path.read_text(encoding="utf-8")
-        except OSError:
+            raw = _parse_config(_read_with_retry(self.path))
+        except OSError as exc:
+            _LOG.warning("读不到配置文件，稍后再试: %s (%s)", self.path, exc)
+            self._disk_signature, self._disk_intact = None, False       # 签名对不上：下次保存前一定先读
+            if self._startup_load:
+                raw = _read_json_dict(self._last_good_path)
+                if raw is not None:
+                    self._adopt(raw)       # 先用上一份跑着，不写盘
+            return False
+        self._disk_signature, self._disk_intact = signature, raw is not None
+        if raw is None:
             from . import slot_manager as slot_manager_mod
 
-            self._disk_intact = False
             slot_manager_mod.backup_corrupt_config(self.path)
-            return
-        try:
-            raw = json.loads(text)
-        except ValueError:
-            raw = None
-        self._disk_intact = isinstance(raw, dict)
-        if not isinstance(raw, dict):
-            from . import slot_manager as slot_manager_mod
-
-            slot_manager_mod.backup_corrupt_config(self.path)
+            if self._loaded:
+                return True
             raw = self._recover_from_last_good_copy() or self._recover_from_github_backup()
             if raw is None:
                 if not self.instance_id:
                     config_backup.mark_rebuilt(self.dir)   # 按默认值重建：自动备份暂停
-                return
+                return True
+        self._adopt(raw)
+        return True
+
+    def _adopt(self, raw: dict) -> None:
+        """把读到的 ``raw`` 并进内存。在一份副本上算好再换上去：别的线程不会读到一半新一半旧。"""
+        unknown = {k: v for k, v in raw.items() if k not in self.data}
+        if self._startup_load:
+            self._retired_keys = frozenset(unknown)
+        else:
+            self._foreign = {k: v for k, v in unknown.items()
+                             if k not in self._retired_keys and not k.endswith("api_key")}
+        disk = copy.copy(self)
+        disk.data = copy.deepcopy(self._synced)
+        disk._apply_raw(raw)
+        disk._normalize_pet_settings()
+        if not self._startup_load and disk.data != self._synced:
+            self.refresh_due = True
+        merged = merge_changes(self._synced, self.data, disk.data)
+        self._synced, self.data = disk.data, copy.deepcopy(merged)
+        self._normalize_pet_settings()
+        self._loaded = True
+
+    def _apply_raw(self, raw: dict) -> None:
+        """盘上的 ``raw`` 盖到 ``data`` 上（含旧格式迁移）；盘上没有的键保持原值。"""
         try:
             old_version = int(raw.get("version", 1) or 1)
         except (TypeError, ValueError):
@@ -1120,7 +1233,7 @@ class Config:
         merged_chat = _merge_chat_data(merged)
         self.data["chat"] = merged_chat
         # 外部（设置窗口）改了语言：重载这一步就切，岛随后的刷新读到的已是新语言。
-        # 必须取磁盘上的新值（raw）：下面的白名单合并还没跑，self.data 里仍是旧语言——
+        # 必须取磁盘上的新值（raw）：下面逐键取值还没跑，self.data 里仍是旧语言——
         # 2026-10-20 用户切回中文后简报 / 笔记仍出英文，就是这里把旧值又设了一遍。
         self.data["ui_language"] = i18n.set_language(raw.get("ui_language", self.data.get("ui_language")))
         if isinstance(previous_providers, dict):
@@ -1138,115 +1251,8 @@ class Config:
                     raw_provider = raw_provider if isinstance(raw_provider, dict) else {}
                     if "api_key" not in raw_provider and previous_provider.get("api_key"):
                         merged_provider["api_key"] = previous_provider["api_key"]
-        for key in (
-            "rx",
-            "ry",
-            "screen_name",
-            "facing",
-            "scale",
-            "on_top",
-            "show_dock_icon",
-            "tray_icon",
-            "ui_language",
-            "work_briefing",
-            "vscode_workspaces",
-            "notifications",
-            "slack_watch",
-            "work_notes",
-            "personal",
-            "vault_sync",
-            "tts",
-            "capture",
-            "desktop_layout",
-            "memory_distill",
-            "config_backup",
-            "no_move",
-            "character",
-            "spawn_inherit_size",
-            "spawn_smaller_than_main",
-            "spawn_scale",
-            "spawn_inherit_dynamic_island",
-            "user_customized",
-            "playback_speed",
-            "animation_gap_seconds",
-            "self_talk_enabled",
-            "self_talk_min_interval",
-            "self_talk_max_interval",
-            "self_talk_texts",
-            "self_talk_duration_seconds",
-            "self_talk_image_dir",
-            "self_talk_image_scale",
-            "self_talk_image_max_edge",
-            "self_talk_image_chance",
-            "bubble_text_scale",
-            "self_talk_bubble_style",
-            "mouse_through",
-            "cursor_hidden_passthrough",
-            "drag_physics",
-            "context_menu_template",
-            "dialogue_mode",
-            "dialogue_phrases",
-            "dialogue_last_scope",
-            "context_menu_layout",
-            "lock_position",
-            "shift_drag",
-            "pet_opacity",
-            "context_menu_appearance",
-            "menu_easter_egg",
-            "auto_hide_fullscreen",
-            "click_sound_enabled",
-            "click_sound_pack",
-            "click_sound_volume",
-            "slingshot_enabled",
-            "throw_strength",
-            "idle_low_fps_enabled",
-            "click_show_self_talk",
-            "self_talk_speak_enabled",
-            "self_talk_voice_precache_enabled",
-            "autostart_wanted",
-            "music_sing_enabled",
-            "music_sing_grace_seconds",
-            "music_lyric_enabled",
-            "music_lyric_cache_limit",
-            "music_lyric_lead_seconds",
-            "music_browser_media_enabled",
-            "golden_spin_on_click",
-            "golden_spin_direct",
-            "edge_probe_enabled",
-            "modern_chat_background",
-            "modern_chat_background_opacity",
-            "modern_chat_card_opacity",
-            "chat_follow_pet",
-            "system_notifications_enabled",
-            "todo_reminder_enabled",
-            "todo_reminder_lead_minutes",
-            "voice_chime_enabled",
-            "voice_chime_schedule",
-            "voice_chime_custom_times",
-            "voice_chime_show_bubble",
-            "voice_chime_show_quote",
-            "voice_chime_custom_quotes_zh",
-            "voice_chime_custom_quotes_en",
-            "voice_chime_builtin_quotes_zh",
-            "voice_chime_builtin_quotes_en",
-            "character_aliases",
-            "character_profiles",
-            "chat_always_on_top",
-            "dynamic_island",
-            "collision_enabled",
-            "collision_restitution",
-            "collision_friction",
-            "collision_mass_scale",
-            "collision_impulse_cap",
-            "collision_sound_enabled",
-            "collision_sound_volume",
-            "media_prewarm",
-            "first_frame_cache_max_mb",
-            "predict_prewarm_lead_ms",
-            "ffmpeg_recycle_minutes",
-            "settings_process_isolation",
-        ):
-            if key not in raw:
+        for key in self.data:
+            if key in _SPECIAL_KEYS or key not in raw:
                 continue
             value = raw[key]
             if value is None and key not in _NULL_ACCEPTING_KEYS:
@@ -1494,8 +1500,7 @@ class Config:
         self.data["desktop_layout"] = normalize_desktop_layout(self.data.get("desktop_layout"))
         self.data["memory_distill"] = normalize_memory_distill(self.data.get("memory_distill"))
         self.data["config_backup"] = config_backup.normalize(self.data.get("config_backup"))
-        # 音乐关联 / 消费统计（#129 新增的 5 键）：此前只在默认值与 reload 白名单
-        # 里登记、没进归一化——手改成脏值后数值键会让设置页构造直接抛
+        # 音乐关联 / 消费统计（#129 新增的 5 键）：此前没进归一化——手改成脏值后数值键会让设置页构造直接抛
         # ValueError（float('abc') 打死整个设置页），字符串布尔键被 bool() 误开
         # （bool('false') is True，歌词功能自己打开）。布尔走 _bool_or_default、
         # 数值夹回消费端可用区间，与其它键同规。
@@ -1532,8 +1537,6 @@ class Config:
         self.data["music_lyric_cache_limit"] = int(
             _float_or_default(self.data.get("music_lyric_cache_limit"), 2000.0, 1.0, 100000.0)
         )
-        # 手动播放器路径：此前只有消费方读、没有 schema 登记，手改 config.json 会
-        # 被 reload() 静默丢弃（交付前审查 P1-3）。清洗成 {netease|qqmusic: 路径}。
         prewarm = str(self.data.get("media_prewarm", "balanced") or "balanced").strip().lower()
         self.data["media_prewarm"] = prewarm if prewarm in {"full", "balanced", "minimal"} else "balanced"
         # 批10-A3：默认 32→8（预测式预热使能）；32 是批9 引入仅一天的旧默认，
@@ -1683,8 +1686,6 @@ class Config:
 
         return ChatSettings.from_dict(self.data.get("chat", {}))
 
-    # ---- 域 facade 便捷入口（批5：只建不用，调用点未迁移）----
-
     def resolve_api_key(self, provider):
         from .chat.models import SecretStore
 
@@ -1721,17 +1722,21 @@ class Config:
                         provider.pop("vision_api_key", None)
         return write_data
 
+    @property
+    def _last_good_path(self) -> Path:
+        return self.path.with_name(f"{self.path.name}.bak")
+
     def _recover_from_last_good_copy(self) -> dict | None:
-        """配置文件损坏时退回 ``.bak``，并立刻写回原文件（免得下次重载又判一次损坏、
+        """配置文件坏了或没了时退回 ``.bak``，并立刻写回原文件（免得下次重载又判一次损坏、
         也免得之后的保存把默认值写上去）。没有可用的 ``.bak`` 返回 None。"""
-        backup = self.path.with_name(f"{self.path.name}.bak")
+        backup = self._last_good_path
         raw = _read_json_dict(backup)
         if raw is None:
             return None
-        _LOG.warning("配置文件损坏，已退回上一份完好配置: %s", backup)
+        _LOG.warning("配置文件损坏或丢失，已退回上一份完好配置: %s", backup)
         self.recovered_from = backup          # 日志初始化后由 app._setup_logging 补记一条
         try:
-            _write_durably(self.path, backup.read_bytes())
+            self._disk_signature = _write_durably(self.path, backup.read_bytes())
             self._disk_intact = True
         except OSError as exc:
             _LOG.warning("写回上一份完好配置失败: %s (%s)", self.path, exc)
@@ -1748,31 +1753,46 @@ class Config:
         _LOG.warning("配置文件损坏，已从 %s 恢复", source)
         self.recovered_from = source          # 日志初始化后由 app._setup_logging 补记一条
         try:
-            _write_durably(self.path, data)
+            self._disk_signature = _write_durably(self.path, data)
             self._disk_intact = True
         except OSError as exc:
             _LOG.warning("写回 GitHub 备份失败: %s (%s)", self.path, exc)
         return json.loads(data.decode("utf-8"))
 
-    def save(self) -> bool:
+    def save(self, *, refresh: bool = True) -> bool:
         """把配置写入磁盘；成功返回 True，失败返回 False（并记录 warning）。
 
         写盘使用 _redacted_data() 的副本，self.data 本身不动，保证运行期
         key 在内存可见而不会明文落盘。
-        先把盘上那份完好配置留作 ``.bak``（``keep_last_good_copy``），再由
-        ``_write_durably`` 写临时文件、刷盘、替换（``atomic_replace_with_retry``
-        骑过 Windows 读句柄造成的瞬时共享冲突；临时文件名带 PID，任何出口都清掉）。
+        盘上那份被别的进程写过就先并进来（``_pull``），读不到就不写。先把盘上那份完好配置
+        留作 ``.bak``（``keep_last_good_copy``），再由 ``_write_durably`` 写临时文件、刷盘、
+        替换（``atomic_replace_with_retry`` 骑过 Windows 读句柄造成的瞬时共享冲突；临时文件名
+        带 PID，任何出口都清掉）。
+
+        ``refresh=False``：改动已经当场生效、别处也不读这个键（比如岛的位置），主进程不用再跑
+        一遍应用链。顺带并进了别的进程的改动时照样会跑。
         """
         try:
             self._normalize_pet_settings()
             self.dir.mkdir(parents=True, exist_ok=True)
-            text = json.dumps(self._redacted_data(), ensure_ascii=False, indent=2)
-            if self._disk_intact:
-                keep_last_good_copy(self.path)
-            # 与旧的 write_text 字节一致：文本模式按平台换行
-            _write_durably(self.path, text.replace("\n", os.linesep).encode("utf-8"))
-            self._disk_intact = True
-        except OSError as exc:
+            written = None
+            for unless in (self.disk_changed, self.disk_changed, None):
+                if self.disk_changed() and not self._pull():
+                    return False
+                snapshot = copy.deepcopy(self.data)
+                text = json.dumps({**self._redacted_data(), **self._foreign}, ensure_ascii=False, indent=2)
+                if self._disk_intact:
+                    keep_last_good_copy(self.path)
+                # 与旧的 write_text 字节一致：文本模式按平台换行。半个 emoji 编不成 UTF-8：换成问号，
+                # 不能让一个字符挡住所有设置
+                payload = text.replace("\n", os.linesep).encode("utf-8", errors="replace")
+                written = _write_durably(self.path, payload, unless=unless)
+                if written is not None:
+                    break
+            self._disk_signature, self._synced = written, snapshot
+            self._disk_intact = self._loaded = True
+            self.refresh_due = self.refresh_due or refresh
+        except (OSError, ValueError, TypeError) as exc:      # 后两个：某个值写不成 JSON
             logging.warning("保存配置失败: %s (%s)", self.path, exc)
             return False
         return True

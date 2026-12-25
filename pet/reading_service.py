@@ -245,7 +245,7 @@ class ReadingService(QObject):
             if value == before:
                 return
             self._config.set(tts_settings.CONFIG_KEY, value)
-            self._config.save()
+            self._config.save(refresh=False)      # 这几项只有朗读自己读，现取现用
         except Exception:  # noqa: BLE001
             log.exception("朗读：记不下页面上这次选的")
 

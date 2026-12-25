@@ -1876,19 +1876,16 @@ class DynamicIsland(QWidget):
             self._emit_geometry_changed()
 
     def _save_position(self) -> None:
-        island = dict(self._cfg)
-        island["x"] = self.x()
-        island["y"] = self.y()
-        self._cfg = island
-        self.config.set("dynamic_island", island)
-        self.config.save()
+        self._remember(x=self.x(), y=self.y())
 
     def _save_dock_edge(self, edge: str) -> None:
-        island = dict(self._cfg)
-        island["dock_edge"] = edge if edge in _DOCK_EDGES else "none"
-        self._cfg = island
-        self.config.set("dynamic_island", island)
-        self.config.save()
+        self._remember(dock_edge=edge if edge in _DOCK_EDGES else "none")
+
+    def _remember(self, **placed) -> None:
+        """记下位置 / 停靠边：只动这几项，岛的别的设置以配置里现在的为准（可能刚在别处改过）。"""
+        self._cfg = {**self._cfg, **placed}
+        self.config.set("dynamic_island", {**(self.config.get("dynamic_island") or self._cfg), **placed})
+        self.config.save(refresh=False)      # 位置只有岛自己读，已经生效
 
     # ------------------------------------------------------------ 绘制
     def _style_palette(self):

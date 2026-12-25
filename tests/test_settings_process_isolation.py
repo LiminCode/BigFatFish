@@ -44,7 +44,6 @@ def _bare_shell(config: Config) -> AppShell:
     shell._config_watcher = None
     shell._config_reload_timer = None
     shell._settings_watch_timer = None
-    shell._last_config_signature = None
     return shell
 
 
@@ -193,6 +192,76 @@ def test_config_watcher_reloads_and_applies_external_change(tmp_path):
             time.sleep(0.02)
         assert applied, "外部写盘后 watcher 未触发应用链"
         assert shell.config.get("character_aliases") == {"shenshen": "探针"}
+    finally:
+        shell._teardown_config_watcher()
+
+
+def test_own_quiet_save_does_not_run_the_apply_chain(tmp_path):
+    """本进程自己存的位置之类：不重读、不跑应用链；没存的改动也不会被重读冲掉。普通保存照旧跑一次。"""
+    app = _qapp()
+    config = Config(base=tmp_path)
+    assert config.save()
+    config.refresh_due = False
+    shell = _bare_shell(config)
+    shell._install_config_watcher()
+    applied, reloads, handled = [], [], []
+    real_reload = config.reload
+    config.reload = lambda: reloads.append(1) or real_reload()
+    shell._config_reload_timer.timeout.connect(lambda: handled.append(1))
+
+    def pump_until(done) -> None:
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and not done():
+            app.processEvents()
+            time.sleep(0.02)
+        assert done()
+
+    def apply() -> None:
+        config.refresh_due = False
+        applied.append(1)
+
+    try:
+        shell._apply_external_config_change = apply
+        config.get("dynamic_island")["x"] = 7
+        assert config.save(refresh=False)
+        config.set("playback_speed", 2.0)          # 改了还没存
+        pump_until(lambda: handled)
+        assert (applied, reloads) == ([], [])
+        assert config.get("playback_speed") == 2.0
+        assert config.save()
+        pump_until(lambda: applied)
+        assert (applied, reloads) == ([1], [])
+    finally:
+        shell._teardown_config_watcher()
+
+
+def test_config_that_cannot_be_read_is_tried_again(tmp_path, monkeypatch):
+    """设置进程存完、文件正被占着：记着再来，不能当成已经看过。"""
+    app = _qapp()
+    config = Config(base=tmp_path)
+    assert config.save()
+    shell = _bare_shell(config)
+    shell._install_config_watcher()
+    applied, blocked, real = [], [config.path], Path.read_bytes
+
+    def read_bytes(self):
+        if self in blocked:
+            raise PermissionError(13, "in use", str(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    try:
+        shell._apply_external_config_change = lambda: applied.append(1)
+        config.path.write_text(json.dumps({"version": 4, "pet_opacity": 55}), encoding="utf-8")
+        shell._on_config_change_debounced()
+        assert applied == [] and shell._config_reload_timer.isActive()
+        blocked.clear()
+        shell._arm_config_reload(0)
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and not applied:
+            app.processEvents()
+            time.sleep(0.02)
+        assert applied and config.get("pet_opacity") == 55
     finally:
         shell._teardown_config_watcher()
 
