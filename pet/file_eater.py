@@ -52,9 +52,9 @@ def _load_stats(path: Path) -> dict:
 
 
 def _save_stats(path: Path, stats: dict) -> None:
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         tmp.write_text(
             json.dumps(stats, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -108,9 +108,8 @@ def _measure_path(path: Path) -> tuple[int, int, int]:
     return 0, 0, 0
 
 
-def _pick_eating_animation(pet) -> str | None:
+def _pick_eating_animation(acts: list[str]) -> str | None:
     """从当前角色的随机动作池里选一个吃相关动画。"""
-    acts = list(getattr(pet, "acts", None) or [])
     if not acts:
         return None
     for preferred in PREFERRED_EAT_ANIMATIONS:
