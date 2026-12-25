@@ -3016,7 +3016,7 @@ def main(argv: list[str] | None = None, enable_chat: bool = True) -> int:
             return 1
 
         logging.info("进入事件循环")
-        return app.exec()
+        code = app.exec()
     finally:
         shuffle_bag.STORE.detach()   # 进度每出一张就已落盘；这里只是不再往那个文件写
         # D4：正常退出（app.exec() 返回前 aboutToQuit 已跑完，各窗位置已落盘）
@@ -3026,6 +3026,10 @@ def main(argv: list[str] | None = None, enable_chat: bool = True) -> int:
             overlay_gate.release()
         except Exception:
             logging.exception("释放单实例进程门失败")
+    chat_service = sys.modules.get("pet.chat.service")   # 没开聊天就没有这个模块
+    if chat_service is not None:
+        chat_service.exit_if_workers_running(code)
+    return code
 
 
 if __name__ == '__main__':

@@ -1,7 +1,16 @@
 from __future__ import annotations
 
+import http.server
+import json
+import os
+import subprocess
+import sys
+import textwrap
 import time
 import threading
+from pathlib import Path
+
+import pytest
 from PySide6.QtWidgets import QApplication
 from pet.chat.models import ProviderConfig
 from pet.chat.service import ChatService
@@ -46,7 +55,7 @@ def test_concurrent_send_keeps_both_workers_in_set_and_cancels_old():
     rid1 = service.send([], cfg)
     assert p1_started.wait(timeout=2.0), "Worker 1 did not start"
     w1 = service._worker
-    c1 = service._cancel
+    c1 = w1.cancel
     assert w1 in service._workers
     assert not c1.is_set()
 
@@ -55,7 +64,7 @@ def test_concurrent_send_keeps_both_workers_in_set_and_cancels_old():
     rid2 = service.send([], cfg)
     assert p2_started.wait(timeout=2.0), "Worker 2 did not start"
     w2 = service._worker
-    c2 = service._cancel
+    c2 = w2.cancel
 
     # a) 连续 send 两次后两个 worker 都在集合中、旧的被取消标记已置位
     assert len(service._workers) == 2
@@ -249,7 +258,7 @@ def test_provider_cancel_closes_blocking_response(monkeypatch):
             self.read_called = threading.Event()
             self.unblock = threading.Event()
 
-        def read(self, size=4096):
+        def read1(self, size=4096):
             self.read_called.set()
             # 模拟阻塞读：只有 close()（真实网络取消路径）或 unblock 才返回
             while not self.closed and not self.unblock.is_set():
@@ -295,3 +304,150 @@ def test_provider_cancel_closes_blocking_response(monkeypatch):
     if service._worker is not None:
         service._worker.wait(2000)
     service.shutdown()
+
+
+# ---------------------------------------------------------------- 真的走网络：本进程里的回环服务器
+@pytest.fixture
+def sse_server():
+    """OpenAI 兼容的流式假服务器：每 0.1 秒吐一个词；路径决定吐完几个之后怎样。
+
+    /slow = 吐 10 个词后正常结束；/stall = 吐 2 个词后不说话也不断开；/silent = 连响应头都不给。
+    """
+    release = threading.Event()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            try:
+                if self.path.startswith("/silent"):
+                    release.wait(60)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                for index in range(2 if self.path.startswith("/stall") else 10):
+                    event = {"choices": [{"delta": {"content": f"w{index} "}}]}
+                    body = f"data: {json.dumps(event)}\n\n".encode()
+                    self.wfile.write(b"%x\r\n" % len(body) + body + b"\r\n")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+                if self.path.startswith("/stall"):
+                    release.wait(60)
+                self.wfile.write(b"0\r\n\r\n")
+            except OSError:
+                pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    server.block_on_close = False
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    release.set()
+    server.shutdown()
+    server.server_close()
+
+
+def _pump_until(predicate, budget: float = 20.0) -> bool:
+    app = _get_qapp()
+    deadline = time.monotonic() + budget
+    while not predicate() and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.005)
+    return bool(predicate())
+
+
+def _loopback(url: str) -> ProviderConfig:
+    return ProviderConfig(provider_id="p", base_url=url, api_key="k", model="m", timeout=60)
+
+
+def test_openai_stream_arrives_token_by_token(sse_server):
+    """服务器一个词一个词地给，界面就要一个词一个词地收到，不许攒满一整块才放行。"""
+    _get_qapp()
+    service = ChatService()
+    arrivals: list[float] = []
+    done: list[str] = []
+    service.delta.connect(lambda _rid, _text: arrivals.append(time.monotonic()))
+    service.finished.connect(lambda _rid, text: done.append(text))
+    service.send([{"role": "user", "content": "hi"}], _loopback(sse_server + "/slow"))
+    assert _pump_until(lambda: done)
+    assert done == ["".join(f"w{i} " for i in range(10))]
+    assert arrivals[-1] - arrivals[0] > 0.4, "所有词挤在一起才到"
+
+
+def test_stop_returns_at_once_while_the_server_is_silent(sse_server):
+    """服务器吐了两个词就不说话：按「停止」时 GUI 线程不许陪着等，界面也立刻收到「已停止」。"""
+    _get_qapp()
+    service = ChatService()
+    heard: list[str] = []
+    stopped: list[str] = []
+    service.delta.connect(lambda _rid, text: heard.append(text))
+    service.stopped.connect(stopped.append)
+    rid = service.send([{"role": "user", "content": "hi"}], _loopback(sse_server + "/stall"))
+    assert _pump_until(lambda: "".join(heard) == "w0 w1 ")
+
+    began = time.monotonic()
+    service.stop()
+    took = time.monotonic() - began
+
+    assert took < 1.0, f"停止把 GUI 线程卡住了 {took:.1f} 秒"
+    assert stopped == [rid]
+    assert not service.busy, "停下之后就可以问下一句，不用等那条连接"
+
+
+def test_stop_leaves_the_next_question_alone(sse_server):
+    """上一条还堵着没退出，下一条照常收全；上一条之后的任何动静都不许冒出来。"""
+    _get_qapp()
+    service = ChatService()
+    done: list[tuple[str, str]] = []
+    failed: list[str] = []
+    service.finished.connect(lambda rid, text: done.append((rid, text)))
+    service.error.connect(lambda _rid, text: failed.append(text))
+    service.send([{"role": "user", "content": "a"}], _loopback(sse_server + "/silent"))
+    service.stop()
+    second = service.send([{"role": "user", "content": "b"}], _loopback(sse_server + "/slow"))
+    assert _pump_until(lambda: done)
+    assert done[0][0] == second and done[0][1].startswith("w0 ")
+    assert failed == []
+
+
+def test_quitting_while_a_request_waits_for_the_server_exits_cleanly(sse_server, tmp_path):
+    """请求还在等服务器时退出：进程带着自己的退出码离开，不是「QThread 运行中被销毁」的原生崩溃。"""
+    script = tmp_path / "quit_while_waiting.py"
+    script.write_text(textwrap.dedent("""
+        import sys
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+        from pet.chat import service as chat_service
+        from pet.chat.models import ProviderConfig
+
+        app = QApplication([])
+        service = chat_service.ChatService()
+        service.started.connect(lambda _rid: QTimer.singleShot(500, app.quit))
+        service.send([{"role": "user", "content": "hi"}],
+                     ProviderConfig("p", base_url=sys.argv[1], api_key="k", timeout=60))
+        code = app.exec()
+        assert chat_service.workers_running(), "前提：退出时请求还卡着"
+        print("cleaned up", flush=True)
+        chat_service.exit_if_workers_running(code + 7)
+        print("came back", flush=True)
+    """), encoding="utf-8")
+    root = Path(__file__).resolve().parent.parent
+    result = subprocess.run(
+        [sys.executable, str(script), sse_server + "/silent"], cwd=root, timeout=60,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen",
+             "PYTHONPATH": os.pathsep.join([str(root), os.environ.get("PYTHONPATH", "")])},
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    assert result.returncode == 7, result.stderr
+    assert result.stdout.split("\n")[0] == "cleaned up" and "came back" not in result.stdout
+
+
+def test_exit_helper_does_nothing_when_no_request_is_left():
+    from pet.chat import service as chat_service
+
+    assert chat_service.exit_if_workers_running(3) is None

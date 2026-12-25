@@ -1146,6 +1146,7 @@
   "chat.session.new_session": "New session · ",
   "chat.provider.provider_request_failed": "Provider request failed",
   "chat.provider.network_request_failed_exc": "Network request failed: {exc}",
+  "chat.provider.cert_hint": ". If a proxy intercepts the connection or the certificate is self-signed, turn off \"Check the certificate\" in Config panorama → this model service → Settings → Advanced and try again",
   "chat.provider.network_connection_failed_reason_hint": "Network connection failed: {reason}{hint}",
   "chat.provider.provider_returned_error": "The provider returned an error",
   "chat.provider.provider_returned_invalid_json": "The provider returned invalid JSON",
