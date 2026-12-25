@@ -9,9 +9,10 @@
    之后停成静止画面（motion.js 的闸门；常开着的看板不该一直占着显卡）。顶上的「下一个 ↓」点了才滚过去——重画、来新数据都不替人滚屏。
    改东西一律 POST /api/actions/session_board {op, keys | key, days?, text?, on?}：done / park / keep / note / fav / jump / rescan。
    页面不自己改表，等服务的新数据。 */
-import {esc, ago, ICONS} from './util.js';
+import {esc, fill, ago, ICONS} from './util.js';
 import {takeToken, makeApi, follow, banner} from './client.js';
 import {motionGate} from './motion.js';
+import {themeSwitch} from './theme.js';
 
 /* 看板自己的图标（24×24 线描，描边跟字色走）：阶段、来源、WSL、标签页、详情各项。认不出的不画 */
 var BOARD_ICONS = {
@@ -78,10 +79,6 @@ export function useAppIcons(given) {
 function icon(name) {
   if (appIcons[name]) return '<img class="ic app" src="' + appIcons[name] + '" alt="">';
   return BOARD_ICONS[name] ? '<svg class="ic ic-' + name + '" viewBox="0 0 24 24" aria-hidden="true">' + BOARD_ICONS[name] + '</svg>' : '';
-}
-
-function fill(text, values) {
-  return String(text || '').replace(/\{(\w+)\}/g, function (all, name) { return name in values ? values[name] : all; });
 }
 
 /* 这一行合不合顶上那排筛选。picked：{组: {值: true}}；skip：算某一组的数字时不看这一组自己 */
@@ -282,7 +279,8 @@ export function sectionHtml(section, rows, S, view) {
   var dead = false, S = {}, R = {}, alarm = 0;
   var query = '', topic = '', folded = {done: true, parked: true}, open = {}, parking = '', editing = '', draft = '', draftFresh = false;
   var PICKED_KEY = 'sessions-facets', picked = readPicked(local(PICKED_KEY));
-  var THEME_KEY = 'sessions-theme', themePick = readTheme(local(THEME_KEY));   /* 这张看板自己选的明暗；空 = 跟肥鱼的主题 */
+  var composing = false, repaintLater = false;   /* 「下一步」里正用输入法打一个词；这期间来的重画先记着 */
+  var theme = themeSwitch(document, {get: local, set: local}, 'sessions-theme');   /* 这张看板自己的明暗：没点过就跟肥鱼的主题 */
   var nextUp = '';               /* 此刻标着「下一个」的那一行的键（筛出来的里面等得最久的）；没有就是空 */
   var FLOW_BEAT_MS = 12000;      /* sessions.css 里几个动画的周期（4s、2s）都整除它 */
   var LONGEST_CYCLE_MS = 4000;   /* 其中最长的那个：每过这么久，所有动画同时回到起点（= 静止的样子） */
@@ -302,18 +300,9 @@ export function sectionHtml(section, rows, S, view) {
       return localStorage.getItem(key) || '';
     } catch (e) { return ''; }
   }
-  function readTheme(text) { return text === 'dark' || text === 'light' ? text : ''; }
-  /* 上色：自己选过的优先，否则用服务给的。钮上写的是点了会换成什么 */
-  function applyTheme() {
-    var theme = themePick || R.theme || 'dark';
-    document.documentElement.dataset.theme = theme;
-    el('theme').textContent = (theme === 'dark' ? S.sessions_theme_light : S.sessions_theme_dark) || '';
+  function sayTheme(now) {          /* 钮上写的是点了会换成什么 */
+    el('theme').textContent = (now === 'dark' ? S.sessions_theme_light : S.sessions_theme_dark) || '';
     el('theme').title = S.sessions_theme_tip || '';
-  }
-  function switchTheme() {
-    themePick = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    local(THEME_KEY, themePick);
-    applyTheme();
   }
   function pick(id, value) {
     var on = picked[id] = picked[id] || {};
@@ -335,7 +324,14 @@ export function sectionHtml(section, rows, S, view) {
   }
 
   function paint() {
-    if (editing && !draftFresh) { var typed = el('note-in'); if (typed && typeof typed.value === 'string') draft = typed.value; }
+    if (composing) { repaintLater = true; return; }     /* 重画会把输入框换掉，拼到一半的字就没了：等这个词上了屏再画 */
+    /* 输入框也会换成新的一个：刚打开的光标放在末尾；人正在里面打字的，焦点和光标原样还回去；人在别处（搜索框）就不抢焦点 */
+    var typed = editing ? el('note-in') : null, caret = null;
+    if (editing && draftFresh) caret = [draft.length, draft.length];
+    else if (typed) {
+      if (typeof typed.value === 'string') draft = typed.value;
+      if (document.activeElement === typed) caret = [typed.selectionStart, typed.selectionEnd];
+    }
     draftFresh = false;
     /* 搜索、主题片是临时找东西：折着的栏也打开。顶上那排筛选是常开的看法：栏照样折着，栏头写筛出几条 */
     var html = '', count = 0, finding = !!(query || topic), filtering = finding || Object.keys(picked).length > 0;
@@ -359,9 +355,9 @@ export function sectionHtml(section, rows, S, view) {
       return '<button class="chip topic tone-' + topicTone(item.topic) + (item.topic === topic ? ' on' : '') + '" data-op="topic" data-topic="' + esc(item.topic) + '">' +
         esc(item.topic) + '<i>' + item.count + '</i></button>';
     }).join('') + (topic ? '<button class="chip clear" data-op="topic" data-topic="">' + esc(S.sessions_all || '') + '</button>' : '');
-    if (editing) {
+    if (caret) {
       var input = el('note-in');
-      if (input && input.focus) { input.focus(); if (input.setSelectionRange) input.setSelectionRange(draft.length, draft.length); }
+      if (input && input.focus) { input.focus(); if (input.setSelectionRange) input.setSelectionRange(caret[0], caret[1]); }
     }
   }
 
@@ -371,7 +367,7 @@ export function sectionHtml(section, rows, S, view) {
     S = data.strings || {};
     document.documentElement.lang = data.page.lang;
     motion.wake();               /* 来了新的一份：呼吸和流动放一段 */
-    applyTheme();
+    sayTheme(theme.follow(R.theme));
     document.title = data.page.title;
     el('title').textContent = R.title || '';
     var counts = R.counts || {}, parts = [fill(S.sessions_total, {n: R.total || 0})];
@@ -468,8 +464,12 @@ export function sectionHtml(section, rows, S, view) {
   el('search').addEventListener('input', function () { query = el('search').value || ''; paint(); });
   el('rescan').addEventListener('click', function () { act({op: 'rescan'}); });
   el('next').addEventListener('click', goNext);
-  el('theme').addEventListener('click', switchTheme);
-  if (themePick) applyTheme();   /* 数据还没到就先按记着的上色：不先闪一下别的颜色 */
+  el('theme').addEventListener('click', function () { sayTheme(theme.flip()); });
+  document.addEventListener('compositionstart', function (event) { composing = !!event.target && event.target.id === 'note-in'; });
+  document.addEventListener('compositionend', function () {
+    composing = false;
+    if (repaintLater) { repaintLater = false; paint(); }
+  });
   document.addEventListener('keydown', function (event) {
     if (!editing || !event.target || event.target.id !== 'note-in') return;
     if (event.key === 'Enter') { event.preventDefault(); saveNote(); }

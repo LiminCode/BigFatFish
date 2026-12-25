@@ -210,6 +210,12 @@ def test_adding_a_note_posts_the_text_and_clears_the_box_when_saved(engine):
     assert out["store"]["notes-selected:work_notes"] == "n9", "新记的那条变成选中的，等服务发布新数据时就显示它"
 
 
+def test_add_works_again_after_the_request_was_lost(engine):
+    steps = "\ndocument.getElementById('text').value = '记一条';\nresponses = [];\nclicks['add:click']();"
+    dom = _page(engine, [_ok(_payload()), '{"hang": true}'], steps)["dom"]
+    assert dom["statusClass"] == "status bad" and dom["text"] == "记一条" and dom["addDisabled"] is False, "字还在，按钮能再点"
+
+
 def test_ctrl_enter_in_the_box_also_saves(engine):
     steps = ("\ndocument.getElementById('text').value = 'x';\nresponses.push({status: 200, data: {state: 'saved', name: 'n9'}});"
              "\nclicks['text:keydown']({key: 'Enter', ctrlKey: true, preventDefault: function () {}});"

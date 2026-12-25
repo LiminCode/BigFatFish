@@ -250,7 +250,7 @@ def fetch(repo_dir: str | Path, *, run: GitRunner = run_git, token: str = "", ti
     """只问一次远端、不动工作区和本地分支（配置全景的「现在核对」）：之后「领先 / 落后几个提交」才是此刻的。
 
     每次尝试最多等 ``timeout`` 秒（Token 一次，被拒后凭据助手一次），比推送短得多：点的人在等按钮上的结果。
-    没连上时 git 会把 ``FETCH_HEAD`` 清空——探针靠这个认出「最近一次没连上」（``panorama.probes.remote_contact``）。"""
+    没连上时 git 会把 ``FETCH_HEAD`` 清空——探针靠这个认出「最近一次没连上」（``remote_contact``）。"""
     def capped(folder, args, **options):
         return run(folder, args, **{**options, "timeout": min(options.get("timeout", timeout), timeout)})
 

@@ -48,7 +48,7 @@ def _report(counter, **over):
 
 def _service(tmp_path, opened=None, server=None, **kwargs):
     counter = {"n": 0}
-    service = PanoramaService(_config(tmp_path), windows=lambda *a, **k: {}, wsl=dict, write=lambda facts, out_dir: out_dir / "p.html",
+    service = PanoramaService(_config(tmp_path), windows=lambda *a, **k: {}, wsl=dict, write=lambda graph, out_dir: out_dir / "p.html",
                               open_page=(opened if opened is not None else []).append, spawn=lambda run: None, server=server,
                               reports={"demo": lambda: _report(counter)},
                               actions={"generate_report": actions.generate_report({"demo": lambda: "started"})}, **kwargs)
@@ -479,3 +479,15 @@ def test_the_content_takes_the_whole_grid_when_there_is_no_sidebar():
     assert re.search(r'id="side" hidden>.*?</aside>\s*<div class="content">', shell, re.S), "规则靠两者相邻"
     css = render.asset("report.css").decode("utf-8")
     assert re.search(r"\.side\[hidden\]\s*\+\s*\.content\s*\{[^}]*grid-column:\s*1\s*/\s*-1", css)
+
+
+def test_ticks_are_kept_for_the_newest_briefing_only(engine):
+    """勾掉的条目按「哪份报告 + 哪次生成」记：记下新的一份，同一份报告以前那几次的就清掉，别的报告不动。"""
+    out = _evaluate(engine, render.bundle(("util.js", "items.js")) + """
+        var kept = {'report-done:work:1': '{}', 'report-done:work:2': '{}', 'report-done:personal:1': '{}', 'other': 'x'};
+        var store = {setItem: function (k, v) { kept[k] = v; }, removeItem: function (k) { delete kept[k]; },
+                     key: function (i) { return Object.keys(kept)[i]; }};
+        Object.defineProperty(store, 'length', {get: function () { return Object.keys(kept).length; }});
+        saveDone(store, 'report-done:work:', '3', {s1: 1});
+        return JSON.stringify(kept);""")
+    assert out == {"report-done:personal:1": "{}", "other": "x", "report-done:work:3": '{"s1":1}'}

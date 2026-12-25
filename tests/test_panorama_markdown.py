@@ -64,6 +64,19 @@ def test_code_spans_are_not_linked_or_bolded_inside():
     assert out.count("<a ") == 0
 
 
+def test_code_and_urls_inside_a_link_text():
+    out = md.render("[`ABC-1`](https://example.com/ABC-1) [见 `a` 和 `b` **粗**](https://x.y)")
+    assert '<a href="https://example.com/ABC-1" target="_blank" rel="noopener noreferrer"><code class="chip">ABC-1</code></a>' in out
+    assert '>见 <code class="chip">a</code> 和 <code class="chip">b</code> <strong>粗</strong></a>' in out
+    out = md.render("[https://a.b](https://a.b)")                       # 链接文字本身是地址：不套第二层链接
+    assert out.count("<a ") == 1 and ">https://a.b</a>" in out
+
+
+def test_code_glued_to_a_url_stays_out_of_the_address_and_stray_marks_are_dropped():
+    assert 'href="https://a.b/"' in md.render("https://a.b/`c`") and '<code class="chip">c</code>' in md.render("https://a.b/`c`")
+    assert md.render("\x000\x00 `c`") == '<p>0 <code class="chip">c</code></p>'       # 原文里带着占位用的控制字符
+
+
 def test_nested_lists_close_in_order_and_paragraph_after_list_starts_fresh():
     out = md.render("- 一\n  - 一甲\n    - 一甲子\n- 二\n\n收尾一句")
     assert out == "<ul>\n<li>一\n<ul>\n<li>一甲\n<ul>\n<li>一甲子</li>\n</ul>\n</li>\n</ul>\n</li>\n<li>二</li>\n</ul>\n<p>收尾一句</p>"

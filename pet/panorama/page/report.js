@@ -16,22 +16,22 @@
    先排成一行缩略图（点 × 去掉），「记下」时和文字一起发 [{type, data(base64)}]。超过 composer.images.max 张的不收、说一声；
    太大的图（> SHRINK_BYTES）先在画布上缩成长边 SHRINK_EDGE 的 JPEG 再收——服务那头单张只收 3 MB。 */
 import {esc} from './util.js';
-import {takeToken, makeApi, follow, banner} from './client.js';
-import {classify, passes, navTiles, filterChips, card} from './items.js';
+import {takeToken, makeApi, follow, banner, pressAction} from './client.js';
+import {classify, passes, navTiles, filterChips, card, saveDone} from './items.js';
 
 (function () {
   var name = location.pathname.split('/').pop();
   var token = takeToken('report-token').token, api = makeApi(token);
   var el = function (id) { return document.getElementById(id); };
   var dead = false, S = {};
-  var filters = [], hideDone = false, collapsed = {}, doneKey = '', done = {};
+  var filters = [], hideDone = false, collapsed = {}, DONE = 'report-done:' + name + ':', generated = '', done = {};
   var SHRINK_BYTES = 2500000, SHRINK_EDGE = 2000;
   var pictures = [], reading = 0, pictureRules = null;  /* 排着的图 [{type, data}]、还在读的张数；服务说的收图规矩（composer.images），没有就不收 */
 
   function gone() { dead = true; el('action').disabled = true; el('add').disabled = true; }   /* 令牌作废：重连也没用 */
 
   function load(key) { try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { return {}; } }
-  function save(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* 隐私窗口等：勾掉就只在这一次 */ } }
+  function save() { try { saveDone(localStorage, DONE, generated, done); } catch (e) { /* 隐私窗口等：勾掉就只在这一次 */ } }
 
   function show(data) {
     var r = data.report || {};
@@ -46,8 +46,8 @@ import {classify, passes, navTiles, filterChips, card} from './items.js';
     el('usage').innerHTML = (r.usage || []).map(function (u) { return '<span class="u" title="' + esc(u.tip) + '">' + esc(u.text) + '</span>'; }).join('');
     var sections = r.available === false ? [] : (r.sections || []);
     if (sections.length) {
-      doneKey = 'report-done:' + name + ':' + (r.generated || '');
-      done = load(doneKey);
+      generated = r.generated || '';
+      done = load(DONE + generated);
       el('side').hidden = false;
       el('nav-title').textContent = S.report_sections || '';
       el('filter-title').textContent = S.report_filters || '';
@@ -118,7 +118,7 @@ import {classify, passes, navTiles, filterChips, card} from './items.js';
       var input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!done[key];
       input.addEventListener('change', function () {
         if (input.checked) done[key] = 1; else delete done[key];
-        save(doneKey, done);
+        save();
         apply();
       });
       box.appendChild(input); li.appendChild(box); li.appendChild(body);
@@ -164,17 +164,7 @@ import {classify, passes, navTiles, filterChips, card} from './items.js';
     if (section) { section.dataset.collapsed = collapsed[id] ? '1' : ''; fold.textContent = collapsed[id] ? '▸' : '▾'; fold.setAttribute('aria-expanded', !collapsed[id]); }
   });
 
-  function act(btn) {
-    if (btn.disabled || dead) return;
-    btn.disabled = true;
-    el('status').textContent = S.report_action_started || '';
-    api.post('/api/actions/' + btn.dataset.name, {report: btn.dataset.report}).then(function (r) {
-      var state = (r.body || {}).state;
-      if (r.status === 200 && state === 'started') return;
-      el('status').textContent = S[state === 'busy' ? 'report_action_busy' : state === 'opened' ? 'report_action_opened' : 'report_action_failed'] || '';
-      btn.disabled = state === 'busy';
-    }).then(null, function () { el('status').textContent = S.report_action_lost || ''; btn.disabled = false; });
-  }
+  function act(btn) { if (!dead) pressAction(api, btn, S, function (text) { el('status').textContent = text; }); }
   el('action').addEventListener('click', function () { act(el('action')); });
 
   /* 排着的图：一行缩略图，每张一个 × */

@@ -111,7 +111,8 @@ def test_the_rendered_text_is_split_into_sections_with_top_level_counts():
     assert sections[2]["html"] == "<p>今天没有会。</p>" and sections[3]["p3"] == 0
     assert reports.split_sections("<p>没有标题的内容</p>") == [] and reports.split_sections("") == []
     assert reports.source_of("Pull requests") == "pr" and reports.source_of("Slack 消息") == "slack" and reports.source_of("邮件") == "email"
-    assert reports.source_of("随便") == "other"
+    assert reports.source_of("我的PR") == "pr" and reports.source_of("PRs to review") == "pr"
+    assert reports.source_of("随便") == "other" and reports.source_of("Open problems") == "other" and reports.source_of("Priority") == "other"
 
 
 def test_the_latest_briefing_is_rendered_with_its_usage_and_a_regenerate_button():
@@ -160,11 +161,11 @@ def test_english_strings_follow_the_ui_language():
 # ---------------------------------------------------------------- 「重新生成」
 
 def test_generate_reports_the_service_state():
-    assert reports.generate_work_briefing(lambda: None)() == "unavailable"
-    assert reports.generate_work_briefing(lambda: _Service(busy=True))() == "busy"
+    assert reports.generate_briefing(lambda: None)() == "unavailable"
+    assert reports.generate_briefing(lambda: _Service(busy=True))() == "busy"
     ok = _Service()
-    assert reports.generate_work_briefing(lambda: ok)() == "started" and ok.asked == 1
-    assert reports.generate_work_briefing(lambda: _Service(started=False))() == "failed"
+    assert reports.generate_briefing(lambda: ok)() == "started" and ok.asked == 1
+    assert reports.generate_briefing(lambda: _Service(started=False))() == "failed"
 
 
 def test_the_generate_action_only_knows_registered_reports():

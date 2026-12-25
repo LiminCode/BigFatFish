@@ -65,7 +65,7 @@ def repo_info(path: str | Path, run_git: GitRunner = personal_vault.run_git, *, 
 
     ``unpushed`` / ``behind``：比上游多出来 / 少掉的提交数。**按本地记得的上游算，不联网**——所以它们只和上一次碰到远端时
     一样新：``checked_at``（``YYYY-MM-DD HH:MM``，不知道是空串）、``checked_age_s``（距今秒数）、``check_failed``（最近一次
-    fetch 没连上），见 ``remote_contact``。``dirty``：有没有还没提交的改动；``changes`` / ``deletions``：一共几个文件、其中删除几个
+    fetch 没连上），见 ``personal_vault.remote_contact``。``dirty``：有没有还没提交的改动；``changes`` / ``deletions``：一共几个文件、其中删除几个
     （「现在同步」会把它们提交掉，所以点之前要让人看到这两个数）。问不出来（没有上游、git 失败）是 ``None``。
     """
     folder = Path(os.path.expandvars(str(path or "")))
@@ -125,10 +125,10 @@ def schedules(config_dir: str | Path, *, now: float | None = None) -> dict:
     return out
 
 
-def vault_schedule(cfg: dict, config_dir: str | Path, *, now: float | None = None) -> dict:
-    """知识库定时同步此刻的样子：生效的设置，加上 ``schedules`` 里它那一项（最近几次运行、最近一次距今多少秒）。
+def vault_schedule(cfg: dict, ran: dict) -> dict:
+    """知识库定时同步此刻的样子：生效的设置，加上 ``ran``（``schedules`` 的结果）里它那一项（最近几次运行、最近一次距今多少秒）。
     设置单给一份：这块磁贴要写「做到哪一步」「停笔多久后」，功能表那五项通用设置里没有。"""
-    return {"settings": vault_sync.normalize(cfg.get(vault_sync.CONFIG_KEY)), **schedules(config_dir, now=now)["vault_sync"]}
+    return {"settings": vault_sync.normalize(cfg.get(vault_sync.CONFIG_KEY)), **ran["vault_sync"]}
 
 
 def wsl_source() -> str:
@@ -249,12 +249,12 @@ def windows_side(cfg: dict, *, cfg_path: str | Path, secret_get: SecretGet, api_
         cfg_mtime = dt.datetime.fromtimestamp(cfg_path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
     except OSError:
         cfg_mtime = ""
+    github_token, ran = secret_get(personal_vault.GITHUB_TOKEN_REF), schedules(cfg_path.parent)
     facts = {
         "taken_at": dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "computer": os.environ.get("COMPUTERNAME", ""),
         "cfg_path": str(cfg_path), "cfg_mtime": cfg_mtime,
         "providers": providers(cfg, secret_get), "api_health": {"state": api_health[0], "detail": api_health[1]},
-        "github_token": {**secret_tail(secret_get(personal_vault.GITHUB_TOKEN_REF)),
-                         "chat_problem": connector_health.problem(secret_get(personal_vault.GITHUB_TOKEN_REF).strip())},
+        "github_token": {**secret_tail(github_token), "chat_problem": connector_health.problem(github_token.strip())},
         "voice": {"key": secret_tail(secret_get(minimax_tts.SECRET_REF)), "health": tts_health.snapshot()},
         "config_backup": config_backup.normalize(cfg.get("config_backup")),
         "features": features.read_all(cfg),
@@ -262,8 +262,8 @@ def windows_side(cfg: dict, *, cfg_path: str | Path, secret_get: SecretGet, api_
         "work_vault": repo_info(work_notes.normalize(cfg.get(work_notes.CONFIG_KEY))["repo_dir"], run_git),
         "work_mirror": mirror_info(personal_vault.normalize(cfg.get(personal_vault.CONFIG_KEY))["repo_dir"]),
         "vault_sync": {"personal": last_sync(cfg_path.parent, "personal")},
-        "vault_schedule": vault_schedule(cfg, cfg_path.parent),
-        "schedules": schedules(cfg_path.parent),
+        "vault_schedule": vault_schedule(cfg, ran),
+        "schedules": ran,
         "win": claude_home_probe.probe(home or Path.home()),
         "gemini_desktop": gemini_desktop(home or Path.home()),
         "antigravity_desktop": antigravity_desktop(home or Path.home()),

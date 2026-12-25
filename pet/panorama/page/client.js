@@ -70,6 +70,8 @@ var FOLLOW_RECONNECT_MS = 3000;     /* 连不上之后隔多久再试一次 */
    肥鱼更新后重启，页面还开着：数据是新的、脚本是载入那一刻的旧的，新东西会画错（2026-12-21：看板把 Antigravity 的回答标成
    Claude）。数据里带着页面文件的指纹（page.code），和第一份的不一样就重新载入这一页；正在打字就先照旧显示，下一份来时再看。
 
+   返回 stop()：不再要、不再等，路上的回答也丢掉（右栏里的时间轴关掉时用；整页都是它的页面用不着）。
+
    hooks.show(data, first)：拿到一份（第一份 first 为真，页面在这时做只做一次的事）。
    hooks.goto(to)：这一页已经开着、用户又从肥鱼里点了「翻到某处」：肥鱼把窗口调到前面，要翻到哪跟着数据来（page.goto = {id, to}）。
    每个编号只翻一次；刚载入时带着的是以前那次的（这次要翻到哪在网址里），只记下、不翻。 */
@@ -82,6 +84,7 @@ export function follow(api, path, hooks) {
   function later(ms) { sleeping = true; setTimeout(function () { sleeping = false; step(); }, ms); }
   function fail(error) {
     waiting = false;
+    if (dead) return;
     var status = error && error.status;
     if (status >= 400 && status < 500) { dead = true; hooks.trouble('gone'); return; }
     fresh = true;
@@ -93,6 +96,7 @@ export function follow(api, path, hooks) {
     waiting = true;
     api(fresh ? path : path + '?after=' + revision).then(function (data) {
       waiting = false;
+      if (dead) return;
       if (!data) {
         if (fresh) throw new Error('empty');
         later(FOLLOW_RETRY_MS);
@@ -111,6 +115,24 @@ export function follow(api, path, hooks) {
   }
   document.addEventListener('visibilitychange', step);
   step();
+  return function stop() {
+    dead = true;
+    if (document.removeEventListener) document.removeEventListener('visibilitychange', step);
+  };
+}
+
+/* 报告页、笔记页上只带「哪个动作、哪份报告」的按钮（重新生成、现在检查、在 Obsidian 打开）：POST 过去，过程和结果用 say(一句话, 样式) 说。
+   回 started 不动按钮——页面会等到新数据重画；busy 时保持灰；别的回答、连不上都放开，可以再点。 */
+export function pressAction(api, btn, S, say) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  say(S.report_action_started || '');
+  api.post('/api/actions/' + btn.dataset.name, {report: btn.dataset.report}).then(function (r) {
+    var state = (r.body || {}).state;
+    if (r.status === 200 && state === 'started') return;
+    say(S[state === 'busy' ? 'report_action_busy' : state === 'opened' ? 'report_action_opened' : 'report_action_failed'] || '');
+    btn.disabled = state === 'busy';
+  }).then(null, function () { say(S.report_action_lost || '', 'bad'); btn.disabled = false; });
 }
 
 /* 断线横幅：外壳里那一块 #lost，正文是「接不上了」，data-retry 里是「正在重连」。返回给 follow 用的 trouble(state)；

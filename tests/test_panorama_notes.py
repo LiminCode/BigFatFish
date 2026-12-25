@@ -292,7 +292,7 @@ class _FakeServer:
 def _panorama(tmp_path, opened):
     config = SimpleNamespace(data={}, path=tmp_path / "config.json", dir=tmp_path)
     provider = notes.work_notes(lambda: _Service([FRESH]), _config(), now=lambda: NOW)
-    return PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda facts, out_dir: out_dir / "p.html",
+    return PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda graph, out_dir: out_dir / "p.html",
                            open_page=opened.append, spawn=lambda run: None, server=_FakeServer(),
                            reports={"work_notes": provider, "demo": lambda: {"title": "x"}})
 

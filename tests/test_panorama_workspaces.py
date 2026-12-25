@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import tempfile
 import time
 from pathlib import Path
 
@@ -45,9 +47,11 @@ def _session(folder: Path, name: str, cwd: str, age_days: float = 0, extra: str 
 
 
 @pytest.fixture
-def home(tmp_path):
-    """假家目录：一个在 ``.claude.json`` 里登记过的项目、一个目录已经删掉的、一个只能从会话记录认出来的、
+def home():
+    """假家目录（在一个短目录里：项目文件夹的名字就是整条路径编码出来的，路径长度要算两遍，``tmp_path`` 深一点就过不了
+    Windows 的 260 个字符）：一个在 ``.claude.json`` 里登记过的项目、一个目录已经删掉的、一个只能从会话记录认出来的、
     一个认不出来的、一个只有记忆没有会话的、两个空的。"""
+    tmp_path = Path(tempfile.mkdtemp(prefix="w"))
     claude = tmp_path / ".claude"
     projects = claude / "projects"
     alive, gone, by_cwd = tmp_path / "repo-alive", tmp_path / "repo-gone", tmp_path / "repo-by-cwd"
@@ -72,7 +76,8 @@ def home(tmp_path):
         str(tmp_path / "never-opened"): {},
     }}
     (tmp_path / ".claude.json").write_text(json.dumps(state), encoding="utf-8")
-    return tmp_path, state
+    yield tmp_path, state
+    shutil.rmtree(tmp_path, ignore_errors=True)
 
 
 # ───────────────────────── 探针 ─────────────────────────

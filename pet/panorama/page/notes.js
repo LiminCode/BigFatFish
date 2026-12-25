@@ -8,7 +8,7 @@
 
    选中的那条记在 sessionStorage（刷新不丢）；肥鱼从提醒气泡「查看」开过来时网址片段里带 note=<名字>，进来就选中它。 */
 import {esc} from './util.js';
-import {takeToken, makeApi, follow, banner} from './client.js';
+import {takeToken, makeApi, follow, banner, pressAction} from './client.js';
 import {filterNotes, countsHtml, filterChips, rowsHtml, detailHtml, repoHtml, watchHtml} from './notelist.js';
 
 (function () {
@@ -90,7 +90,8 @@ import {filterNotes, countsHtml, filterChips, rowsHtml, detailHtml, repoHtml, wa
     if (scroll) { var row = el('rows').querySelector('[data-note="' + noteName.replace(/"/g, '\\"') + '"]'); if (row && row.scrollIntoView) row.scrollIntoView({block: 'nearest'}); }
   }
 
-  /* 动作：POST /api/actions/note；回答里的 state 翻成状态栏一句话。列表的变化等服务发布新数据 */
+  /* 动作：POST /api/actions/note；回答里的 state 翻成状态栏一句话。列表的变化等服务发布新数据。
+     onDone(state, body) 总会叫一次；没连上时 state 是 lost */
   function act(op, noteName, extra, onDone) {
     if (dead) return;
     var body = {report: name, op: op, name: noteName || ''};
@@ -103,7 +104,7 @@ import {filterNotes, countsHtml, filterChips, rowsHtml, detailHtml, repoHtml, wa
       if (text === undefined) text = String(S.notes_failed || '').replace('{error}', (r.body || {}).error || r.status);
       say(text, state === 'failed' || r.status !== 200 ? 'bad' : (state === 'saved' ? 'ok' : ''));
       if (onDone) onDone(state, r.body || {});
-    }).then(null, function () { say(S.notes_lost || '', 'bad'); });
+    }).then(null, function () { say(S.notes_lost || '', 'bad'); if (onDone) onDone('lost', {}); });
   }
 
   function add() {
@@ -146,25 +147,12 @@ import {filterNotes, countsHtml, filterChips, rowsHtml, detailHtml, repoHtml, wa
     if (op === 'snooze') act(op, noteName, {minutes: parseInt(b.dataset.minutes, 10)});
     else act(op, noteName);
   });
-  /* 「现在检查」（Slack 页）和别的副按钮：报告页同一个动作通道 */
-  function generic(btn) {
-    if (btn.disabled || dead) return;
-    btn.disabled = true;
-    say(S.report_action_started || '');
-    api.post('/api/actions/' + btn.dataset.name, {report: btn.dataset.report}).then(function (r) {
-      var state = (r.body || {}).state;
-      if (r.status === 200 && state === 'started') return;
-      say(S[state === 'busy' ? 'report_action_busy' : state === 'opened' ? 'report_action_opened' : 'report_action_failed'] || '');
-      btn.disabled = state === 'busy';
-    }).then(null, function () { say(S.report_action_lost || '', 'bad'); btn.disabled = false; });
-  }
-  el('watch').addEventListener('click', function (event) {
-    var btn = event.target.closest ? event.target.closest('[data-name]') : null;
-    if (btn) generic(btn);
-  });
-  el('actions').addEventListener('click', function (event) {
-    var btn = event.target.closest ? event.target.closest('[data-name]') : null;
-    if (btn) generic(btn);
+  /* 「现在检查」（Slack 页）和别的副按钮：和报告页同一种 */
+  ['watch', 'actions'].forEach(function (id) {
+    el(id).addEventListener('click', function (event) {
+      var btn = event.target.closest ? event.target.closest('[data-name]') : null;
+      if (btn && !dead) pressAction(api, btn, S, say);
+    });
   });
 
   follow(api, '/api/report/' + name, {
