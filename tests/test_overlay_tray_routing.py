@@ -203,6 +203,42 @@ def test_tray_menu_rebuilt_after_spawn_and_clear(tmp_path):
         _teardown(shell)
 
 
+def test_tray_does_not_list_session_fish(tmp_path):
+    """会话小鱼不进托盘（2026-12-24）：看对话用会话看板；只有它们在场时，连主肥鱼的子菜单也不出现。"""
+    shell, _ = _make_persistent_shell(tmp_path)
+    try:
+        plain = _labels(_tray_menu(shell))
+        fish = shell.spawn_session_pet()
+        shell.set_session_pet_caption(fish, "某个对话 · 等你回复")
+        shell._refresh_tray_menu()
+        assert _labels(_tray_menu(shell)) == plain
+        assert _submenus(_tray_menu(shell)) == {}
+
+        shell.spawn_pet()
+        manual = next(s for s in shell._spawned if s is not fish)
+        assert set(_submenus(_tray_menu(shell))) == {MAIN_LABEL, _child_label(shell, manual)}
+    finally:
+        _teardown(shell)
+
+
+def test_tray_keeps_a_way_back_for_a_hidden_main_fish(tmp_path):
+    """主肥鱼被单独藏起来后，最后一只手动生的小肥鱼退了，「显示这只」还得在。"""
+    shell, _ = _make_persistent_shell(tmp_path)
+    try:
+        shell.spawn_pet()
+        shell.spawn_session_pet()
+        _action(_submenus(_tray_menu(shell))[MAIN_LABEL], "显示这只").trigger()
+        assert shell._sprite_visible(shell.sprite) is False
+        shell.clear_spawned_pets()
+
+        subs = _submenus(_tray_menu(shell))
+        assert set(subs) == {MAIN_LABEL}
+        _action(subs[MAIN_LABEL], "显示这只").trigger()
+        assert shell._sprite_visible(shell.sprite) is True
+    finally:
+        _teardown(shell)
+
+
 def test_tray_aggregate_entries_and_quit(tmp_path):
     shell, _ = _make_persistent_shell(tmp_path)
     quit_calls: list = []

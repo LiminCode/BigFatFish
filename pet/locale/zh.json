@@ -1010,8 +1010,6 @@
   "menu.tray.main_fish": "主肥鱼",
   "menu.tray.little_fish_slot": "小肥鱼 [slot-{slot}]",
   "menu.tray.little_fish": "小肥鱼",
-  "menu.tray.session_fish_named": "会话：{caption}",
-  "menu.tray.session_fish": "会话小鱼",
   "menu.card_theme.sea": "海盐青",
   "menu.card_theme.cream": "奶油暖黄",
   "menu.card_theme.paper": "素白纸张",
