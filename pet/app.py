@@ -176,31 +176,17 @@ def _cleanup_stale_runtime_dirs() -> None:
 class PetInstance:
     """聊天窗、设置窗与素材库创建的归属点；持 backref 到所属 ``AppShell``。"""
 
-    def __init__(self, shell: "AppShell", config: Config, enable_chat: bool = True) -> None:
+    def __init__(self, shell: "AppShell", config: Config) -> None:
         self.shell: AppShell = shell
         self.config = config
         self.chat_window = None
         self.modern_settings_dialog = None
         self._pending_dialog_opens: set[str] = set()
-        # enable_chat 单源在 AppShell（进程级），本类只读转发。
-        self.enable_chat = bool(enable_chat)
 
     @property
     def enable_chat(self) -> bool:
-        """单源：转发到 AppShell（进程级），批5.2 消除双源漂移（REVIEW_batch51 E2）。
-
-        无 shell（__new__ 测试桩/最小替代）时回退到本地 _enable_chat 兜底。
-        """
-        shell = getattr(self, "shell", None)
-        if shell is not None:
-            return shell.enable_chat
-        return bool(getattr(self, "_enable_chat", True))
-
-    @enable_chat.setter
-    def enable_chat(self, value):
-        # P2-4：setter 仅缓存构造值作无 shell 兜底，**从不改写进程级 shell**
-        #（只读转发——读取走 getter 的 shell.enable_chat 权威源）。
-        self._enable_chat = bool(value)
+        """单源在 AppShell（进程级），这里只读转发。"""
+        return self.shell.enable_chat
 
     # ------------------------------------------------------------ 素材库
     def _create_library(self, character_id: str) -> MovieLibrary:
@@ -227,8 +213,6 @@ class PetInstance:
         getattr(lib, 'maybe_provision_frameseq', lambda: None)()
         logging.info('素材加载完成：%s %d 段动画', character_id, len(lib.names()))
         return lib
-
-    # ------------------------------------------------------------ 角色切换
 
     # ------------------------------------------------------------ 聊天窗
 
@@ -403,11 +387,7 @@ class PetInstance:
         if not callable(opener):
             return False
         try:
-            try:
-                return bool(opener(self, page=initial_page))
-            except TypeError:
-                # 兼容旧测试桩/宿主：老 opener 只接受 instance。
-                return bool(opener(self))
+            return bool(opener(self, page=initial_page))
         except Exception:
             logging.exception("独立设置进程链路异常，回退进程内设置页")
             return False
@@ -558,7 +538,7 @@ class AppShell:
         self._config_watcher = None
         self._config_reload_timer = None
         self._settings_watch_timer = None
-        self.instance = PetInstance(self, config, enable_chat=self.enable_chat)
+        self.instance = PetInstance(self, config)
         from .agent_link_shared import SharedSubsystems
 
         self._shared = SharedSubsystems(self)
@@ -1379,9 +1359,6 @@ class AppShell:
         覆盖「已进入退出流程、但原生 WM_QUERYENDSESSION 未被观测到」的路径
         （如托盘退出、Qt aboutToQuit、测试直接调收口）。
         """
-        # 退出标记与闸门同源（R3-gemini P1）：只走 aboutToQuit 置位会漏掉
-        # 会话结束观察路径，在途 autostart worker 会无视退出继续拉起。
-        self._quitting = True
         try:
             webm_clip_mod.set_session_ending(True)
         except Exception:
@@ -1401,9 +1378,6 @@ class AppShell:
         # 「真会话结束」与「正常退出兜底」，只有前者才置 ``_session_end_done``。
         self._plain_about_to_quit = True
         self._mark_session_ending()
-        # 退出标记（R2 第五缺口）：在途自动拉起 worker 凭它中止或补偿收口——
-        # 否则「退出时登记表为空 → worker 随后 spawn 登记」会留下永远无人收的进程。
-        self._quitting = True
         tracker = getattr(self, "_activity_tracker", None)
         if tracker is not None:
             try:

@@ -1,39 +1,12 @@
 # -*- coding: utf-8 -*-
-"""每只肥鱼自己的配置与会话存储：close_root 屏障、slot 配置种子。"""
+"""新的小肥鱼第一次建配置：从主配置抄什么、不抄什么。"""
 from __future__ import annotations
 
 import json
 
-import pytest
-from PySide6.QtWidgets import QApplication
-
 import pet.slot_manager as slot_manager_mod
-from pet.app import AppShell, PetInstance
-from pet.config import Config
 
 
-@pytest.fixture
-def app():
-    return QApplication.instance() or QApplication([])
-
-
-def test_enable_chat_setter_does_not_write_shell(tmp_path, app):
-    """P2-4：PetInstance.enable_chat setter 不得改写进程级 shell（只读转发）。"""
-    shell = AppShell(QApplication.instance(), Config(tmp_path), enable_chat=True)
-    inst = shell.instance
-    # setter 只缓存无 shell 兜底，不改写进程级权威源
-    inst.enable_chat = False
-    assert shell.enable_chat is True, "PetInstance setter 不得改写进程级 shell"
-    assert inst.enable_chat is True, "getter 仍读 shell 权威值（只读转发）"
-
-    # 无 shell（__new__ 测试桩）：setter 缓存值作兜底
-    bare = PetInstance.__new__(PetInstance)
-    bare._enable_chat = True
-    bare.enable_chat = False
-    assert bare.enable_chat is False
-
-
-# ---------------------------------------------------------------- 新 slot 落种
 def test_seed_slot_config_follows_main_settings(tmp_path):
     """新 slot 首次多开：配置跟随主设置（剔除每窗状态键）。"""
     config_dir = tmp_path / "cfg"

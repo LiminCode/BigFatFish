@@ -42,7 +42,6 @@ def test_lookup_formats_placeholders_and_picks_plural_forms():
 
 def test_missing_english_falls_back_to_chinese_then_to_the_key(monkeypatch):
     i18n.set_language("en")
-    monkeypatch.setitem(i18n.table("en"), "island.card.chat", None) if False else None
     en = dict(i18n.table("en"))
     en.pop("island.card.chat")
     monkeypatch.setitem(i18n._tables, "en", en)

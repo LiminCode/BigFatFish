@@ -441,54 +441,8 @@ def test_install_without_qapplication_is_a_noop():
 
 
 # ---------------------------------------------------------------------------
-# 4) AppShell 编排：逐窗 match_shutdown
+# 4) AppShell：进程级闸门
 # ---------------------------------------------------------------------------
-
-class _FakeWindow:
-    """窗口替身：只暴露会话结束收口的公开面（含素材库）。"""
-
-    def __init__(self, lib=None) -> None:
-        self.shutdowns = 0
-        self.lib = lib
-
-    def match_shutdown(self) -> None:
-        self.shutdowns += 1
-
-
-class _RecordingLibrary:
-    """素材库替身：记录 stop_all_clips / 预热暂停 / 供给线程取消调用次数。"""
-
-    def __init__(self, fail: bool = False) -> None:
-        self.stops = 0
-        self.pauses = 0
-        self.provision_cancels = 0
-        self._fail = fail
-
-    def stop_all_clips(self) -> None:
-        self.stops += 1
-        if self._fail:
-            raise RuntimeError("素材库半销毁")
-
-    def pause_warm(self) -> None:
-        self.pauses += 1
-
-    def cancel_frameseq_provision(self) -> None:
-        self.provision_cancels += 1
-
-
-def _shell_with_window(app, tmp_path, win):
-    """轻量 AppShell（test_feature_gating 同款 enable_chat=False）+ 主窗替身。
-
-    只替换 ``_instances[0].win``（PetInstance 内部构造不依赖），避免给
-    ``_LIVE_SHELLS`` 收口路径塞入非 PetInstance 的替身。
-    """
-    from pet.app import AppShell
-    from pet.config import Config
-
-    shell = AppShell(app, Config(tmp_path), enable_chat=False)
-    shell._instances[0].win = win
-    return shell
-
 
 def test_app_shell_on_session_end_arms_the_gate(app, tmp_path):
     """素材库与动画由 ``OverlayShell._on_session_end`` 自己收口（见 test_overlay_shell.py），这里只管进程级闸门。"""

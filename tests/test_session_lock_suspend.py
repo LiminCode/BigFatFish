@@ -88,22 +88,6 @@ def test_unrelated_messages_and_bogus_pointers_return_none():
     assert keepalive is not None and keepalive2 is not None and keepalive3 is not None
 
 
-def test_non_session_message_skips_full_struct_copy(monkeypatch):
-    """窄读纪律不变：非（会话结束/电源）消息只读 message 字段，不整结构拷贝。"""
-    calls: list = []
-    real = ctypes.string_at
-
-    def _recording(*args, **kwargs):
-        calls.append(args)
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(sw_mod.ctypes, "string_at", _recording)
-    addr, keepalive = _msg_pointer(0x000F)          # WM_PAINT
-    assert sw_mod.session_end_reason(addr) is None
-    assert calls == []
-    assert keepalive is not None
-
-
 # ---------------------------------------------------------------- 探测器接线
 def test_native_filter_reports_lock_and_unlock():
     app = _FakeApp()

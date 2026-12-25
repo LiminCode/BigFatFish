@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """卸载清理：删除自启项、移除 Claude hooks。
 
-供 `--uninstall-cleanup` 参数使用——安装包（Inno Setup）卸载时调用。
+删掉仓库之前手动跑一次 `python -m pet --uninstall-cleanup`。
 该路径不启动 QApplication/事件循环，只做必要的清理，便于「无 Qt 依赖路径」
 （仍可 import Qt 模块，但不建窗口）下执行。
 

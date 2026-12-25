@@ -344,7 +344,7 @@ def test_open_modern_settings_falls_back_when_launch_fails(tmp_path, monkeypatch
     owner.config = Config(base=tmp_path)
     owner.shell = AppShell.__new__(AppShell)
     owner.shell.enable_chat = True
-    owner.shell.open_settings_process = lambda instance: False
+    owner.shell.open_settings_process = lambda instance, page=None: False
     owner.shell._overlay_shell = mock.Mock()
     owner.modern_settings_dialog = None
     created = []
@@ -369,7 +369,7 @@ def test_open_modern_settings_does_not_build_inprocess_dialog_when_launched(tmp_
     owner.config = Config(base=tmp_path)
     owner.shell = AppShell.__new__(AppShell)
     owner.shell.enable_chat = True
-    owner.shell.open_settings_process = lambda instance: True
+    owner.shell.open_settings_process = lambda instance, page=None: True
     owner.shell._overlay_shell = mock.Mock()
     owner.modern_settings_dialog = None
     created = []
