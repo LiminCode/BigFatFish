@@ -1,35 +1,26 @@
 # -*- coding: utf-8 -*-
 """进程内碰撞世界（单合成窗架构 Phase 2）：多 sprite 碰撞的每 tick 直调结算。
 
-架构背景见 .scratch/single-overlay-window/spec.md：碰撞从"跨进程 QLocal
-协调者（选举/心跳/快照/冲量编解码转发）"退化为进程内直调——overlay 的
-before_sprites_advance 钩子里调用 tick(sprites, dt)，无 IPC、无选举、
-无快照版本协商，数学全部复用 pet/collision.py（零 Qt 纯 Python）。
+架构背景见 .scratch/single-overlay-window/spec.md。``TickDriver.tick_sim`` 每 tick 在
+行为控制器之后、抛掷物理之前调用 ``tick(sprites, dt)``；数学全部在 pet/collision.py
+（零 Qt 纯 Python）。
 
-与已退役的旧多进程实现（collision_ipc 协调者 tick + collision_client 冲量应用，
-4.4b 已删除）的语义对照：
-
-保留：
-- 拖拽中的 sprite 视为无限质量（撞得动别人，自己不动；FLAG_DRAGGING 语义）；
+规则：
+- 拖拽中的 sprite 视为无限质量（撞得动别人，自己不动）；
 - 隐藏（``visible`` 为假）的 sprite 整只退出成员快照（判据与 overlay 逐像素
   命中同源），不作隐形障碍物；
-- 静态成员（FLAG_STATIC 语义，为灵动岛预留）无限质量 + STATIC_RESTITUTION
-  果冻墙弹性（collision.py 的 solve_collision_impulse 内部按 FLAG_STATIC 分支）；
-  静态成员速度经 add_static_member(vx=, vy=) 传入（岛速通道）——求解器只认
-  相对速度，速度恒 0 时拖岛撞宠只剩位置分离（平推），传真实岛速才有冲量弹开；
-- 高速防穿透：帧间圆链扫掠（swept_circle_chain_collision，TOI 语义）；
-- 纯位置分离（j==0 且 sep>0）按 pair 去抖 0.24s（秒基，= T0 15 tick 的墙钟
-  等价；tick 口径在 M-1 降档后会被放大 15~60 倍，见 SEPARATION_DEBOUNCE_SECS）；
+- 静态成员（灵动岛）无限质量 + STATIC_RESTITUTION 果冻墙弹性（collision.py 的
+  solve_collision_impulse 内部按 FLAG_STATIC 分支）；静态成员速度经
+  add_static_member(vx=, vy=) 传入（岛速通道）——求解器只认相对速度，速度恒 0
+  时拖岛撞宠只剩位置分离（平推），传真实岛速才有冲量弹开；
+- 高速防穿透：帧间圆链扫掠（swept_circle_chain_collision，TOI 语义），只算至少有
+  一方动过、且扫过的范围相交的那些对；
+- 纯位置分离（j==0 且 sep>0）按 pair 去抖 0.24s（见 SEPARATION_DEBOUNCE_SECS）；
 - 位移分离按求解器的 per-sprite **累计**记账一次写回（``combined`` 的
   total_dx/total_dy），不透支到下一 tick，每只 sprite 只 set_pos 一次；
 - 真撞击阈值：普通对 dv >= 300px/s、撞静态成员放宽到 60px/s、已 thrown
   成员继续吸收冲量的下限 50px/s；
-- 速度写回过 soft_clamp_speed 软上限（对齐旧实现的限速分支）。
-
-简化（进程内直调后自然消亡）：
-- 无 epoch/watermark 去重、无 seq 版本化扫掠（每 tick 全量重算，N 很小）、
-  无 contact deviation 偏差豁免（协调者与客户端不再有时序差）、
-  无 predicted bounce 对账、无快照发布/编解码。
+- 速度写回过 soft_clamp_speed 软上限。
 
 本模块刻意保持零 Qt：交互状态协议字面量（"normal"/"drag"/"thrown"）与
 pet/pet_sprite.py 的 INTERACTION_* 常量保持一致，但不 import pet_sprite
@@ -88,10 +79,8 @@ HIT_MIN_DV = 300.0          # COLLISION_HIT_MIN_DV：普通对 |dv| 阈值 (px/s
 STATIC_HIT_MIN_DV = 60.0    # 撞静态布景放宽（岛的语义就是"撞上去会弹"）
 CONTACT_DV_FLOOR = 50.0     # 已 thrown 成员继续吸收冲量的下限 (px/s)
 
-# 纯位置分离去抖窗口（秒基：0.24s = T0 15 tick 的墙钟等价）。
-# 旧口径按 tick 计数（协调者固定 T0，15 tick 就是 0.24s）；M-1 闲置降档后
-# tick 间隔被拉到 T2 的 250ms / T3 的 1000ms，同一「15 tick」在墙钟上放大
-# 15~60 倍（T3 下 15 秒不分离）——贴贴抖动抑制反而变成"长时间不分开"。
+# 纯位置分离去抖窗口。用秒不用 tick 数：tick 间隔随显示器刷新率和档位变
+# （T2 是 250ms、T3 是 1000ms），按 tick 计会把抑制抖动变成长时间不分开。
 SEPARATION_DEBOUNCE_SECS = 0.24
 # 静态成员速度时效（秒）：岛速只在几何事件回调里刷新，岛停下后不会再有
 # 回调——超过该时长未刷新的速度样本按 0 处理（防「幽灵速度」把贴到静止
@@ -108,10 +97,11 @@ DRAG_VELOCITY_CAP = 3000.0
 # （pet/physics.is_at_rest 的 bottom 判据），被岛托住的 thrown 永远满足不了
 # 它——速度被接触冲量抹平但状态挂着，行为机不重绑、clip 停在最后一帧。
 # 判据：thrown + 圆链贴住某个静态成员（间距 <= PROXIMITY）+ 低速，
-# 连续 SUPPORT_SETTLE_TICKS 个 tick 才收尾（贴面掠过不算）。
+# 连续 SUPPORT_SETTLE_SECS 秒才收尾（贴面掠过不算）。用秒不用 tick 数：60Hz 与
+# 240Hz 屏上同样长。
 SUPPORT_PROXIMITY = 2.5         # px：圆链间距不超过它算"贴住静态成员"
 SUPPORT_SETTLE_SPEED = 90.0     # px/s：支撑接触期的速度上限
-SUPPORT_SETTLE_TICKS = 6        # 连续支撑 tick 数达到它 → 收尾回 normal
+SUPPORT_SETTLE_SECS = 0.1       # 连续支撑时长达到它 → 收尾回 normal
 
 
 @dataclass(frozen=True)
@@ -119,7 +109,7 @@ class CollisionEvent:
     """一次真撞击事件（on_collision 回调负载）。
 
     只对冲量非零且至少一侧达到真撞击阈值的 pair 触发；轻触（仅位置分离）
-    不触发（对齐现架构"只有有分量的撞击才响"的音效纪律）。
+    不触发（只有有分量的撞击才响）。
     """
     tick: int
     pair: str           # "a|b"（字典序）
@@ -150,7 +140,7 @@ class SpriteCollisionWorld:
         max_separation_iterations: int = 4,
         support_proximity: float = SUPPORT_PROXIMITY,
         support_settle_speed: float = SUPPORT_SETTLE_SPEED,
-        support_settle_ticks: int = SUPPORT_SETTLE_TICKS,
+        support_settle_secs: float = SUPPORT_SETTLE_SECS,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.restitution = float(restitution)
@@ -165,7 +155,7 @@ class SpriteCollisionWorld:
         self.max_separation_iterations = int(max_separation_iterations)
         self.support_proximity = float(support_proximity)
         self.support_settle_speed = float(support_settle_speed)
-        self.support_settle_ticks = int(support_settle_ticks)
+        self.support_settle_secs = float(support_settle_secs)
         # 时钟可注入（测试用假钟推进去抖窗口，不 sleep 赌时序）
         self._clock = clock if callable(clock) else time.monotonic
 
@@ -173,11 +163,10 @@ class SpriteCollisionWorld:
         self._overlap_history: Dict[str, int] = {}
         # 上一 tick 的圆链快照（member_id -> circles），供帧间扫掠防穿透
         self._prev_circles: Dict[str, Sequence[Sequence[float]]] = {}
-        # 纯位置分离去抖：pair -> 最近一次实际应用分离的**墙钟时刻**（秒基；
-        # 旧实现记 tick 号，降档后窗口按墙钟放大）
+        # 纯位置分离去抖：pair -> 最近一次实际应用分离的**墙钟时刻**
         self._position_only_at: Dict[str, float] = {}
-        # 静态成员支撑落定：member_id -> 连续被静态成员托住的 tick 数
-        self._support_streak: Dict[str, int] = {}
+        # 静态成员支撑落定：member_id -> 连续被静态成员托住的时长（秒）
+        self._support_secs: Dict[str, float] = {}
         # 静态成员（灵动岛预留）：member_id -> (left, top, width, height)
         self._static_members: Dict[str, Tuple[float, float, float, float]] = {}
         # 静态成员速度（岛速通道）：member_id -> (vx, vy, 写入时刻 monotonic)。
@@ -187,7 +176,7 @@ class SpriteCollisionWorld:
         # 被唤醒）。时刻用于时效过期：岛速只在几何回调里刷新，「按住不动」
         # （零回调）或松手样本落进桥侧死区时旧速度会残留——静止的岛把贴上
         # 来的肥鱼拍进 THROWN 的「幽灵速度」通道，过期是最后一道闸。
-        self._static_member_velocity: Dict[str, Tuple[float, float]] = {}
+        self._static_member_velocity: Dict[str, Tuple[float, float, float]] = {}
         # 拖拽成员速度估计：member_id -> (vx, vy)。拖拽中的 sprite 自身
         # velocity 恒 0（on_press 清零、on_move 只 set_pos），碰撞世界按相邻
         # tick 位置差估出真实拖拽速度喂给求解器——拖鱼撞鱼/撞岛才有冲量。
@@ -254,23 +243,21 @@ class SpriteCollisionWorld:
     def tick(self, sprites: Sequence, dt: float) -> List[collision.ImpulseResult]:
         """结算一 tick：sprites → MemberState → 扫掠+多体求解 → 写回 sprite。
 
-        在 overlay 的 before_sprites_advance 阶段调用（行为控制器之后、抛掷
-        物理控制器之前）；本方法只改 sprite 的 velocity/pos/interaction_state，
-        位置积分仍由 sprite.advance(dt) 统一完成。dt 当前不直接参与结算
-        （扫掠用帧间位置快照而非速度外推），保留在签名里对齐 tick 协议。
+        只改 sprite 的 velocity/pos/interaction_state，位置积分仍由
+        sprite.advance(dt) 统一完成。dt 只用来累计静态支撑的时长——扫掠用的是帧间
+        位置快照，不做速度外推。
         """
-        del dt  # 见 docstring：结算不依赖 dt
         sig = self._motion_signature(sprites)
         if (sig == self._last_motion_sig
                 and not self._static_dirty
                 and not self._overlap_history
                 and not self._position_only_at
-                and not self._support_streak):
+                and not self._support_secs):
             # 静止豁免（P1/③-1）：无任何成员运动（位置/速度/交互态/缩放/
             # 成员集合全未变）、无静态成员变更、无未结清的重叠/分离去抖——
             # 求解结果可证与上 tick 相同，整 tick 跳过。静止期间岛（静态
             # 成员）变更经 _static_dirty 唤醒；外部 set_pos 经签名唤醒。
-            # 支撑落定进行中（_support_streak 非空）不可跳过：它按 tick 计数
+            # 支撑落定进行中（_support_secs 非空）不可跳过：它要继续计时
             return []
         self._tick += 1
         self._sample_drag_velocities(sprites)
@@ -316,15 +303,11 @@ class SpriteCollisionWorld:
                 ignored_pairs=self._ignored_pet_pairs(disabled_ids, sprite_by_id),
             )
             self._apply_results(results, sprite_by_id, combined)
-        # 静态成员支撑落定（"落在岛上"= 落地）：不依赖 dt，只看这一 tick 的
-        # 贴合与速度（成员集合里已含静态成员；无静态成员时 O(1) 早退）
-        self._settle_supported(members, sprite_by_id)
-        # 帧末快照：下一 tick 扫掠的 prev（存的是本 tick 结算前的真实位置，
-        # 与 coordinator 比较连续客户端快照的语义一致——位移/积分的实际
-        # 轨迹段整体被下一帧扫掠覆盖，方向保守，绝不提前穿透）
-        self._prev_circles = {
-            m.runtime_id: m.circles for m in members if m.circles is not None
-        }
+        # 静态成员支撑落定（"落在岛上"= 落地）；无静态成员时 O(1) 早退
+        self._settle_supported(members, sprite_by_id, dt)
+        # 帧末快照：下一 tick 扫掠的 prev（存的是本 tick 结算前的真实位置：位移/
+        # 积分的实际轨迹段整体被下一帧扫掠覆盖，方向保守，绝不提前穿透）
+        self._prev_circles = {m.runtime_id: m.circles for m in members}
         self._prune_position_only_ticks()
         self._last_motion_sig = sig
         self._static_dirty = False
@@ -346,9 +329,7 @@ class SpriteCollisionWorld:
         重新求解。
 
         ``collision_enabled`` 必须入签名：开关热切本身不改变位置/速度，若不入
-        签名，「全静止时切开关」会被静止豁免当成"结果不变"整 tick 跳过（旧
-        多进程层对同一件事是 ``update_policy`` 里置 membership_dirty + 清求解
-        历史，见 collision_ipc._clear_solver_history）。``visible`` 同理：隐藏
+        签名，「全静止时切开关」会被静止豁免当成"结果不变"整 tick 跳过。``visible`` 同理：隐藏
         让成员整只退出快照（成员集合变了），不入签名时"全静止 + 切可见性"会被
         当成结果不变跳过。``collision_suspended``（护驾飞行段）与 ``visible`` 同理。
         """
@@ -415,24 +396,20 @@ class SpriteCollisionWorld:
         self._prev_sprite_pos = new_prev
 
     def _member_from_sprite(self, sprite) -> collision.MemberState:
-        # V-2：碰撞体口径 = 稳定身体框（body_box×scale），与旧架构
-        # 7ee8a34「鱼-鱼碰撞体改用身体框」一致；此前用整 canvas 矩形，
-        # 含透明边，两鱼隔一个画布边距就弹开。无 body_rect 的鸭式
-        # sprite（测试假对象/未声明 body_box 角色）回退整矩形。
+        # 碰撞体 = 稳定身体框（body_box×scale）：整 canvas 矩形含透明边，两鱼隔一个
+        # 画布边距就会弹开。没有 body_rect 的鸭式 sprite 回退整矩形。
         rect = sprite.rect()
         body = sprite.body_rect() if hasattr(sprite, "body_rect") else rect
         left, top = float(body.x()), float(body.y())
         w, h = float(body.width()), float(body.height())
         circles = collision.circles_from_rect(left, top, w, h)
         dragging = self._is_dragging(sprite)
-        flags = collision.FLAG_VISIBLE | collision.FLAG_COLLISION_ENABLED
-        if dragging:
-            flags |= collision.FLAG_DRAGGING
+        flags = 0
         # FLAG_THROWN 必须随快照传给纯数学层：静态成员（岛）的恢复系数分支
         # 靠它区分"撞岛进抛掷的那一次"（果冻墙 1.3）与"已在抛掷中的触岛"
         # （≤1 普通反弹）——后者是能量泵的闸门（见 collision.solve_collision_impulse）
         if getattr(sprite, "interaction_state", INTERACTION_NORMAL) == INTERACTION_THROWN:
-            flags |= collision.FLAG_THROWN
+            flags = collision.FLAG_THROWN
         scale = float(getattr(sprite, "scale", 0.0) or collision.DEFAULT_BASE_SCALE)
         velocity = sprite.velocity
         vx, vy = float(velocity.x()), float(velocity.y())
@@ -447,17 +424,12 @@ class SpriteCollisionWorld:
             y=top + h / 2.0,
             radius_x=w / 2.0,
             radius_y=h / 2.0,
+            circles=circles,
             vx=vx,
             vy=vy,
-            mass=collision.calculate_mass(
-                w / 2.0, h / 2.0, scale=scale,
-                collision_mass_scale=self.mass_scale),
-            is_infinite_mass=dragging,  # 拖拽中 = 无限质量（FLAG_DRAGGING 语义）
+            mass=collision.calculate_mass(scale, self.mass_scale),
+            is_infinite_mass=dragging,
             flags=flags,
-            scale=scale,
-            w=w,
-            h=h,
-            circles=circles,
         )
 
     def _static_member_state(self, member_id: str,
@@ -474,17 +446,12 @@ class SpriteCollisionWorld:
             y=top + h / 2.0,
             radius_x=w / 2.0,
             radius_y=h / 2.0,
-            vx=vx,
-            vy=vy,
-            mass=collision.calculate_mass(
-                w / 2.0, h / 2.0, collision_mass_scale=self.mass_scale),
-            is_infinite_mass=True,
-            flags=(collision.FLAG_VISIBLE | collision.FLAG_COLLISION_ENABLED
-                   | collision.FLAG_STATIC),
-            w=w,
-            h=h,
             circles=(self._static_member_circles.get(member_id)
                      or collision.circles_from_rect(left, top, w, h)),
+            vx=vx,
+            vy=vy,
+            is_infinite_mass=True,
+            flags=collision.FLAG_STATIC,
         )
 
     # ---------------------------------------------------------------- 内部：扫掠
@@ -492,30 +459,28 @@ class SpriteCollisionWorld:
                           ) -> Dict[str, tuple]:
         """帧间圆链扫掠（高速防穿透）。
 
-        coordinator 用 seq 版本号跳过未变 pair 的扫掠重算；进程内 N 很小，
-        每 tick 全量重算（语义等价，省掉版本簿记）。pair key 与
-        solve_multi_body_collision 内部的排序口径一致（runtime_id 字典序）。
+        扫掠是这个 tick 里最贵的一段（3×3 个圆对各解一次二次方程），所以先排除两种
+        不可能碰上的：双方都没动过；双方「上一帧 + 这一帧」的外接矩形不相交。pair key
+        与 solve_multi_body_collision 内部的排序口径一致（runtime_id 字典序）。
         """
-        prev = self._prev_circles
-        if not prev:
-            return {}
-        ordered = sorted(members, key=lambda m: m.runtime_id)
+        items = []
+        for member in sorted(members, key=lambda m: m.runtime_id):
+            prev = self._prev_circles.get(member.runtime_id)
+            if prev is None:
+                continue
+            both = [*prev, *member.circles]
+            items.append((member, prev, prev != member.circles,
+                          min(c[0] - c[2] for c in both), min(c[1] - c[2] for c in both),
+                          max(c[0] + c[2] for c in both), max(c[1] + c[2] for c in both)))
         swept: Dict[str, tuple] = {}
-        for i, a in enumerate(ordered):
-            if a.circles is None:
-                continue
-            prev_a = prev.get(a.runtime_id)
-            if prev_a is None:
-                continue
-            for b in ordered[i + 1:]:
-                if b.circles is None:
-                    continue
-                prev_b = prev.get(b.runtime_id)
-                if prev_b is None:
+        for i, (a, prev_a, moved_a, left_a, top_a, right_a, bottom_a) in enumerate(items):
+            for b, prev_b, moved_b, left_b, top_b, right_b, bottom_b in items[i + 1:]:
+                if (not (moved_a or moved_b) or right_a < left_b or right_b < left_a
+                        or bottom_a < top_b or bottom_b < top_a):
                     continue
                 hit = collision.swept_circle_chain_collision(
                     prev_a, a.circles, prev_b, b.circles)
-                if hit[0]:
+                if hit is not None:
                     swept[f"{a.runtime_id}|{b.runtime_id}"] = hit
         return swept
 
@@ -523,16 +488,9 @@ class SpriteCollisionWorld:
                            sprite_by_id: Dict[str, object]) -> "set | None":
         """关掉宠物间碰撞的 sprite 参与的 **宠-宠** pair 键集合（静态成员不在内）。
 
-        复用 ``collision.solve_multi_body_collision`` 既有的 ``ignored_pairs`` 参数
-        （旧多进程层同一件事靠成员 ``FLAG_COLLISION_ENABLED`` 的 pair 过滤；
-        进程内世界改成世界侧显式点名 pair，不改纯数学层）。pair 键口径必须与
-        求解器内部一致：按 runtime_id 字符串序拼接（求解器先 sort 再取键）。
-
-        成本：没有 sprite 被关时返回 ``None``——不构造 pair 表，求解器侧
-        ``if ignored_pairs and ...`` 直接短路（``tick`` 仍会传一个空 ``set``，
-        属顺手分配，不做微优化）。有被关的 sprite 时 O(被关数 × 成员数) 建表，
-        与求解器自身的 pair 枚举同阶、O(1) 每 pair，不引入 I/O / 线程 / 定时器；
-        静态成员（灵动岛）接触完全不进这张表。
+        喂给 ``collision.solve_multi_body_collision`` 的 ``ignored_pairs``。pair 键口径
+        必须与求解器内部一致：按 runtime_id 字符串序拼接（求解器先 sort 再取键）。
+        没有 sprite 被关时返回 ``None``，不建表。
         """
         if not disabled_ids:
             return None
@@ -551,7 +509,7 @@ class SpriteCollisionWorld:
                        sprite_by_id: Dict[str, object],
                        combined: Dict[str, tuple[float, float, float, float]]) -> None:
         # sprite 身份 -> [sprite, dvx 累加, dvy 累加]：多 pair 冲量向量合并后
-        # 一次性写回并限速（对齐 coordinator 的 combined 语义 + 客户端单点限速）
+        # 一次性写回并限速
         dv_acc: Dict[int, list] = {}
         fired: List[collision.ImpulseResult] = []
         # 本轮被去抖抑制位置写回的 pair 的 per-member 累计位移（member_id ->
@@ -563,8 +521,7 @@ class SpriteCollisionWorld:
             sprite_b = sprite_by_id.get(res.b)
             if sprite_a is None and sprite_b is None:
                 continue  # 静态对静态（理论不产生，防御）
-            # 纯位置分离去抖（秒基 0.24s ≈ 旧协调者 15 tick 的墙钟等价；降档后
-            # 不被放大）：j==0 且 sep>0 的 pair 在去抖窗口内整条跳过，防贴贴抖动
+            # 纯位置分离去抖：j==0 且 sep>0 的 pair 在去抖窗口内整条跳过，防贴贴抖动
             if res.j == 0.0 and res.sep > 0.0:
                 now = self._clock()
                 last = self._position_only_at.get(res.pair)
@@ -585,13 +542,13 @@ class SpriteCollisionWorld:
                 if sprite is None or self._is_dragging(sprite):
                     continue  # 拖拽中无限质量：求解器本就给 0，这里双保险
                 hit_dv = math.hypot(dvx, dvy)
-                # 撞静态成员放宽命中阈值（对齐旧实现的岛分支）
+                # 撞静态成员放宽命中阈值
                 floor = self.static_hit_min_dv \
                     if other_id in self._static_members else self.hit_min_dv
                 is_real_hit = hit_dv >= floor
                 already_thrown = getattr(
                     sprite, "interaction_state", INTERACTION_NORMAL) == INTERACTION_THROWN
-                # dv 应用口径对齐客户端：真撞击才吸收；已 thrown 的放宽到
+                # 真撞击才吸收 dv；已 thrown 的放宽到
                 # contact 下限（静置接触的微冲量不吸收，防自供能原地抖动）
                 if is_real_hit or (already_thrown and hit_dv >= self.contact_dv_floor):
                     acc = dv_acc.setdefault(id(sprite), [sprite, 0.0, 0.0])
@@ -624,7 +581,7 @@ class SpriteCollisionWorld:
                 total_dy -= cut[1]
             self._translate(sprite, total_dx, total_dy)
 
-        # 速度写回 + 软限速（对齐旧实现：超过 cap 才过软膝曲线）
+        # 速度写回 + 软限速（超过 cap 才过软膝曲线）
         for sprite, dvx, dvy in dv_acc.values():
             velocity = sprite.velocity
             vx = float(velocity.x()) + dvx
@@ -647,7 +604,7 @@ class SpriteCollisionWorld:
 
     # ---------------------------------------------------------------- 内部：静态支撑落定
     def _settle_supported(self, members: Sequence[collision.MemberState],
-                          sprite_by_id: Dict[str, object]) -> None:
+                          sprite_by_id: Dict[str, object], dt: float) -> None:
         """把"静置在静态成员上"的 thrown sprite 收尾回 normal（落岛 = 落地）。
 
         抛掷物理（sprite_physics._advance_thrown → physics.is_at_rest）只认屏幕
@@ -655,14 +612,14 @@ class SpriteCollisionWorld:
         冲量抹平，却永远满足不了地板判据——没有这条出口，thrown 一直挂着，
         行为机永不重绑、clip 播完停在最后一帧（实机"碰撞后画面卡住不动"）。
 
-        判据（连续 SUPPORT_SETTLE_TICKS 个 tick 同时成立才收尾，贴面掠过不算）：
+        判据（连续 SUPPORT_SETTLE_SECS 秒同时成立才收尾，贴面掠过不算）：
         - 该 sprite 仍是 thrown；
         - 圆链与某个静态成员的最小间距 <= SUPPORT_PROXIMITY（贴住/托住）；
         - 当前速度 <= SUPPORT_SETTLE_SPEED（不是高速掠过的瞬间接触）。
         收尾动作与抛掷物理落地一致：velocity 归零 + interaction_state="normal"。
         """
         if not self._static_members:
-            self._support_streak.clear()
+            self._support_secs.clear()
             return
         static_circles = [m.circles for m in members
                           if m.runtime_id in self._static_members]
@@ -679,9 +636,8 @@ class SpriteCollisionWorld:
             if not self._touches_static(member.circles, static_circles):
                 continue
             held.add(member.runtime_id)
-            streak = self._support_streak.get(member.runtime_id, 0) + 1
-            if streak >= self.support_settle_ticks:
-                del self._support_streak[member.runtime_id]
+            supported = self._support_secs.get(member.runtime_id, 0.0) + dt
+            if supported >= self.support_settle_secs:
                 held.discard(member.runtime_id)
                 sprite.set_velocity(type(velocity)(0.0, 0.0))
                 # 落岛收尾同样要复位飞行播放速率（M7）：rate 除进 duration()，
@@ -692,9 +648,9 @@ class SpriteCollisionWorld:
                     reset()
                 sprite.interaction_state = INTERACTION_NORMAL
             else:
-                self._support_streak[member.runtime_id] = streak
-        for member_id in [m for m in self._support_streak if m not in held]:
-            del self._support_streak[member_id]
+                self._support_secs[member.runtime_id] = supported
+        for member_id in [m for m in self._support_secs if m not in held]:
+            del self._support_secs[member_id]
 
     def _touches_static(self, circles, static_circles: Sequence) -> bool:
         limit = self.support_proximity

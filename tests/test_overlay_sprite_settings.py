@@ -110,7 +110,7 @@ def test_stop_halts_self_talk_timer(tmp_path):
 def test_settle_supported_resets_flight_playback_speed():
     """M7：落岛支撑落定与抛掷落地共用速率复位语义（duration 失真源）。
 
-    真世界最小落定场景：thrown sprite 低速贴岛，连 tick 到支撑落定阈值
+    真世界最小落定场景：thrown sprite 低速贴岛，连 tick 过支撑落定时长
     → 收尾必须调 reset_playback_speed（否则飞行倍率除进 duration()，
     后续 _plan_move 量化失配——sprite_physics 落地分支不是唯一出口）。
     """
@@ -125,7 +125,7 @@ def test_settle_supported_resets_flight_playback_speed():
     resets: list = []
     sprite.reset_playback_speed = lambda: resets.append(1)
 
-    for _ in range(world.support_settle_ticks):
+    for _ in range(10):
         world.tick([sprite], 1 / 60)
 
     assert sprite.interaction_state == "normal"

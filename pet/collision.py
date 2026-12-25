@@ -1,23 +1,22 @@
 # -*- coding: utf-8 -*-
 """多开肥鱼碰撞物理核心（纯 Python 实现，无 Qt 依赖）。
 
-包含：
-1. 圆链/椭圆碰撞检测（Broad-phase AABB + Narrow-phase）
-2. 质量计算（面积加权 clamp 0.5~2.5，无基准按 scale^2 fallback）
-3. 冲量求解（恢复系数默认 0.82、切向摩擦 mu=0.08、库仑上限、每质量 9000px/s 限制）
-4. 位置分离（逆质量分摊、每次最多 60% 重叠、min 1px / max 12px、0.5px slop、连续 3 tick 强制完整分离）
-5. 稳定重合方向（两 ID 稳定哈希，禁用随机）
-6. 多体碰撞冲量合并与迭代分离
+1. 圆链碰撞检测（先比外接矩形，再逐圆对）与帧间扫掠；
+2. 质量：按 scale² 加权，限制在 0.5~2.5；
+3. 冲量：恢复系数默认 0.82、切向摩擦 mu=0.08、库仑上限、每质量 9000px/s 限制；
+4. 位置分离：逆质量分摊、每次最多 60% 重叠、min 1px / max 12px、0.5px slop、
+   连续 3 tick 仍重叠就完整分离一次；
+5. 圆心重合时的方向由两 ID 的稳定哈希决定，不用随机；
+6. 多体：冲量向量合并、位置迭代分离。
 
-本模块只做纯数学/几何：协议帧编解码与水位去重曾住在 collision_codec.py，
-已随多进程多宠退役层（4.4b）删除。
+本模块只做纯数学 / 几何；谁参与、谁和谁不撞由 ``sprite_collision`` 决定。
 """
 
 from __future__ import annotations
 
 import hashlib
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Sequence, Set
 
 # ---- 默认物理常量 ----
@@ -28,18 +27,10 @@ DEFAULT_IMPULSE_CAP: float = 9000.0     # 每单位质量等效冲量上限 (px/
 IMPULSE_MIN_APPROACH_SPEED: float = 80.0  # 低于此接近速度只做位置分离 (px/s)
 DEFAULT_BASE_SCALE: float = 0.72        # 基准缩放
 
-# ---- 状态 Flags 位定义 (plan4 §2.1) ----
-FLAG_VISIBLE: int = 1 << 0              # 1: 可见
-FLAG_THROWN: int = 1 << 1               # 2: 正在抛掷中
-FLAG_DRAGGING: int = 1 << 2             # 4: 正在拖拽中 (无限质量)
-FLAG_PAUSED: int = 1 << 8               # 256: 暂停活动
-FLAG_COLLISION_ENABLED: int = 1 << 9    # 512: 开启碰撞
-FLAG_STATIC: int = 1 << 11              # 2048: 静态布景（无限质量但保留弹性）。
-# 灵动岛静态成员的碰撞世界成员 id（常量，全网唯一）：岛宿主进程以此 id 把岛
-# 几何注册进碰撞世界（几何复制给远端进程挂本地硬墙 + FLAG_STATIC 结算反弹）。
-# 穿透防御分层：远端本地硬墙（stale-keep TTL）兜底穿透，结算只负责反弹体验——
-# 旧「IPC 保活/快照时序让岛掉出碰撞世界」的穿透根因被本地墙按住（失效方向
-# 是保守的：墙多留几秒，绝不提前穿透）。
+# ---- 状态 Flags 位定义 ----
+FLAG_THROWN: int = 1 << 0               # 正在抛掷中
+FLAG_STATIC: int = 1 << 1               # 静态布景（无限质量但保留弹性）
+# 灵动岛静态成员在碰撞世界里的成员 id。
 ISLAND_MEMBER_ID: str = "island"
 
 # 静态布景（灵动岛果冻墙）专用恢复系数：>1 表示撞岛被"加速弹开"——
@@ -57,24 +48,19 @@ class MemberState:
     runtime_id: str
     x: float
     y: float
-    radius_x: float
+    radius_x: float                       # 外接矩形的半宽 / 半高（先比它再比圆链）
     radius_y: float
+    circles: Sequence[Sequence[float]]    # 碰撞体：[x, y, r] 的圆链
     vx: float = 0.0
     vy: float = 0.0
     mass: float = 1.0
     is_infinite_mass: bool = False
-    flags: int = FLAG_VISIBLE | FLAG_COLLISION_ENABLED
-    instance_id: str = ""
-    character: str = ""
-    scale: float = DEFAULT_BASE_SCALE
-    w: float = 0.0
-    h: float = 0.0
-    circles: Optional[Sequence[Sequence[float]]] = None
+    flags: int = 0
 
 
 @dataclass
 class ImpulseResult:
-    """协调者计算生成的单对碰撞冲量结果。"""
+    """一对成员的碰撞冲量结果。"""
     tick: int
     pair: str
     a: str
@@ -85,20 +71,12 @@ class ImpulseResult:
     sep: float
     contact_x: float
     contact_y: float
-    flags: int = 0
-    # 协调者 tick 时刻认定的双方中心坐标（客户端用它判断"协调者眼中的我"
-    # 是否过期，代替从 contact/normal 反推——后者依赖接触点语义，三种检测
-    # 路径语义不一致会导致偏差豁免系统性误判）
-    ax: float = 0.0
-    ay: float = 0.0
-    bx: float = 0.0
-    by: float = 0.0
     # 针对 a 和 b 分配的冲量增量 (px/s) 及位移分离增量 (px)
     dvx_a: float = 0.0
     dvy_a: float = 0.0
     dvx_b: float = 0.0
     dvy_b: float = 0.0
-    # dx_a..dy_b 是**末轮**迭代分配的位移分离增量（既有语义不变）
+    # dx_a..dy_b 是**末轮**迭代分配的位移分离增量
     dx_a: float = 0.0
     dy_a: float = 0.0
     dx_b: float = 0.0
@@ -113,26 +91,13 @@ class ImpulseResult:
     sep_dy_b: float = 0.0
 
 
-def calculate_mass(
-    radius_x: float,
-    radius_y: float,
-    base_radius_x: Optional[float] = None,
-    base_radius_y: Optional[float] = None,
-    scale: float = DEFAULT_BASE_SCALE,
-    collision_mass_scale: float = DEFAULT_MASS_SCALE,
-) -> float:
-    """计算肥鱼质量。
-    
-    规则 (plan4 §4.1，实机手感修正)：
-    质量按体型加权并限制在 0.5~2.5，优先保证街机碰撞手感。
-    collision_mass_scale 是用户设置的全局倍率，照常参与。
+def calculate_mass(scale: float = DEFAULT_BASE_SCALE,
+                   collision_mass_scale: float = DEFAULT_MASS_SCALE) -> float:
+    """肥鱼质量：按体型（scale²）加权，限制在 0.5~2.5，优先保证街机碰撞手感。
+
+    collision_mass_scale 是用户设置的全局倍率。
     """
-    if base_radius_x is not None and base_radius_y is not None and base_radius_x > 1e-4 and base_radius_y > 1e-4:
-        raw = (radius_x * radius_y) / (base_radius_x * base_radius_y) * collision_mass_scale
-    else:
-        scale_ratio = scale / DEFAULT_BASE_SCALE if DEFAULT_BASE_SCALE > 0 else 1.0
-        raw = collision_mass_scale * (scale_ratio ** 2)
-    return max(0.5, min(2.5, float(raw)))
+    return max(0.5, min(2.5, float(collision_mass_scale * (scale / DEFAULT_BASE_SCALE) ** 2)))
 
 
 def stable_hash_direction(id_a: str, id_b: str) -> tuple[float, float]:
@@ -233,7 +198,7 @@ def check_collision_circles(
 def swept_circle_chain_collision(
     a_prev: Sequence[Sequence[float]], a_curr: Sequence[Sequence[float]],
     b_prev: Sequence[Sequence[float]], b_curr: Sequence[Sequence[float]],
-) -> tuple[bool, float, float, float, float, float]:
+) -> Optional[tuple[bool, float, float, float, float, float]]:
     """两圆链快照间的扫掠碰撞检测（首次接触时刻 TOI）。
 
     把 B 的位移从 A 中减去使 B 相对静止，然后对每个圆对解二次方程
@@ -242,23 +207,12 @@ def swept_circle_chain_collision(
     过滤掉（表现为高速直接穿透）。TOI 时刻的法线沿两圆心连线，与相对
     速度反向分量必然为负，冲量判定必成立。
 
-    返回: (collided, nx, ny, overlap, contact_x, contact_y)
+    没有接触返回 None，否则与 ``check_collision_circles`` 同一种元组
+    (True, nx, ny, overlap, contact_x, contact_y)：
     - nx, ny: 接触瞬间从 A 圆心指向 B 圆心的单位法线（世界坐标）
     - overlap: 固定为一个小的正值（扫掠接触是边界相触，无嵌入深度）
     - contact_x, contact_y: A 圆心在接触时刻的世界坐标
     """
-    result = swept_circle_chain_collision_at_t(a_prev, a_curr, b_prev, b_curr)
-    if not result[0]:
-        return False, 0.0, 0.0, 0.0, 0.0, 0.0
-    _, _, nx, ny, overlap, contact_x, contact_y = result
-    return True, nx, ny, overlap, contact_x, contact_y
-
-
-def swept_circle_chain_collision_at_t(
-    a_prev: Sequence[Sequence[float]], a_curr: Sequence[Sequence[float]],
-    b_prev: Sequence[Sequence[float]], b_curr: Sequence[Sequence[float]],
-) -> tuple[bool, float, float, float, float, float, float]:
-    """扫掠碰撞检测，同时返回首次接触的归一化时间 t。"""
     best = None  # (t, nx, ny, contact_x, contact_y)
     for raw_a_prev, raw_a_curr in zip(a_prev or (), a_curr or ()):
         if len(raw_a_prev) < 3 or len(raw_a_curr) < 3:
@@ -307,86 +261,16 @@ def swept_circle_chain_collision_at_t(
             if best is None or t < best[0]:
                 best = (t, nx, ny, contact_x, contact_y)
     if best is None:
-        return False, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
-    t, nx, ny, contact_x, contact_y = best
-    return True, t, nx, ny, 1.0, contact_x, contact_y
+        return None
+    _t, nx, ny, contact_x, contact_y = best
+    return True, nx, ny, 1.0, contact_x, contact_y
 
 
 def check_collision_members(a: MemberState, b: MemberState) -> tuple[bool, float, float, float, float, float]:
-    """Use the advertised circle chain, falling back to the legacy ellipse."""
-    if a.circles is not None and b.circles is not None:
-        # Keep the existing AABB broad phase before the exact circle pairs.
-        if abs(b.x - a.x) >= a.radius_x + b.radius_x or abs(b.y - a.y) >= a.radius_y + b.radius_y:
-            return False, 0.0, 0.0, 0.0, 0.0, 0.0
-        return check_collision_circles(a.circles, b.circles, a.runtime_id, b.runtime_id)
-    return check_collision_ellipse(a.x, a.y, a.radius_x, a.radius_y,
-                                   b.x, b.y, b.radius_x, b.radius_y,
-                                   id1=a.runtime_id, id2=b.runtime_id)
-
-
-def check_collision_ellipse(
-    x1: float, y1: float, rx1: float, ry1: float,
-    x2: float, y2: float, rx2: float, ry2: float,
-    id1: str = "", id2: str = "",
-) -> tuple[bool, float, float, float, float, float]:
-    """两椭圆碰撞检测与法线/重叠量/接触点计算。
-    
-    椭圆定义：中心 (x1, y1) 半轴 rx1, ry1；中心 (x2, y2) 半轴 rx2, ry2。
-    
-    返回: (collided, nx, ny, overlap, contact_x, contact_y)
-    - collided: 是否碰撞
-    - nx, ny: 指向物体 2 的单位碰撞法线 (从 1 指向 2)
-    - overlap: 归一化重叠映射回的几何重叠深度 (px)
-    - contact_x, contact_y: 期望接触点坐标
-    """
-    rx1, ry1 = max(1e-4, float(rx1)), max(1e-4, float(ry1))
-    rx2, ry2 = max(1e-4, float(rx2)), max(1e-4, float(ry2))
-
-    dx = float(x2 - x1)
-    dy = float(y2 - y1)
-
-    # 1. Broad-phase: AABB 快速排除
-    if abs(dx) >= (rx1 + rx2) or abs(dy) >= (ry1 + ry2):
+    """两成员当前是否重叠：先比外接矩形，再逐圆对取最深的重叠。"""
+    if abs(b.x - a.x) >= a.radius_x + b.radius_x or abs(b.y - a.y) >= a.radius_y + b.radius_y:
         return False, 0.0, 0.0, 0.0, 0.0, 0.0
-
-    # 2. Narrow-phase: 归一化椭圆检测（按两半轴之和归一化，
-    # 使 ndist < 1 恰好等价于沿该方向两椭圆相交）
-    rx_sum = rx1 + rx2
-    ry_sum = ry1 + ry2
-
-    ndx = dx / rx_sum
-    ndy = dy / ry_sum
-    ndist_sq = ndx * ndx + ndy * ndy
-
-    if ndist_sq >= 1.0:
-        return False, 0.0, 0.0, 0.0, 0.0, 0.0
-
-    ndist = math.sqrt(ndist_sq)
-    if ndist < 1e-6:
-        # 完全重合，使用稳定哈希方向
-        nx, ny = stable_hash_direction(id1, id2)
-        overlap = min(rx_sum, ry_sum)
-    else:
-        # 将归一化位移映射回屏幕空间得到法线方向
-        # 归一化空间下的法线向量是 (ndx, ndy)
-        # 映射回屏幕坐标: (ndx * rx_sum, ndy * ry_sum) 即 (dx, dy)
-        phys_dist = math.hypot(dx, dy)
-        if phys_dist < 1e-6:
-            nx, ny = stable_hash_direction(id1, id2)
-        else:
-            nx = dx / phys_dist
-            ny = dy / phys_dist
-        # 重叠深度按归一化比例映射回平均有效半径
-        # 在方向 (nx, ny) 上，椭圆的组合半径为 R_eff
-        eff_r1 = math.hypot(rx1 * nx, ry1 * ny)
-        eff_r2 = math.hypot(rx2 * nx, ry2 * ny)
-        overlap = max(0.0, (eff_r1 + eff_r2) - phys_dist)
-
-    # 计算接触点 (取两椭圆边界相交中间)
-    contact_x = x1 + nx * rx1
-    contact_y = y1 + ny * ry1
-
-    return True, nx, ny, overlap, contact_x, contact_y
+    return check_collision_circles(a.circles, b.circles, a.runtime_id, b.runtime_id)
 
 
 def solve_collision_impulse(
@@ -581,24 +465,19 @@ def solve_multi_body_collision(
             m1 = sorted_members[i]
             m2 = sorted_members[j]
 
-            # 检查是否参与碰撞
-            if not (m1.flags & FLAG_VISIBLE) or not (m2.flags & FLAG_VISIBLE):
-                continue
-            if not (m1.flags & FLAG_COLLISION_ENABLED) or not (m2.flags & FLAG_COLLISION_ENABLED):
-                continue
-            if (m1.flags & FLAG_PAUSED) or (m2.flags & FLAG_PAUSED):
-                continue
-
             collided, nx, ny, overlap, cx, cy = check_collision_members(m1, m2)
-            was_swept = False
-
+            if not collided and not swept_collisions:
+                continue
             pair_key = f"{m1.runtime_id}|{m2.runtime_id}"
             if ignored_pairs and pair_key in ignored_pairs:
                 continue
-            if not collided and swept_collisions:
-                collided, nx, ny, overlap, cx, cy = swept_collisions.get(
-                    pair_key, (False, 0.0, 0.0, 0.0, 0.0, 0.0))
-                was_swept = collided
+            was_swept = False
+            if not collided:
+                swept = swept_collisions.get(pair_key)
+                if swept is None:
+                    continue
+                collided, nx, ny, overlap, cx, cy = swept
+                was_swept = True
             if collided and overlap >= 0.0:
                 consecutive = history.get(pair_key, 0) + 1
                 new_overlap_history[pair_key] = consecutive
@@ -674,6 +553,11 @@ def solve_multi_body_collision(
         pair_sep_results[p["pair"]] = separation
         pair_pos_totals[p["pair"]] = [dxa, dya, dxb, dyb]
 
+    def moved_member(member, x, y):
+        ox, oy = x - member.x, y - member.y
+        return replace(member, x=x, y=y, circles=[
+            [cx + ox, cy + oy, r] for cx, cy, r in member.circles])
+
     for _ in range(max_separation_iterations):
         # 重新对各 pair 计算当前重叠深度
         current_overlaps = []
@@ -685,13 +569,6 @@ def solve_multi_body_collision(
             p_x1, p_y1 = pos_map[id_a]
             p_x2, p_y2 = pos_map[id_b]
             m_a, m_b = p["m1"], p["m2"]
-            def moved_member(member, x, y):
-                circles = member.circles
-                if circles is not None:
-                    ox, oy = x - member.x, y - member.y
-                    circles = [[float(cx) + ox, float(cy) + oy, float(r)]
-                               for cx, cy, r in circles]
-                return MemberState(**{**member.__dict__, "x": x, "y": y, "circles": circles})
             a_at_pos = moved_member(m_a, p_x1, p_y1)
             b_at_pos = moved_member(m_b, p_x2, p_y2)
             c, cur_nx, cur_ny, cur_ov, _, _ = check_collision_members(a_at_pos, b_at_pos)
@@ -762,10 +639,6 @@ def solve_multi_body_collision(
             sep=sep_dist,
             contact_x=p["cx"],
             contact_y=p["cy"],
-            ax=p["m1"].x,
-            ay=p["m1"].y,
-            bx=p["m2"].x,
-            by=p["m2"].y,
             dvx_a=p["dvx_a"],
             dvy_a=p["dvy_a"],
             dvx_b=p["dvx_b"],

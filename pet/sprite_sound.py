@@ -44,7 +44,7 @@ from . import collision
 from .sprite_collision import STATIC_HIT_MIN_DV
 
 # 成员质量下界（collision.calculate_mass 的下钳），用于把世界侧 dv 门换算成 j 门。
-_MIN_MEMBER_MASS = collision.calculate_mass(0.0, 0.0, scale=0.0)
+_MIN_MEMBER_MASS = collision.calculate_mass(scale=0.0)
 
 _THROTTLE_S = 0.08
 #: 候选列表缓存上限（键 = (gate, pack, data_dir)；多 sprite 各自的音效包各占一项）
