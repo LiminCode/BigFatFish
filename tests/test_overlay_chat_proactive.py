@@ -1,13 +1,8 @@
 # -*- coding: utf-8 -*-
 """Phase 4.3 后半 offscreen 单测：共享子系统接入 sprite 世界 + 自说自话 + 快速对话。
 
-背景（PHASE4_DESIGN T1/D0 的另一半）：overlay 拓扑下 ``instances[].win`` 恒为
-None，进程级共享子系统（agent_link / 全屏 watcher）的扇出集合为空
-= 联动与自说自话静默缺失。本刀让 ``OverlayShell`` 成为扇出目标，并补齐
-PetWindow 的呈现面。
-
 覆盖：
-1. 扇出目标：``presentation_targets`` overlay = 壳 / legacy = 各窗，逐行不变；
+1. （扇出目标见 test_agent_link_shared.py）；
 2. 注入接线：AppShell.start() 把 ``shared.agent_link``
    注入壳（见 test_overlay_shell.py 的拓扑分支用例）；
 3. （主动识屏的触发链用例随看屏幕一起删掉，ADR 0016）；
@@ -18,7 +13,6 @@ PetWindow 的呈现面。
    ChatService 链路；
 7. 无聊天变体降级：``pet.quick_chat`` 导入失败 / ``enable_chat=False`` →
    静默 False、气泡保持全穿透；
-8. legacy 拓扑行为不变。
 
 纪律：同步直调（不 sleep 赌时序）、假屏假 sprite 复用既有测试件
 （tests/test_overlay_window_capabilities.py）；真实 Qt 事件循环由 QApplication
@@ -28,22 +22,15 @@ from __future__ import annotations
 
 import os
 import sys
-import threading
-import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
-import pet.vision as vision_mod
 import tests.test_overlay_window_capabilities as cap
 import tests.test_sprite_menu_facade as fac
 from pet.config import Config
-from pet.multi_window_shared import (
-    MultiWindowProxy,
-    presentation_targets,
-)
 from pet.overlay_shell import OverlayShell
 from pet.sprite_behavior import STATE_ACTS
 from pet.sprite_bubble import sprite_anchor_rect_global
@@ -64,16 +51,6 @@ class StubMonitor:
 
     def resume(self) -> None:
         self.resumed += 1
-
-
-class _Host:
-    """共享子系统眼里的 AppShell：只有 config/instances/_overlay_shell。"""
-
-    def __init__(self, config, overlay_shell=None, windows=()) -> None:
-        self.config = config
-        self.instances = [type("_Inst", (), {"win": w})() for w in windows]
-        self._overlay_shell = overlay_shell
-        self._shared = None
 
 
 class _NoChatInstance(cap.CapInstance):
@@ -97,68 +74,6 @@ def _make_shell(tmp_path, values=None, *, real_config=False,
     return shell, config
 
 
-# ---------------------------------------------------------------- 1. 扇出目标
-def test_presentation_targets_overlay_is_shell_legacy_is_windows(tmp_path):
-    """扇出目标挂接：legacy = instances[].win（逐行不变）；overlay = sprite 壳。"""
-    w1, w2 = object(), object()
-    legacy = _Host(cap.CapConfig(tmp_path), windows=(w1, w2))
-    assert presentation_targets(legacy) == [w1, w2]
-
-    shell, _ = _make_shell(tmp_path)
-    overlay = _Host(cap.CapConfig(tmp_path), overlay_shell=shell)
-    assert presentation_targets(overlay) == [shell]
-
-    try:
-        # legacy 宿主（无 _overlay_shell 属性）也要兼容：不能抛 AttributeError
-        class _Bare:
-            config = cap.CapConfig(tmp_path)
-            instances = [type("_Inst", (), {"win": w1})()]
-
-        assert presentation_targets(_Bare()) == [w1]
-    finally:
-        shell._delete_runtime_marker()
-
-
-def test_proxy_fans_out_to_sprite_shell_bubble(tmp_path):
-    """端到端：共享 manager 的 win = proxy → 呈现落到 sprite 头顶气泡。"""
-    shell, config = _make_shell(tmp_path)
-    proxy = MultiWindowProxy(_Host(config, overlay_shell=shell))
-    try:
-        shell.overlay.show()
-        assert proxy._windows() == [shell]
-        assert proxy.isVisible() is True
-        proxy.show_bubble("主人在忙什么呀", duration_ms=1200)
-        assert shell._speech_bubble is not None
-        assert shell._speech_bubble._raw_text == "主人在忙什么呀"
-    finally:
-        shell._delete_runtime_marker()
-
-
-def test_hidden_link_bubble_redirect_only_in_overlay_topology(tmp_path):
-    """隐藏期联动气泡改道灵动岛：overlay 转发，legacy 逐位不变（None）。
-
-    agent_link 的 ``_show_link_bubble`` 隐藏期会 ``redirect_hidden_bubble``；
-    共享 proxy 此前不转发该属性 → overlay 拓扑下隐藏期联动气泡全丢。
-    """
-    shell, config = _make_shell(tmp_path)
-    proxy = MultiWindowProxy(_Host(config, overlay_shell=shell))
-    try:
-        shell.overlay.show()
-        assert proxy.hidden_bubble_redirect is None       # 可见期不改道
-        shell.set_pet_visible(False)
-        assert proxy.hidden_bubble_redirect is None       # 无岛反馈面注入 → 维持丢弃
-        shell._instance.shell = type("_Shell", (), {
-            "_island_feedback_bubble":
-                staticmethod(lambda *a, **k: True)})()
-        redirect = proxy.hidden_bubble_redirect
-        assert callable(redirect) and redirect("隐藏期联动气泡") is True
-    finally:
-        shell._delete_runtime_marker()
-
-    legacy = MultiWindowProxy(_Host(cap.CapConfig(tmp_path), windows=[object()]))
-    assert legacy.hidden_bubble_redirect is None          # legacy 逐位不变
-
-
 # ---------------------------------------------------------------- 2/3. 自说自话
 
 
@@ -174,7 +89,6 @@ def test_island_chat_show_pets_brings_the_real_overlay_back(tmp_path):
     marks: list = []
     app_shell = AppShell.__new__(AppShell)
     app_shell._overlay_shell = shell
-    app_shell._instances = []
     app_shell.island = None
     app_shell.island_chat = None
     shell._instance.shell = type("_Shell", (), {"island": type("_Island", (), {
@@ -251,7 +165,7 @@ def test_set_pet_visible_pauses_and_resumes_subsystems(tmp_path):
 
 
 def test_fullscreen_autohide_pauses_subsystems(tmp_path):
-    """全屏自动隐藏与手动隐藏同语义（legacy 走同一个 hide() → _pause_activity）。"""
+    """全屏自动隐藏与手动隐藏同语义。"""
     manager = StubMonitor()
     shell, _ = _make_shell(tmp_path, manager=manager)
     try:
@@ -422,45 +336,5 @@ def test_link_chain_asks_provider_after_one_shot_ends(tmp_path):
         shell._link_chain._was_busy = True
         shell._link_chain.tick([shell.sprite], 0.016)
         assert shell.sprite._clip_name == "act2"
-        assert shell._link_anim_current == "act2"
     finally:
         shell._delete_runtime_marker()
-
-
-def test_shell_installs_shared_link_provider(tmp_path):
-    """壳自接共享联动链 provider（AppShell._wire_shared_subsystems 的等价物）。
-
-    legacy 由 app.py 在每窗创建后调 ``_wire_shared_subsystems``；overlay 壳在
-    AppShell.start() 才出现，共享 manager 的 __init__ 期注入落进空集合，
-    必须由壳自接一次。
-    """
-    class _SharedStub:
-        def __init__(self):
-            self.agent_link = type(
-                "_Mgr", (), {"_next_busy_anim": staticmethod(lambda: "act1")})()
-            self.providers = []
-
-            class _Proxy:
-                def set_link_next_provider(_self, provider):
-                    self.providers.append(provider)
-
-            self.proxy = _Proxy()
-
-    shared = _SharedStub()
-    host = _Host(cap.CapConfig(tmp_path))
-    host._shared = shared
-    instance = cap.CapInstance(cap.CapConfig(tmp_path))
-    instance.shell = host
-    shell, _ = _make_shell(tmp_path, instance=instance)
-    try:
-        # 壳自接：provider 已交给共享 proxy（stub 只记录，扇出面见下）
-        assert shared.providers == [shared.agent_link._next_busy_anim]
-
-        # 真 proxy 的扇出面：provider 落到呈现目标（sprite 壳）
-        proxy = MultiWindowProxy(_Host(cap.CapConfig(tmp_path), overlay_shell=shell))
-        proxy.set_link_next_provider("sentinel")
-        assert shell._link_next_provider == "sentinel"
-    finally:
-        shell._delete_runtime_marker()
-
-

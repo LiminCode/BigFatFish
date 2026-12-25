@@ -28,11 +28,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
 
-import pet.app as app_mod
 import tests.test_overlay_window_capabilities as cap
 import tests.test_sprite_menu_facade as fac
 import tests.test_sprite_menu_parity as parity
-from pet.app import AppShell
 from pet.config import Config
 from pet.overlay_shell import OverlayShell
 from pet.pet_sprite import PetSprite
@@ -43,17 +41,10 @@ app = QApplication.instance() or QApplication([])
 
 # ---------------------------------------------------------------- 装配
 class _MiniAppShell:
-    """最小真实 AppShell 面：余额复用 ``pet.app`` 的真实实现。
-
-    ``show_balance`` 调真实 ``_show_balance_payload``（网络/缓存路径与本缺口无关）。
-    """
+    """最小 AppShell 面。"""
 
     def __init__(self, instance=None) -> None:
         self.instance = instance
-
-    def show_balance(self, parent=None) -> None:
-        app_mod._show_balance_payload(
-            parent, {"text": "余额 12.34", "info": {"total": 12.34}})
 
 
 class _TargetInstance(parity._StubInstance):
@@ -254,19 +245,18 @@ def test_golden_spin_targets_clicked_sprite(tmp_path):
 
         _require(menu, "黄金回旋").trigger()
         assert shell._golden_spin_target is child
-        assert shell._golden_spin_timer is not None
-        assert shell._golden_spin_timer.isActive()
+        assert shell._golden_spin._timer.isActive()
         assert shell.sprite.throw_rotation == 0.0
 
         # 控制器角度只写目标 sprite
-        shell._golden_spin_started = time.monotonic() - 0.2
-        shell._advance_golden_spin()
+        shell._golden_spin._rev_started_at = time.monotonic() - 0.2
+        shell._golden_spin._update(time.monotonic())
         assert -360.0 < child.throw_rotation < 0.0
         assert shell.sprite.throw_rotation == 0.0
         # 转满一圈：停表 + 目标 sprite 回正（也顺手收掉在跑的定时器）
-        shell._golden_spin_started = time.monotonic() - 1.0
-        shell._advance_golden_spin()
-        assert not shell._golden_spin_timer.isActive()
+        shell._golden_spin._rev_started_at = time.monotonic() - 1.0
+        shell._golden_spin._update(time.monotonic())
+        assert not shell._golden_spin._timer.isActive()
         assert child.throw_rotation == 0.0
         assert shell.sprite.throw_rotation == 0.0
     finally:
@@ -280,10 +270,10 @@ def test_golden_spin_defaults_to_main_sprite(tmp_path):
     try:
         shell.trigger_golden_spin()
         assert shell._golden_spin_target is shell.sprite
-        assert shell._golden_spin_timer.isActive()
-        shell._golden_spin_started = time.monotonic() - 1.0
-        shell._advance_golden_spin()
-        assert not shell._golden_spin_timer.isActive()
+        assert shell._golden_spin._timer.isActive()
+        shell._golden_spin._rev_started_at = time.monotonic() - 1.0
+        shell._golden_spin._update(time.monotonic())
+        assert not shell._golden_spin._timer.isActive()
         assert shell.sprite.throw_rotation == 0.0
     finally:
         shell._delete_runtime_marker()

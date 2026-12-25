@@ -4,7 +4,7 @@
 覆盖：点击音量走 click_sound_volume、碰撞 j 闸门与音量、80ms 节流、
 点击/碰撞**各自的**启用门（旧契约两门独立）、门在延迟回调前翻转即不发声、
 开关关掉再打开能恢复（门与音源都不被缓存钉死）、解析失败静默降级、
-shell 单击路由触发 click_feedback、shell 碰撞监听器挂接。
+shell 单击路由触发点击音效、shell 碰撞监听器挂接。
 play_sound 全程打桩，不出声。
 """
 from __future__ import annotations
@@ -92,7 +92,7 @@ def test_throttle(monkeypatch):
 
 
 def test_click_gate_does_not_silence_collision(monkeypatch):
-    """旧契约：点击与碰撞**各一门**（window.py:3510 点击 / :3526 碰撞）。
+    """旧契约：点击与碰撞**各一门**。
 
     本用例此前用 ``click_sound_enabled=False`` 断言"两路都静音"，钉住的正是
     overlay 的单门错语义；现按旧契约改为逐门验证——不是为了让实现过测而降低要求。
@@ -133,7 +133,7 @@ def test_resolve_failure_degrades(monkeypatch):
 
 
 # ---------------------------------------------------------------- 启用门（两门独立，旧契约）
-# 旧契约证据（exports/base-2786c15/pet/window.py:770-783 / 3510 / 3526）：
+# 旧契约证据：
 # ``click_sound_enabled`` 与 ``collision_sound_enabled`` 各管一路、缺省都是 True；
 # 且门判在**真正 play_sound 之前**（:3515 点击 / :3526 碰撞）——本播放器把播放推到
 # 下一轮事件循环，故同一判定必须落在延迟回调里。
@@ -221,7 +221,7 @@ def test_gate_flip_before_deferred_play_cancels(monkeypatch):
 
 
 def test_pack_change_resolves_new_source(monkeypatch):
-    """音效包变化不复用旧音源（旧实现：window.py:3245「切换音效包时不能复用旧 pair」）。"""
+    """音效包变化不复用旧音源。"""
     player, events, cfg = _gated_player(
         monkeypatch, {"click_sound_pack": {"kind": "builtin", "id": "duck"}})
     player.on_click()
@@ -267,7 +267,7 @@ def test_pack_id_mutated_in_place_resolves_new_source(monkeypatch):
 
 
 # ---------------------------------------------------------------- 碰撞音量（旧用户契约）
-# 旧契约（exports/base-2786c15/pet/window.py:786-791 / 3524-3540）：
+# 旧契约：
 # 碰撞音量 = ``collision_sound_volume``（缺省 0.70，0~1 由 config 层 clamp），
 # 每次碰撞**同一音量**、与撞击强度无关；点击音量是另一个键。
 # 注：本仓 sprite 架构曾有的"轻档 0.45 / 重档 0.9"两档表达已于本次修正删除，
@@ -368,7 +368,7 @@ def test_collision_volume_unparsable_falls_back_to_default(monkeypatch, bad):
 
 
 # ---------------------------------------------------------------- 音源口径（旧契约）
-# 旧契约（exports/base-2786c15/pet/window.py:3514-3523 点击 / :3525-3540 碰撞）：
+# 旧契约：
 # 点击门 = ``resolve_click_sound_candidates`` 的第一个候选；碰撞门 =
 # ``resolve_click_sound_pair`` 优先（duck 包 = press/ya1，解析时已同步转码成 wav，
 # winmm 直放），未命中才 ``choose_sound`` 随机。新版此前两路共用
@@ -394,7 +394,7 @@ def _fire(player, event):
 
 
 def test_duck_collision_plays_press_source(monkeypatch, tmp_path):
-    """duck 包碰撞播 pair[0]（press，已转码 wav）——旧 window.py:3533-3535。"""
+    """duck 包碰撞播 pair[0]（press，已转码 wav）。"""
     press = tmp_path / "Ya1-9f8d7c.wav"      # 解析入口返回的已是转码产物
     release = tmp_path / "Ya2-1a2b3c.wav"
     monkeypatch.setattr(click_sound, "resolve_click_sound_pair",
@@ -484,13 +484,13 @@ def test_island_light_hit_uses_static_floor(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------- shell 接线
-def test_shell_click_feedback_and_collision_listener(tmp_path, monkeypatch):
+def test_shell_click_sound_and_collision_listener(tmp_path, monkeypatch):
     import tests.test_overlay_window_capabilities as cap
 
     shell = cap._make_shell(tmp_path)
     try:
         clicks = []
-        shell.overlay.click_feedback = lambda: clicks.append(1)
+        shell._sound.on_click = clicks.append
         # 单击路由：threshold 内 press→release
         from PySide6.QtCore import QPointF, Qt
         from PySide6.QtGui import QMouseEvent
@@ -507,7 +507,7 @@ def test_shell_click_feedback_and_collision_listener(tmp_path, monkeypatch):
         shell.overlay.behavior = type("B", (), {
             "on_sprite_clicked": lambda self, s: True})()
         shell.overlay.mouseReleaseEvent(event)
-        assert clicks == [1]
+        assert clicks == [sprite], "响的是被点的那只（音量 / 音源按它的配置取）"
         # 抽干 _submit 排到下一轮事件循环的延迟播放：本用例没打桩 play_sound，
         # 漏给下一个用例会让对方的播放记录里多一声（test_overlay_per_slot_settings
         # 的 test_click_sound_uses_clicked_sprite_config 因此红过）。

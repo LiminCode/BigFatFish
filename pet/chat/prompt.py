@@ -2,7 +2,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
-from .models import ChatMessage, ChatSettings
+from .models import ChatMessage
 from ..i18n import t
 
 def load_character_manifest(root:Path,character_id:str):

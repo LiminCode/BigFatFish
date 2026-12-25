@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Phase 4.2b：overlay 拓扑的活跃宠集合 + 无锁 slot 身份分配 + 每身份几何持久化。
+"""Phase 4.2b：活跃宠集合 + 无锁 slot 身份分配 + 每身份几何持久化。
 
 设计稿：.scratch/single-overlay-window/PHASE4_DESIGN.md（D5/D6/T5）。
 
@@ -8,8 +8,7 @@
   "退出子肥鱼"只关进程、slot 配置保留；若按配置存在复活，退出的子肥鱼会在
   重启后复活，与旧语义冲突。清单是运行时状态，不进 Config schema/设置页。
 - **D6 无锁 slot 分配器**：进程内扫 ``config-slot-N.json`` + 活跃身份分配
-  最小空闲 N，替代 ``spawn_in_process_window`` 的文件锁分配（app.py:2789-2807
-  旧语义）。overlay 拓扑由 D4 进程门保证单实例，不再需要 slot 锁做跨进程互斥。
+  最小空闲 N，替代 ``spawn_in_process_window`` 的文件锁分配。由 D4 进程门保证单实例，不再需要 slot 锁做跨进程互斥。
 - **每身份几何持久化**：每只子肥鱼按各自 slot 身份把 rx/ry/facing/scale 合并
   写回 ``config-slot-N.json``（命名冻结：``agent_link.other_instances_use_agent``
   依赖 ``config-*.json`` glob，T5）。
@@ -24,23 +23,55 @@ import logging
 import math
 import os
 import re
+import time
 from pathlib import Path
 
 from .config import atomic_replace_with_retry
+from .slot_manager import backup_corrupt_config
 
 # 活跃宠清单：运行时状态文件。刻意不带 config- 前缀——既不进旧 slot 配置
 # glob（agent_link/config 迁移），也不与 runtime 标记 glob 相撞。
 ACTIVE_PETS_FILENAME = "overlay-active-pets.json"
 ACTIVE_PETS_VERSION = 1
-# slot 扫描上限（128：与前垃圾槽位分配器的 max_scan_slots 同口径）
-MAX_SCAN_SLOTS = 128
+# slot 扫描上限。身份只增不复用（退出的鱼留着配置，等召回），所以这是「一共生过多少只」的上限。
+MAX_SCAN_SLOTS = 9999
+# 读配置被别的进程占着时重试几次、每次等多久（写的一侧见 config.atomic_replace_with_retry）
+_READ_ATTEMPTS = 4
+_READ_RETRY_DELAY = 0.02
 
-_GEOMETRY_KEYS = ("rx", "ry", "facing", "scale")
 _SLOT_CONFIG_RE = re.compile(r"^config-slot-(\d+)\.json$")
 
 
 class SpawnStateError(Exception):
     """slot 身份分配失败（前 MAX_SCAN_SLOTS 个身份均被占用）。"""
+
+
+class SlotUnreadable(Exception):
+    """slot 配置文件在，但这会儿读不出来（被占用 / 没权限）。"""
+
+
+def _read_bytes(path: Path) -> bytes | None:
+    """读文件：``None`` = 不存在；被别的进程占着就稍等重试几次，还不行抛 ``OSError``。"""
+    for attempt in range(1, _READ_ATTEMPTS + 1):
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            return None
+        except OSError:
+            if attempt == _READ_ATTEMPTS:
+                raise
+            time.sleep(_READ_RETRY_DELAY)
+
+
+def _write_json(path: Path, data: dict) -> None:
+    """原子写 JSON：临时文件 + 替换（目标被占用时有界重试）。失败抛 ``OSError``。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_replace_with_retry(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 # ------------------------------------------------------------------ 活跃宠清单
@@ -74,14 +105,14 @@ def load_active_slots(config_dir: Path | str) -> list[int]:
     """
     path = active_pets_path(config_dir)
     try:
-        raw = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return []
+        raw = _read_bytes(path)
     except OSError:
         logging.warning("overlay: 活跃宠清单不可读，按只有主宠处理: %s", path)
         return []
+    if raw is None:
+        return []
     try:
-        data = json.loads(raw)
+        data = json.loads(raw.decode("utf-8-sig"))
     except ValueError:
         logging.warning("overlay: 活跃宠清单损坏，按只有主宠处理: %s", path)
         return []
@@ -103,14 +134,7 @@ def save_active_slots(config_dir: Path | str, slots) -> bool:
         "slots": normalize_slots(slots),
     }
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-        try:
-            temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2),
-                            encoding="utf-8")
-            atomic_replace_with_retry(temp, path)
-        finally:
-            temp.unlink(missing_ok=True)
+        _write_json(path, payload)
     except OSError:
         logging.warning("overlay: 写活跃宠清单失败: %s", path, exc_info=True)
         return False
@@ -156,19 +180,58 @@ def allocate_slot(config_dir: Path | str | None = None, *, active_slots=(),
     raise SpawnStateError(f"overlay: 前 {max_slots} 个 slot 身份均已被占用")
 
 
+def _read_slot_file(config_dir: Path | str, slot_id: int) -> dict | None:
+    """读 slot 配置：``None`` = 文件不存在；内容损坏 → 空 dict；文件在但读不出来 → ``SlotUnreadable``。"""
+    path = slot_config_path(config_dir, slot_id)
+    try:
+        raw = _read_bytes(path)
+    except OSError as exc:
+        raise SlotUnreadable(str(path)) from exc
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except ValueError:              # 不是 UTF-8 / 不是 JSON
+        data = None
+    if isinstance(data, dict):
+        return data
+    logging.warning("overlay: slot 配置损坏，按未记录处理: %s", path)
+    return {}
+
+
 def _load_slot_config(config_dir: Path | str, slot_id: int) -> dict:
-    """读 slot 配置原始 dict；缺失/损坏/非对象 → 空 dict（不落盘、不报错）。"""
+    """读 slot 配置原始 dict；缺失 / 损坏 / 读不出来 → 空 dict（只给读的一侧用，不落盘）。"""
     try:
-        raw = slot_config_path(config_dir, slot_id).read_text(encoding="utf-8")
-    except OSError:
-        return {}
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        logging.warning("overlay: slot 配置损坏，几何按未记录处理: %s",
+        return _read_slot_file(config_dir, slot_id) or {}
+    except SlotUnreadable:
+        logging.warning("overlay: slot 配置暂时读不出来，按未记录处理: %s",
                         slot_config_path(config_dir, slot_id))
         return {}
-    return data if isinstance(data, dict) else {}
+
+
+def _update_slot_config(config_dir: Path | str, slot_id: int, change) -> bool:
+    """读出 → ``change(data)`` 就地改 → 原子写回，别的键原样保留。返回是否落盘成功。
+
+    读不出来就不写：这时手里只有要改的那几个键，写回去等于把这只鱼的其它设置全删了。
+    内容损坏则先留一份 ``.corrupt-*`` 副本再写。
+    """
+    path = slot_config_path(config_dir, slot_id)
+    try:
+        data = _read_slot_file(config_dir, slot_id)
+    except SlotUnreadable:
+        logging.warning("overlay: slot 配置读不出来，这次不写（原文件保持不动）: %s", path)
+        return False
+    if data == {}:
+        backup_corrupt_config(path)
+    data = data or {}
+    data.setdefault("version", 4)
+    change(data)
+    try:
+        _write_json(path, data)
+    except OSError:
+        logging.warning("overlay: 写 slot 配置失败: %s", path, exc_info=True)
+        return False
+    return True
 
 
 def _finite(value):
@@ -218,8 +281,7 @@ def read_slot_config(config_dir: Path | str, slot_id: int) -> dict | None:
     """读 slot 身份配置的原始 dict（**通用只读读点**，B7b 的 per-slot 取源入口）。
 
     旧实现（base-2786c15）：每只肥鱼是独立进程、各读自己的
-    ``config-slot-N.json``（``Config(instance_id="slot-N")`` + ``window.py``
-    逐键读 ``self.cfg``）。单进程壳只有一份主配置，per-slot 取源必须从这份文件
+    ``config-slot-N.json``。单进程壳只有一份主配置，per-slot 取源必须从这份文件
     读回来——本函数就是那条"读点"，语义与 ``Config`` 的加载口径对齐：
 
     - 文件缺失 / 不可读 → ``None``：旧启动语义是"按主配置落种"，调用方据此
@@ -232,10 +294,12 @@ def read_slot_config(config_dir: Path | str, slot_id: int) -> dict | None:
 
     纯读、无副作用；调用方负责缓存（配置同步边界读一次，不逐帧读）。
     """
-    if not slot_config_exists(config_dir, slot_id):
+    try:
+        return _read_slot_file(config_dir, slot_id)
+    except SlotUnreadable:
+        logging.warning("overlay: slot 配置暂时读不出来，先按主配置: %s",
+                        slot_config_path(config_dir, slot_id))
         return None
-    data = _load_slot_config(config_dir, slot_id)
-    return data if isinstance(data, dict) else {}
 
 
 def write_slot_setting(config_dir: Path | str, slot_id: int, key: str, value,
@@ -244,8 +308,7 @@ def write_slot_setting(config_dir: Path | str, slot_id: int, key: str, value,
 
     B7b：子肥鱼右键菜单/切角色的设置曾经只改运行态（写主配置会污染主宠），
     按旧契约它们本该落到**这只子肥鱼自己的** ``config-slot-N.json``——旧架构
-    里"右键改大小"就是这个语义（``window.py:998-1001``：写本窗 cfg + 置位
-    ``user_customized``）。
+    里"右键改大小"就是这个语义。
 
     ``user_customized=True``（用户主动设置）时一并置位该旗标，与旧契约一致：
     ``seed_slot_config_from_main`` 对已自定义的 slot 一个键都不碰（下次生成
@@ -255,26 +318,13 @@ def write_slot_setting(config_dir: Path | str, slot_id: int, key: str, value,
     name = str(key or "").strip()
     if not name:
         return False
-    path = slot_config_path(config_dir, slot_id)
-    data = _load_slot_config(config_dir, slot_id)
-    data.setdefault("version", 4)
-    data[name] = value
-    if user_customized is not None:
-        data["user_customized"] = bool(user_customized)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-        try:
-            temp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
-                            encoding="utf-8")
-            atomic_replace_with_retry(temp, path)
-        finally:
-            temp.unlink(missing_ok=True)
-    except OSError:
-        logging.warning("overlay: 写 slot 设置键失败: %s (%s)", path, name,
-                        exc_info=True)
-        return False
-    return True
+
+    def _change(data: dict) -> None:
+        data[name] = value
+        if user_customized is not None:
+            data["user_customized"] = bool(user_customized)
+
+    return _update_slot_config(config_dir, slot_id, _change)
 
 
 def read_slot_collision_enabled(config_dir: Path | str, slot_id: int, *,
@@ -284,8 +334,7 @@ def read_slot_collision_enabled(config_dir: Path | str, slot_id: int, *,
 
     旧实现（base-2786c15）：子宠进程按 ``--instance slot-N`` 起自己的 ``Config``
     （``config.py:683-689``：该 slot 文件不存在 → 先按主配置落种；存在 → 一个键
-    都不碰），运行期读的也是**自己的** ``config-slot-N.json``（``window.py:3929``
-    ``bool(self.cfg.get('collision_enabled', True))``）。本函数把这条语义收敛成
+    都不碰），运行期读的也是**自己的** ``config-slot-N.json``。本函数把这条语义收敛成
     一个只读"读点"：
 
     - 文件存在 + 键合法（``config._bool_or_default`` 口径，字符串 true/false 也认）
@@ -318,25 +367,13 @@ def write_slot_geometry(config_dir: Path | str, slot_id: int, geometry) -> bool:
     clean = _clean_geometry(geometry)
     if not clean:
         return False
-    path = slot_config_path(config_dir, slot_id)
-    data = _load_slot_config(config_dir, slot_id)
-    data.setdefault("version", 4)
-    data.update(clean)
-    if "screen_name" in geometry and "screen_name" not in clean:
-        data.pop("screen_name", None)  # 回到主屏：清掉上次记的副屏
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-        try:
-            temp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
-                            encoding="utf-8")
-            atomic_replace_with_retry(temp, path)
-        finally:
-            temp.unlink(missing_ok=True)
-    except OSError:
-        logging.warning("overlay: 写 slot 几何失败: %s", path, exc_info=True)
-        return False
-    return True
+
+    def _change(data: dict) -> None:
+        data.update(clean)
+        if "screen_name" in geometry and "screen_name" not in clean:
+            data.pop("screen_name", None)  # 回到主屏：清掉上次记的副屏
+
+    return _update_slot_config(config_dir, slot_id, _change)
 
 
 # ---------------------------------------------------------------- 生成落点

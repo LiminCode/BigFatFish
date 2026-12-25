@@ -1,9 +1,7 @@
 # -*- coding: utf-8 -*-
 """动画间隔（``animation_gap_seconds``）sprite 侧接线回归（DS 审查 M5d）。
 
-旧架构落点：``window.py:2561-2576``（动作/移动播完 → 进入 gap，先播一段
-待机/转向氛围步并起 ``animation_gap_seconds`` 定时器；gap 内待机步播完继续
-播 gap 步；定时器到点后才回掷骰链）。overlay 侧此前零消费（死开关）。
+动作/移动播完 → 进入 gap，先播一段待机/转向氛围步；gap 内播完继续播；定时器到点后才回掷骰链。
 
 落点：``sprite_behavior.BehaviorController`` 的动画收口/掷骰链，gap 秒数由
 壳 ``_sync_sprite_settings`` 注入（config 热改即生效，改 0 立即取消在跑的 gap）。
@@ -52,7 +50,7 @@ def test_animation_gap_plays_idle_step_after_act():
     c.tick([sprite], IDLE_DURATION + 0.1)
 
     state = c._states[sprite]
-    # gap 氛围步 = 待机或转向（旧机 _play_animation_gap_step 池 = idles+turns）
+    # gap 氛围步 = 待机或转向
     assert c.state_of(sprite) in (STATE_IDLE, STATE_TURN)
     assert state.gap_remaining == 0.5
     assert state.anim in ("idle1", "turn1")
@@ -93,7 +91,7 @@ def test_animation_gap_disabled_keeps_roll_chain():
 
 
 def test_animation_gap_applies_after_move():
-    """移动播完同样进 gap（旧机 name in moves 分支），不是直接回待机链。"""
+    """移动播完同样进 gap，不是直接回待机链。"""
     lib = _make_library()
     sprite = _make_sprite(lib, facing="right")
     c = BehaviorController(BOUNDS, rng=ScriptedRng())
@@ -108,7 +106,7 @@ def test_animation_gap_applies_after_move():
 def test_gap_turn_step_never_flips_facing_by_random_roll():
     """gap 掷中转向素材但无需纠正（中线滞回带内）→ 降级待机，朝向不变。
 
-    旧机 gap 步走 ``_play_roll``（window.py:2699-2707 + :2743-2763），注释明言
+    旧机 gap 步走 ``_play_roll``，注释明言
     「朝向绝不由随机数翻转」：掷中转向但无需纠正 → 降级待机。旧实现的
     ``_play_animation_gap_step`` 直接 ``_enter_turn`` 绕过了这道闸门，
     turn 播完还会无条件翻 facing ⇒ 背对屏内方向随机转身。
@@ -145,7 +143,7 @@ def test_gap_turn_step_still_corrects_facing_when_off_centre():
 
 
 def test_animation_gap_cancelled_by_click_and_by_zero_config():
-    """点击打断 / 配置改 0：在跑的 gap 立即作废（window.py:_cancel_animation_gap）。"""
+    """点击打断 / 配置改 0：在跑的 gap 立即作废。"""
     lib = _make_library()
     sprite = _make_sprite(lib)
     c = BehaviorController(BOUNDS, rng=ScriptedRng())

@@ -312,10 +312,6 @@ def parse_array(text: str) -> tuple[list | None, int]:
     return data, dropped
 
 
-def _json_array(text: str):
-    return parse_array(text)[0]
-
-
 def parse_proposals(text: str, *, projects: Iterable[str] = (), run_at: str = "",
                     side: str = md.SIDE_PERSONAL) -> list[Proposal]:
     """解析模型输出；不合法的项丢掉。``projects`` 是本次候选涉及的 cwd：模型写的项目名对回完整路径。"""

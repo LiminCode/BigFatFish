@@ -5,17 +5,16 @@
 而是 overlay 内按 z-order 合成的 sprite；移动 = 改 pos + 上报脏矩形，
 不再经过 WM/DWM 的窗口移动路径。
 
-镜像与帧缓存语义与 pet/window.py 一致（facing=='right' 且 clip 不在
-library.no_mirror 时镜像；帧签名不变则复用已缩放的 QPixmap），但代码
-独立——本模块不 import window.py，避免与旧窗口路径耦合。
+镜像与帧缓存（facing=='right' 且 clip 不在
+library.no_mirror 时镜像；帧签名不变则复用已缩放的 QPixmap）。
 
 Phase 4.1a 硬化（PHASE4_DESIGN.md D2/D3）：
 - D2 DPR 归一化：pos/rect/命中全部留在 overlay 局部逻辑坐标系；
   只有渲染像素随 DPR——pixmap 按 CANVAS*scale*dpr 物理像素生成并
-  setDevicePixelRatio(dpr)（参照 window.py:2129-2150 旧路径）。
+  setDevicePixelRatio(dpr)。
 - D3 位置出口收口：set_pos 是唯一位置写入口，按 manifest body_box
   钳制（身体框必须完整落在 bounds 内，画布透明边允许越界贴屏），
-  对齐 window_placement.py:35-53 "让角色形象真正碰到边缘"的语义。
+  让角色形象真正碰到边缘。
 """
 
 from __future__ import annotations
@@ -41,7 +40,7 @@ INTERACTION_NORMAL = "normal"
 INTERACTION_DRAG = "drag"
 INTERACTION_THROWN = "thrown"
 
-# Q 弹挤压时长（口径源 window.py:665 _squash_duration_ms）
+# Q 弹挤压时长
 SQUASH_DURATION_MS = 220
 
 
@@ -147,7 +146,7 @@ class PetSprite(QObject):
         # `_sync_sprite_settings` 按设置写入，bind_clip 起播时推给新 clip。
         # 归一/夹取（0=关、[2,120]）在 webm_clip.set_recycle_minutes，不在此重复。
         self.ffmpeg_recycle_minutes = 10
-        # Q 弹挤压（点击/碰撞反馈，window.py _squash_geometry 语义）：
+        # Q 弹挤压：
         # None = 未激活；否则 0..1 进度，advance 按 220ms 推进
         self._squash_progress: float | None = None
         # 拖动物理开关（菜单「拖动物理」）：False 时松手原地放下（不抛掷）
@@ -275,9 +274,7 @@ class PetSprite(QObject):
 
         scale / dpr 任一变化都必须走这里：签名残留会让快路径跳过重建、
         旧成品继续显示（125%/150% 下变糊）；命中图残留更糟——它是物理
-        像素图，新 dpr 索引旧图会越界/错位误判穿透。语义对齐旧路径
-        window.py:2129-2150（_refresh_frame_for_screen_dpr 强制 _rebuild_frame
-        + update）：这里同步重建，首帧未就绪时 _rebuild_pixmap 保持旧成品
+        像素图，新 dpr 索引旧图会越界/错位误判穿透。这里同步重建，首帧未就绪时 _rebuild_pixmap 保持旧成品
         不破坏显示（失败不记账，见 _rebuild_pixmap 的签名写入时机）。
         """
         self._frame_sig = None
@@ -346,8 +343,7 @@ class PetSprite(QObject):
 
         只影响渲染像素：pixmap 物理尺寸与命中图随 dpr 立即重建（旧成品与
         旧命中图绝不留在缓存里），并报脏要求重绘——屏 DPR 变化时宠物静止
-        也要立刻换清晰成品，不等下一个 tick/重绘（旧路径
-        window.py:2137-2142 同语义：_rebuild_frame + update）。rect/pos/
+        也要立刻换清晰成品，不等下一个 tick/重绘。rect/pos/
         velocity 等逻辑几何不变。
         """
         dpr = float(dpr)
@@ -378,7 +374,7 @@ class PetSprite(QObject):
     def _body_local_rect(self) -> QRect:
         """稳定身体框（sprite 局部逻辑坐标，body_box×scale）。
 
-        与 window_placement.stable_body_local_rect 同一取数口径：角色
+        角色
         manifest 的 body_box（源像素、已镜像对称化）× scale；未声明的角色包
         回退全画布（语义等同"画布即身体"，钳制退化为整矩形钳制）。sprite 无
         捕获头区/落地绘制偏移（帧即画布对齐左上角），故不加旧路径的
@@ -403,8 +399,7 @@ class PetSprite(QObject):
         """把 value 钳到使 [value+off, value+off+span] 完整落在 [lo, hi] 内。
 
         hi 为连续右/下界（不含端点语义，对齐 QRectF 的 left+width）。可用区
-        比身体还窄/矮时上界 < 下界，钳到下界（同 window_placement.clamp_span
-        的小屏兜底模式）。
+        比身体还窄/矮时上界 < 下界，钳到下界。
         """
         lower = lo - off
         upper = hi - off - span
@@ -509,8 +504,7 @@ class PetSprite(QObject):
     def probe_active(self) -> bool:
         """是否处于探头姿态（曝光 < 1）。
 
-        行为控制器据此跳过贴边钳制与游荡（探头会话期间只允许待机/转向，
-        旧机 _effects_probe_active 闸门的 sprite 版）。
+        行为控制器据此跳过贴边钳制与游荡。
         """
         return self._probe_exposure < 1.0
 
@@ -520,7 +514,7 @@ class PetSprite(QObject):
         正常移动时身体被钳在工作区内（角色不会被拖丢）；探头要「藏一半
         出屏」，所以左右各放宽一个完整身体宽。**必须减去 body.x()**：身体框
         在画布里本就右偏（body_box 局部 x>0），不减掉这一项时左向几乎不放宽，
-        那不是「藏半边」而是把身体钉在边缘（旧机注释同款坑）。
+        那不是「藏半边」而是把身体钉在边缘。
 
         未处于探头姿态（曝光 = 1）或未挂 bounds 的 sprite 返回 None——调用方
         据此判断"当前是否用了放宽域"。
@@ -581,8 +575,7 @@ class PetSprite(QObject):
     def clear_probe_pose(self) -> None:
         """清探头姿态并恢复常规钳制（身体被钳回 bounds 内）。
 
-        会话取消（拖拽/碰撞/抛掷/功能关闭）的收口：旧机的窗口 x 恢复值在
-        sprite 世界就是「清姿态 + 常规钳制」——set_pos 会把身体钳回边缘，
+        会话取消（拖拽/碰撞/抛掷/功能关闭）的收口：清姿态 + 常规钳制——set_pos 会把身体钳回边缘，
         与进入探头前的位置一致。未处于探头姿态时是 no-op（幂等）。
         """
         if not self.probe_active and abs(self._probe_angle) < 1e-6:
@@ -708,7 +701,7 @@ class PetSprite(QObject):
         返回 clip.start() 是否被接受（``False`` = 拒绝；返 None 的播放器
         ——如 GifClip.start——按接受处理，见 F6 的语义）。调用方可据此放弃
         依赖该动画的状态（移动计划等），绝不把「动画状态已切换」与「动画
-        真的在播」当成同一件事（旧机 B7 审查 P1-1 同款契约）。
+        真的在播」当成同一件事。
 
         clip 的 frameChanged/finished 本来就 emit 在 GUI 线程，且 sprite 由
         overlay 持有（同线程），直接连接即可，无需 queued。
@@ -736,9 +729,8 @@ class PetSprite(QObject):
         setter = getattr(clip, "set_playback_speed", None)
         if callable(setter):
             setter(self.playback_speed)
-        # 圈边界回收阈值同点推送（旧 window.py `_switch` 的同位置推送，
-        # `:1558`）：纯写一个标量，不 start/spawn/重启；缺该方法的 clip
-        # （Gif/测量桩）按旧 `_push_recycle` 的 hasattr 门跳过。
+        # 圈边界回收阈值同点推送：纯写一个标量，不 start/spawn/重启；缺该方法的 clip
+        # （Gif/测量桩）跳过。
         recycle = getattr(clip, "set_recycle_minutes", None)
         if callable(recycle):
             recycle(self.ffmpeg_recycle_minutes)
@@ -782,12 +774,12 @@ class PetSprite(QObject):
     def restart_clip(self) -> bool:
         """原地续播当前 clip（圈末 re-arm，F2）；返回是否被接受。
 
-        走旧机 ``_restart_current_clip`` 的序列（window.py:1809-1828）：先
+        先
         ``jumpToFrame(0)`` 再 ``start()``——WebMClip 的软停续圈前提
         ``_soft_parked`` 只在 ``stop()`` 里置位（webm_clip.py:1594-1627），
         而 ``jumpToFrame`` 内部会走 ``stop()``（webm_clip.py:1756-1757）；
         只调 ``start()`` 会落 fresh start：换代、退役 reader、每圈新起一个
-        ffmpeg（实跑实证：gen 1->2 retired=1，旧机序列 gen 1->1 retired=0）。
+        ffmpeg。
         帧序列 clip 的 ``jumpToFrame(0)`` 是同步取首帧，同样有益。
 
         同时作废帧签名（M2）：``start`` 把帧号归 0 但 frameseq 的 start 不清
@@ -795,7 +787,7 @@ class PetSprite(QObject):
         记下签名，真帧 0 到货时被快路径吞掉——每圈首帧缺一帧（实跑实证：
         rebuild=False 且 awaiting=-1）。
 
-        ``False`` = 起播被拒，调用方按各自场景降级（旧机同契约）。
+        ``False`` = 起播被拒，调用方按各自场景降级。
         """
         clip = self._clip
         if clip is None:
@@ -840,8 +832,7 @@ class PetSprite(QObject):
     def set_flight_anim_speed(self, factor: float) -> None:
         """飞行期动画倍率：当前 clip 速率 = 用户播放速率 × factor。
 
-        由 sprite_physics 每 tick 按当拍速度调用（倍率本身是纯函数
-        physics.flight_anim_speed，见 window.py:4328-4340）。速率变化小于
+        由 sprite_physics 每 tick 按当拍速度调用。速率变化小于
         0.05 时跳过写入——省一次跨模块调用；**帧表节拍的保护不在这里**：真正
         "同值不写、真变速顺延到下次 timeout 落地"的判据按取整后的 interval 在
         clip 内部（``WebMClip._apply_interval`` / ``FrameSeqClip._apply_interval``）
@@ -924,7 +915,7 @@ class PetSprite(QObject):
 
     # ---------------------------------------------------------------- 帧缓存与绘制
     def _mirror_frame(self) -> bool:
-        """朝右且 clip 未登记 no_mirror（含文字素材）时镜像——同 window.py:2096。"""
+        """朝右且 clip 未登记 no_mirror（含文字素材）时镜像。"""
         if self.facing != "right":
             return False
         no_mirror = getattr(self.library, "no_mirror", frozenset())
@@ -948,8 +939,7 @@ class PetSprite(QObject):
         """按签名缓存重建当前帧：返回是否真正重建（False = 快路径复用）。
 
         签名 = (clip 身份, 源帧号, 镜像, 缩放, DPR)；任一变化才走
-        取帧→镜像→预乘→Smooth 缩放 整条链（每步先判恒等，见下）。转换顺序与
-        window.py 一致：先转 ARGB32_Premultiplied 再缩放，避免直通 alpha 缩放
+        取帧→镜像→预乘→Smooth 缩放 整条链（每步先判恒等，见下）。转换顺序：先转 ARGB32_Premultiplied 再缩放，避免直通 alpha 缩放
         产生暗边；缩放后的预乘图同时充任命中测试的 alpha 源（预乘不动 alpha
         字节）。镜像见 :meth:`_mirror_image`（Qt 6.9+ 用 ``flipped(Horizontal)``，
         更早的版本回退 ``mirrored(True, False)``，轴向相同：左右镜像）。
@@ -997,14 +987,13 @@ class PetSprite(QObject):
         return True
 
     def squash(self) -> None:
-        """启动 Q 弹挤压（点击/真碰撞反馈，window.py _start_squash 语义）。"""
+        """启动 Q 弹挤压。"""
         self._squash_progress = 0.0
         rect = self.paint_bounds()
         self._notify_dirty(rect, rect)
 
     def _squashed_rect(self) -> QRect:
-        """Q 弹帧的目标矩形（window.py:198 _squash_geometry 同式：
-        pulse=sin(π·progress)，sy=1-0.15·pulse，sx=1+0.10·pulse，底中锚定）。"""
+        """Q 弹帧的目标矩形（pulse=sin(π·progress)，sy=1-0.15·pulse，sx=1+0.10·pulse，底中锚定）。"""
         r = self.rect()
         progress = max(0.0, min(1.0, float(self._squash_progress or 0.0)))
         pulse = math.sin(math.pi * progress)
@@ -1239,7 +1228,7 @@ class PetSprite(QObject):
         # set_throw_rotation）：抛掷角为 0 时与改造前路径同成本。
         throw = self._throw_angle
         if abs(throw) >= 1e-6:
-            # 抛掷角参与命中逆变换（旧机 _effects_untransform 同口径：画在哪 =
+            # 抛掷角参与命中逆变换（画在哪 =
             # 能点到哪）。绘制外层是抛掷旋转、内层是探头旋转且同中心，逆变换
             # 必须先撤外层（本步），再由下面的既有分支撤探头角——同轴逆旋转
             # 叠加，与「逆旋转 (探头角 + 抛掷角)」等价。
@@ -1272,7 +1261,7 @@ class PetSprite(QObject):
     def on_press(self, pos: QPointF) -> None:
         """按下：记录 grab 偏移、velocity 归零、开始轨迹采样——**只是点击候选**。
 
-        旧机语义（window.py:3169-3171）：位移过 ``catalog.DRAG_THRESHOLD`` 才
+        位移过 ``catalog.DRAG_THRESHOLD`` 才
         算真拖拽，按下瞬间不置拖拽态（不挪窗、不切悬空动画、探头会话不取消、
         碰撞世界不当无限质量）。拖拽态的升级入口是 ``begin_drag``（由 overlay
         在过阈值时调用）。轨迹样本（时间戳 + 光标位置）是松手时
@@ -1287,7 +1276,7 @@ class PetSprite(QObject):
 
         碰撞无限质量（``_is_dragging``）、探头「drag_away」取消、拖拽悬空
         动画全部以这一刻为准——按下即生效会让每次点击闪悬空姿态、探头
-        点击拉直失效、按住未动的宠在碰撞世界变成无限质量（旧机三者都不是）。
+        点击拉直失效、按住未动的宠在碰撞世界变成无限质量。
         """
         if self._dragging:
             return
@@ -1312,7 +1301,7 @@ class PetSprite(QObject):
         self._drag_trail = []
 
     def on_release(self, pos: QPointF) -> None:
-        """松手：落在光标处，按拖拽末段轨迹决定去向（语义对齐 window.py:3352-3366）。
+        """松手：落在光标处，按拖拽末段轨迹决定去向。
 
         估算初速 >= DEAD_ZONE_SPEED → 置 "thrown" 并写初速（
         estimate_release_velocity 内部已过 soft_clamp_speed 软膝），
@@ -1330,7 +1319,7 @@ class PetSprite(QObject):
             self._drag_trail, self._clock(), cap=self.throw_speed_cap)
         self._drag_trail = []
         if not self.drag_physics:
-            rvx, rvy = 0.0, 0.0  # 拖动物理关：原地放下（window.py 同语义）
+            rvx, rvy = 0.0, 0.0  # 拖动物理关：原地放下
         if math.hypot(rvx, rvy) < physics_mod.DEAD_ZONE_SPEED:
             self.velocity = QPointF(0, 0)
             self.interaction_state = INTERACTION_NORMAL

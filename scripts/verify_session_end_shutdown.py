@@ -13,14 +13,13 @@
 做法：
 1. 定位肥鱼顶层窗口（进程可执行名/窗口标题匹配）；
 2. 记录当前 ffmpeg 子进程集合与日志文件大小；
-3. ``PostMessageW(hwnd, WM_QUERYENDSESSION|WM_ENDSESSION, 0, 0)``
+3. ``PostMessageW(hwnd, WM_QUERYENDSESSION|WM_ENDSESSION, wParam, 0)``（``WM_ENDSESSION`` 的 ``wParam=0`` 是「关机取消」，所以给 1）
    —— 与系统关机时投递的消息同号同形（不 veto 关机语义，只是观测点触发）；
 4. 等待若干秒后核对：
-   - 日志出现「收到会话结束通知」与「会话结束：已停止全部 ffmpeg reader」；
-   - 期间**没有新的** ffmpeg 子进程出现（这是 issue #111 的核心断言）。
+   - 日志出现「收到会话结束通知」；
+   - 期间**没有新的** ffmpeg 子进程出现（这是 issue #111 的核心断言）；
+5. 再发一条「关机取消」（``WM_ENDSESSION``，``wParam=0``），核对日志出现「关机 / 注销被取消：恢复动画」，肥鱼接着动。
 
-注意：本脚本只对**已修复**的构建有意义；在修复前的构建上，第 4 步前一条
-必然失败（进程对会话结束零感知，日志里不会出现那两行）。
 """
 from __future__ import annotations
 
@@ -37,8 +36,8 @@ WM_QUERYENDSESSION = 0x0011
 WM_ENDSESSION = 0x0016
 MESSAGES = {"query_end_session": WM_QUERYENDSESSION, "end_session": WM_ENDSESSION}
 
-WINDOW_TITLE_HINTS = ("dsh-pet", "dsd-pet", "肥鱼", "宠物", "pet")
-PROCESS_NAME_HINTS = ("dsh-pet",)
+WINDOW_TITLE_HINTS = ("肥鱼", "宠物", "pet")
+PROCESS_NAME_HINTS = ("bigfish",)      # run.bat 起的是 BigFish.exe（tools/make_launcher.py）
 
 
 def _require_windows() -> None:
@@ -50,7 +49,7 @@ def _pet_windows(only_exe: str = "") -> list:
     """枚举顶层窗口，返回候选肥鱼窗口 [(hwnd, title, pid, exe)]。
 
     匹配分两档，避免误伤同类程序（本机可能装着别的肥鱼应用，实测就踩过）：
-    1. 进程可执行名命中 ``dsh-pet*``（本变体产物名，最可靠）；
+    1. 进程可执行名命中 ``BigFish*``（最可靠）；
     2. 否则退到标题提示词——此时脚本**不自动使用**，必须由 ``--hwnd`` 明确指定。
     """
     user32 = ctypes.windll.user32
@@ -113,7 +112,7 @@ def _ffmpeg_pids() -> set:
 
 def _pet_log_dir() -> Path:
     base = os.environ.get("APPDATA") or str(Path.home())
-    return Path(base) / "big-fat-fish-webm-chat"
+    return Path(base) / "big-fat-fish"
 
 
 def main() -> int:
@@ -137,15 +136,15 @@ def main() -> int:
         print("候选窗口：")
         for h, title, pid, exe in candidates:
             print(f"  hwnd={h:#x} pid={pid} exe={exe!r} title={title!r}")
-        # 只在「进程名明确是 dsh-pet」时才自动选用，避免把消息投给别的肥鱼程序
+        # 只在「进程名明确是 BigFish」时才自动选用，避免把消息投给别的肥鱼程序
         confident = [c for c in candidates
                      if any(h in c[3].lower() for h in PROCESS_NAME_HINTS)]
         if not confident:
-            print("\n候选里没有进程名匹配 dsh-pet* 的窗口：请用 --hwnd 明确指定目标，")
+            print("\n候选里没有进程名匹配 BigFish* 的窗口：请用 --hwnd 明确指定目标，")
             print("避免误把会话结束消息投给其它同类程序（实测踩过）。")
             return 2
         hwnd = confident[0][0]
-        print(f"使用候选：hwnd={hwnd:#x}（进程名匹配 dsh-pet*）")
+        print(f"使用候选：hwnd={hwnd:#x}（进程名匹配 BigFish*）")
 
     log_dir = _pet_log_dir()
     logs_before = {p: p.stat().st_size for p in log_dir.glob("pet-*.log")} if log_dir.is_dir() else {}
@@ -153,7 +152,7 @@ def main() -> int:
     print(f"投递前：ffmpeg pids={sorted(ffmpeg_before)}，日志目录={log_dir}")
 
     message = MESSAGES[args.message]
-    ok = ctypes.windll.user32.PostMessageW(wintypes.HWND(hwnd), message, 0, 0)
+    ok = ctypes.windll.user32.PostMessageW(wintypes.HWND(hwnd), message, int(message == WM_ENDSESSION), 0)
     if not ok:
         print(f"PostMessageW 失败（err={ctypes.GetLastError()}）：句柄可能已失效")
         return 3
@@ -165,6 +164,9 @@ def main() -> int:
         seen_new_ffmpeg |= (_ffmpeg_pids() - ffmpeg_before)
         time.sleep(0.5)
 
+    ctypes.windll.user32.PostMessageW(wintypes.HWND(hwnd), WM_ENDSESSION, 0, 0)     # 关机取消：让它活过来
+    time.sleep(1.5)
+
     new_lines: list = []
     for path, size in logs_before.items():
         try:
@@ -175,20 +177,19 @@ def main() -> int:
             pass
 
     armed = any("收到会话结束通知" in line for line in new_lines)
-    froze = any("会话结束" in line and "ffmpeg reader" in line for line in new_lines)
+    resumed = any("关机 / 注销被取消" in line for line in new_lines)
 
     print("\n=== 结果 ===")
     print(f"日志「收到会话结束通知」      : {'OK' if armed else 'MISSING'}")
-    print(f"日志「已停止全部 ffmpeg reader」: {'OK' if froze else 'MISSING'}")
+    print(f"日志「关机 / 注销被取消」      : {'OK' if resumed else 'MISSING'}")
     print(f"投递后新出现的 ffmpeg 进程   : {sorted(seen_new_ffmpeg) or '（无，符合预期）'}")
     if new_lines:
         print("新增日志：")
         for line in new_lines[-10:]:
             print(f"  {line}")
 
-    passed = armed and not seen_new_ffmpeg
-    print(f"\n判定：{'PASS' if passed else 'FAIL'}"
-          f"{'（冻结日志行缺失，可能是日志目录/变体名不同）' if not froze else ''}")
+    passed = armed and resumed and not seen_new_ffmpeg
+    print(f"\n判定：{'PASS' if passed else 'FAIL'}")
     return 0 if passed else 1
 
 

@@ -104,7 +104,7 @@ def test_chat_window_sends_about_user_with_the_persona(tmp_path, no_keyring):
     config = Config(base=tmp_path)
     settings = config.chat_settings()
     settings.about_user = ABOUT
-    config.set_chat_settings(settings)
+    config.data["chat"] = settings.to_dict(include_secrets=True)
     window = ChatWindow(config, "shenshen")
     try:
         window.service = _RecordingService()

@@ -267,29 +267,6 @@ def test_library_stop_all_clips_survives_single_clip_failure():
     assert clips["c"].stops == 1
 
 
-def test_library_warm_predicted_refused_when_session_ending(monkeypatch):
-    """预测式预热（每几秒一次的短命 ffmpeg）在会话结束后必须停手。"""
-    from pet import catalog
-    from pet.library import MovieLibrary
-
-    asset_dir = catalog.resolve_character_video_dir("shenshen")
-    if not asset_dir.is_dir():
-        pytest.skip(f"角色素材目录不存在: {asset_dir}")
-
-    lib = MovieLibrary(character_id="shenshen", asset_dir=asset_dir)
-    try:
-        monkeypatch.setattr(lib, "_prewarm_enabled", True)
-        warmed: list = []
-        monkeypatch.setattr(lib, "movie", lambda name: warmed.append(name))
-        webm_clip_mod.set_session_ending(True)
-
-        lib.warm_predicted("随便一个动作")
-
-        assert warmed == [], "会话结束后不得创建 clip / 起预热线程"
-    finally:
-        lib.shutdown()
-
-
 # ---------------------------------------------------------------------------
 # 3) Windows 会话结束探测（原生消息层，真实 MSG 缓冲区）
 # ---------------------------------------------------------------------------
@@ -298,7 +275,6 @@ class _FakeApp(QObject):
     """带 Qt 会话信号的假 app：只暴露探测器真正使用的接口。"""
 
     commitDataRequest = Signal()
-    aboutToQuit = Signal()
 
 
 @pytest.fixture
@@ -308,7 +284,7 @@ def fake_app():
     obj.deleteLater()
 
 
-def _msg_pointer(message: int):
+def _msg_pointer(message: int, wparam: int = 1):
     """构造真实 Windows MSG 结构并返回 (地址, 结构体)。
 
     结构体由调用方保活到过滤器返回为止（否则指针悬空，测试会假绿）。
@@ -316,7 +292,7 @@ def _msg_pointer(message: int):
     msg = wintypes.MSG()
     msg.hwnd = 0
     msg.message = message
-    msg.wParam = 0
+    msg.wParam = wparam
     msg.lParam = 0
     msg.time = 0
     msg.pt.x = 0
@@ -418,23 +394,37 @@ def test_safety_net_callback_failure_does_not_disarm_the_gate(fake_app):
 
 
 def test_qt_session_signals_arm_through_real_signal_connections(fake_app):
-    """Qt 会话框架信号（commitDataRequest/aboutToQuit）是次生兜底路径，必须接通。
-
-    每条信号用独立 watcher：已置位的 watcher 天然不再响应后续信号（latch 语义），
-    复用同一实例的第二个断言只会测到 latch、测不到接线。
-    """
+    """Qt 会话框架信号 commitDataRequest 是次生兜底路径，必须接通。"""
     commit_watcher = SessionWatcher(app=fake_app, on_session_end=lambda: None,
                                     install_native_filter=False)
     commit_watcher.connect_app_signals()
     fake_app.commitDataRequest.emit()
     assert webm_clip_mod.session_ending() is True, "commitDataRequest 必须在 spawn 门前置位"
 
-    webm_clip_mod.set_session_ending(False)
-    quit_watcher = SessionWatcher(app=fake_app, on_session_end=lambda: None,
-                                  install_native_filter=False)
-    quit_watcher.connect_app_signals()
-    fake_app.aboutToQuit.emit()
-    assert webm_clip_mod.session_ending() is True, "正常退出也必须在 spawn 门前置位"
+
+def test_a_cancelled_shutdown_opens_the_gate_again(fake_app):
+    """别的程序拦下关机：WM_ENDSESSION 带 wParam=0，闸门放开、通知恢复；之后真关机照样能置位。"""
+    calls: list = []
+    watcher = SessionWatcher(app=fake_app, on_session_end=lambda: calls.append("end"),
+                             on_session_resumed=lambda: calls.append("resumed"),
+                             install_native_filter=False)
+
+    def send(message, wparam):
+        addr, keepalive = _msg_pointer(message, wparam)
+        watcher.nativeEventFilter(0, addr)
+        assert keepalive is not None
+
+    send(session_watcher_mod.WM_ENDSESSION, 0)
+    assert calls == [], "没问过就说不关了：什么都不做"
+    send(session_watcher_mod.WM_QUERYENDSESSION, 0)
+    assert webm_clip_mod.session_ending() is True
+    send(session_watcher_mod.WM_ENDSESSION, 0)
+    assert webm_clip_mod.session_ending() is False
+    assert watcher.armed is False
+    send(session_watcher_mod.WM_QUERYENDSESSION, 0)
+    send(session_watcher_mod.WM_ENDSESSION, 1)
+    assert webm_clip_mod.session_ending() is True
+    assert calls == ["end", "resumed", "end"]
 
 
 def test_arm_normalises_non_string_reason_for_logs(fake_app, caplog):
@@ -466,167 +456,6 @@ def test_install_without_qapplication_is_a_noop():
 # ---------------------------------------------------------------------------
 # 4) AppShell 编排：逐窗 match_shutdown
 # ---------------------------------------------------------------------------
-
-class _FakeWindow:
-    """窗口替身：只暴露会话结束收口的公开面（含素材库）。"""
-
-    def __init__(self, lib=None) -> None:
-        self.shutdowns = 0
-        self.lib = lib
-
-    def match_shutdown(self) -> None:
-        self.shutdowns += 1
-
-
-class _RecordingLibrary:
-    """素材库替身：记录 stop_all_clips / 预热暂停 / 供给线程取消调用次数。"""
-
-    def __init__(self, fail: bool = False) -> None:
-        self.stops = 0
-        self.pauses = 0
-        self.provision_cancels = 0
-        self._fail = fail
-
-    def stop_all_clips(self) -> None:
-        self.stops += 1
-        if self._fail:
-            raise RuntimeError("素材库半销毁")
-
-    def pause_warm(self) -> None:
-        self.pauses += 1
-
-    def cancel_frameseq_provision(self) -> None:
-        self.provision_cancels += 1
-
-
-def _shell_with_window(app, tmp_path, win):
-    """轻量 AppShell（test_feature_gating 同款 enable_chat=False）+ 主窗替身。
-
-    只替换 ``_instances[0].win``（PetInstance 内部构造不依赖），避免给
-    ``_LIVE_SHELLS`` 收口路径塞入非 PetInstance 的替身。
-    """
-    from pet.app import AppShell
-    from pet.config import Config
-
-    shell = AppShell(app, Config(tmp_path), enable_chat=False)
-    shell._instances[0].win = win
-    return shell
-
-
-def test_app_shell_on_session_end_freezes_window_and_arms_gate(app, tmp_path):
-    from pet.app import AppShell
-
-    lib = _RecordingLibrary()
-    win = _FakeWindow(lib=lib)
-    shell = _shell_with_window(app, tmp_path, win)
-    try:
-        shell._on_session_end()
-
-        assert win.shutdowns == 1, "窗口必须收口（停 reader/timer/预热）"
-        assert lib.stops == 1, "素材库里全部已建 clip 必须一并 stop（含圈末驻留的）"
-        assert webm_clip_mod.session_ending() is True, "spawn 闸门必须已置位"
-    finally:
-        AppShell._shutdown_live_for_tests()
-
-
-def test_app_shell_session_end_is_idempotent(app, tmp_path):
-    from pet.app import AppShell
-
-    lib = _RecordingLibrary()
-    win = _FakeWindow(lib=lib)
-    shell = _shell_with_window(app, tmp_path, win)
-    try:
-        shell._on_session_end()
-        shell._on_session_end()
-        assert win.shutdowns == 1, "重复会话结束信号只收口一次"
-        assert lib.stops == 1
-    finally:
-        AppShell._shutdown_live_for_tests()
-
-
-def test_app_shell_session_end_survives_window_failure(app, tmp_path):
-    """单窗收口抛异常不得阻断其余窗、素材库收口与闸门置位（关机路径尽力而为）。"""
-    from pet.app import AppShell
-
-    class _BrokenWindow(_FakeWindow):
-        def match_shutdown(self) -> None:
-            super().match_shutdown()
-            raise RuntimeError("半销毁窗口")
-
-    lib = _RecordingLibrary(fail=True)
-    win = _BrokenWindow(lib=lib)
-    shell = _shell_with_window(app, tmp_path, win)
-    try:
-        shell._on_session_end()  # 不得抛出
-
-        assert win.shutdowns == 1
-        assert lib.stops == 1
-        assert webm_clip_mod.session_ending() is True
-    finally:
-        AppShell._shutdown_live_for_tests()
-
-
-def test_app_shell_window_without_library_still_freezes(app, tmp_path):
-    """窗口/素材库缺失（半销毁、未创建）不得阻断会话结束收口。"""
-    from pet.app import AppShell
-
-    win = _FakeWindow(lib=None)
-    shell = _shell_with_window(app, tmp_path, win)
-    try:
-        shell._on_session_end()
-        assert win.shutdowns == 1
-        assert webm_clip_mod.session_ending() is True
-    finally:
-        AppShell._shutdown_live_for_tests()
-
-
-def test_app_shell_about_to_quit_cancels_frameseq_provision(app, tmp_path):
-    """退出收口（aboutToQuit）必须取消在飞的供给线程，不只暂停预热。
-
-    供给线程不是预热线程：``pause_warm`` 管不到它，而它自己派生转换 ffmpeg——
-    退出/关机窗口正是最不该再派生进程的时刻；库随窗口销毁时活线程还会被一起析构
-    （Qt fatal）。与 overlay 的 ``OverlayShell._on_about_to_quit`` 同一收口位置。
-    """
-    from pet.app import AppShell
-
-    lib = _RecordingLibrary()
-    win = _FakeWindow(lib=lib)
-    shell = _shell_with_window(app, tmp_path, win)
-    try:
-        shell._on_about_to_quit()
-
-        assert lib.pauses == 1, "原有行为：退出收口仍暂停预热"
-        assert lib.provision_cancels == 1, "退出收口必须取消在飞供给线程"
-    finally:
-        AppShell._shutdown_live_for_tests()
-
-
-def test_app_shell_start_installs_session_watcher(app, tmp_path, monkeypatch):
-    """启动路径必须安装探测器并强引用保活（否则关机窗口期无人置位闸门）。"""
-    from pet import app as app_mod
-    from pet.app import AppShell
-    from pet.config import Config
-
-    installed: list = []
-
-    def _fake_install(*, app=None, on_session_end=None):
-        installed.append((app, on_session_end))
-        return session_watcher_mod.SessionWatcher(
-            app=app, on_session_end=on_session_end, install_native_filter=False,
-        )
-
-    monkeypatch.setattr(app_mod, "install_session_watcher", _fake_install)
-    shell = AppShell(app, Config(tmp_path), enable_chat=False)
-    try:
-        shell._install_session_watcher()
-        shell._install_session_watcher()  # 幂等：不重复安装
-
-        assert len(installed) == 1, "探测器只许安装一次"
-        assert isinstance(shell._session_watcher, session_watcher_mod.SessionWatcher)
-        assert installed[0][1] == shell._on_session_end, "安全网回调必须接线到 AppShell"
-    finally:
-        AppShell._shutdown_live_for_tests()
-
 
 # ---------------------------------------------------------------------------
 # 5) 静默静态门：webm_clip 的每一处 spawn 调用点都必须在 session_ending 门内

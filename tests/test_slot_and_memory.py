@@ -17,8 +17,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -26,8 +24,6 @@ import pytest
 
 from pet.config import Config, APP_DIR_NAME
 from pet import slot_manager as sm
-from pet.chat.session_store import SessionStore
-from pet.chat.models import ChatMessage, ChatSession
 
 
 def test_field_default_factory_and_individual_memory(tmp_path):

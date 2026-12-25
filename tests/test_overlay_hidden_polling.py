@@ -185,20 +185,6 @@ def test_fullscreen_probe_timer_keeps_running_while_hidden(tmp_path):
 
 
 # ---------------------------------------------------------------- 三条隐藏路径成对
-def test_visible_overlay_gate_counts_real_widget_visibility():
-    # 计数是进程级登记：同进程先跑的用例可能残留可见 overlay，只断言本例增量
-    base = overlay_peripherals.visible_overlay_count()
-    overlay = _overlay()
-    try:
-        assert overlay_peripherals.visible_overlay_count() == base + 1
-        overlay.hide()
-        assert overlay_peripherals.visible_overlay_count() == base
-        overlay.show()
-        assert overlay_peripherals.visible_overlay_count() == base + 1
-    finally:
-        overlay.close()
-
-
 def test_tray_hide_and_screen_migration_stay_paired(tmp_path):
     """托盘隐藏 + 屏迁移重建：闸门计数与轮询表在每一步都成对。"""
     base = overlay_peripherals.visible_overlay_count()

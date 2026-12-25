@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication, QMenu
 
 from pet import claude_launchers, menu_layout
 from pet.context_menu import load_menu_template
-from pet.context_menus import build_legacy_menu, registry, shared
+from pet.context_menus import build_legacy_menu, registry
 from tests.test_menu_music_entries_removed import _LegacyHost
 from tests.test_sprite_menu_parity import _make_overlay
 from tests.test_youtube_music import _action

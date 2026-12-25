@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """跨屏：哪只 sprite 住在哪块屏上。
 
-overlay 拓扑只有一个合成窗，铺满一块屏（下称主屏；通常就是系统主屏）。所有 sprite
+只有一个合成窗，铺满一块屏（下称主屏；通常就是系统主屏）。所有 sprite
 共用它的坐标系——这张平面可以延伸到窗口矩形之外：平面上的点 = 全局逻辑坐标 −
 合成窗原点，所以别的屏幕在这张平面上各占一块矩形（屏与屏的逻辑坐标不连续，矩形
 之间可以隔着空隙）。
@@ -37,19 +37,6 @@ def screen_label(screen) -> str:
         return str(screen.name())
     except Exception:
         return ""
-
-
-def native_rect(screen) -> tuple[int, int, int, int]:
-    """屏幕在虚拟桌面里的物理像素矩形 ``(左, 上, 右, 下)``（截屏用）。
-
-    Qt 在 Windows 上保留每块屏的原生原点，只把尺寸按缩放换成逻辑值，所以
-    原点直接取、宽高乘回 DPR。
-    """
-    geo = screen.geometry()
-    dpr = float(screen.devicePixelRatio() or 1.0)
-    width = max(1, int(round(geo.width() * dpr)))
-    height = max(1, int(round(geo.height() * dpr)))
-    return geo.x(), geo.y(), geo.x() + width, geo.y() + height
 
 
 class ScreenRouter:
@@ -177,6 +164,7 @@ class ScreenRouter:
             if screen is None or not any(screen is s for s in others):
                 self._send_home(sprite)  # 屏没了，或者它现在就是主屏
                 continue
+            sprite.set_dpr(float(screen.devicePixelRatio()))
             new = self.home_bounds(screen)
             if new != old:
                 sprite.home_bounds = QRect(new)
@@ -283,7 +271,3 @@ class ScreenRouter:
             view.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, bool(on))
             if was_visible:
                 view.show()
-
-    def close(self) -> None:
-        for screen in list(self._views):
-            self._drop_view(screen)

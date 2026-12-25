@@ -29,7 +29,6 @@ from .settings_widgets import TiltButton
 from .window_theme import THEMES, resolve_dark, save_theme_preference, theme_preference, window_tokens
 
 STAGES = ("source", "extract", "store", "distill", "review", "sink")
-STAGE_PHASE = {"source": 1, "extract": 1, "store": 1, "distill": 2, "review": 2, "sink": 2}   # 第二期做完：都实装了，样式上不再区分
 #: 点格子打开什么
 STAGE_PLACE = {"source": svc.PLACE_TRANSCRIPTS, "store": svc.PLACE_CANDIDATES, "sink": svc.PLACE_GLOBAL_CLAUDE_MD}
 TILE_H = 96

@@ -7,10 +7,6 @@
 3. 损坏/未知/缺字段/陈旧指令静默跳过（返回 None + 留日志），且同样摘除——
    否则坏文件会被 3s 轮询永远重放；
 4. 指令身份：``target`` 为 slot 编号时只退那一只，裸指令 = 全部子肥鱼。
-
-拓扑门（``is_overlay_topology``）也归本模块：设置进程要按拓扑分流，但
-``pet/__main__.py --settings`` 明确禁止导入重量级模块（pet.app/overlay_shell），
-故 env 读取实现落在零 Qt 模块，``overlay_shell.is_overlay_topology`` 转发。
 """
 from __future__ import annotations
 
@@ -22,23 +18,6 @@ from pet import overlay_settings_command as cmd
 
 def _now() -> float:
     return 1_800_000_000.0
-
-
-# ---------------------------------------------------------------- 拓扑门
-def test_is_overlay_topology_env_contract(monkeypatch):
-    # T5 默认化：默认 overlay；legacy 为唯一逃生门（大小写/空白不敏感）
-    monkeypatch.delenv(cmd.ENV_TOPOLOGY, raising=False)
-    assert cmd.is_overlay_topology() is True
-    monkeypatch.setenv(cmd.ENV_TOPOLOGY, "overlay")
-    assert cmd.is_overlay_topology() is True
-    monkeypatch.setenv(cmd.ENV_TOPOLOGY, " OVERLAY ")
-    assert cmd.is_overlay_topology() is True
-    monkeypatch.setenv(cmd.ENV_TOPOLOGY, "legacy")
-    assert cmd.is_overlay_topology() is False
-    monkeypatch.setenv(cmd.ENV_TOPOLOGY, " LEGACY ")
-    assert cmd.is_overlay_topology() is False
-    monkeypatch.setenv(cmd.ENV_TOPOLOGY, "")
-    assert cmd.is_overlay_topology() is True
 
 
 def test_slot_from_instance_id():
@@ -53,14 +32,13 @@ def test_slot_from_instance_id():
 # ---------------------------------------------------------------- 写：原子
 def test_write_command_is_atomic_and_leaves_no_temp(tmp_path):
     assert cmd.write_command(
-        tmp_path, cmd.CMD_EXIT_SPAWNED_PETS, now=_now(), issuer_pid=4242) is True
+        tmp_path, cmd.CMD_EXIT_SPAWNED_PETS, now=_now()) is True
     path = cmd.command_path(tmp_path)
     assert path.is_file()
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["version"] == cmd.COMMAND_VERSION
     assert data["command"] == cmd.CMD_EXIT_SPAWNED_PETS
     assert data["issued_at"] == _now()
-    assert data["issuer_pid"] == 4242
     assert data["target"] is None
     assert list(tmp_path.glob("*.tmp")) == []          # tmp + replace，无残留
 
@@ -232,3 +210,11 @@ def test_exit_spawned_pets_takes_no_focus(tmp_path):
     assert cmd.write_command(tmp_path, cmd.CMD_EXIT_SPAWNED_PETS, focus="work_briefing", now=_now()) is False
     cmd.write_command(tmp_path, cmd.CMD_EXIT_SPAWNED_PETS, now=_now())
     assert cmd.consume_command(tmp_path, now=_now())["focus"] == ""
+
+
+def test_a_command_file_that_is_not_text_is_dropped(tmp_path):
+    """乱字节的指令文件要删掉：留着的话每 3 秒的轮询都会再抛一次。"""
+    path = cmd.command_path(tmp_path)
+    path.write_bytes(b"\xff\xfe\x00\x81")
+    assert cmd.consume_command(tmp_path) is None
+    assert not path.exists()

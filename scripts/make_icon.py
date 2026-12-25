@@ -8,7 +8,7 @@
 产物：
     assets/icon.ico          多尺寸（16/24/32/48/64/128/256）ICO
     assets/icon-preview.png  256px 预览图（便于人工确认）
-    assets/icon.icns         macOS 图标（--icns 时生成，CI 构建 macOS .app 使用）
+    assets/icon.icns         macOS 图标（--icns 时生成）
 """
 from __future__ import annotations
 

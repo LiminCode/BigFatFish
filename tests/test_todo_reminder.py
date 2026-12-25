@@ -488,23 +488,7 @@ def test_service_once_archive_persists(tmp_path):
     assert TodoStore(todo_items_path(app.config.dir)).load()[0]["enabled"] is False
 
 
-# ------------------------------------------------------------ PetApp 接线
-
-def test_petapp_creates_service_and_wires_callback(tmp_path):
-    from pet.app import AppShell
-
-    qapp = _qapp()
-    shell = AppShell(qapp, Config(tmp_path))
-    assert shell.todo_service is not None
-
-    class _Win:
-        pass
-
-    win = _Win()
-    shell.instance._wire_window(win)
-    # 回调经 _slot_wrap 包了一层（日志槽位），断言已接线且可调用即可
-    assert callable(win.on_open_todo_panel)
-
+# ------------------------------------------------------------ AppShell 接线
 
 def test_petapp_settings_finish_applies_todo_prefs(tmp_path, monkeypatch):
     import pet.app as app_mod
@@ -515,10 +499,9 @@ def test_petapp_settings_finish_applies_todo_prefs(tmp_path, monkeypatch):
     owner = PetInstance.__new__(PetInstance)
     owner.shell = AppShell.__new__(AppShell)
     owner.modern_settings_dialog = None
-    owner.win = None
+    owner.shell.instance = owner
     owner.config = Config(tmp_path)
     owner.shell.config = owner.config
-    owner.shell._apply_balance_timer = lambda: None
     owner.shell._sync_dynamic_island = lambda: None
     owner._refresh_chat_windows = lambda: None
     # 本分支 todo_service 是进程级单例，挂在 AppShell 上

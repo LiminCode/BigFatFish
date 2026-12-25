@@ -275,7 +275,10 @@ def test_shell_installs_watcher_with_suspend_callback_and_registers_hwnd(
         def unregister_session_notifications(self):
             registered.append("unregister")
 
-    def _fake_install(*, app=None, on_session_end=None, on_suspend_change=None):
+        def uninstall(self):
+            registered.append("uninstall")
+
+    def _fake_install(*, app=None, on_session_end=None, on_suspend_change=None, on_session_resumed=None):
         installed.append((app, on_session_end, on_suspend_change))
         return _Watcher()
 
@@ -296,7 +299,7 @@ def test_shell_installs_watcher_with_suspend_callback_and_registers_hwnd(
 
 
 def test_shell_quit_unregisters_session_notifications(tmp_path):
-    """退出收口必须反注册锁屏通知（与窗口句柄同生共死）。"""
+    """退出时反注册锁屏通知（跟着窗口句柄走），并摘掉原生过滤器（Qt 只存裸指针）。"""
     shell, _lib = _make_shell(tmp_path)
     calls: list = []
 
@@ -304,11 +307,14 @@ def test_shell_quit_unregisters_session_notifications(tmp_path):
         def unregister_session_notifications(self):
             calls.append("unregister")
 
+        def uninstall(self):
+            calls.append("uninstall")
+
     try:
         shell._session_watcher = _Watcher()
         shell._on_about_to_quit()
 
-        assert calls == ["unregister"]
+        assert calls == ["unregister", "uninstall"]
     finally:
         shell.overlay.close()
         shell._delete_runtime_marker()
@@ -411,7 +417,6 @@ def test_install_really_hands_the_filter_to_qapplication():
                     reason="原生过滤器安装仅在 Windows 启用（install() 的 os.name 门）")
 def test_uninstall_detaches_filter_and_is_idempotent():
     """收口时必须能摘掉原生过滤器（Qt 只存裸指针，不给它留悬垂对象）。"""
-    from PySide6.QtWidgets import QApplication
 
     application = _real_app()
     watcher = sw_mod.SessionWatcher(app=application, on_session_end=lambda: None)

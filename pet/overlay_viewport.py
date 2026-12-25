@@ -50,10 +50,6 @@ class OverlayViewport(QWidget):
         host.add_viewport(self)
 
     # ---------------------------------------------------------------- 几何
-    @property
-    def screen_ref(self):
-        """本视口所在的屏（``QWidget.screen()`` 在窗口未显示前不可信，故自持）。"""
-        return self._screen
 
     @property
     def offset(self) -> QPoint:

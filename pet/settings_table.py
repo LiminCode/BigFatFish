@@ -551,8 +551,6 @@ _AGENT_LINK_GROUPS = {
                     "sound_cooldown_seconds", "waiting_callout_enabled", "waiting_callout_seconds", "waiting_next_enabled"),
 }
 
-#: 提示音的可选值：内置的几个（``builtin:<id>``，表在 click_sound）；「自定义…」填音频文件的完整路径。
-_SOUND_EVENTS = ("start", "attention", "done", "error")
 _SOUND_CHOICES = tuple(f"builtin:{sound_id}" for sound_id, _file in BUILTIN_AGENT_SOUNDS)
 # 文案键不能带连字符（i18n 的键名规则），所以 agent-start 的文字在 settings.link_sounds.builtin.agent_start
 _SOUND_LABELS = tuple((f"builtin:{sound_id}", f"settings.link_sounds.builtin.{sound_id.replace('-', '_')}")
@@ -628,14 +626,6 @@ def _island_icons(current: Any) -> tuple:
 def _chat_backgrounds(current: Any) -> tuple:
     """对话背景此刻能选的（主题名单要 Qt，所以惰性）。"""
     return chat_background.choices(current)
-
-
-def _stream_capture_usable() -> bool:
-    """直播捕获兼容靠的是每宠独立窗口（PetWindow）的窗旗标：只有 Windows、只有 legacy 拓扑有人读这个键。
-    单窗口渲染（overlay，默认）下它没有任何消费者，重启也不生效，所以那里不画这一项。"""
-    from . import overlay_settings_command          # 惰性：只在问到这一项时才要
-
-    return sys.platform == "win32" and not overlay_settings_command.is_overlay_topology()
 
 
 #: 「整个应用叠成一摞」在三个下拉里说的不是同一句话，其余叠法的文案键就是 settings.notifications.stack_<叠法>
@@ -807,8 +797,6 @@ GROUPS: tuple[Group, ...] = (
                 hint="settings.dlg.hide_fish_automatically_while_full"),
         Setting("cursor_hidden_passthrough", "toggle", available=_on("win32"), text="settings.dlg.click_through_when_cursor_hidden",
                 hint="settings.dlg.when_windows_hides_cursor_fish"),
-        Setting("stream_capture_mode", "toggle", available=_stream_capture_usable, text="settings.dlg.stream_capture_compatibility",
-                hint="settings.pet.stream_capture_hint"),
         Setting("show_dock_icon", "toggle", available=_on("darwin"), text="settings.dlg.show_dock_icon",
                 hint="settings.dlg.show_fish_app_macos_dock"),
         Setting(gs.TRAY_ICON_KEY, "text", text="settings.tray.tray_icon", hint="settings.tray.hint"),

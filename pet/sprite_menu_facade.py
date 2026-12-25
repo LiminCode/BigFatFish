@@ -1,13 +1,12 @@
 # -*- coding: utf-8 -*-
 """SpriteMenuFacade：context_menus 建造器的 pet 形适配面（模板感知版）。
 
-context_menus 的两套建造器都以 PetWindow 的方法面为输入：
+context_menus 的两套建造器都以同一套宿主方法面为输入：
 ``legacy.build_legacy_menu``（扁平旧版布局）与 ``modern.build_modern_menu``
 （Menu Action Model：注册表 + 用户编排 + 图标/分组）。本类把这套面映射到
 OverlayShell + 被点 sprite + 行为控制器，使**两套建造器原样复用**——菜单结构
 只写一次（在 context_menus 里），新旧路径语义逐点一致，overlay 不再自带一份
-会漂移的硬编码布局（模板感知前的缺陷：无论设置里选什么模板都出 legacy 扁平
-布局，且 legacy 清单大半条目缺失）。
+会漂移的硬编码布局。
 
 模板分发与 ``pet/context_menu.py::populate_context_menu`` **同一判定**：
 ``Config.context_menu_template`` → ``normalize_template_id`` →
@@ -15,7 +14,7 @@ OverlayShell + 被点 sprite + 行为控制器，使**两套建造器原样复�
 样式 / 停留交互 / modern 外观与勾选指示）也逐条对齐，避免"设置里显示新版、
 右键出来是旧版"。
 
-路由表（legacy 窗侧面 → overlay 落点，逐项等价说明见各方法 docstring）：
+路由表：
 
     cfg/scale/change_scale/playback_speed/set_playback_speed  → 被点 sprite + 各自那份 config
     on_open_chat / on_open_chat_settings                      → PetInstance.open_chat*
@@ -23,7 +22,6 @@ OverlayShell + 被点 sprite + 行为控制器，使**两套建造器原样复�
     on_open_todo_panel / on_voice_chime_*                     → AppShell（进程级服务）
     toggle_agent_link                                         → agent_link_manager（共享 manager）
     trigger_golden_spin / rename_character                    → 壳的 sprite 等价实现（作用被点 sprite）
-    install_music_lyric / _music_lyric                        → 壳的音乐（歌词）宿主
     set_edge_probe_enabled                                    → config（探头世界每 tick 热读）
     set_context_menu_template / reopen_context_menu           → config + 菜单原位重开
 
@@ -77,7 +75,7 @@ def _first_callable(hosts, names):
 
 
 class SpriteMenuFacade:
-    """context_menus 建造器的 pet 形适配面（duck-typed，非 PetWindow 子类）。
+    """context_menus 建造器的 pet 形适配面。
 
     ``sprite`` = 本次菜单的作用对象（4.2c D13）：右键命中的是哪一只，菜单里的
     设置入口与「退出这只」就作用在哪一只。不给 = 主 sprite（兼容既有调用面）。
@@ -183,17 +181,11 @@ class SpriteMenuFacade:
         """宿主形气泡面。"""
         self._bubble(str(text), duration_ms)
 
-    @property
-    def dialog_parent(self):
-        """模态对话框父窗口（QWidget）：共享建造器里 QMessageBox 需要真父窗。"""
-        return getattr(self._shell, "overlay", None)
-
     # ---------------------------------------------------------------- 菜单图标面
     def icon_pixmap(self, size: int = 64) -> QPixmap:
         """「生小肥鱼」右侧头像：sprite 当前帧（裁白边/缩放由 icons 侧完成）。
 
-        窗口版 ``PetWindow.icon_pixmap`` 取窗口当前帧；sprite 世界的等价物就是
-        该 sprite 已渲染的帧位图（``_pixmap``），没有帧时回退到当前 clip 的
+        取该 sprite 已渲染的帧位图（``_pixmap``），没有帧时回退到当前 clip 的
         ``currentImage()``。取不到就返回空 pixmap（菜单项自动无图标，不抛）。
         """
         sprite = self.sprite
@@ -226,8 +218,7 @@ class SpriteMenuFacade:
     def animation_icon_image(self, name: str):
         """解码一个代表性帧（worker 线程安全：只碰 clip_path + 解码器）。
 
-        窗口版在 PetWindow 上缓存（128 条上限）；sprite 世界的缓存落在壳上，
-        上限与失效口径逐点一致。
+        缓存落在壳上（128 条上限）。
         """
         cache = self._icon_cache()
         cached = cache.get(name)
@@ -340,14 +331,14 @@ class SpriteMenuFacade:
 
     # ---------------------------------------------------------------- 动画/速率
     def switch_clip(self, name: str) -> None:
-        """播放指定动画（一次性，播完回掷骰链——window.py switch_clip 语义）。
+        """播放指定动画。
 
         作用对象 = 被点的那一只（旧版一窗一宠 ``self`` 的等价物）。
         """
         self._shell.behavior.play_once(self.sprite, name)
 
     def trigger_move(self, name: str) -> bool:
-        """以指定移动素材触发一次移动（window.py trigger_move 语义）。"""
+        """以指定移动素材触发一次移动。"""
         return self._shell.behavior.play_move_once(self.sprite, name)
 
     def set_playback_speed(self, value: float) -> None:
@@ -363,7 +354,7 @@ class SpriteMenuFacade:
     def change_scale(self, scale: float) -> None:
         self.sprite.scale = float(scale)
         self._persist_sprite_setting("scale", float(scale))
-        # 可见气泡随新缩放重排（旧 window.py:1000-1004 bubble.reflow）
+        # 可见气泡随新缩放重排
         hook = getattr(self._shell, "on_sprite_scale_changed", None)
         if callable(hook):
             hook(self.sprite)
@@ -433,9 +424,7 @@ class SpriteMenuFacade:
         self._shell.switch_character(str(character_id), self.sprite)
 
     def rename_character(self) -> None:
-        """「重命名当前角色…」：window.py ``rename_character`` 的 sprite 等价物。
-
-        只差父窗口（overlay 窗代替 PetWindow 作模态父），配置读写与气泡逐点一致。
+        """「重命名当前角色…」。
         """
         cid = str(self.cfg.get("character", catalog.DEFAULT_CHARACTER))
         current = self.cfg.character_display_name(cid)
@@ -477,12 +466,6 @@ class SpriteMenuFacade:
         """场上有没有小肥鱼（手动生的 / 会话小鱼）：没有时「护驾」置灰。"""
         return bool(getattr(self._shell, "_spawned", None))
 
-    def on_open_settings(self) -> None:
-        """打开设置页（D13：按被点 sprite 的 config 身份传给独立设置进程）。"""
-        opener = getattr(self._shell, "open_settings_for", None)
-        if callable(opener):
-            opener(self.sprite)
-
     def on_exit_pet(self) -> None:
         """「退出这只」：退掉菜单作用对象（主宠退出则提升列表首只子宠为主）。"""
         self._shell.exit_pet(self.sprite)
@@ -496,7 +479,7 @@ class SpriteMenuFacade:
     # ---------------------------------------------------------------- Agent 联动
     def _agent_manager(self):
         """共享联动管理器：壳注入面优先，缺失时从 SharedSubsystems 回填
-        （等价 window.py ``_ensure_agent_link_manager``）。"""
+       。"""
         manager = getattr(self._shell, "agent_link_manager", None)
         if manager is None:
             shared = getattr(self._app_shell, "_shared", None)
@@ -537,7 +520,7 @@ class SpriteMenuFacade:
         if callable(opener):
             opener(focus="session_fish")
 
-    # ---- 浏览器里的页（控制器由 AppShell 挂在壳上；没挂 = 这台机器没有那项功能）：菜单项只开页，别的在页上做（ADR 0014）----
+    # ---- 浏览器里的页（控制器由 AppShell 挂在壳上；没挂 = 这台机器没有那项功能）：菜单项只开页，别的在页上做（ADR 0014） ----
     def open_work_briefing(self) -> None:
         """「工作简报」：浏览器里的简报页；开不了由控制器冒气泡。重新生成 / 工作日自动生成 / 设置都在页上。"""
         controller = getattr(self._shell, "work_briefing", None)
@@ -574,7 +557,7 @@ class SpriteMenuFacade:
         if controller is not None:
             controller.open_window()
 
-    # ---- 桌面布局（右键菜单子项；控制器由 AppShell 挂在壳上，见 pet/desktop_layout_ui.py）----
+    # ---- 桌面布局（右键菜单子项；控制器由 AppShell 挂在壳上，见 pet/desktop_layout_ui.py） ----
     def desktop_layout_save(self) -> None:
         """「保存当前布局」：后台读窗口起草规则，写进配置后冒气泡并打开配置全景那一组。"""
         controller = getattr(self._shell, "desktop_layout", None)
@@ -593,7 +576,7 @@ class SpriteMenuFacade:
         if controller is not None:
             controller.open_settings()
 
-    # ---- VS Code 工作区（右键菜单子项；条目与点击见 pet/vscode_workspaces.py）----
+    # ---- VS Code 工作区（右键菜单子项；条目与点击见 pet/vscode_workspaces.py） ----
     def vscode_workspace_entries(self) -> list:
         # 限时拿：清单要读 WSL 里的文件，WSL 不回话时一次读要等一两分钟，菜单不能跟着等
         from .vscode_workspaces import CONFIG_KEY, menu_entries
@@ -624,7 +607,7 @@ class SpriteMenuFacade:
         threading.Thread(target=run, name="vscode-workspace", daemon=True).start()
 
     def toggle_agent_link(self, agent_key: str, on: bool, action=None) -> None:
-        """Agent 联动子项（window.py ``_toggle_agent_link`` 等价，含拒绝回滚）。
+        """Agent 联动子项。
 
         ``set_enabled`` 返回 False（用户拒绝授权 / hooks 安装失败）时必须把菜单
         勾选态回滚，否则 UI 显示已开启而实际未生效。
@@ -661,37 +644,15 @@ class SpriteMenuFacade:
 
 
     # ---------------------------------------------------------------- 音乐（歌词）宿主
-    def _music_host(self):
-        """音乐服务宿主：AppShell → PetInstance → 本壳（首个持有宿主面的）。"""
-        for host in self._hosts():
-            if host is None:
-                continue
-            if callable(getattr(host, "install_music_lyric", None)):
-                return host
-            if getattr(host, "_music_lyric", None) is not None:
-                return host
-        return None
-
-    @property
-    def _music_lyric(self):
-        host = self._music_host()
-        return getattr(host, "_music_lyric", None) if host is not None else None
-
-    def install_music_lyric(self):
-        """``shared.set_music_mode`` 的安装面（幂等；无宿主 → None 静默降级）。"""
-        host = self._music_host()
-        installer = getattr(host, "install_music_lyric", None)
-        return installer() if callable(installer) else None
 
     # ---------------------------------------------------------------- 菜单模板
     def set_context_menu_template(self, template_id: str) -> None:
-        """写配置即生效（口径同 window.py ``set_context_menu_template``）。"""
+        """写配置即生效。"""
         self.cfg.set("context_menu_template", normalize_template_id(template_id))
         self._save()
 
     def reopen_context_menu(self, menu) -> None:
-        """切换模板后按原位立即重开（window.py ``reopen_context_menu`` 的
-        overlay 等价物：壳层关旧菜单 + 延迟重开，菜单里选新版马上看到新版）。"""
+        """切换模板后按原位立即重开（壳层关旧菜单 + 延迟重开，菜单里选新版马上看到新版）。"""
         window = getattr(self._shell, "overlay", None)
         reopen = getattr(window, "reopen_context_menu", None)
         if callable(reopen) and menu is not None:
@@ -749,8 +710,7 @@ def build_sprite_full_menu(shell, sprite=None) -> QMenu:
     ``sprite`` = 被点中的那一条（4.2c D13 由 ``ShellOverlayWindow.contextMenuEvent``
     透传）；动作面里作用于"某一只"的入口（肥鱼设置 / 退出这只）按它路由。
 
-    条件显示与 legacy 窗侧逐点一致（聊天门 / win32+聊天门），
-    ``tests/test_sprite_menu_parity.py`` 用真实 PetWindow 的同条件菜单树锁死。
+    条件显示（聊天门 / win32 门）由 ``tests/test_sprite_menu_parity.py`` 守着。
     """
     facade = SpriteMenuFacade(shell, sprite)
     cfg = facade.cfg

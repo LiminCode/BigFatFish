@@ -31,14 +31,6 @@ SCHEDULE_KEYS = (
     "every_minute",  # 每分钟
     "custom",  # 自定义时间点
 )
-SCHEDULE_LABELS = {
-    "hourly": "整点报时",
-    "every_30": "每 30 分钟",
-    "every_15": "每 15 分钟",
-    "every_5": "每 5 分钟",
-    "every_minute": "每分钟",
-    "custom": "自定义时间点",
-}
 
 DEFAULT_VOICE = "zh-CN-XiaoxiaoNeural"
 DEFAULT_RATE = 0  # 语速偏移（%），edge-tts 范围约 -100 ~ +100
@@ -126,8 +118,6 @@ def voice_label(value) -> str:
     return DEPRECATED_VOICE_LABELS.get(voice, voice)
 
 _CUSTOM_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
-_RATE_RE = re.compile(r"^[+-]?\d+$")
-_PITCH_RE = re.compile(r"^[+-]?\d+$")
 
 # 中文时刻文本（12 小时制）。
 _HOUR_CN = (
@@ -144,21 +134,6 @@ _HOUR_CN = (
     "十",
     "十一",
 )
-
-
-def default_chime_config() -> dict:
-    """语音报时配置默认值（config.py 顶层平铺键的镜像）。"""
-    return {
-        "voice_chime_enabled": False,
-        "voice_chime_schedule": "hourly",
-        "voice_chime_custom_times": "",
-        "voice_chime_show_bubble": DEFAULT_SHOW_BUBBLE,
-        "voice_chime_show_quote": DEFAULT_SHOW_QUOTE,
-        "voice_chime_custom_quotes_zh": "",  # 自定义中文台词/歌词（一行一条，追加在内置库后面）
-        "voice_chime_custom_quotes_en": "",  # 自定义英文台词/歌词（一行一条，追加在内置库后面）
-        "voice_chime_builtin_quotes_zh": "",  # 用户改过的内置中文库（一行一条；留空 = 代码里的 CHINESE_QUOTES 原样）
-        "voice_chime_builtin_quotes_en": "",  # 用户改过的内置英文库（留空 = ENGLISH_QUOTES 原样）
-    }
 
 
 def builtin_quotes_text(language: str) -> str:

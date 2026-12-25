@@ -4,7 +4,7 @@
 4.4b（PHASE4_DESIGN §3 T6）：多进程多宠退役层删除后，本模块**不再承载**
 跨进程 slot 文件锁（``acquire_pet_slot`` / ``acquire_file_lock`` /
 ``_try_acquire_slot_lock`` / 定长 PID 记录 / ``SlotLockError`` /
-``SlotManagerError``）——多宠身份改由 overlay 拓扑的 D6 无锁分配器
+``SlotManagerError``）——多宠身份改由 D6 无锁分配器
 （``overlay_spawn_state.allocate_slot``）与进程内窗身份承担。
 
 保留面（T6 明确「不能整删」）：
@@ -294,19 +294,15 @@ def migrate_legacy_spawns(config_dir: Path | str) -> bool:
         staged_cfg = staging_dir / target_cfg.name
         staged_sessions = staging_dir / target_sessions.name if old_sessions.is_dir() else None
 
-        step = 0  # 0: 未动, 1: old->staging, 2: staged_cfg->target_cfg, 3: staged_sessions->target_sessions
         try:
             shutil.move(str(old_cfg), str(staged_cfg))
             if staged_sessions and old_sessions.is_dir():
                 shutil.move(str(old_sessions), str(staged_sessions))
-            step = 1
 
             shutil.move(str(staged_cfg), str(target_cfg))
-            step = 2
 
             if staged_sessions and staged_sessions.exists():
                 shutil.move(str(staged_sessions), str(target_sessions))
-                step = 3
 
             slot_idx += 1
         except Exception as exc:

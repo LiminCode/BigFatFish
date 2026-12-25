@@ -332,7 +332,7 @@ def _kb_config(tmp_path, store, *, cloned=True):
     settings.providers = {"claude": _claude(api_key="")}
     settings.active_provider = "claude"
     settings.knowledge_base_enabled = True
-    config.set_chat_settings(settings)
+    config.data["chat"] = settings.to_dict(include_secrets=True)
     store.shared["provider/claude"] = "sk-ant-test"
     clone = tmp_path / "vault"
     config.set("personal", {"repo_dir": str(_clone(clone) if cloned else clone)})

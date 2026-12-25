@@ -34,9 +34,7 @@ def _chinese_again():
 
 # ---------------------------------------------------------------- 纯逻辑
 
-def test_defaults_and_normalize_carry_the_two_new_keys():
-    cfg = vc.default_chime_config()
-    assert cfg["voice_chime_builtin_quotes_zh"] == "" and cfg["voice_chime_builtin_quotes_en"] == ""
+def test_normalize_carries_the_two_new_keys():
     norm = vc.normalize_chime_config({"voice_chime_builtin_quotes_zh": "甲\n\n乙\n甲", "voice_chime_builtin_quotes_en": None})
     assert norm["builtin_quotes_zh"] == ("甲", "乙") and norm["builtin_quotes_en"] == ()
     assert vc.builtin_quotes_text("zh") == "\n".join(CHINESE_QUOTES) and vc.builtin_quotes_text("en") == "\n".join(ENGLISH_QUOTES)

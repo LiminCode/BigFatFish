@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import logging
 import mimetypes
 import re
@@ -12,7 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal, QTimer
-from PySide6.QtGui import QColor, QGuiApplication, QImage, QImageReader, QMouseEvent, QPainter, QPainterPath, QPalette, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QImageReader, QMouseEvent, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -28,8 +27,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
-    QSizeGrip,
-    QStyle,
     QSizePolicy,
     QSpacerItem,
     QStackedLayout,
@@ -2056,10 +2053,6 @@ class ChatWindow(QDialog):
             for token in ("401", "403", "unauthorized", "authentication", "api key",
                           "认证失败", "未授权", "授权")   # 错误文案里的关键词（中英都认），不是给人看的文案
         )
-
-    def notify_authorization_required(self, message: str = "") -> None:
-        """供“需要授权/审批”类事件调用：切走窗口时弹系统通知并跳回聊天页。"""
-        self._show_system_notice(t("chat.window.authorization_needed"), message or t("chat.window.authorization_request_waiting"))
 
     def _started(self, request_id: str) -> None:
         if request_id != self._active_request_id:

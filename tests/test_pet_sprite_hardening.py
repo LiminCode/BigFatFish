@@ -69,8 +69,7 @@ class FakeLibrary:
 class DeferredFrameClip(QObject):
     """首帧异步交付的假 clip：deliver() 前 currentImage() 为 None。
 
-    记录 jumpToFrame/start 调用顺序，验证 bind_clip 在 start() 前同步取帧 0
-    （旧机 window.py:1549-1554 语义）。
+    记录 jumpToFrame/start 调用顺序，验证 bind_clip 在 start() 前同步取帧 0。
     """
 
     frameChanged = Signal(int)
@@ -366,7 +365,7 @@ def test_home_screen_placeholder():
 
 # ---------------------------------------------------------------- 4.1c squash
 def test_squash_geometry_matches_window_formula():
-    """Q 弹矩形 = window.py:198 _squash_geometry 同式（底中锚定）。"""
+    """Q 弹矩形：底中锚定。"""
     import math
     sprite = _clamped_sprite(None)
     sprite.set_pos(QPointF(100, 200))

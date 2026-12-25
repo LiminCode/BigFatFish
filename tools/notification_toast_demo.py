@@ -98,7 +98,7 @@ def _screen_choice(raw: str) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--list-screens", action="store_true")
-    parser.add_argument("--corner", choices=nt.CORNERS, default=nt.DEFAULTS["corner"])
+    parser.add_argument("--corner", choices=nc.TOAST_CORNERS, default=nt.DEFAULTS["corner"])
     parser.add_argument("--screen", default=nt.DEFAULTS["screen"])
     parser.add_argument("--theme", choices=nt.THEMES, default="system")
     parser.add_argument("--seconds", type=int, default=nt.DEFAULTS["seconds"])
@@ -126,7 +126,7 @@ def main() -> int:
         for index, screen in enumerate(QApplication.screens()):
             g = screen.availableGeometry()
             mark = "  (primary)" if screen is primary else ""
-            print(f"{nt.screen_label(index, screen)}  name={screen.name()}  "
+            print(f"{index}  name={screen.name()}  "
                   f"available={g.x()},{g.y()} {g.width()}x{g.height()}  dpr={screen.devicePixelRatio()}{mark}")
         return 0
 

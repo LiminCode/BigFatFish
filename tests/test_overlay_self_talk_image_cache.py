@@ -47,7 +47,7 @@ def _make_shell(tmp_path, values, *, dpr=1.0):
     lib = fac.RichLibrary()
     shell.lib = lib
     shell.sprite.library = lib
-    shell.overlay.click_feedback = None
+    shell._sound.on_click = lambda *_args: None
     return shell, config
 
 
@@ -72,36 +72,6 @@ def _cached(shell, path):
     cached = shell._self_talk_image_cache.get(str(path))
     assert cached is not None and not cached.isNull(), "后台预热超时未完成"
     return cached
-
-
-# ---------------------------------------------------------------- 1. 尺寸口径
-def test_cache_edge_tracks_display_box_scale_and_dpr():
-    """目标长边 = 显示盒长边 × 配图大小 × DPR × 余量（向上取整）。
-
-    显示盒 = ``speech_bubble`` 的配图基准盒（220×140，用户配图大小再乘上去），
-    两处共用同一份常量，避免"缓存改了显示没改"。
-    """
-    edge = overlay_shell_mod.self_talk_image_cache_edge
-    from pet.speech_bubble import SELF_TALK_IMAGE_BOX_H, SELF_TALK_IMAGE_BOX_W
-
-    box = max(SELF_TALK_IMAGE_BOX_W, SELF_TALK_IMAGE_BOX_H)
-
-    assert box == 220, "基准盒常量变了：下面的期望值要跟着重算"
-    assert edge(1.0, 1.0) == 242      # 220 × 1.0 × 1.0 × 1.1
-    assert edge(1.5, 1.0) == 363      # 用户实测场景：只画 321×204
-    assert edge(1.5, 2.0) == 726      # 2× 屏：物理像素翻倍
-    assert edge(3.0, 1.0) == 726
-
-    # 配图大小钳位 0.5..3.0（与 speech_bubble.show_image 同口径）
-    assert edge(0.1, 1.0) == edge(0.5, 1.0) == 121
-    assert edge(9.9, 1.0) == edge(3.0, 1.0)
-
-    # DPR 钳位下限 1.0（读不到 DPR 时绝不按"更省内存"裁掉物理像素）
-    assert edge(1.0, 0.5) == edge(1.0, 1.0)
-
-    # 单调：两个维度都只能放大目标
-    assert edge(1.0, 2.0) > edge(1.0, 1.0)
-    assert edge(2.0, 1.0) > edge(1.0, 1.0)
 
 
 # ---------------------------------------------------------------- 2. 预热尺寸
@@ -158,16 +128,16 @@ def test_dpr_change_rebuilds_cache_without_config_refresh(tmp_path):
     try:
         assert _wait_for(lambda: shell._self_talk_image_cache)
         assert _cached(shell, path).width() == 242
-        cache_before = shell._self_talk_image_cache
+        decoded = shell._self_talk_image_cache[str(path)]
 
         # DPR 没变：几何事件重进一次不得重建
         shell._refresh_self_talk_image_cache_for_dpr()
-        assert shell._self_talk_image_cache is cache_before
+        assert shell._self_talk_image_cache.get(str(path)) is decoded
 
         # 换到 2× 屏：目标长边翻倍，缓存必须重建
         shell._screen = cap.FakeScreen((0, 0, 1920, 1080), (0, 0, 1920, 1040), dpr=2.0)
         shell._refresh_self_talk_image_cache_for_dpr()
-        assert shell._self_talk_image_cache is not cache_before
+        assert shell._self_talk_image_cache.get(str(path)) is not decoded
         assert _wait_for(lambda: shell._self_talk_image_cache)
         assert _cached(shell, path).width() == 484  # 上限 220 × DPR 2.0 × 1.1
     finally:
@@ -187,7 +157,7 @@ def test_same_signature_refresh_skips_redecode(tmp_path, monkeypatch):
     )
     try:
         assert _wait_for(lambda: shell._self_talk_image_cache)
-        cache_before = shell._self_talk_image_cache
+        decoded = shell._self_talk_image_cache[str(path)]
 
         decodes: list = []
 
@@ -202,12 +172,12 @@ def test_same_signature_refresh_skips_redecode(tmp_path, monkeypatch):
         config.set("self_talk_bubble_style", "soft")
         shell.refresh_settings()
         assert decodes == [], "同签名的 refresh 不得重新解码配图"
-        assert shell._self_talk_image_cache is cache_before
+        assert shell._self_talk_image_cache.get(str(path)) is decoded
 
         # 目标尺寸变了（配图尺寸上限热改 330 → 550）：必须按新尺寸重建
         config.set("self_talk_image_max_edge", 550)
         shell.refresh_settings()
-        assert shell._self_talk_image_cache is not cache_before
+        assert shell._self_talk_image_cache.get(str(path)) is not decoded
         assert _wait_for(lambda: decodes), "尺寸签名变化必须重新解码"
         assert _wait_for(lambda: shell._self_talk_image_cache)
         cached = _cached(shell, path)

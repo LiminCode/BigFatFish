@@ -234,7 +234,7 @@ def test_core_static_member_uses_stadium_capsule_chain():
         chain = world._static_member_circles[ISLAND]
         assert chain == capsule_circles(100.0, 100.0, 400.0, 80.0)
         assert chain != collision_mod.circles_from_rect(100.0, 100.0, 400.0, 80.0)
-        # 高度按胶囊上限截断（island_collision._CAPSULE_HEIGHT 口径）
+        # 高度按胶囊上限截断
         assert all(c[2] == 22.0 for c in chain)
     finally:
         bridge.detach()

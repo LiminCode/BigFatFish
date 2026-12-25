@@ -4,23 +4,20 @@
 设计来源：GLM-5.3 咨询（_plan/current/memory/CONSULT_batch10_glm53_reply.md）
 方案卡 A-1 与 §A1-A6（逐条遵守）。
 
-- 决策点前置：当前动画墙钟剩余 ≤ 提前量（帧驱动，按 decode_throttle_divisor
-  修正闲置降帧的墙钟——不许用纯时间 QTimer），掷骰决定下一个动画，并在后台
+- 决策点前置：当前动画墙钟剩余 ≤ 提前量（帧驱动），掷骰决定下一个动画，并在后台
   预解码其首帧进 LRU。
 - 掷骰产物一律照存（含 idle/turn）——防稳态分布漂移（盲审 P1-1）；``_should_predict``
   只闸预热不闸预测（idle/turn 时不预测会重塑稳态分布，预热才可能被跳过）。
-  预测只存动画名，不预提交移动计划/位置/朝向；gap 由窗口层 ``_animation_gap_active`` 守卫。
+  预测只存动画名，不预提交移动计划/位置/朝向；gap 由调用方守卫。
 - 预测记录单槽 ``{name, context_anim, gen}``。消费规则只有一条：context_anim
   与当前动画一致且代次未变（gap 期间另要求 gap 仍激活），不符即弃、现场掷骰
   —— 退化为现状行为。点击/拖拽/联动/唱歌打断全部经「换掉 self.anim」自然
   作废，不在各交互入口手动清状态。
-- 预热深度 = Phase 1 only：只调 MovieLibrary.warm_predicted（复用交互让路/
-  隐藏暂停/幂等三重闸门），webm_clip.py 零改动；不预起 reader（Phase 2 挂起）。
-- perfstats 计数器：predict.made / predict.hit / predict.miss_invalid /
-  prewarm.ff_ms（后者在 library.warm_predicted 内计时，见 library.py）。
+- 预热深度 = 只解首帧（``warm_first_frame``，幂等），不预起 reader。
+- perfstats 计数器：predict.made / predict.hit / predict.miss_invalid。
 
 本模块是纯控制器：不 import window / webm_clip；对窗口的依赖（掷骰、预热、
-可否预测判定）经构造注入回调，避免循环依赖（docs/architecture.md「window.py：只修崩溃」）。
+可否预测判定）经构造注入回调，避免循环依赖。
 
 只在 GUI 线程使用（被 _on_frame / _pick_next / _switch 帧驱动触发）。
 """
@@ -33,8 +30,7 @@ from . import perfstats
 
 
 def pick_from_pool(pool, exclude: str | None = None, *, rng=None):
-    """排除 exclude 后均匀采样，池空回退原池（window.PetWindow._pick 委托此处，
-    全仓单一事实来源——规格 A6 明令禁止复制概率/采样逻辑）。
+    """排除 exclude 后均匀采样，池空回退原池。
 
     与历史 window._pick 的唯一行为差：池为空时返回 None 而非 random.choice([])
     抛 IndexError（各调用点均有非空守卫，差异不可达）。
@@ -75,11 +71,8 @@ def roll_next(pools, exclude: str | None = None, *, rng=None) -> str | None:
 class PredictivePrewarm:
     """预测式接力预热的单槽状态机（GUI 线程使用）。
 
-    window.py 只保留薄钩子（docs/architecture.md「window.py：只修崩溃」）：
-    - ``_switch`` → ``begin_anim(name)``（换动画代次：作废旧预测）；
-    - ``_on_frame`` → ``on_frame(...)``（帧驱动触发掷骰 + 预热）；
-    - ``_pick_next`` → ``consume(...)``（消费预测）；
-    - ``_pause_activity`` / ``hideEvent`` → ``clear()``（隐藏/切角色作废）。
+    调用方（``BehaviorController``）：换动画 → ``begin_anim``；临近播完 → ``on_frame``；选下一个动画 → ``consume``；
+    隐藏 / 切角色 → ``clear``。
     """
 
     def __init__(self, *, roll, warm, should_predict) -> None:
@@ -122,15 +115,12 @@ class PredictivePrewarm:
         n: int,
         frames: int,
         fps: float,
-        divisor: int,
         lead_sec: float,
         exclude: str | None = None,
     ) -> bool:
         """帧驱动触发：``wall_remaining ≤ lead`` 且本代次未预测 → 掷骰一次并存预测。
 
-        ``wall_remaining = (frames - 1 - n) / (fps / divisor)``，divisor 取
-        movie 的 decode_throttle_divisor（闲置降帧会改它并拉长墙钟——纯时间
-        QTimer 会算错）。
+        ``wall_remaining = (frames - 1 - n) / fps``。
 
         **掷骰只掷一次，产物照存**（含 idle/turn）——盲审 P1-1：若掷出 idle/turn
         就拒收并在窗口内逐帧重掷，稳态分布会从 30/10/40/20 漂到 ≈1/0/67/31
@@ -144,12 +134,7 @@ class PredictivePrewarm:
             return False  # 本代次已预测
         if fps <= 0 or frames <= 0 or n < 0:
             return False  # 帧数/帧率未知（元数据未 warm 完）：照旧现场掷骰
-        divisor = max(1, int(divisor or 1))
-        effective = fps / divisor
-        if effective <= 0:
-            return False
-        wall_remaining = (frames - 1 - n) / effective
-        if wall_remaining > lead_sec:
+        if (frames - 1 - n) / fps > lead_sec:
             return False
         predicted = self._roll(exclude)
         if predicted is None:

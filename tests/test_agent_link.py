@@ -605,42 +605,6 @@ class TestAgentStateDebounce:
 
 
 class TestAgentMenuRebound:
-    def test_decline_rolls_back_checkbox(self, tmp_path, monkeypatch):
-        """用户拒绝授权后，菜单勾选态必须回滚，不允许 UI 骗人。"""
-        from PySide6.QtWidgets import QApplication
-        from pet.window import PetWindow
-        from pet.library import MovieLibrary
-
-        app = QApplication.instance() or QApplication([])
-        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.No)
-
-        cfg = Config(base=tmp_path)
-        lib = MovieLibrary(character_id="shenshen")
-        win = PetWindow(lib, cfg)
-        try:
-            class FakeAction:
-                def __init__(self):
-                    self.checked = True  # 用户刚勾上
-                    self._blocked = []
-
-                def blockSignals(self, b):
-                    self._blocked.append(b)
-
-                def setChecked(self, v):
-                    self.checked = v
-
-            act = FakeAction()
-            win._toggle_agent_link("claude", True, act)
-            assert act.checked is False  # 回滚
-            assert cfg.data["agent_link"]["claude"] is False  # 配置未开启
-        finally:
-            # 窗口必须关闭：否则泄漏的真实窗口会在共享事件循环上继续推进动画链，
-            # 后续测试 processEvents 时持续拉起 reader 线程（跨测试干扰）。
-            win.close()
-            win.deleteLater()
-            # 处理 deleteLater 投递的 Qt 清理事件，避免窗口的动画/reader 事件泄漏到后续测试。
-            app.processEvents()
-
     def test_bom_prefixed_file_tolerated(self, tmp_path):
         """PowerShell Add-Content -Encoding UTF8 会在新建文件首行写 BOM，
         tailer 必须容忍，否则 Claude hooks 产生的第一条事件永远解析失败。"""
@@ -882,7 +846,7 @@ class TestAgentLinkBubbles:
         # 连续 busy 状态，thinking→working 互跳不重复弹
         assert len(bubbles_on) == 1
 
-        # idle 后再 working → 弹「开始干活」气泡（legacy 预设 start 首句）
+        # idle 后再 working → 弹「开始干活」气泡
         clock_on[0] += 3.0
         mgr_on._on_agent_state("opencode", "idle")
         clock_on[0] += 3.0
@@ -901,7 +865,7 @@ class TestAgentLinkBubbles:
         assert "OpenCode 大脑飞速运转中……" == bubbles[0]
         assert "深度思考" not in bubbles[0]
 
-        # 空字符串 → 回退默认（legacy 内置预设 thinking 首句）
+        # 空字符串 → 回退默认
         mgr2, win2, bubbles2, _ = self._make_mgr(
             tmp_path / "b", agent_link_cfg={"thinking_text": ""}
         )
@@ -1487,87 +1451,6 @@ class TestAgentLinkChainingAndActivity:
         cfg.save()
         mgr._on_agent_activity("opencode", "read")
         assert bubbles[-1] == "正在读取 cat a.py"
-
-    def test_window_smooth_chaining(self, tmp_path):
-        """4. window 侧平滑衔接（用真实 PetWindow + MovieLibrary，offscreen，参考 TestAgentMenuRebound 的构造）：
-        win._switch('优雅女仆舞')（一次性动作）后 win.request_link_anim('写代码') →
-        当前 anim 仍是 '优雅女仆舞' 且 _pending_link_anim=='写代码'（不打断）；
-        手动调 win._on_anim_ended('优雅女仆舞') → anim 变为 '写代码'。
-        再测：待机中（win.anim 在 win.idles 里）request_link_anim 立即切换。
-        request_link_idle 在一次性动作播放中不切回待机（anim 不变、pending 清空）。"""
-        from PySide6.QtWidgets import QApplication
-        from pet.window import PetWindow
-        from pet.library import MovieLibrary
-
-        app = QApplication.instance() or QApplication([])
-        cfg = Config(base=tmp_path)
-        lib = MovieLibrary(character_id="shenshen")
-        win = PetWindow(lib, cfg)
-
-        try:
-            # 确保 '优雅女仆舞' 是一次性动作 (acts)
-            assert "优雅女仆舞" in win.acts
-            win._switch("优雅女仆舞")
-            assert win.anim == "优雅女仆舞"
-            assert win._is_one_shot_playing() is True
-
-            win.request_link_anim("写代码")
-            assert win.anim == "优雅女仆舞"
-            assert win._pending_link_anim == "写代码"
-
-            # 手动调 _on_anim_ended('优雅女仆舞') → 播放待播的 '写代码'
-            win._on_anim_ended("优雅女仆舞")
-            assert win.anim == "写代码"
-            assert win._pending_link_anim is None
-
-            # 待机中（win.anim 在 win.idles 里）request_link_anim 立即切换
-            idle_name = win.idles[0]
-            win._switch(idle_name)
-            assert win.anim in win.idles
-            assert win._is_one_shot_playing() is False
-
-            win.request_link_anim("吃Token")
-            assert win.anim == "吃Token"
-
-            # request_link_idle 在一次性动作播放中不切回待机（anim 不变、pending 清空）
-            win._switch("优雅女仆舞")
-            win._pending_link_anim = "写代码"
-            win.request_link_idle()
-            assert win.anim == "优雅女仆舞"
-            assert win._pending_link_anim is None
-        finally:
-            win.close()
-            win.deleteLater()
-
-    def test_on_anim_ended_continuation(self, tmp_path):
-        """5. _on_anim_ended 联动续播：构造 PetWindow 后，设置 win._link_anim_current='写代码'，
-        win._link_next_provider=lambda: '吃Token'，调 win._on_anim_ended('写代码') → anim=='吃Token'；
-        provider 返回 None 时走正常动画链（不抛异常即可）。"""
-        from PySide6.QtWidgets import QApplication
-        from pet.window import PetWindow
-        from pet.library import MovieLibrary
-
-        app = QApplication.instance() or QApplication([])
-        cfg = Config(base=tmp_path)
-        lib = MovieLibrary(character_id="shenshen")
-        win = PetWindow(lib, cfg)
-
-        try:
-            win._link_anim_current = "写代码"
-            win._link_next_provider = lambda: "吃Token"
-            win._on_anim_ended("写代码")
-            assert win.anim == "吃Token"
-            assert win._link_anim_current == "吃Token"
-
-            # provider 返回 None 时走正常动画链（不抛异常）
-            win._link_next_provider = lambda: None
-            win._on_anim_ended("吃Token")
-            # 正常推进，不抛异常
-            assert win._link_anim_current is None
-        finally:
-            win.close()
-            win.deleteLater()
-
 
 # ============================================================================
 # 14. 过程汇报：事件 tool 字段 → activity 信号

@@ -9,46 +9,47 @@ from __future__ import annotations
 import pytest
 
 from pet import catalog
-from pet.app import AppShell
 from pet.config import Config
+from pet.overlay_shell import OverlayShell
 
 
 class _StubInstance:
-    """记录 _create_ui 调用序列，可按角色注入 FileNotFoundError。"""
+    """记录 _create_library 调用序列，可按角色注入 FileNotFoundError。"""
 
     def __init__(self, failing: set[str]):
         self.failing = set(failing)
         self.created: list[str] = []
 
-    def _create_ui(self, character_id: str) -> None:
+    def _create_library(self, character_id: str) -> str:
         self.created.append(character_id)
         if character_id in self.failing:
             raise FileNotFoundError(f"角色素材目录不存在: {character_id}")
+        return character_id
 
 
 def _make_shell(tmp_path, character: str, failing: set[str]):
     cfg = Config(base=tmp_path)
     cfg.set("character", character)
-    shell = AppShell.__new__(AppShell)  # 绕开重型 __init__，只挂本方法用到的字段
-    shell.config = cfg
-    shell.instance = _StubInstance(failing)
+    shell = OverlayShell.__new__(OverlayShell)  # 绕开重型 __init__，只挂本方法用到的字段
+    shell._config = cfg
+    shell._instance = _StubInstance(failing)
     return shell
 
 
 def test_missing_character_falls_back_to_default(tmp_path):
     """DLC 角色素材缺失：回退默认角色并重试成功，配置同步纠正。"""
     shell = _make_shell(tmp_path, "deleted-dlc-char", failing={"deleted-dlc-char"})
-    shell._create_ui_with_character_fallback("deleted-dlc-char")
-    assert shell.instance.created == ["deleted-dlc-char", catalog.DEFAULT_CHARACTER]
-    assert shell.config.get("character") == catalog.DEFAULT_CHARACTER
+    assert shell._create_main_library() == catalog.DEFAULT_CHARACTER
+    assert shell._instance.created == ["deleted-dlc-char", catalog.DEFAULT_CHARACTER]
+    assert shell._config.get("character") == catalog.DEFAULT_CHARACTER
 
 
 def test_missing_default_character_raises(tmp_path):
     """默认角色也缺素材：不再回退，原样抛出（由上层弹启动错误）。"""
     shell = _make_shell(tmp_path, catalog.DEFAULT_CHARACTER, failing={catalog.DEFAULT_CHARACTER})
     with pytest.raises(FileNotFoundError):
-        shell._create_ui_with_character_fallback(catalog.DEFAULT_CHARACTER)
-    assert shell.instance.created == [catalog.DEFAULT_CHARACTER]
+        shell._create_main_library()
+    assert shell._instance.created == [catalog.DEFAULT_CHARACTER]
 
 
 def test_other_errors_do_not_fallback(tmp_path):
@@ -58,6 +59,6 @@ def test_other_errors_do_not_fallback(tmp_path):
     def boom(character_id):
         raise RuntimeError("别的启动缺陷")
 
-    shell.instance._create_ui = boom
+    shell._instance._create_library = boom
     with pytest.raises(RuntimeError):
-        shell._create_ui_with_character_fallback("any-char")
+        shell._create_main_library()

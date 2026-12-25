@@ -27,31 +27,11 @@ assets/characters/*/frameseq/
 !assets/big_blue_fat_fish/
 !assets/big_blue_fat_fish/**
 
-# Windows 安装包图标（本地生成，入库保证克隆后可构建）
+# 程序图标（scripts/make_icon.py 生成）
 !assets/icon.ico
 
 # 素材生成链的工作目录（tools/asset_pipeline：源视频与 step01~04 中间产物，可再生）
 asset-work/
-
-# PyInstaller 构建产物
-build/
-dist/
-*.spec
-
-# 本地开发文档（不随仓库发布）
-LOG.md
-LOG-INDEX.md
-SPEC.md
-_plan/
-# onedir build artifacts
-dist-onedir/
-build-onedir/
-
-# 构建注入的变体标识（由 scripts/build_onedir.ps1 生成）
-packaging/build_variant.py
-
-# 本地实验目录（含嵌套 git 仓库，不入库）
-.research/
 
 # 聊天背景主题壁纸（聊天背景功能随包分发）
 !assets/chat/
@@ -61,10 +41,6 @@ packaging/build_variant.py
 **/.DS_Store
 .serena/
 .scratch/
-
-# Node 依赖树：桥接插件为零依赖红线，本地 pnpm install 残留不许入库——
-# 否则原地 import 门禁蹭到它假绿，且 PyInstaller --add-data 会把 junction 垃圾带进产物
-node_modules/
 
 # 桌面布局帮手的手动编译结果（tools/virtual_desktop/build.bat；肥鱼自己编译到数据目录）
 tools/virtual_desktop/bin/

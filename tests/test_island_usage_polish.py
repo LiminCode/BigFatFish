@@ -14,7 +14,6 @@ Qt offscreen 下没有真窗口 z 序，看门狗只测接线与判定；真机�
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, QRect

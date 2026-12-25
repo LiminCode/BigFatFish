@@ -282,3 +282,64 @@ def test_many_spawns_never_overlap_and_stay_inside():
 
 def test_free_spot_gives_up_when_the_screen_is_full():
     assert ovs.free_spawn_spot((50, 60), (0, 0, 1000, 600), [(0, 0, 1000, 600)], BOUNDS) is None
+
+
+# ---------------------------------------------------------------- 文件坏了 / 被占用
+def _locked_reads(monkeypatch, path, times):
+    """前 ``times`` 次读这个文件报「被别的进程占用」。"""
+    left = [times]
+    real = type(path).read_bytes
+
+    def read(self):
+        if self == path and left[0] > 0:
+            left[0] -= 1
+            raise PermissionError(13, "被占用", str(self))
+        return real(self)
+
+    monkeypatch.setattr(type(path), "read_bytes", read)
+    monkeypatch.setattr(ovs, "_READ_RETRY_DELAY", 0.0)
+
+
+@pytest.mark.parametrize("write", [
+    lambda d: ovs.write_slot_geometry(d, 1, {"rx": 0.5, "ry": 0.5}),
+    lambda d: ovs.write_slot_setting(d, 1, "playback_speed", 0.5),
+])
+def test_a_fish_file_that_cannot_be_read_is_never_overwritten(tmp_path, monkeypatch, write):
+    """文件被占用时不写：手里只有要改的那个键，写回去会把角色 / 台词 / 大小全删掉。"""
+    path = tmp_path / "config-slot-1.json"
+    before = json.dumps({"version": 4, "character": "nova", "self_talk_texts": ["台词"], "scale": 0.7})
+    _write(path, before)
+    _locked_reads(monkeypatch, path, 99)
+    assert write(tmp_path) is False
+    monkeypatch.undo()
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_a_short_lock_is_waited_out(tmp_path, monkeypatch):
+    path = tmp_path / "config-slot-1.json"
+    _write(path, json.dumps({"version": 4, "character": "nova"}))
+    _locked_reads(monkeypatch, path, 2)
+    assert ovs.write_slot_geometry(tmp_path, 1, {"rx": 0.5, "ry": 0.5}) is True
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert (data["character"], data["rx"]) == ("nova", 0.5)
+
+
+def test_files_damaged_by_a_power_cut_do_not_stop_the_start(tmp_path):
+    """断电后的文件可能是一串零或乱字节，连 UTF-8 都不是：清单当只有主宠，单只的当没记录。"""
+    garbage = b"\xff\xfe\x00\x81" * 8
+    ovs.active_pets_path(tmp_path).write_bytes(garbage)
+    path = tmp_path / "config-slot-1.json"
+    path.write_bytes(garbage)
+    assert ovs.load_active_slots(tmp_path) == []
+    assert ovs.read_slot_config(tmp_path, 1) == {}
+    assert ovs.read_slot_geometry(tmp_path, 1) == {}
+
+    assert ovs.write_slot_geometry(tmp_path, 1, {"rx": 0.5, "ry": 0.5}) is True
+    kept = [p for p in tmp_path.iterdir() if ".corrupt-" in p.name]
+    assert [p.read_bytes() for p in kept] == [garbage], "坏文件先留一份再重写"
+
+
+def test_the_129th_fish_still_gets_an_identity(tmp_path):
+    for slot in range(1, 129):
+        _write(tmp_path / f"config-slot-{slot}.json", "{}")
+    assert ovs.allocate_slot(tmp_path) == 129

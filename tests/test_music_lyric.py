@@ -864,44 +864,6 @@ def _aligned_controller(monkeypatch, *, lines=None, position=None, now=100.0):
     return win, ctrl, clock
 
 
-def test_tracker_reanchor_moves_local_clock():
-    """本地时钟模式下重定位：锚点之后的推算必须跟着走。"""
-    t = LyricTracker()
-    t.lead = 0.0
-    t.load(LINES, now=0.0, position=None)
-    assert t.position(3.0) == 3.0
-    t.reanchor(30.0, now=3.0)
-    assert t.position(5.0) == 32.0
-    assert t.text_at(t.line_at(t.position(5.0))) == "D"
-
-
-def test_tracker_reanchor_keeps_frozen_position_while_paused():
-    """暂停中对齐：冻结位置也要一起改，否则恢复播放会弹回旧值。"""
-    t = LyricTracker()
-    t.load(LINES, now=0.0, position=None)
-    t.set_paused(True, now=2.0)
-    t.reanchor(20.0, now=2.0)
-    assert t.position(999.0) == 20.0
-
-
-def test_tracker_reanchor_does_not_beat_reported_position():
-    """报进度的播放器：手动对齐不得覆盖真值。"""
-    t = LyricTracker()
-    t.load(LINES, now=0.0, position=None)
-    t.reanchor(30.0, now=0.0)
-    assert t.position(0.0, reported=11.0) == 11.0
-
-
-def test_tracker_uses_reported_position_flag():
-    t = LyricTracker()
-    t.load(LINES, now=0.0, position=None)
-    assert t.uses_reported_position is False
-    t.position(0.0, reported=1.0)
-    assert t.uses_reported_position is True
-    t.reset()
-    assert t.uses_reported_position is False
-
-
 def test_tracker_line_now_reports_no_line_and_syncs_index():
     """回到第一句之前必须报 -1 **并把 index 同步成 -1**。
 
@@ -942,160 +904,6 @@ def test_backward_seek_before_first_line_clears_stale_lyric(monkeypatch):
     assert win.shown[-1] == ("", "我在唱《t》"), win.shown[-1]
 
 
-def test_resync_to_start_realigns_local_clock(monkeypatch):
-    """快进之后的救命入口：一键把"现在这句"当作开头。"""
-    win, ctrl, clock = _aligned_controller(monkeypatch)
-    clock.now = 111.0
-    ctrl._on_playback_ready(_playback(None))
-    assert ctrl._tracker.text_at(ctrl._tracker.index) == "C"   # LINES: A0 B5 C10 D15
-
-    assert ctrl.resync_to_start() is True
-    assert win.shown[-1] == ("我在唱《t》", "A"), win.shown[-1]
-
-    # 对齐后继续按本地时钟推进
-    clock.now = 116.0
-    ctrl._on_playback_ready(_playback(None))
-    assert ctrl._tracker.text_at(ctrl._tracker.index) == "B"
-
-
-def test_resync_to_line_steps_along_lyrics(monkeypatch):
-    """「上一句 / 下一句」按歌词行的时间戳重定位。"""
-    win, ctrl, clock = _aligned_controller(monkeypatch)
-    clock.now = 111.0
-    ctrl._on_playback_ready(_playback(None))
-    assert ctrl._tracker.text_at(ctrl._tracker.index) == "C"
-
-    assert ctrl.resync_to_line(1) is True
-    assert win.shown[-1] == ("我在唱《t》", "D"), win.shown[-1]
-
-    assert ctrl.resync_to_line(-1) is True
-    assert win.shown[-1] == ("我在唱《t》", "C"), win.shown[-1]
-
-    # 越界不动作
-    assert ctrl.resync_to_line(99) is False
-    assert ctrl.resync_to_line(-99) is False
-
-
-def test_resync_to_line_lands_exactly_one_line_with_lead(monkeypatch):
-    """有提前量时「下一句」也只能走一句。
-
-    查行时会叠加 ``lead``（默认 1 秒，用户可调到 3 秒），所以按行步进必须先把
-    提前量减掉——否则行距比提前量短（快歌/说唱）时，按一次会直接跳过一句。
-    """
-    from pet.music_lyric import LyricLine as _LL
-
-    lines = [_LL(0.0, "A"), _LL(2.0, "B"), _LL(3.0, "C")]
-    win, ctrl, clock = _aligned_controller(monkeypatch, lines=lines)
-    ctrl._tracker.lead = 1.0                     # 提前量 > 行距
-    ctrl._tracker.load(list(lines), now=100.0, position=None)
-    clock.now = 100.0
-    ctrl._on_playback_ready(_playback(None))
-    assert win.shown[-1] == ("我在唱《t》", "A"), win.shown[-1]
-
-    assert ctrl.resync_to_line(1) is True
-    assert win.shown[-1] == ("我在唱《t》", "B"), win.shown[-1]
-
-    assert ctrl.resync_to_line(1) is True
-    assert win.shown[-1] == ("我在唱《t》", "C"), win.shown[-1]
-
-
-def test_nudge_seconds_shifts_lyric(monkeypatch):
-    """±5 秒微调：以当前位置为基准平移。"""
-    win, ctrl, clock = _aligned_controller(monkeypatch)
-    clock.now = 111.0
-    ctrl._on_playback_ready(_playback(None))
-
-    assert ctrl.nudge(-6.0) is True        # 11s → 5s → 落在 B(5.0)
-    assert win.shown[-1] == ("我在唱《t》", "B"), win.shown[-1]
-
-    assert ctrl.nudge(5.0) is True         # 5s → 10s → 落在 C(10.0)
-    assert win.shown[-1] == ("我在唱《t》", "C"), win.shown[-1]
-
-    # 不能推到负数
-    assert ctrl.nudge(-999.0) is True
-    assert ctrl._tracker.position(clock.now) >= 0.0
-
-
-def test_resync_is_noop_for_reported_position(monkeypatch):
-    """报进度的播放器（Chrome / QQ 音乐）：三个入口都必须 no-op。"""
-    win, ctrl, clock = _aligned_controller(monkeypatch, position=11.0)
-    ctrl._on_playback_ready(_playback(11.0))
-    assert ctrl._tracker.uses_reported_position is True
-
-    assert ctrl.resync_to_start() is False
-    assert ctrl.resync_to_line(1) is False
-    assert ctrl.nudge(5.0) is False
-    # 位置仍完全听真值
-    assert ctrl._tracker.position(clock.now, reported=2.0) == 2.0
-
-
-def test_align_available_after_net_ease_lyrics_arrive(monkeypatch):
-    """**生产路径**回归：网易云（不上报进度）取词完成后，「歌词对齐」必须可用。
-
-    `_on_lyrics_ready` 在没有真实进度时给的是**本地估算**位置（`now - detected`），
-    旧实现按 `position is not None` 就判定"播放器上报了真值"，于是
-    `align_available()` 返回 False —— 右键「歌词对齐」整组置灰。而同一个控制器
-    刚弹过「快进或从中途开始播放后，用右键菜单「音乐 → 歌词对齐」校正」的提示，
-    用户照着点却点不动（2026-09-22 用户反馈「合并后快进进度不行了」）。
-
-    既有用例都用 `_tracker.load(position=None)` 建状态，绕过了这条生产路径，
-    所以旧实现是绿的——这个用例刻意走 `_on_playback_ready → _on_lyrics_ready`。
-    """
-    import pet.music_lyric_controller as mod
-
-    _patch_clock(monkeypatch, 100.0)
-    win = _FakeWin()
-    ctrl = mod.MusicLyricController(win)
-    monkeypatch.setattr(ctrl, "_fetch_worker", lambda *a, **k: None)
-
-    # 网易云式采样：SMTC 无时间轴 → position=None
-    ctrl._on_playback_ready(_playback(None, title="讨厌红楼梦", artist="陶喆"))
-    # 取词回到主线程：走生产路径（不是直接 load）
-    ctrl._on_lyrics_ready(("讨厌红楼梦", "陶喆"), Lyrics(lines=tuple(LINES)))
-
-    assert ctrl._tracker.has_lyrics is True
-    assert ctrl.align_available() is True, (
-        "网易云不上报进度，位置是估算的，手动对齐正是唯一纠正手段，不该被关掉"
-    )
-    assert ctrl.resync_to_line(1) is True
-    assert ctrl.nudge(5.0) is True
-
-
-def test_reported_position_still_disables_align(monkeypatch):
-    """真上报进度的播放器（QQ 音乐）：取词后仍不许手动对齐，位置听真值。"""
-    import pet.music_lyric_controller as mod
-
-    _patch_clock(monkeypatch, 100.0)
-    win = _FakeWin()
-    ctrl = mod.MusicLyricController(win)
-    monkeypatch.setattr(ctrl, "_fetch_worker", lambda *a, **k: None)
-
-    ctrl._on_playback_ready(_playback(11.0, title="夜曲", artist="周杰伦"))
-    ctrl._on_lyrics_ready(("夜曲", "周杰伦"), Lyrics(lines=tuple(LINES)))
-
-    assert ctrl.align_available() is False
-    assert ctrl.resync_to_line(1) is False
-    assert ctrl._tracker.position(100.0, reported=2.0) == 2.0
-
-
-def test_align_available_gates(monkeypatch):
-    """菜单闸门：无词 / 纯音乐 / 报进度 都不可手动对齐。"""
-    win, ctrl, clock = _aligned_controller(monkeypatch)     # 本地时钟 + 有词
-    assert ctrl.align_available() is True
-
-    ctrl._tracker.reset()                                   # 无词
-    assert ctrl.align_available() is False
-
-    win2, ctrl2, _ = _aligned_controller(monkeypatch, position=1.0)   # 报进度
-    ctrl2._on_playback_ready(_playback(1.0))
-    assert ctrl2.align_available() is False
-
-    win3, ctrl3, _ = _aligned_controller(monkeypatch)       # 纯音乐
-    ctrl3._tracker.reset()
-    ctrl3._instrumental = True
-    assert ctrl3.align_available() is False
-
-
 def test_start_track_first_song_without_position_still_announces_title(monkeypatch):
     """缺陷 1 回归：功能开启时歌已在播且播放器不报进度，必须至少亮出歌名。
 
@@ -1108,7 +916,6 @@ def test_start_track_first_song_without_position_still_announces_title(monkeypat
     win = _FakeWin()
     ctrl = mod.MusicLyricController(win)
     monkeypatch.setattr(ctrl, "_fetch_worker", lambda *a, **k: None)
-    assert ctrl._primed is False            # 首次边界：正是"开启时已在播"
 
     ctrl._start_track(("夜曲", "周杰伦"), "夜曲", "周杰伦", _playback(None), 100.0)
 
@@ -1135,62 +942,6 @@ def test_start_track_first_song_without_position_fetches_lyrics(monkeypatch):
     assert ("夜曲", "周杰伦") in ctrl._loading, "应已进入取词中"
     assert ctrl._pending_playback is not None
     assert started.wait(5.0), "取词线程应被启动"
-
-
-def test_estimated_progress_hint_shown_once_per_session(monkeypatch):
-    """不报进度的播放器：提示一次"快进后请用菜单对齐"，不反复打扰。"""
-    import pet.music_lyric_controller as mod
-
-    class _HintWin(_FakeWin):
-        def __init__(self):
-            super().__init__()
-            self.alerts: list = []
-
-        def show_alert(self, text, **kw):
-            self.alerts.append(text)
-
-    _patch_clock(monkeypatch, 100.0)
-    win = _HintWin()
-    ctrl = mod.MusicLyricController(win)
-    monkeypatch.setattr(ctrl, "_fetch_worker", lambda *a, **k: None)
-
-    ctrl._start_track(("夜曲", "周杰伦"), "夜曲", "周杰伦", _playback(None), 100.0)
-    assert len(win.alerts) == 1, win.alerts
-    assert "对齐" in win.alerts[0]
-
-    # 切到下一首（同样不报进度）不再重复提示
-    ctrl._start_track(("晴天", "周杰伦"), "晴天", "周杰伦", _playback(None), 200.0)
-    assert len(win.alerts) == 1, win.alerts
-
-
-def test_no_hint_when_player_reports_progress(monkeypatch):
-    """报进度的播放器不该看到这条提示。"""
-    import pet.music_lyric_controller as mod
-
-    class _HintWin(_FakeWin):
-        def __init__(self):
-            super().__init__()
-            self.alerts: list = []
-
-        def show_alert(self, text, **kw):
-            self.alerts.append(text)
-
-    _patch_clock(monkeypatch, 100.0)
-    win = _HintWin()
-    ctrl = mod.MusicLyricController(win)
-    monkeypatch.setattr(ctrl, "_fetch_worker", lambda *a, **k: None)
-
-    ctrl._start_track(("夜曲", "周杰伦"), "夜曲", "周杰伦", _playback(30.0), 100.0)
-    assert win.alerts == [], win.alerts
-
-
-def test_resync_ignored_when_no_lyrics(monkeypatch):
-    """还没取到词 / 无词歌：对齐入口不动作，也不该抛异常。"""
-    win, ctrl, clock = _aligned_controller(monkeypatch)
-    ctrl._tracker.reset()
-    assert ctrl.resync_to_start() is False
-    assert ctrl.resync_to_line(1) is False
-    assert ctrl.nudge(5.0) is False
 
 
 # ------------------------------------------------- 网络边界（系统代理必须被绕过）
@@ -1293,4 +1044,3 @@ def test_bypassing_system_proxy_is_logged_once(monkeypatch, caplog):
     hits = [r.getMessage() for r in caplog.records if "系统代理" in r.getMessage()]
     assert len(hits) == 1, hits
     assert "127.0.0.1:12450" in hits[0], hits[0]
-

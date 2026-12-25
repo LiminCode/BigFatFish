@@ -62,15 +62,12 @@ from .speech_bubble_text import (
 from .i18n import maybe_t, t
 
 
-# 「直播捕获兼容」「窗口置顶」「全屏时自动隐藏」「光标隐藏时自动穿透」「显示 Dock 图标」2026-12-20 搬到配置全景
-#（设置表的 general 组）：控件和按拓扑分流的说明都不在这里了。overlay 拓扑下直播捕获兼容没有消费者，页面上那一项不画。
+# 「窗口置顶」「全屏时自动隐藏」「光标隐藏时自动穿透」「显示 Dock 图标」2026-12-20 搬到配置全景（设置表的 general 组），
+# 控件都不在这里了。
 
-#: 「省电模式」（idle_low_fps_enabled）文案，按拓扑分流：
-#: overlay 下该键唯一作用是关掉后台动画预热（``app.py`` 建库与
-#: ``_sync_animation_prewarm``）；可见帧率由素材 clip 自持定时器按素材 fps
-#: 驱动，与开关无关；legacy 的 PetWindow 仍按半帧率呈现。
-IDLE_LOW_FPS_OVERLAY_HINT = "settings.pet.idle_low_fps_overlay_hint"
-IDLE_LOW_FPS_LEGACY_HINT = "settings.pet.idle_low_fps_legacy_hint"
+#: 「省电模式」（idle_low_fps_enabled）说明：该键唯一作用是关掉后台动画预热（``app.py`` 建库与
+#: ``_sync_animation_prewarm``）；可见帧率由素材自己的 fps 决定，与开关无关。
+IDLE_LOW_FPS_HINT = "settings.pet.idle_low_fps_overlay_hint"
 
 #: overlay 单合成窗下物理上只能整窗生效的窗口级键（一窗多宠）：一套窗旗标
 #: （置顶 / 鼠标穿透 / 光标隐藏穿透 / 全屏隐藏）、一个窗口透明度、一份锁位与
@@ -86,34 +83,22 @@ OVERLAY_WINDOW_SCOPE_IDS = (
 ALL_PETS_SCOPE_NOTE = "settings.pet.all_pets_scope_note"
 
 
-def _is_overlay_topology() -> bool:
-    """拓扑判定（懒 import：设置进程禁止导入重量级模块，见模块 docstring）。"""
-    from . import overlay_settings_command
-
-    return overlay_settings_command.is_overlay_topology()
-
-
 def idle_low_fps_hint() -> str:
-    """「省电模式」说明文案（按渲染拓扑分流）。"""
-    if _is_overlay_topology():
-        return t(IDLE_LOW_FPS_OVERLAY_HINT)
-    return t(IDLE_LOW_FPS_LEGACY_HINT)
+    """「省电模式」说明文案。"""
+    return t(IDLE_LOW_FPS_HINT)
 
 
 def _apply_window_scope_rows(host) -> None:
     """overlay 一窗多宠：子宠设置页给窗口级键补「对所有肥鱼生效」。
 
     子宠页写的是自己的 ``config-slot-N.json``，但这些键在单合成窗里作用于整窗
-    ——不提示的话用户会以为改的只是那一只。主宠页不加（它本来就是全局视角），
-    legacy 不加（每宠独立窗口，键确实只作用于自己）。
+    ——不提示的话用户会以为改的只是那一只。主宠页不加（它本来就是全局视角）。
 
     行分散在多个模块构建（互动域的「鼠标穿透」在 ``settings_interaction``），
     故在所有行就位后按 objectName 统一补，与 ``_apply_dialogue_scope_rows`` 同
     一形态；行尚未构建时静默跳过。
     """
     if not getattr(getattr(host, "config", None), "instance_id", None):
-        return
-    if not _is_overlay_topology():
         return
     for setting_id in OVERLAY_WINDOW_SCOPE_IDS:
         row = host.findChild(SettingRow, f"settingRow_{setting_id}")
@@ -679,10 +664,6 @@ def _dialogue_scope_values(host, scope: str) -> dict[str, list[str]]:
         for key, text in buf.items()
         if str(text or "").strip()
     }
-
-
-def _dialogue_phrase_values(host) -> dict[str, list[str]]:
-    return _dialogue_scope_values(host, "")
 
 
 def _current_dialogue_template(host) -> dict:

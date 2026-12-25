@@ -614,11 +614,6 @@ def store_root(config_dir: Path) -> Path:
     return Path(config_dir) / STORE_DIR
 
 
-def store_for(config, config_dir: Path) -> CandidateStore:
-    settings = normalize(config.get(CONFIG_KEY) if hasattr(config, "get") else config)
-    return CandidateStore(store_root(config_dir), keep_days=settings["keep_days"])
-
-
 def posix_home_label(path: str) -> str:
     """给页面看的短项目名：Windows 路径取最后一段，POSIX 也取最后一段。"""
     if not path:

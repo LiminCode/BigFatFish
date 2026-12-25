@@ -1171,11 +1171,6 @@ def note_success(table: dict[str, dict], key: str) -> bool:
     return table.pop(str(key), None) is not None
 
 
-def clear_backoff(frameseq_root: Path | str) -> None:
-    """删掉退避 sidecar（测试隔离/维护口；产品路径无需调用）。"""
-    write_backoff(frameseq_root, {})
-
-
 # ---------------------------------------------------------------- 探测 / 进程
 def probe_fps(webm: Path | str) -> float:
     """用 imageio_ffmpeg.read_frames 的 meta 探测 fps（运行时禁用 ffprobe）。
@@ -2139,7 +2134,7 @@ def convert_clip(webm: Path | str, out_dir: Path | str, *, force: bool = False,
         _discard(tmp_dir)
         return False, "转换期间源身份已变，丢弃本轮产物（不发布戳与帧不符的世代）"
 
-    # ---- 阶段二：逐帧白底反解 v6 + 无损重编码（原地覆盖 tmp 里的无损帧）------
+    # ---- 阶段二：逐帧白底反解 v6 + 无损重编码（原地覆盖 tmp 里的无损帧） ------
     # 放在身份对账**之后**：对账是毫秒级、阶段二是秒级，先花便宜的；源若已漂移，
     # 这一段的 CPU 一个周期都不该花。整段失败 ⇒ 丢弃半成品（绝不发布一份
     # "meta 写着无损+反解 v6、帧却是别的档位"的假凭证）；**单帧失败同样整段作废**
@@ -2277,7 +2272,7 @@ def provision_once(videos_dir: Path | str, frameseq_root: Path | str, *,
 
     **本轮预算（每次启动的代价上限）**：
 
-    - 有等价旧产物的 clip（升级形态，见 ``legacy_frames_dir``）每个启动周期合计最多
+    - 有等价旧产物的 clip每个启动周期合计最多
       **尝试** ``migration_clips`` 个（按尝试记账：失败也吃配额，免得一轮里连着挂多个）
       ——旧产物在场说明播放不降级，没必要一次烧掉整份热集的重编码；余下留到下次启动
       （``deferred_budget`` 计数留痕）。配额记在**进程内共享**的台账上

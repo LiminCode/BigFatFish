@@ -1,31 +1,19 @@
 # -*- coding: utf-8 -*-
 """弹弓蓄力瞄准（单合成窗架构移植）：拖拽中右键进瞄准 / 松左键发射 / Esc·右键取消。
 
-旧窗口路径蓝本（只读参考，本刀不改）：pet/window.py:2987-3087
-（``_enter_slingshot`` / ``_update_slingshot_aim`` / ``_cancel_slingshot_to_anchor``
-/ ``_cancel_slingshot_to_drag`` / ``_launch_slingshot``）与 paintEvent:2367-2413
-（橡皮带 + 轨迹预览）。参数与数学**不复制**：拉拽距离上下限、初速曲线、
-各向异性形变、抛物弧采样全部直调 pet/physics.py 的弹弓段
-（``SLINGSHOT_MIN_DISTANCE`` / ``SLINGSHOT_MAX_DISTANCE`` / ``slingshot_speed``
-/ ``slingshot_deformation`` / ``slingshot_trajectory``）；本模块不新增常量。
-
 坐标系：一律 overlay 局部逻辑坐标——sprite 的 ``pos``/``rect``/``body_rect``
-本来就在这个系里，旧机的「虚拟窗口坐标 vs 全局鼠标坐标」两套换算在单窗
-架构里不存在，本模块不做任何窗口/全局换算（调用方喂 ``event.position()``）。
+本来就在这个系里，本模块不做任何窗口/全局换算（调用方喂 ``event.position()``）。
 
 sprite 侧只走公有交互协议（``interaction_state`` / ``set_pos`` /
 ``set_velocity`` / ``on_press`` / ``on_release`` / ``squash``），不碰
 ``PetSprite`` 私有字段：
 
 - **进入瞄准**：sprite 原样留在拖拽态（``interaction_state == "drag"``，
-  位置不动）——旧机进入前的 ``_flush_drag_move`` 在单窗架构里是 no-op：
-  ``on_move`` 即时应用跟手位置，没有旧机的合帧 pending 目标可冲。
+  位置不动）。
   拖拽态即**瞄准免疫态**，四项豁免一次到齐：``PetSprite.advance`` 只在
   "normal" 积分、``BehaviorController`` 只在 "normal" 驱动、
   ``ThrowPhysicsController`` 只在 "thrown" 积分、``SpriteCollisionWorld``
   把 "drag" 视为无限质量（``_is_dragging``）——瞄准期间 sprite 定锚不动。
-  这一条同时是碰撞世界 ``FLAG_SLINGSHOT_AIMING``（collision.py:35）在单窗
-  架构里的等价物：无需新旗标，drag 的无限质量语义已覆盖（测试锁定）。
 - **发射**：``on_release`` 收掉拖拽态（协议里唯一公有的收尾口：判 false
   ``_dragging`` + 清轨迹），立刻把位置钉回锚点、写初速、置 "thrown"，
   直接落进既有 sprite_physics 通道（``ThrowPhysicsController.tick`` 下一
@@ -81,10 +69,10 @@ def _point(value) -> QPointF:
 
 
 def trajectory_anchor(character_rect: QRect, launch: QPointF) -> QPointF:
-    """角色中心沿 ``launch`` 方向射出可见矩形的交点（旧 window.py:2959-2975 同式）。
+    """角色中心沿 ``launch`` 方向射出可见矩形的交点。
 
     轨迹预览的起点：橡皮带把角色拉向一边，弹射方向是 ``pull`` 的反向……
-    注意旧机口径就是「沿 pull 方向」——``pull = 锚点光标 - 当前光标``，
+    注意口径是「沿 pull 方向」——``pull = 锚点光标 - 当前光标``，
     所以 pull 指向的是**弹射方向**（往后拉、往前飞）。
     """
     if character_rect.isEmpty():
@@ -110,7 +98,7 @@ def trajectory_anchor(character_rect: QRect, launch: QPointF) -> QPointF:
 class SlingshotController:
     """一次弹弓瞄准会话（单会话、单 sprite）：状态 + 数学 + 瞄准 UI 绘制。
 
-    生命周期（全部由 overlay 事件侧驱动，见 pet/overlay_window.py 的四路调和）：
+    生命周期：
 
     - ``maybe_enter_on_right_press(grab_sprite, cursor)``：拖拽中右键 → 进瞄准；
       已在瞄准 → 取消（就地恢复拖拽）。返回「本次右键是否被消费」。
@@ -175,11 +163,6 @@ class SlingshotController:
         return QPointF(self._anchor)
 
     @property
-    def anchor_cursor(self) -> QPointF:
-        """锚点光标：进瞄准时的光标位置（拉拽矢量的原点）。"""
-        return QPointF(self._anchor_cursor)
-
-    @property
     def cursor(self) -> QPointF:
         """当前光标（橡皮带末端，不随拉拽钳制回缩）。"""
         return QPointF(self._cursor)
@@ -193,7 +176,7 @@ class SlingshotController:
         return math.hypot(self._pull.x(), self._pull.y())
 
     def progress(self) -> float:
-        """蓄力进度 0..1（旧 window.py:2916-2919 同式：拉拽长度 / 上限）。"""
+        """蓄力进度 0..1。"""
         maximum = self._max_distance()
         distance = min(self.pull_length(), maximum)
         return max(0.0, min(1.0, distance / max(1.0, maximum)))
@@ -213,8 +196,7 @@ class SlingshotController:
     def deformation(self) -> tuple[float, float]:
         """各向异性拉伸系数（直调 physics.slingshot_deformation）。
 
-        单窗架构里 sprite 形变属于 pet_sprite 绘制路径（本刀不改），此处把
-        旧机的数学留在公开面上供 sprite 绘制层消费，避免下游再抄一份常量。
+        形变由 pet_sprite 绘制路径消费，数学只在这里一份。
         """
         if self._sprite is None:
             return 1.0, 1.0
@@ -340,7 +322,7 @@ class SlingshotController:
     def band(self) -> tuple[QPointF, QPointF] | None:
         """橡皮带两端：(角色身体框朝光标一侧的边缘, 当前光标)。
 
-        旧 ``_slingshot_band_points``（window.py:2977-2985）同式：起点 = 角色中心
+        旧 ``_slingshot_band_points``同式：起点 = 角色中心
         沿「中心→光标」方向射出可见矩形的交点；终点 = 真实光标（拉拽超上限时
         也不回缩，观感上「拉到头了」）。
         """

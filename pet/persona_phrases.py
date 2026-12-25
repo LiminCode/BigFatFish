@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """表达风格台词渲染（data-over-code：内置文案全部外置为 JSON 预设）。
 
-内置表达风格（dialogue_mode=legacy / whale_maid）的文案不写死在代码里，而是
+内置表达风格的文案不写死在代码里，而是
 各自对应仓库数据文件 ``pet/persona_presets/<mode>.json``（中文）与
 ``<mode>.<lang>.json``（其他界面语言，2026-10-19 起有 en；按键覆盖、缺键回退中文）：
 模块导入（启动）时加载一次；:func:`reload_builtin_presets` 供测试与未来「重设/恢复内置」设置
@@ -205,11 +205,6 @@ def load_builtin_presets() -> dict[str, dict[str, list[str]]]:
     return {mode: dict(phrases) for mode, phrases in _presets.items()}
 
 
-def reload_builtin_presets() -> dict[str, dict[str, list[str]]]:
-    """重设入口：重新从磁盘加载内置预设（已持有的 PhrasePicker 立即生效）。"""
-    return load_builtin_presets()
-
-
 def builtin_phrases(mode: str, language: str | None = None) -> dict[str, list[str]]:
     """某内置模式当前的预设文案映射（未知模式 / 未加载 → 空，调用方走 fallback）。
 
@@ -334,20 +329,6 @@ def phrase_keys() -> tuple[str, ...]:
 PUBLIC_DIALOGUE_EVENTS: frozenset[str] = frozenset({
     "bridge.uninstall.failed",
 })
-
-
-def default_phrases() -> dict[str, str]:
-    """每个事件的默认模板文案（取内置预设首个非空变体；legacy 优先、whale_maid 兜底）。"""
-    result: dict[str, str] = {}
-    for key in phrase_keys():
-        for mode in ("legacy", "whale_maid"):
-            variants = (_presets.get(mode) or {}).get(key) or []
-            if variants:
-                result[key] = variants[0]
-                break
-        else:
-            result[key] = ""
-    return result
 
 
 # 启动即加载内置预设（此后可经 reload_builtin_presets() 在「重设」时重新读盘）。

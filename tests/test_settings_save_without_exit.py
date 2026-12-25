@@ -132,7 +132,7 @@ def test_in_process_host_applies_settings_as_soon_as_they_are_saved():
     dialog = object()
     owner = SimpleNamespace(
         modern_settings_dialog=dialog,
-        shell=SimpleNamespace(_instances=[1], _apply_external_config_change=lambda: applied.append("apply"),
+        shell=SimpleNamespace(_apply_external_config_change=lambda: applied.append("apply"),
                               precache_self_talk_voice=lambda _why: applied.append("precache")),
     )
 

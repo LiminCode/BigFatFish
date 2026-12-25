@@ -56,7 +56,7 @@ def normalize_template_id(template_id) -> str:
 
     缺失/空值/非法值一律回退 ``modern``（现行默认模板）。
     load_menu_template 与 populate_context_menu 两个入口共用此函数，
-    避免同一非法配置在两个入口回退结果不一致（历史分歧：前者曾回退 legacy）。
+    避免同一非法配置在两个入口回退结果不一致。
     """
     if template_id is None:
         return "modern"

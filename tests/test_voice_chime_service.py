@@ -17,8 +17,8 @@ import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import MagicMock
 
-import pytest
 from PySide6.QtWidgets import QApplication
 
 from pet.config import Config
@@ -181,9 +181,7 @@ def test_apply_config_tolerates_invalid_persisted_values(tmp_path, monkeypatch):
 def test_service_cfg_matches_contract_shape_at_construction(tmp_path, monkeypatch):
     """构造即进入契约形状（enabled/schedule/custom_times/voice/rate/pitch/volume）。
 
-    实测缺陷：__init__ 用 default_chime_config()（带 voice_chime_ 前缀的镜像
-    键）初始化 _cfg，与 _fire/_on_tick 读取的契约键不同形；任何绕过
-    apply_config 的路径都会读到 None 并被当成"未启用"静默吞掉。
+    任何绕过 apply_config 的路径都会按这些键读，缺了就被当成「未启用」静默吞掉。
     """
     service, _app, _cfg = _service(tmp_path, monkeypatch)
     # 契约键（服务内部读写的最小集）必须全部在场；气泡/台词开关与自定义台词
@@ -334,7 +332,6 @@ def test_old_top_level_voice_keys_move_into_tts_once(tmp_path):
     assert Config(base=tmp_path).get("tts")["rate"] == 20
 
 
-
 # ------------------------------------------------------------ AppShell 接线
 
 
@@ -395,25 +392,6 @@ def test_audio_channel_is_not_created_when_nobody_needs_it(tmp_path):
     assert shell.voice_chime_service is None
 
 
-def test_window_callbacks_for_voice_chime_are_wired(tmp_path):
-    """窗口回调接线：右键「立即报时」「关闭语音报时」两项动作可调用。"""
-    from pet.app import AppShell
-
-    _qapp()
-    cfg = Config(base=tmp_path)
-    cfg.set("voice_chime_enabled", True)  # 默认关闭，这里需要通道实例存在
-    shell = AppShell(_qapp(), cfg, enable_chat=False)
-
-    class _BareWin:
-        pass
-
-    win = _BareWin()
-    shell.instance._wire_window(win)
-    assert callable(win.on_voice_chime_now)
-    assert callable(win.on_toggle_voice_chime)
-    shell.voice_chime_service.stop()
-
-
 def test_requirements_declare_edge_tts():
     """语音报时缺 edge-tts 时只降级气泡（不崩溃）——requirements.txt 必须声明它。"""
     repo = Path(__file__).resolve().parents[1]
@@ -428,8 +406,8 @@ def test_about_to_quit_stops_voice_chime_service(tmp_path, monkeypatch):
     它的无主 QTimer 被 Qt C++ 侧强引用，退出期仍在跑 20s tick，且合成线程
     可能在窗口析构后回 GUI 线程回放。
     """
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "legacy")  # PetWindow 路径测试
     import pet.app as app_mod
+    import pet.overlay_shell as overlay_shell_mod
     from pet.app import AppShell
 
     _qapp()
@@ -446,9 +424,14 @@ def test_about_to_quit_stops_voice_chime_service(tmp_path, monkeypatch):
         def connect(self, slot):
             self.connections.append(slot)
 
-    class FakeWin:
-        def save_position(self):
+    class FakeOverlayShell:
+        def __init__(self, *_args, **_kwargs):
+            self.session_ending = self.session_resumed = MagicMock()
+
+        def start(self):
             pass
+
+    monkeypatch.setattr(overlay_shell_mod, "OverlayShell", FakeOverlayShell)
 
     cfg = Config(base=tmp_path)
     cfg.set("voice_chime_enabled", True)  # 默认关闭（2026-09-19 起），测退出收口须显式开启
@@ -456,10 +439,7 @@ def test_about_to_quit_stops_voice_chime_service(tmp_path, monkeypatch):
     cfg.set("voice_chime_schedule", "custom")
     cfg.set("voice_chime_custom_times", "")
     owner = AppShell(FakeApp(), cfg, enable_chat=False)
-    owner.instance._create_ui = lambda cid: None
-    owner.instance._apply_spawn_offset = lambda: None
-    owner._apply_balance_timer = lambda: None
-    owner.instance.win = FakeWin()
+    owner._sync_dynamic_island = lambda: None
     owner.start()
 
     service = owner.voice_chime_service

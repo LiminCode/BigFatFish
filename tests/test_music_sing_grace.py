@@ -46,7 +46,7 @@ def test_starts_singing_when_music_plays(monkeypatch):
     host = _FakeHost()
     window_alerts.check_music_sing(host)
 
-    from pet.window import SING_ANIM
+    from pet.catalog import SING_ANIM
 
     assert host._music_sing_active is True
     assert host.switches == [SING_ANIM]

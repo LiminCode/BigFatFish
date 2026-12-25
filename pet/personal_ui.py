@@ -65,9 +65,6 @@ class PersonalController(QObject):
             return "idle"
         return "hidden"
 
-    def refresh_state(self) -> None:
-        self.state_changed.emit(self.island_state)
-
     def _set_unread(self, unread: bool) -> None:
         if unread != self._unread:
             self._unread = unread

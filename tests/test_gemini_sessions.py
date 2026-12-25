@@ -205,7 +205,7 @@ def test_gemini_names_never_reach_the_voice_service():
     """「等你时念一句」念之前要把对话名发给合成服务：Gemini 的一个都不给它。"""
     import inspect
 
-    from pet.app import PetApp
+    from pet.app import AppShell
 
     class Shell:
         waiting_callout_settings = speak_waiting_callout = _waiting_callout_muted = prepare_waiting_sentence = None
@@ -221,7 +221,7 @@ def test_gemini_names_never_reach_the_voice_service():
             return [{"agent": "gemini"}, {"agent": "claude"}]
 
     registry, shell = Registry(), Shell()
-    wire = inspect.unwrap(PetApp._wire_waiting_callout)
+    wire = inspect.unwrap(AppShell._wire_waiting_callout)
     wire(shell)
     assert [item["agent"] for item in shell.waiting_callout._sessions()] == ["claude"]
 

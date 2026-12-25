@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 import sys
 from pathlib import Path
 
@@ -288,134 +287,6 @@ def test_all_bubble_presets_use_soft_layered_shadows():
     app.processEvents()
 
 
-def test_pet_scale_change_reflows_visible_bubble_after_rebuilding_mask():
-    from PySide6.QtCore import QRect
-
-    from pet.window import PetWindow
-
-    events = []
-
-    class Bubble:
-        def isVisible(self):
-            return True
-
-        def reflow(self, anchor, *, pet_scale):
-            events.append(("reflow", anchor, pet_scale))
-
-    class FakePet:
-        scale = 0.5
-        _h = 100
-        _speech_bubble = Bubble()
-        _collision_bounds_cache = {}
-
-        def geometry(self):
-            return QRect(20, 30, 100, self._h)
-
-        def x(self):
-            return 20
-
-        def _apply_scale(self):
-            self._h = 200
-            events.append("scale")
-
-        def move(self, x, y):
-            events.append(("move", x, y))
-
-        def _rebuild_frame(self):
-            events.append("rebuild")
-
-        def visible_content_rect(self):
-            assert events[-1] == "rebuild"
-            return QRect(25, 35, 160, 210)
-
-        def update(self):
-            events.append("update")
-
-        def _save_position(self):
-            events.append("save")
-
-    pet = FakePet()
-    PetWindow.change_scale(pet, 1.0)
-    assert events[2] == "rebuild"
-    assert events[3] == ("reflow", QRect(25, 35, 160, 210), 1.0)
-
-
-def test_change_scale_with_destroyed_bubble_is_noop():
-    """N7：closeEvent 置 _speech_bubble=None 后，迟到的 change_scale 不得 AttributeError。"""
-    from PySide6.QtCore import QRect
-
-    from pet.window import PetWindow
-
-    class FakePet:
-        scale = 1.0
-        _h = 100
-        _speech_bubble = None
-        _collision_bounds_cache = {}
-
-        def geometry(self):
-            return QRect(0, 0, 100, self._h)
-
-        def x(self):
-            return 0
-
-        def _apply_scale(self):
-            self._h = 200
-
-        def move(self, x, y):
-            pass
-
-        def _rebuild_frame(self):
-            pass
-
-        def visible_content_rect(self):
-            return QRect(0, 0, 100, 200)
-
-        def update(self):
-            pass
-
-        def _save_position(self):
-            pass
-
-    PetWindow.change_scale(FakePet(), 1.5)
-
-
-def test_self_talk_images_and_duration_are_normalized_and_scheduled_after_hide(tmp_path, monkeypatch):
-    from PIL import Image
-
-    from pet.config import Config, DEFAULT_SELF_TALK_DURATION_SECONDS
-    from pet.speech_bubble import list_self_talk_images
-    from pet.window import PetWindow
-
-    image_dir = tmp_path / "talk-images"
-    image_dir.mkdir()
-    Image.new("RGB", (20, 10), "blue").save(image_dir / "one.png")
-    (image_dir / "ignore.txt").write_text("not an image", encoding="utf-8")
-
-    config = Config(tmp_path)
-    assert config.get("self_talk_duration_seconds") == DEFAULT_SELF_TALK_DURATION_SECONDS
-    config.set("self_talk_duration_seconds", 7.5)
-    config.set("self_talk_image_dir", str(image_dir))
-    config.save()
-    loaded = Config(tmp_path)
-    assert loaded.get("self_talk_duration_seconds") == 7.5
-    assert loaded.get("self_talk_image_dir") == str(image_dir)
-    assert list_self_talk_images(str(image_dir)) == [image_dir / "one.png"]
-
-    from PySide6.QtCore import QRect
-    from PySide6.QtWidgets import QApplication
-    from pet.speech_bubble import PetSpeechBubble
-
-    app = QApplication.instance() or QApplication([])
-    bubble = PetSpeechBubble(style_id="breath_bubble")
-    assert bubble.show_image(
-        image_dir / "one.png", QRect(420, 460, 220, 260),
-        5000, pet_scale=0.72,
-    )
-    app.processEvents()
-    assert not bubble._source_pixmap.isNull()
-    assert not bubble._breath_image_rect.isEmpty()
-
-
 def test_self_talk_image_scale_config_and_bubble_size(tmp_path):
     """气泡配图尺寸：配置 50~300 钳位 + 气泡按 image_scale 放大（双气泡形态都验证）。"""
     from PIL import Image
@@ -468,81 +339,6 @@ def test_self_talk_image_scale_config_and_bubble_size(tmp_path):
     for w in (normal, big, breath_normal, breath_big, huge, capped):
         w.close()
     app.processEvents()
-
-
-def test_self_talk_scheduling_and_random_talk_dispatch(tmp_path, monkeypatch):
-    """自言自语调度间隔与随机图片/文本派发（原 test_self_talk_images... 的后半段）。"""
-    from pathlib import Path  # noqa: F401
-
-    from PySide6.QtCore import QRect
-
-    from pet.window import PetWindow
-
-    image_dir = tmp_path / "talk-images"
-    image_dir.mkdir()
-    # _show_random_self_talk 会惰性剔除不存在的图片文件——必须有真实图片
-    from PIL import Image
-    Image.new("RGB", (20, 10), "blue").save(image_dir / "one.png")
-
-    starts = []
-
-    class Timer:
-        def stop(self):
-            pass
-
-        def start(self, milliseconds):
-            starts.append(milliseconds)
-
-    class FakePet:
-        _self_talk_timer = Timer()
-        _self_talk_enabled = True
-        _self_talk_texts = ["hello"]
-        _self_talk_images = [image_dir / "one.png"]
-        _self_talk_image_scale = 1.0
-        _self_talk_min_interval = 5.0
-        _self_talk_max_interval = 5.0
-        _self_talk_duration_seconds = 7.5
-        # 出图概率改成显式配置项后，派发不再"等权随机"：这里钉 100% 才能确定性地
-        # 验证"派发到图片"这条支路（默认 30% 会让本用例随机变成文本分支）。
-        cfg = {"self_talk_image_chance": 100}
-
-        def _show_self_talk_text(self, text):
-            # 文本分支最终落到窗口的 _show_self_talk_text（真实实现见 window_alerts）
-            return self._speech_bubble.show_text(
-                text, QRect(10, 20, 180, 240), 7500, pet_scale=self.scale
-            )
-
-    monkeypatch.setattr("pet.window.random.uniform", lambda *_: 5.0)
-    PetWindow._schedule_self_talk(FakePet(), after_display=True)
-    assert starts == [12500]
-
-    shown = []
-
-    class Bubble:
-        def show_image(self, path, anchor, duration, *, pet_scale, image_scale=1.0):
-            shown.append((Path(path), anchor, duration, pet_scale, image_scale))
-            return True
-
-        def show_text(self, text, anchor, duration, *, pet_scale):
-            shown.append((text, anchor, duration, pet_scale))
-            return True
-
-    runtime_pet = FakePet()
-    runtime_pet._speech_bubble = Bubble()
-    runtime_pet.scale = 0.72
-    runtime_pet.visible_content_rect = lambda: QRect(10, 20, 180, 240)
-    monkeypatch.setattr("pet.window.random.choice", lambda choices: choices[-1])
-    assert PetWindow._show_random_self_talk(runtime_pet)
-    assert shown == [(image_dir / "one.png", QRect(10, 20, 180, 240), 7500, 0.72, 1.0)]
-
-    # 0% = 只出文本：即使图片池里有图、choice 又总挑最后一个，也必须走文本分支。
-    text_pet = FakePet()
-    text_pet.cfg = {"self_talk_image_chance": 0}
-    text_pet._speech_bubble = Bubble()
-    text_pet.scale = 0.72
-    text_pet.visible_content_rect = lambda: QRect(10, 20, 180, 240)
-    assert PetWindow._show_random_self_talk(text_pet)
-    assert shown[1] == ("hello", QRect(10, 20, 180, 240), 7500, 0.72)
 
 
 def test_speech_bubble_tail_is_one_surface_and_shadow_has_no_graphics_effect():
@@ -603,108 +399,6 @@ def test_icon_composition_ignores_low_alpha_noise_and_fills_canvas():
     assert icon.size == (256, 256)
     assert bbox is not None
     assert max(bbox[2] - bbox[0], bbox[3] - bbox[1]) >= 248
-
-
-def test_pet_app_assigns_distinct_offsets_to_spawned_pets(tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QApplication
-
-    import pet.app as app_mod
-    from pet.app import AppShell
-    from pet.config import Config
-
-    app = QApplication.instance() or QApplication([])
-    offsets = []
-    monkeypatch.setattr(AppShell, "spawn_in_process_window",
-                        lambda self, index=1: offsets.append(index))
-    owner = AppShell(app, Config(tmp_path))
-    owner.spawn_pet()
-    owner.spawn_pet()
-    assert offsets == [1, 2]
-
-
-def test_pet_click_restores_fun_windows_even_without_click_animation():
-    from pet.window import PetWindow
-
-    restored = []
-
-    class FakePet:
-        _just_dragged = False
-        clicks = []
-        on_restore_fun_windows = lambda self: restored.append(True)
-
-    PetWindow._on_click(FakePet())
-    assert restored == [True]
-
-
-def test_modern_pet_context_menu_has_spawn_action_with_avatar_icon(monkeypatch):
-    from PySide6.QtWidgets import QApplication, QMenu, QWidget
-
-    import pet.window as window_mod
-
-    class FakeConfig:
-        values = {"character": "shenshen", "on_top": True}
-
-        def get(self, key, default=None):
-            return self.values.get(key, default)
-
-    class FakePet:
-        on_open_chat = None
-        on_open_chat_settings = None
-        on_open_settings = None
-        on_spawn_pet = None
-        idles = []
-        turns = []
-        moves = []
-        clicks = []
-        acts = []
-        playback_speed = 1.0
-        drag_physics = False
-        no_move = False
-        scale = 1.0
-        cfg = FakeConfig()
-
-        def __init__(self):
-            self.spawn_count = 0
-            self.clear_count = 0
-            self.on_spawn_pet = self.spawn
-            self.on_clear_spawned_pets = self.clear_fish
-
-        def spawn(self):
-            self.spawn_count += 1
-
-        def clear_fish(self):
-            self.clear_count += 1
-
-        def icon_pixmap(self, size=64):
-            from PySide6.QtGui import QPixmap
-
-            pixmap = QPixmap(size, size)
-            pixmap.fill()
-            return pixmap
-
-        def __getattr__(self, name):
-            return lambda *args, **kwargs: None
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(window_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(window_mod.catalog, "list_available_characters", lambda: ["shenshen"])
-    pet = FakePet()
-    menu = QMenu()
-    window_mod._populate_context_menu(menu, pet)
-
-    direct_actions = [action for action in menu.actions() if not action.isSeparator()]
-    assert direct_actions
-    controls = next(action.menu() for action in direct_actions if action.text() == "肥鱼控制")
-    spawn_action = next(action for action in controls.actions() if action.text() == "生小肥鱼")
-    assert not spawn_action.icon().isNull()
-    spawn_action.trigger()
-    assert pet.spawn_count == 1
-    clear_action = next(action for action in controls.actions() if action.text() == "收起子肥鱼")
-    assert not clear_action.icon().isNull()
-    clear_action.trigger()
-    assert pet.clear_count == 1
-    menu.close()
-    app.processEvents()
 
 
 def test_context_menu_defaults_to_modern_and_keeps_migration_metadata(tmp_path):
@@ -787,112 +481,6 @@ def test_pet_avatar_menu_icon_fills_native_slot_and_stays_centered(monkeypatch):
     top, bottom = min(y for _, y in points), max(y for _, y in points)
     assert (bottom - top + 1) / dpr >= native_size * 0.8
     assert abs(((left + right) / 2.0) / dpr - ((native_size - 1) / 2.0)) <= 1.0
-    menu.close()
-    app.processEvents()
-
-
-def test_modern_context_menu_has_compact_semantic_groups(monkeypatch):
-    from PySide6.QtGui import QPixmap
-    from PySide6.QtWidgets import QApplication, QMenu
-
-    import pet.window as window_mod
-
-    class FakeConfig:
-        def __init__(self):
-            self.values = {
-                "character": "shenshen",
-                "on_top": True,
-                "context_menu_template": "modern",
-            }
-
-        def get(self, key, default=None):
-            return self.values.get(key, default)
-
-        def set(self, key, value):
-            self.values[key] = value
-
-        def save(self):
-            return None
-
-    class FakePet:
-        on_open_chat = lambda self: None
-        on_look_screen = lambda self: None
-        on_open_chat_settings = lambda self: None
-        on_open_legacy_settings = lambda self: None
-        on_open_modern_settings = lambda self: None
-        on_spawn_pet = lambda self: None
-        idles = ["待机"]
-        turns = ["转向"]
-        moves = ["移动"]
-        clicks = ["点击"]
-        acts = ["动作"]
-        playback_speed = 1.0
-        drag_physics = False
-        no_move = False
-        scale = 1.0
-
-        def __init__(self):
-            self.cfg = FakeConfig()
-
-        def icon_pixmap(self, size=64):
-            pixmap = QPixmap(size, size)
-            pixmap.fill()
-            return pixmap
-
-        def set_context_menu_template(self, template_id):
-            self.cfg.set("context_menu_template", template_id)
-
-        def __getattr__(self, name):
-            return lambda *args, **kwargs: None
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(window_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(window_mod.catalog, "list_available_characters", lambda: ["shenshen"])
-    pet = FakePet()
-    menu = QMenu()
-    window_mod._populate_context_menu(menu, pet)
-    labels = [action.text() for action in menu.actions() if not action.isSeparator()]
-    # 2026-11-21 起：根菜单有一组是浏览器里的页（这个假宠没挂控制器，只剩配置全景）；
-    # 护驾 / 列队 2026-11-25 起回到根菜单、紧跟彩蛋（用户：天天用）
-    expected_labels = [
-        "厉害了我的鲸",
-        "护驾",
-        "列队",
-        "配置全景",
-        "AI 对话",
-        "待办提醒",
-        "长文转语音",
-        "VS Code 工作区",
-        "YouTube Music",
-        "Claude Desktop",
-        "Claude Code（WSL）",
-        "肥鱼控制",
-        "Agent 联动",
-    ]
-    # 立即报时/语音报时开关：2026-09-19 起默认模板
-    # visible: false，不上默认菜单（用户可在菜单编辑器加回）
-    expected_labels.extend([
-        "肥鱼设置",
-        "退出",
-    ])
-    assert labels == expected_labels
-    # 播放动画 / 切换角色 / 播放速率 / 大小 2026-11-18 收进「肥鱼控制」
-    controls = next(action.menu() for action in menu.actions() if action.text() == "肥鱼控制")
-    animation_action = next(action for action in controls.actions() if action.text() == "播放动画")
-    assert animation_action.menu() is not None
-    assert [action.text() for action in animation_action.menu().actions()] == [
-        "待机",
-        "转向",
-        "移动",
-        "点击回应",
-        "随机动作",
-    ]
-    assert next(action for action in controls.actions() if action.text() == "播放速率").menu() is not None
-    assert next(action for action in controls.actions() if action.text() == "大小").menu() is not None
-    # 「工具与帮助」（只剩「GitHub 项目页」）和「快捷启动」2026-11-18 删掉
-    assert all(action.text() not in ("工具与帮助", "快捷启动") for action in menu.actions())
-    # 模板模式已迁入设置；默认菜单不再用低频迁移命令占据根菜单。
-    assert all("旧版菜单" not in action.text() for action in menu.actions())
     menu.close()
     app.processEvents()
 
@@ -1015,87 +603,6 @@ def test_context_menu_dispatches_style_by_template(monkeypatch):
         assert menu.style().styleHint(QStyle.StyleHint.SH_Menu_SubMenuUniDirection, None, menu) == 0
         menu.close()
     app.processEvents()
-
-
-def test_context_menu_invalid_template_falls_back_to_modern_uniformly():
-    """非法/缺失模板 id：load_menu_template 与 populate_context_menu 统一回退 modern。
-
-    历史分歧：load_menu_template 曾把非法值回退 legacy、populate_context_menu 回退
-    modern——同一非法配置在两个入口结果不同。现在统一走 normalize_template_id，
-    非法值一律落到现行默认模板 modern。
-    """
-    from PySide6.QtWidgets import QApplication, QMenu
-    from pet.context_menu import load_menu_template, normalize_template_id, populate_context_menu
-
-    # normalize 是唯一的回退决策点
-    assert normalize_template_id("modern") == "modern"
-    assert normalize_template_id("legacy") == "legacy"
-    assert normalize_template_id("MODERN") == "modern"
-    assert normalize_template_id(None) == "modern"
-    assert normalize_template_id("") == "modern"
-    assert normalize_template_id("bogus") == "modern"
-    # 两个入口对同一非法值给出同一结果：modern 模板
-    assert load_menu_template("bogus")["id"] == "modern"
-    assert load_menu_template(None)["id"] == "modern"
-    assert load_menu_template("")["id"] == "modern"
-
-    class Config:
-        def get(self, key, default=None):
-            return "bogus" if key == "context_menu_template" else default
-
-    class Pet:
-        on_open_chat = on_open_chat_settings = None
-        on_open_legacy_settings = on_open_modern_settings = None
-        on_spawn_pet = None
-        idles = turns = moves = clicks = acts = []
-        playback_speed = scale = 1.0
-        drag_physics = no_move = False
-
-        def __init__(self):
-            self.cfg = Config()
-
-        def __getattr__(self, name):
-            return lambda *args, **kwargs: None
-
-    app = QApplication.instance() or QApplication([])
-    menu = QMenu()
-    populate_context_menu(menu, Pet())
-    # 非法配置下分发器也走 modern（现行默认模板）
-    assert menu.objectName() == "modernContextMenu"
-    menu.close()
-    app.processEvents()
-
-    # PetWindow.set_context_menu_template 是第三个入口（历史旁路：非法值曾回退 legacy，
-    # 与 normalize 分歧）。现在同样走 normalize_template_id，持久化值与 normalize 结果一致。
-    from pet.window import PetWindow
-
-    class RecorderConfig:
-        def __init__(self):
-            self.values = {}
-
-        def set(self, key, value):
-            self.values[key] = value
-
-        def save(self):
-            return None
-
-    class PetWindowStub:
-        def __init__(self):
-            self.cfg = RecorderConfig()
-
-    def persisted_template(raw):
-        stub = PetWindowStub()
-        PetWindow.set_context_menu_template(stub, raw)
-        return stub.cfg.values["context_menu_template"]
-
-    for raw in (None, "bad", "LEGACY", "legacy", "modern"):
-        assert persisted_template(raw) == normalize_template_id(raw)
-    # 非法值 None/bad 落到现行默认模板 modern；合法值 legacy/modern 原样保留
-    # （'LEGACY' 是 'legacy' 的大小写变体，normalize 折叠为合法值 'legacy'）
-    assert persisted_template(None) == "modern"
-    assert persisted_template("bad") == "modern"
-    assert persisted_template("legacy") == "legacy"
-    assert persisted_template("modern") == "modern"
 
 
 def test_modern_menu_icons_are_crisp_outline_glyphs(monkeypatch):
@@ -1383,10 +890,11 @@ def test_popup_manager_restores_all_existing_windows_before_new_window():
 
 
 def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, monkeypatch):
-    from PySide6.QtCore import QSize, Qt
-    from PySide6.QtWidgets import QApplication, QListWidget, QStackedWidget
+    from PySide6.QtCore import QSize
+    from PySide6.QtWidgets import QApplication, QListWidget, QStackedWidget, QDialogButtonBox
 
     import pet.modern_settings_dialog as settings_mod
+    from pet import settings_widgets
     from pet.config import Config
     from pet.modern_settings_dialog import ModernSettingsDialog
 
@@ -1426,7 +934,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     advanced_titles = [
         button.text()
         for button in dialog.findChildren(
-            settings_mod.SettingsDisclosureHeader,
+            settings_widgets.SettingsDisclosureHeader,
             "advancedSectionToggle",
         )
     ]
@@ -1505,7 +1013,7 @@ def test_modern_settings_panel_uses_sidebar_and_includes_ai_settings(tmp_path, m
     prompt_label = prompt_row.findChild(settings_mod.QLabel, "settingLabel")
     prompt_hint = prompt_row.findChild(settings_mod.QLabel, "settingHint")
     assert prompt_hint.y() - (prompt_label.y() + prompt_label.height()) <= 4
-    assert dialog.findChild(settings_mod.QDialogButtonBox, "settingsButtons") is None
+    assert dialog.findChild(QDialogButtonBox, "settingsButtons") is None
     assert dialog.save_exit_button.parent() is dialog.findChild(settings_mod.QFrame, "sidebarPane")
     dialog.speed_select.setCurrentData(1.5)
     dialog.bubble_style_select.setCurrentData("paper_left")
@@ -1643,25 +1151,6 @@ def test_modern_settings_toggle_dependencies_hide_complete_setting_groups(tmp_pa
     app.processEvents()
 
 
-def test_macos_tool_window_stays_visible_when_application_deactivates(monkeypatch):
-    from PySide6.QtCore import Qt
-
-    import pet.window as window_mod
-
-    attributes = []
-
-    class FakeWindow:
-        def setAttribute(self, attribute, enabled=True):
-            attributes.append((attribute, enabled))
-
-    monkeypatch.setattr(window_mod.sys, "platform", "darwin")
-    window_mod._keep_macos_tool_window_visible(FakeWindow())
-    assert attributes == [(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)]
-    source = Path("pet/window.py").read_text(encoding="utf-8")
-    set_on_top_source = source.split("def set_on_top", 1)[1].split("def showEvent", 1)[0]
-    assert "WA_MacAlwaysShowToolWindow, on" not in set_on_top_source
-
-
 def test_config_defaults_and_normalizes_menu_appearance(tmp_path):
     from pet.config import Config
 
@@ -1746,58 +1235,7 @@ def test_modern_settings_search_locates_rows_and_return_does_not_close(tmp_path,
     app.processEvents()
 
 
-def test_legacy_config_value_dispatches_legacy_layout(monkeypatch):
-    from PySide6.QtGui import QPixmap
-    from PySide6.QtWidgets import QApplication, QMenu
-
-    import pet.window as window_mod
-
-    class Config:
-        def get(self, key, default=None):
-            return {"context_menu_template": "legacy", "character": "shenshen"}.get(key, default)
-
-    class Pet:
-        cfg = Config()
-        on_open_chat = on_open_chat_settings = on_open_legacy_settings = None
-        on_open_modern_settings = None
-        on_spawn_pet = lambda self: None
-        idles = turns = moves = clicks = acts = []
-        playback_speed = scale = 1.0
-        drag_physics = no_move = False
-
-        @staticmethod
-        def icon_pixmap(size=64):
-            pixmap = QPixmap(size, size)
-            pixmap.fill()
-            return pixmap
-
-        def __getattr__(self, name):
-            return lambda *args, **kwargs: None
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(window_mod.autostart_mod, "is_enabled", lambda: False)
-    monkeypatch.setattr(window_mod.catalog, "list_available_characters", lambda: ["shenshen"])
-    menu = QMenu()
-    window_mod._populate_context_menu(menu, Pet())
-    labels = [action.text() for action in menu.actions() if not action.isSeparator()]
-    # legacy 布局：无图标、无现代专属入口（看看屏幕/更新与帮助/生小肥鱼层级不同）
-    assert labels.index("生小肥鱼") == labels.index("开机自启") + 1
-    # DeepSeek 的三个入口 2026-10-14 全部下线
-    for gone in ("DeepSeek Harness", "停止服务", "打开网页版 DeepSeek", "DeepSeek 余额"):
-        assert gone not in labels
-    assert menu.styleSheet() == ""
-    icon_actions = [action.text() for action in menu.actions() if not action.icon().isNull()]
-    assert icon_actions == []
-    assert "看看屏幕" not in labels
-    assert "更新与帮助" not in labels
-    assert "切换角色" in labels
-    assert "窗口置顶" in labels
-    menu.close()
-    app.processEvents()
-
-
 def test_legacy_config_value_uses_legacy_settings_callback(monkeypatch):
-    from PySide6.QtGui import QPixmap
     from PySide6.QtWidgets import QApplication, QMenu
 
     from pet.context_menu import populate_context_menu
@@ -1833,31 +1271,6 @@ def test_legacy_config_value_uses_legacy_settings_callback(monkeypatch):
     next(action for action in menu.actions() if action.text() == "肥鱼设置").trigger()
     assert pet.opened == ["legacy"]
     menu.close()
-    app.processEvents()
-
-
-def test_runtime_pet_icon_crops_transparent_canvas_before_scaling():
-    from PySide6.QtCore import QRect, Qt
-    from PySide6.QtGui import QPainter, QPixmap
-    from PySide6.QtWidgets import QApplication
-
-    from pet.window import PetWindow
-
-    class FakePet:
-        idle = None
-        lib = None
-
-    app = QApplication.instance() or QApplication([])
-    source = QPixmap(100, 100)
-    source.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(source)
-    painter.fillRect(QRect(45, 40, 10, 20), Qt.GlobalColor.blue)
-    painter.end()
-    fake = FakePet()
-    fake._frame_pixmap = source
-
-    icon = PetWindow.icon_pixmap(fake, 32)
-    assert max(icon.width(), icon.height()) >= 30
     app.processEvents()
 
 
@@ -1983,42 +1396,6 @@ def test_reopened_animation_menu_reuses_cached_images_immediately():
     app.processEvents()
 
 
-def test_representative_animation_image_is_cached_on_pet(monkeypatch):
-    from PySide6.QtCore import Qt
-    from PySide6.QtGui import QImage
-
-    import pet.window as window_mod
-    from pet.window import PetWindow
-
-    calls = []
-
-    def decode(path):
-        calls.append(path)
-        image = QImage(64, 64, QImage.Format.Format_ARGB32)
-        image.fill(Qt.GlobalColor.blue)
-        return image
-
-    class Clip:
-        path = "/tmp/cached-animation.webm"
-
-    class Library:
-        def movie(self, _name):
-            return Clip()
-
-        def clip_path(self, _name):
-            return Clip.path
-
-    class Pet:
-        lib = Library()
-
-    monkeypatch.setattr(window_mod, "decode_representative_frame", decode)
-    pet = Pet()
-    first = PetWindow.animation_icon_image(pet, "idle-a")
-    second = PetWindow.animation_icon_image(pet, "idle-a")
-    assert not first.isNull() and not second.isNull()
-    assert calls == ["/tmp/cached-animation.webm"]
-
-
 def test_representative_animation_decode_is_shared_across_pets(monkeypatch, tmp_path):
     from concurrent.futures import ThreadPoolExecutor
 
@@ -2141,86 +1518,12 @@ def test_animation_hover_only_dispatches_bounded_background_work():
     app.processEvents()
 
 
-def test_on_top_pet_reasserts_native_level_after_context_menu_hides():
-    from PySide6.QtWidgets import QApplication
-
-    from pet.window import PetWindow
-
-    class Config(dict):
-        def get(self, key, default=None):
-            return super().get(key, default)
-
-    class Pet:
-        cfg = Config(on_top=True)
-
-        def __init__(self):
-            self.levels = []
-
-        def _schedule_macos_window_level(self, enabled):
-            self.levels.append(enabled)
-
-        def setAttribute(self, *_args):
-            pass
-
-    QApplication.instance() or QApplication([])
-    pet = Pet()
-    PetWindow._restore_on_top_after_context_menu(pet)
-    assert pet.levels == [True]
-
-
-def test_disabled_on_top_does_not_raise_after_context_menu_hides():
-    from PySide6.QtWidgets import QApplication
-
-    from pet.window import PetWindow
-
-    class Pet:
-        cfg = {"on_top": False}
-
-        def __init__(self):
-            self.levels = []
-
-        def _schedule_macos_window_level(self, enabled):
-            self.levels.append(enabled)
-
-    QApplication.instance() or QApplication([])
-    pet = Pet()
-    PetWindow._restore_on_top_after_context_menu(pet)
-    assert pet.levels == []
-
-
 def test_representative_animation_frame_uses_the_later_middle():
     from pet.animation_thumbnail import representative_frame_index
 
     assert representative_frame_index(1) == 0
     assert representative_frame_index(50) == 30
     assert representative_frame_index(100) == 61
-
-
-def test_template_reopen_reuses_original_visible_menu_position(monkeypatch):
-    from PySide6.QtCore import QPoint
-    from PySide6.QtWidgets import QApplication, QMenu
-
-    import pet.window as window_mod
-    from pet.window import PetWindow
-
-    class FakePet:
-        _context_menu_anchor = QPoint(320, 240)
-
-        def __init__(self):
-            self.shown_at = None
-
-        def _show_context_menu(self, point):
-            self.shown_at = QPoint(point)
-
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(window_mod.QTimer, "singleShot", lambda *args: args[-1]())
-    menu = QMenu()
-    menu.move(410, 260)
-    fake = FakePet()
-    PetWindow.reopen_context_menu(fake, menu)
-    assert fake.shown_at == QPoint(410, 260)
-    menu.close()
-    app.processEvents()
 
 
 def test_menu_easter_egg_and_modern_theme_fields_are_configurable(tmp_path):
@@ -2268,15 +1571,16 @@ def test_easter_egg_path_and_color_controls_use_native_pickers(tmp_path, monkeyp
     from PySide6.QtWidgets import QApplication
 
     import pet.modern_settings_dialog as settings_mod
+    from pet import settings_widgets
     from pet.config import Config
 
     app = QApplication.instance() or QApplication([])
     image = (tmp_path / "avatar.webp").resolve()
     image.write_bytes(b"image")
     image_dir = tmp_path.resolve()
-    monkeypatch.setattr(settings_mod.QFileDialog, "getOpenFileName", lambda *args, **kwargs: (str(image), ""))
-    monkeypatch.setattr(settings_mod.QFileDialog, "getExistingDirectory", lambda *args, **kwargs: str(image_dir))
-    monkeypatch.setattr(settings_mod.QColorDialog, "getColor", lambda *args, **kwargs: QColor("#123456"))
+    monkeypatch.setattr(settings_widgets.QFileDialog, "getOpenFileName", lambda *args, **kwargs: (str(image), ""))
+    monkeypatch.setattr(settings_widgets.QFileDialog, "getExistingDirectory", lambda *args, **kwargs: str(image_dir))
+    monkeypatch.setattr(settings_widgets.QColorDialog, "getColor", lambda *args, **kwargs: QColor("#123456"))
     dialog = settings_mod.ModernSettingsDialog(Config(tmp_path / "cfg"), include_ai=False)
     dialog.egg_avatar_picker.choose()
     dialog.egg_image_dir_picker.choose()
@@ -2412,7 +1716,7 @@ def test_template_switch_requests_immediate_menu_reopen():
 def test_color_picker_uses_stable_painted_swatch_instead_of_border_hack():
     from PySide6.QtWidgets import QApplication
 
-    from pet.modern_settings_dialog import ColorPicker, ColorSwatchButton
+    from pet.settings_widgets import ColorPicker, ColorSwatchButton
 
     app = QApplication.instance() or QApplication([])
     picker = ColorPicker("#171717")
@@ -2455,55 +1759,6 @@ def test_product_copy_has_no_external_brand_reference():
             if forbidden in path.read_text(encoding="utf-8", errors="ignore").lower():
                 hits.append(str(path))
     assert hits == []
-
-
-def test_return_corner_cancels_all_position_writers_before_move():
-    from PySide6.QtCore import QRect
-
-    from pet.window import PetWindow
-
-    calls = []
-
-    class Screen:
-        @staticmethod
-        def availableGeometry():
-            return QRect(0, 0, 1000, 700)
-
-        @staticmethod
-        def name():
-            return "test"
-
-        @staticmethod
-        def devicePixelRatio():
-            return 1.0
-
-    class FakePet:
-        _w = 120
-        _h = 180
-        _dragging = False
-        _press_global = None
-        _grab_offset = None
-
-        def _cancel_move(self): calls.append("move")
-        def _stop_physics(self): calls.append("physics")
-        def _screen_available(self): return Screen()
-        def move(self, x, y): calls.append((x, y))
-        def _save_position(self): calls.append("save")
-
-    PetWindow._go_default_corner(FakePet())
-    assert calls[:2] == ["move", "physics"]
-    assert calls[-1] == "save"
-    assert (855, 519) in calls
-
-
-def test_macos_on_top_reapplies_native_level_without_stale_window_id():
-    source = Path("pet/window.py").read_text(encoding="utf-8")
-    method = source.split("def set_on_top", 1)[1].split("def showEvent", 1)[0]
-    assert "_schedule_macos_window_level" in method
-    assert "int(self.winId())" not in method
-    helper = source.split("def _schedule_macos_window_level", 1)[1].split("def set_on_top", 1)[0]
-    assert "self.winId()" in helper
-    assert "40" in helper
 
 
 def test_context_menu_leaf_actions_stay_open_until_focus_is_lost():
@@ -2557,59 +1812,6 @@ def test_macos_dock_icon_policy_tracks_the_saved_visibility_setting():
     assert '_mac_set_dock_icon_visible(bool(config.get("show_dock_icon", True)))' in main
 
 
-def test_pet_app_binds_about_to_quit_once_to_current_window(tmp_path, monkeypatch):
-    """aboutToQuit 只绑定一次，且触发时保存「当前」有效窗口位置（非已销毁的旧窗口）。"""
-    monkeypatch.setenv("PET_RENDER_TOPOLOGY", "legacy")  # PetWindow 路径测试
-    from PySide6.QtWidgets import QApplication
-
-    import pet.app as app_mod
-    from pet.app import AppShell
-    from pet.config import Config
-
-    QApplication.instance() or QApplication([])
-
-    class FakeApp:
-        def __init__(self):
-            self.connections = []
-
-        @property
-        def aboutToQuit(self):
-            # 模拟信号对象：self.app.aboutToQuit.connect(slot) 追加到 connections
-            return self
-
-        def connect(self, slot):
-            self.connections.append(slot)
-
-    class FakeWin:
-        def __init__(self):
-            self.saved = 0
-
-        def save_position(self):
-            self.saved += 1
-
-    monkeypatch.setattr(app_mod.QTimer, "singleShot", lambda *a, **k: None)
-    owner = AppShell(FakeApp(), Config(tmp_path))
-    owner.instance._create_ui = lambda cid: None
-    owner.instance._apply_spawn_offset = lambda: None
-
-    old = FakeWin()
-    owner.instance.win = old
-    owner.start()
-    owner.start()  # 重复 start 不得叠加 connect
-    # 本用例的被测对象是 AppShell 的**自有**接线：只统计它自己的槽——start()
-    # 还会让会话结束探测器（issue #111）接一条 aboutToQuit 兜底，那是另一个
-    # 组件的一次性接线（由 pet/session_watcher 自测覆盖），不参与本计数。
-    shell_connections = [c for c in owner.app.connections
-                         if c == owner._on_about_to_quit]
-    assert len(shell_connections) == 1, "AppShell 重复 start 不得叠加 aboutToQuit 接线"
-
-    current = FakeWin()
-    owner.instance.win = current
-    owner._on_about_to_quit()  # 触发 aboutToQuit（直接调用同样的槽）
-    assert current.saved == 1
-    assert old.saved == 0  # 旧窗口不再被保存
-
-
 def test_external_character_dirs_uses_variant_then_legacy_fallback(tmp_path, monkeypatch):
     """外部角色目录应优先变体目录，并保留旧 big-fat-fish 目录兜底。"""
 
@@ -2654,20 +1856,6 @@ def test_external_character_dirs_dedupes_base_dir(tmp_path, monkeypatch):
     dirs = catalog_mod.external_character_dirs()
     base = root / "big-fat-fish" / "characters"
     assert dirs.count(base) == 1
-def test_self_talk_deleted_external_dir_falls_back_to_text_not_bundled(tmp_path):
-    """回归：用户显式配置的外部图片目录被删后，不再回退内置彩蛋池
-    （用户删目录的意图就是不要再看图）。"""
-    from pet.window import _resolve_self_talk_image_dir
-
-    gone = tmp_path / "deleted_dir"
-    assert _resolve_self_talk_image_dir(str(gone)) == ""
-
-    existing = tmp_path / "pics"
-    existing.mkdir()
-    assert _resolve_self_talk_image_dir(str(existing)) == str(existing)
-
-    # 相对路径（内置 assets）仍走既有回退解析
-    assert _resolve_self_talk_image_dir("") == ""
 # --- Custom image-directory gallery regression (2026-09-03) ---
 
 
@@ -2675,7 +1863,7 @@ def test_image_directory_picker_opens_right_drawer_with_three_column_masonry(tmp
     from PIL import Image
     from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout
 
-    from pet.modern_settings_dialog import ImagePreviewDrawer, ResourcePathPicker
+    from pet.settings_widgets import ImagePreviewDrawer, ResourcePathPicker
 
     short = tmp_path / "01-one.png"
     long = tmp_path / ("02-" + "very-long-image-name-" * 8 + ".jpg")

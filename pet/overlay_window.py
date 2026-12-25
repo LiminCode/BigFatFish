@@ -10,13 +10,13 @@ WM/DWM 的窗口移动路径。Phase 0 实测（同目录 probe_report）该路�
 WS_EX_TRANSPARENT 轮询 + 联合命中，见 showEvent）；非 Windows 联合
 QRegion setMask 与多屏几何留待后续（spec 开放问题 Q1）。
 Phase 3a：右键菜单最小集（contextMenuEvent → sprite_menu.build_sprite_menu）；
-鼠标路由只让左键进拖拽 grab，右键只弹菜单（PetWindow 旧语义）。
+鼠标路由只让左键进拖拽 grab，右键只弹菜单。
 Phase 3b：sprite 位置监听（add_position_listener）——sprite 不产生 moveEvent，
 气泡/聊天窗等外围小窗的跟随源平移为 tick 后 rect 变化 fanout（spec「Phase 3
 设计」3b 节）。
 Phase 4 D2/HiDPI：DPR 由 overlay 统一按所在屏喂给**全部** sprite
 （add_sprite/showEvent/屏事件），屏幕 DPR 变化（显示缩放、跨屏、几何变化）
-即重喂并按新 DPR 重建——对齐旧路径 window.py:2129-2218 的信号驱动语义。
+即重喂并按新 DPR 重建。
 Phase 4 M-2：仿真推进（行为/碰撞/抛掷物理）与 tick 时钟、M-1 档位状态机整体
 移交给统一驱动器 ``tick_driver.TickDriver``（T2：驱动器独立持有控制器，调
 ``world.tick(全部 overlays 的 sprites, dt)``）；overlay 只保留职责范围内的
@@ -86,13 +86,12 @@ class OverlayWindow(QWidget):
         # 瞄准 UI 上一次画出的外接矩形（QRegion）：取消/发射后连同新状态一起
         # 局部重绘，保证零残留（不整屏 repaint）。
         self._slingshot_dirty = QRegion()
-        # 右键菜单一次性抑制（旧 window.py:2994/3589 同语义）：弹弓消费了右键
+        self._escape_watched = False  # 应用级 Esc 过滤器挂着没有（只在瞄准期间）
+        # 右键菜单一次性抑制：弹弓消费了右键
         # press 后，随之而来的 ContextMenu 事件必须丢弃（见 event()）。
         self._context_menu_suppressed = False
-        # 键盘焦点：Esc 取消瞄准需要 widget 拿得到键盘焦点（旧 PetWindow:549
-        # 同款 StrongFocus）。overlay 是防抢焦点窗口（Windows
-        # WS_EX_NOACTIVATE），生产路径通常拿不到焦点——壳层全局 Esc 兜底见
-        # 交付报告清单；本类不主动 setFocus（绝不抢用户前台焦点）。
+        # 能拿到焦点时 Esc 走 keyPressEvent；通常拿不到（防抢焦点窗口，也绝不主动 setFocus），
+        # 那时靠 _watch_escape。
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         # sprite 位置监听（Phase 3b）：sprite -> [cb]，tick 推进后 rect 发生
         # 变化的 sprite 触发其 listeners（cb(sprite)）；外围小窗（气泡等）的
@@ -107,8 +106,7 @@ class OverlayWindow(QWidget):
         self._drag_committed = False  # 过 DRAG_THRESHOLD 才升级真拖拽（点击候选期 False）
         # 拖拽闸门（config 写入口，壳层经 _apply_window_capabilities 注入）：
         # 锁定位（lock_position）/ 必须按住 SHIFT 才能拖（shift_drag）。命中按下
-        # 不进拖拽 grab，但松手仍按点击处理（旧 window.py:3126-3133 锁定 /
-        # :3172-3181 SHIFT 门语义）。_press_click_only = 本次按下只算点击。
+        # 不进拖拽 grab，但松手仍按点击处理。_press_click_only = 本次按下只算点击。
         self.lock_position = False
         self.shift_drag_required = False
         self._press_click_only = False
@@ -233,6 +231,7 @@ class OverlayWindow(QWidget):
         # V-12：关窗即停 tick（M-2：从驱动器摘除本 overlay；最后一个摘除时
         # 驱动器停表——多 overlay 场景其余成员继续被驱动）
         self._driver.detach(self)
+        self._watch_escape(False)
         self._disarm_dpr_change_watch()  # D2/P1：摘线，与 showEvent arm 对称
         if self._input_controller is not None:
             self._input_controller.stop()
@@ -416,8 +415,6 @@ class OverlayWindow(QWidget):
         logical/physicalDotsPerInchChanged 上报；geometryChanged 覆盖分辨率/
         模式切换（可能连带 DPR 变化）；refreshRateChanged 覆盖同分辨率下的
         刷新率切换（60↔165Hz，几何不变但 tick 档位必须重读，任务A 缺口）。
-        名字与 PetWindow 同族方法一致，
-        能力断言按 sprite 侧等价物对照（tests/test_sprite_dpr.py）。
         """
         if screen is None:
             return
@@ -512,9 +509,11 @@ class OverlayWindow(QWidget):
         """移除并按其矩形局部刷新（露出下层内容）。
 
         release_clip=True（默认，V-8）：同时释放 sprite 的 clip 所有权
-        （disconnect+stop+清缓存），移除即停解码；屏迁移等保留 clip 的
-        场景传 False。移除后通知 _sprite_removed_listeners（V-9：行为
-        控制器状态表等外部簿记据此注销）。
+        （disconnect+stop+清缓存），移除即停解码；随后通知
+        _sprite_removed_listeners（V-9：行为控制器状态表等外部簿记据此注销）。
+
+        release_clip=False = 搬到另一个窗口（换主屏重建窗口）：clip 留着，也不通知——
+        这只鱼还在，通知了就会丢掉它正保持的动作、探头和彩蛋状态。
         """
         if sprite not in self.sprites:
             return
@@ -531,8 +530,8 @@ class OverlayWindow(QWidget):
             close = getattr(sprite, "close", None)
             if callable(close):
                 close()
-        for cb in list(self._sprite_removed_listeners):
-            cb(sprite)
+            for cb in list(self._sprite_removed_listeners):
+                cb(sprite)
         self.update(QRegion(sprite.rect()))
         # M12c：聚合 sprite 数归零 → 驱动器停表（空窗期不再空转）
         self._driver.note_sprite_count_changed()
@@ -565,7 +564,7 @@ class OverlayWindow(QWidget):
             self._position_listeners.pop(sprite, None)
 
     def _sync_follow_now(self, sprite) -> None:
-        """拖拽起止关键帧：强制该 sprite 的跟随方立即同步一次（旧机 0ms 去抖）。
+        """拖拽起止关键帧：强制该 sprite 的跟随方立即同步一次。
 
         沿用位置监听通道：监听方可选实现 ``follow_now()``——跟随器"不看 30Hz
         节流窗口"的强制同步入口（见 ``sprite_bubble.SpriteBubbleFollower``）；
@@ -654,9 +653,7 @@ class OverlayWindow(QWidget):
     def apply_opacity(self, percent: int) -> None:
         """整窗不透明度（M5c）：overlay 是单合成窗，对齐 legacy 单宠语义。
 
-        旧 ``PetWindow.set_pet_opacity``（window.py:4134-4146）只对宠窗口
-        ``setWindowOpacity``；单窗 overlay 承载全部 sprite，故整窗一个值
-        （与 legacy 单宠窗口的观感一致）。值未变时跳过系统调用
+        合成窗承载全部 sprite，故整窗一个值。值未变时跳过系统调用
         （``_applied_opacity`` 容差 0.005，同旧实现）。
         """
         value = max(10, min(100, int(percent)))
@@ -745,13 +742,12 @@ class OverlayWindow(QWidget):
                 event.accept()
                 return
             if event.button() == Qt.MouseButton.RightButton:
-                # 未被弹弓消费的右键 = 正经的菜单手势：清掉上一次的抑制旗标
-                # （旧 window.py:3224-3225 同语义），否则菜单会被误吞一次
+                # 未被弹弓消费的右键 = 正经的菜单手势：清掉上一次的抑制旗标，否则菜单会被误吞一次
                 self._context_menu_suppressed = False
             if self._mouse_grab is not None:
                 self._finish_grab(event.position())
             # 只有左键进拖拽 grab——右键语义是弹菜单（contextMenuEvent），
-            # 若进 grab，松手会被当成一次"原地放下"的拖拽（PetWindow 旧语义）
+            # 若进 grab，松手会被当成一次"原地放下"的拖拽
             event.ignore()
             return
         if self.slingshot.aiming:
@@ -769,7 +765,7 @@ class OverlayWindow(QWidget):
             # 锁定位 / 未按 SHIFT（shift_drag）：不进拖拽 grab——不记按压锚点、
             # 不 on_press（点击候选不挪窝、不置拖拽态）。这里**不** event.ignore：
             # 忽略按下会让 Qt 不建立隐式 grab、连松手一起丢，点击互动随之静默
-            # 失效（legacy 两处闸门都保留点击，见 window.py:3126-3133/:3172-3181）。
+            # 失效。
             # 松手由壳层的 click-only 判别走点击分支。
             self._press_click_only = True
             event.accept()
@@ -785,8 +781,7 @@ class OverlayWindow(QWidget):
     def _press_drag_blocked(self, event) -> bool:
         """本次按下是否禁止拖拽（锁定位 / 未按 SHIFT 的 shift_drag）。
 
-        旧机两处闸门的共同语义（window.py:3126-3133 锁定位置；:3172-3181
-        SHIFT 门）：命中按下不进拖拽 grab，松手仍走点击。本架构按下只是点击
+        命中按下不进拖拽 grab，松手仍走点击。本架构按下只是点击
         候选、过阈值才升级，闸门提前到按下可省掉一次无谓的 on_press/悬空准备。
         """
         if self.lock_position:
@@ -798,7 +793,7 @@ class OverlayWindow(QWidget):
     def _commit_drag_if_threshold_crossed(self, global_pos) -> None:
         """位移过 ``DRAG_THRESHOLD`` 把点击候选升级为真拖拽（幂等）。
 
-        旧机 window.py:3169-3171/3192-3193 语义：按下只是点击候选，过阈值
+        按下只是点击候选，过阈值
         才置拖拽态——sprite.begin_drag（碰撞无限质量/探头取消的判定面）、
         拖拽悬空动画（behavior.on_drag_started）、壳层探头取消
         （``_drag_committed_cb``）全部挂在这一刻，不是按下即生效。
@@ -819,7 +814,7 @@ class OverlayWindow(QWidget):
         cb = getattr(self, "_drag_committed_cb", None)
         if callable(cb):
             cb(grab)
-        # 拖拽第一帧立即同步跟随方（旧 window.py:3330 的 _position_sync_now）：
+        # 拖拽第一帧立即同步跟随方：
         # 位置通知只在 tick 扇出里发，起步拍不做这一步气泡要等一次 tick + 可能
         # 一次 30Hz 补发（最坏 ≈50ms 拖尾）。
         self._sync_follow_now(grab)
@@ -872,11 +867,9 @@ class OverlayWindow(QWidget):
         event.accept()
 
     def keyPressEvent(self, event) -> None:
-        """Esc 取消瞄准（旧 window.py:3601-3605 语义）。
+        """Esc 取消瞄准。
 
-        焦点口径：overlay 通常拿不到键盘焦点（防抢焦点窗口），本处理器在
-        overlay 确有焦点时直接生效；生产路径的 Esc 兜底（全局钩子）由壳层
-        负责，见交付报告「壳层接线清单」。
+        本窗通常拿不到键盘焦点，那时由 ``_watch_escape`` 挂的应用级过滤器接 Esc。
         """
         if event.key() == Qt.Key.Key_Escape and self.slingshot.aiming:
             self._cancel_slingshot(resume_drag=False)
@@ -912,7 +905,7 @@ class OverlayWindow(QWidget):
         （on_release 的语义与弹射结果冲突，转发会把初速覆盖回拖拽估算值）。
         """
         grab, self._mouse_grab = self._mouse_grab, None
-        # 只有真拖拽才有关键帧要同步（旧机 _position_sync_now 也只在拖拽分支里）：
+        # 只有真拖拽才有关键帧要同步：
         # 单击没挪窝，强制一次落位只是白交一次 SetWindowPos 税
         committed = self._drag_committed
         self._press_global = None
@@ -923,7 +916,7 @@ class OverlayWindow(QWidget):
         if grab is not None and forward:
             grab.on_release(position)
         if grab is not None and committed:
-            # 松手终位立即同步（旧 window.py:3401），不等 tick/30Hz 补发
+            # 松手终位立即同步，不等 tick/30Hz 补发
             self._sync_follow_now(grab)
         cb = getattr(self, "_grab_finished_cb", None)
         if callable(cb):
@@ -1011,3 +1004,27 @@ class OverlayWindow(QWidget):
         self._slingshot_dirty = current
         if not dirty.isEmpty():
             self.update(dirty)
+        self._watch_escape(self.slingshot.aiming)
+
+    # ---- 瞄准中的 Esc
+    def _watch_escape(self, on: bool) -> None:
+        """瞄准期间在应用上挂 Esc 过滤器，瞄准一结束就摘。
+
+        本窗不抢焦点，自己的 ``keyPressEvent`` 收不到 Esc，只能在应用级听；但应用级
+        过滤器每个事件都要过一遍 Python（每秒几千次），所以只在瞄准的几秒里挂着。
+        """
+        app = QApplication.instance()
+        if app is None or bool(on) == self._escape_watched:
+            return
+        self._escape_watched = bool(on)
+        if on:
+            app.installEventFilter(self)
+        else:
+            app.removeEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 (Qt 命名)
+        if (event.type() == QEvent.Type.KeyPress and event.key() == Qt.Key.Key_Escape
+                and self.slingshot.aiming):
+            self._cancel_slingshot(resume_drag=False)
+            return True
+        return False

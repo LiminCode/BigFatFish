@@ -51,11 +51,6 @@ def get_cursor_visibility(user32=None) -> str:
     except (AttributeError, OSError, TypeError, RuntimeError):
         return 'UNKNOWN'
 
-MAX_EDGE = 768        # 缩到最长边 768px：够看懂屏幕，token 又不贵
-JPEG_QUALITY = 70
-DEFAULT_VISION_MODEL = 'deepseek-v4-flash-vision-exp'
-
-
 def foreground_window_info() -> dict | None:
     """获取前台窗口详细信息：{hwnd, pid, process, title, rect(x,y,w,h)}。
     若窗口不可见/最小化/被 cloaked 或获取失败，返回 None。"""

@@ -361,7 +361,7 @@ def test_world_wakes_on_motion_and_static_change(monkeypatch):
 # ---------------------------------------------------------------- D9：岛 stadium（胶囊圆链）
 def test_capsule_circles_geometry():
     from pet.sprite_collision import capsule_circles
-    # 宽扁岛 600×90：高度截到 44（island_collision._CAPSULE_HEIGHT 口径），
+    # 宽扁岛 600×90：高度截到 44，
     # r=22，轴线 y=top+22，x∈[left+22, left+578]，圆间距 ≤ r 连续覆盖
     circles = capsule_circles(100, 200, 600, 90)
     r = 22.0

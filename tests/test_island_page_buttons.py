@@ -110,7 +110,7 @@ def test_the_app_shows_the_board_icon_only_where_the_board_is_wired(tmp_path):
     shell = _make_shell(tmp_path)
     try:
         shell._sync_dynamic_island()
-        assert shell.island.page_button_rect("board") is None, "旧 PetWindow 拓扑没有看板"
+        assert shell.island.page_button_rect("board") is None, "看板控制器没接上就不画"
         assert shell.island.page_button_rect("panorama") is not None
 
         opened = []

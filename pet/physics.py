@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """拖拽物理的纯函数核心：弹簧步进 / 松手初速估算 / 抛掷步进。
 
-抽成纯函数是为了可单测（PR 路线 Phase 1）；window.py 只负责喂状态和搬窗口。
+抽成纯函数是为了可单测（PR 路线 Phase 1）；调用方只负责喂状态和搬位置。
 所有参数集中在此并注释取值依据，不再散落硬编码。
 """
 
@@ -10,8 +10,6 @@ from __future__ import annotations
 import math
 
 # ---- 拖拽弹簧 ----
-SPRING_K = 200.0          # 弹簧刚度：越大跟手越紧
-SPRING_C = 30.0           # 阻尼：ζ=c/(2√k)≈1.06 过阻尼，不 overshoot
 
 # ---- 松手初速估算 ----
 TRAIL_KEEP_SEC = 0.15     # 拖拽途中只保留这么长的轨迹
@@ -138,12 +136,6 @@ def slingshot_trajectory(vx: float, vy: float, duration: float = 0.8,
     return [(float(vx) * (i * step),
              float(vy) * (i * step) + 0.5 * float(gravity) * (i * step) ** 2)
             for i in range(points)]
-
-
-def spring_velocity(v: float, x: float, target: float, dt: float,
-                    k: float = SPRING_K, c: float = SPRING_C) -> float:
-    """过阻尼弹簧单轴速度步进（调用方随后 x += v*dt）。"""
-    return v + ((target - x) * k - v * c) * dt
 
 
 def _window(trail: list, now: float, span: float) -> list:

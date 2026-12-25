@@ -17,6 +17,8 @@ from __future__ import annotations
 import gc
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 
@@ -213,10 +215,6 @@ def test_decode_layer_compat_noops(tmp_path):
         clip.warm_first_frame()
         assert clip.currentImage() is not None  # warm 装载第 0 帧
         clip.cancel_first_frame_warm()
-        assert clip.decode_throttle_divisor == 1  # property（与 WebMClip 同形）
-        assert clip.decode_pace_external is False
-        clip.set_decode_pace_external(True)
-        clip.set_decode_throttle(2)
         clip.set_recycle_minutes(5)
         clip.clear_display_frame()
         assert clip.currentImage() is None
@@ -299,6 +297,29 @@ def test_library_without_frameseq_keeps_webm_path(tmp_path):
     assert isinstance(clip, WebMClip)       # 现路径逐行不变
 
 
+_QUIT_SCRIPT = """
+import sys
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+from pet import frameseq_clip as fc
+app = QApplication([])
+fc._shared_prefetch_thread()
+threads = list(fc._shared_threads)
+app.aboutToQuit.connect(lambda: print([t.isRunning() for t in threads], flush=True))
+QTimer.singleShot(0, app.quit)
+app.exec()
+"""
+
+
+def test_prefetch_threads_stop_when_the_application_quits():
+    """正常退出时停线程（真进程）：接普通函数的 UniqueConnection 会被 Qt 拒绝，等于没接上。"""
+    done = subprocess.run([sys.executable, "-c", _QUIT_SCRIPT], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", timeout=60, cwd=Path(__file__).parents[1])
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "[False, False, False]", done.stderr
+    assert "unique connections" not in done.stderr
+
+
 def test_shared_prefetch_thread_shutdown_and_recreate(tmp_path):
     """退出收口：aboutToQuit 停共享预取线程（防解释器退出 0xC0000409），
     且收口后可懒重建（测试/会话内 QApplication 反复生灭）。"""
@@ -322,14 +343,6 @@ def test_shared_prefetch_thread_shutdown_and_recreate(tmp_path):
     clip2.stop()
     clip2.close()
     clip.close()
-
-
-def test_decode_layer_attrs_are_properties():
-    """decode_throttle_divisor/decode_pace_external 必须与 WebMClip 同形
-    （property 只读）——window.py:2646/decode_fanout.py:329 按属性读，
-    普通方法会在 FrameSeqClip 路径 TypeError（4.4b 评审实测）。"""
-    assert isinstance(FrameSeqClip.__dict__["decode_throttle_divisor"], property)
-    assert isinstance(FrameSeqClip.__dict__["decode_pace_external"], property)
 
 
 # ------------------------------------------------------- O1：帧路径去浪费（2026-09-27）

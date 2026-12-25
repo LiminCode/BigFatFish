@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import time
-from math import ceil
 from PySide6.QtCore import QPropertyAnimation, QRect, QSize
 from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication
 
 import pet.speech_bubble as speech_bubble_module
 from pet.speech_bubble import (
@@ -496,33 +495,6 @@ def test_long_text_bubble_uses_wider_column():
         short.dismiss()
 
 
-def test_wide_bubble_column_clamped_to_narrow_capture_host():
-    """直播捕获子模式：可用区=主窗矩形，长文本列宽必须收进主窗。
-
-    列宽上限 360px + 左右内边距会让气泡比 320px 宽的主窗还宽，子控件越界
-    会被裁掉；_column_for_text 按可用区收敛列宽后，气泡仍完整落在主窗内。
-    """
-    _get_app()
-    host = QWidget()
-    host.setGeometry(0, 0, 320, 320)
-    bubble = PetSpeechBubble(style_id="classic_top")
-    try:
-        bubble.set_capture_compat(True, host)
-        text = "主人～DSH开始干活啦，人家会帮您盯着它的～" * 10
-        bubble.show_text(text, host.geometry(), 40000)
-        assert bubble.width() <= host.width()
-        assert host.rect().contains(bubble.geometry())
-        for page in bubble._pages:
-            assert _overflow_lines(bubble, page.split("\n")) == [], page
-    finally:
-        bubble.dismiss()
-        bubble.set_capture_compat(False)
-        host.close()
-        bubble.deleteLater()
-        host.deleteLater()
-        _get_app().processEvents()
-
-
 def test_bubble_label_stays_inside_painted_surface():
     """文本 label 必须落在气泡绘制区内（右侧留白足够，字不会被边框压住）。"""
     _get_app()
@@ -667,7 +639,6 @@ def test_interactive_long_option_stays_inside_bubble():
     assert button.geometry().right() <= row.width()
 
 
-
 def test_lyric_width_lock_reuses_first_line_column():
     """歌词锁宽：同首歌后续长句必须沿用第一句的列宽，不逐句改宽。
 
@@ -794,7 +765,6 @@ def test_bubble_reshow_after_dismiss_not_dragged_back():
     # 隐藏中残留动画仍在跑；重显示必须停表并直接落位
     bubble.show_text("第三句", QRect(100, 600, 120, 120), 5000)
     assert bubble._pos_anim.state() == QPropertyAnimation.State.Stopped
-    from pet.speech_bubble_text import bubble_rect_for_anchor
     # 位置就是 C 的落点，不再回 B
     QTest.qWait(350)
     assert bubble._pos_anim.state() == QPropertyAnimation.State.Stopped
@@ -933,3 +903,16 @@ def test_image_bubble_same_geometry_still_repaints_on_new_pixmap():
     assert bubble._surface_path is not path_before, "换图必须重建表面路径"
     assert bubble.updates > updates_before, "换图必须重绘"
     bubble.dismiss()
+
+
+def test_the_bubble_is_an_independent_tool_window():
+    from PySide6.QtCore import Qt
+
+    _get_app()
+    bubble = PetSpeechBubble()
+    try:
+        assert bubble.parentWidget() is None
+        assert bubble.windowFlags() & Qt.WindowType.WindowType_Mask == Qt.WindowType.Tool
+        assert bubble.windowTitle() == ""
+    finally:
+        bubble.deleteLater()

@@ -31,8 +31,7 @@ worker 常驻下一帧预取。内存只驻留当前帧 + 1~2 帧预取（+OS �
 无 reader 线程级队列。jumpToFrame/warm_first_frame 这类低频同步路径
 允许一次 ~2.5ms 的同步加载（调用方期望立即生效）。
 
-显示槽只存 QImage：QPixmap 由 ``currentPixmap()`` 的消费者（托盘/灵动岛
-图标、legacy 窗口）惰性构建并按帧缓存。overlay 渲染链（PetSprite →
+显示槽只存 QImage：QPixmap 由 ``currentPixmap()`` 的消费者惰性构建并按帧缓存。overlay 渲染链（PetSprite →
 ``library.clip_current_image``）只读 ``currentImage()``，每帧 QPixmap 是纯
 浪费；预热跑在后台线程，在那里构建 QPixmap 本身也不合法（Qt 要求 GUI 线程）。
 
@@ -91,6 +90,10 @@ _shared_threads: "list[QThread]" = []
 _shared_rr = [0]
 
 
+#: [atexit 已登记, aboutToQuit 已接上]
+_shutdown_armed = [False, False]
+
+
 def _shutdown_shared_prefetch() -> None:
     """进程/应用退出收口：停掉共享预取线程。
 
@@ -111,6 +114,22 @@ def _shutdown_shared_prefetch() -> None:
                 'frameseq 预取线程退出超时（%s），按既有纪律不硬杀', thread.objectName())
 
 
+def _arm_prefetch_shutdown() -> None:
+    """把收口挂到退出路径上（整个进程只挂一次；收口本身幂等）。
+
+    ``aboutToQuit`` 管正常退出；没有 ``exec()`` 的场合（pytest / 脚本）不发这个信号，
+    由 ``atexit`` 兜底。不能用 ``UniqueConnection`` 去重：它只认 QObject 的成员函数，
+    接普通函数会被 Qt 拒绝，等于没接。
+    """
+    if not _shutdown_armed[0]:
+        _shutdown_armed[0] = True
+        atexit.register(_shutdown_shared_prefetch)
+    app = QCoreApplication.instance()
+    if app is not None and not _shutdown_armed[1]:
+        _shutdown_armed[1] = True
+        app.aboutToQuit.connect(_shutdown_shared_prefetch)
+
+
 def _shared_prefetch_thread() -> QThread:
     """懒建进程级预取线程（clip 只挂 worker，不拥有线程）。"""
     live = [th for th in _shared_threads if th is not None and th.isRunning()]
@@ -121,14 +140,7 @@ def _shared_prefetch_thread() -> QThread:
         thread.setObjectName(f"frameseq-prefetch-{len(_shared_threads)}")
         thread.start()
         _shared_threads.append(thread)
-        app = QCoreApplication.instance()
-        if app is not None:
-            # 生产路径：exec() 退出时 aboutToQuit 收口
-            app.aboutToQuit.connect(
-                _shutdown_shared_prefetch, Qt.ConnectionType.UniqueConnection)
-        # 兜底：无 exec() 的上下文（pytest/脚本——QApplication 析构不发
-        # aboutToQuit），atexit 在模块拆除前收口（幂等，注册一次即安）
-        atexit.register(_shutdown_shared_prefetch)
+    _arm_prefetch_shutdown()
     _shared_rr[0] = (_shared_rr[0] + 1) % len(_shared_threads)
     return _shared_threads[_shared_rr[0]]
 
@@ -309,12 +321,6 @@ class FrameSeqClip(QObject):
     def currentFrameNumber(self) -> int:
         return self._cur
 
-    def currentTimeSeconds(self) -> float:
-        frames = self._frame_count()
-        if frames <= 0:
-            return 0.0
-        return self._cur * (self.duration() / frames)
-
     # ---------------------------------------------------------------- 当前帧
     def currentImage(self) -> QImage | None:
         return self._img
@@ -323,8 +329,7 @@ class FrameSeqClip(QObject):
         """当前帧的 QPixmap（惰性构建、按帧缓存；无帧返回 ``None``）。
 
         接口语义与改前逐位一致：返回值仍是**当前显示帧**那一张、非空；只是
-        构建时机从"每帧上屏时"挪到"消费者第一次要"（托盘/灵动岛图标、
-        legacy 窗口）。同一帧重复请求复用同一对象，新帧到货即失效。
+        构建时机从"每帧上屏时"挪到"消费者第一次要"。同一帧重复请求复用同一对象，新帧到货即失效。
         """
         if self._img is None:
             return None
@@ -546,22 +551,6 @@ class FrameSeqClip(QObject):
         self._pending[0] = img
 
     def cancel_first_frame_warm(self) -> None:
-        return
-
-    @property
-    def decode_throttle_divisor(self) -> int:
-        """与 WebMClip 同形的只读属性——window/decode_fanout 按属性读
-        （普通方法会在该路径 TypeError，4.4b 评审实测 484~546 次/45s）。"""
-        return 1
-
-    @property
-    def decode_pace_external(self) -> bool:
-        return False
-
-    def set_decode_pace_external(self, _value: bool) -> None:
-        return
-
-    def set_decode_throttle(self, _divisor: int) -> None:
         return
 
     def set_recycle_minutes(self, _minutes: int) -> None:

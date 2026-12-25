@@ -37,7 +37,8 @@ def _bare_shell(config: Config) -> AppShell:
     """最小 AppShell 桩（__new__ 绕过完整初始化，只接设置进程/监视链路）。"""
     shell = AppShell.__new__(AppShell)
     shell.config = config
-    shell._instances = []
+    shell.instance = mock.Mock()
+    shell._overlay_shell = None
     shell._settings_child_active = False
     shell._settings_launch_at = 0.0
     shell._config_watcher = None
@@ -218,33 +219,19 @@ def test_config_watcher_ignores_unrelated_directory_churn(tmp_path):
         shell._teardown_config_watcher()
 
 
-def test_apply_external_config_change_fans_out_to_all_instances(tmp_path, monkeypatch):
-    """应用链按窗集合扇出（多实例），而不是只看主窗。"""
+def test_apply_external_config_change_reaches_the_overlay_and_the_instance(tmp_path, monkeypatch):
+    """应用链：合成窗刷新设置，动画预热与聊天窗跟着同步。"""
     import pet.app as app_mod
 
-    class _Inst:
-        def __init__(self):
-            self.win = mock.Mock()
-            self.prewarm = 0
-            self.chats = 0
-
-        def _sync_animation_prewarm(self):
-            self.prewarm += 1
-
-        def _refresh_chat_windows(self):
-            self.chats += 1
-
     shell = _bare_shell(Config(base=tmp_path))
-    shell._instances = [_Inst(), _Inst()]
-    shell._sync_dynamic_island = lambda: None
-    shell._sync_todo_service = lambda: None
-    shell._sync_chime_service = lambda: None
+    shell._overlay_shell = mock.Mock()
+    for name in ("_sync_dynamic_island", "_sync_todo_service", "_sync_chime_service"):
+        setattr(shell, name, lambda: None)
     monkeypatch.setattr(app_mod, "_mac_set_dock_icon_visible", lambda *a, **k: None)
     shell._apply_external_config_change()
-    for inst in shell._instances:
-        inst.win.refresh_pet_settings.assert_called_once_with()
-        assert inst.prewarm == 1
-        assert inst.chats == 1
+    shell._overlay_shell.refresh_settings.assert_called_once_with()
+    shell.instance._sync_animation_prewarm.assert_called_once_with()
+    shell.instance._refresh_chat_windows.assert_called_once_with()
 
 
 # ------------------------------------------------------- 4. 单实例 / 降级回退
@@ -289,7 +276,7 @@ def test_open_modern_settings_falls_back_when_launch_fails(tmp_path, monkeypatch
     owner.shell = AppShell.__new__(AppShell)
     owner.shell.enable_chat = True
     owner.shell.open_settings_process = lambda instance: False
-    owner.win = mock.Mock()
+    owner.shell._overlay_shell = mock.Mock()
     owner.modern_settings_dialog = None
     created = []
     monkeypatch.setattr(
@@ -300,7 +287,7 @@ def test_open_modern_settings_falls_back_when_launch_fails(tmp_path, monkeypatch
     owner.open_modern_settings()
     assert created, "拉起独立进程失败必须回退进程内对话框"
     args, kwargs = created[0]
-    assert args[0] is owner.config and args[1] is owner.win
+    assert args[0] is owner.config and args[1] is owner.shell._overlay_shell.overlay
     assert kwargs.get("include_ai") is True
 
 
@@ -314,7 +301,7 @@ def test_open_modern_settings_does_not_build_inprocess_dialog_when_launched(tmp_
     owner.shell = AppShell.__new__(AppShell)
     owner.shell.enable_chat = True
     owner.shell.open_settings_process = lambda instance: True
-    owner.win = mock.Mock()
+    owner.shell._overlay_shell = mock.Mock()
     owner.modern_settings_dialog = None
     created = []
     monkeypatch.setattr(settings_mod, "ModernSettingsDialog", lambda *a, **k: created.append(1))
@@ -367,8 +354,8 @@ def test_bubble_suppressed_while_external_settings_process_runs(tmp_path):
     owner.shell._settings_child_active = True
     owner.modern_settings_dialog = None
     calls = []
-    owner.win = mock.Mock()
-    owner.win.set_bubble_suppressed = lambda value: calls.append(value)
+    owner.shell._overlay_shell = mock.Mock()
+    owner.shell._overlay_shell.set_bubble_suppressed = lambda value: calls.append(value)
     owner._update_bubble_suppression_for_settings()
     assert calls == [True]
     owner.shell._settings_child_active = False
@@ -385,9 +372,9 @@ def test_poll_settings_process_clears_suppression_after_child_exit(tmp_path):
     owner.shell = shell
     owner.modern_settings_dialog = None
     suppressed = []
-    owner.win = mock.Mock()
-    owner.win.set_bubble_suppressed = lambda value: suppressed.append(value)
-    shell._instances = [owner]
+    shell._overlay_shell = mock.Mock()
+    shell._overlay_shell.set_bubble_suppressed = lambda value: suppressed.append(value)
+    shell.instance = owner
     shell._install_config_watcher()
     try:
         shell._mark_settings_child(True)
@@ -407,11 +394,10 @@ def test_poll_settings_process_clears_suppression_after_child_exit(tmp_path):
 
 
 def test_modern_settings_finished_delegates_to_shell_apply_chain(tmp_path):
-    """真实壳形状（有 _instances）时 finished 走 AppShell._apply_external_config_change。"""
+    """ finished 走 AppShell._apply_external_config_change。"""
     _qapp()
     owner = PetInstance.__new__(PetInstance)
     owner.shell = AppShell.__new__(AppShell)
-    owner.shell._instances = []
     calls = []
     owner.shell._apply_external_config_change = lambda: calls.append(1)
     owner.modern_settings_dialog = object()
@@ -544,7 +530,7 @@ def test_settings_standalone_module_does_not_import_heavy_modules():
 # ------------------------------------------------- 7. D12「退出子肥鱼」指令分流
 
 def _clear_dialog(config):
-    """standalone 设置页（无 parent、无 PetWindow 回调面）= 独立设置进程形态。"""
+    """standalone 设置页= 独立设置进程形态。"""
     from pet.modern_settings_dialog import ModernSettingsDialog
 
     _qapp()
@@ -552,16 +538,15 @@ def _clear_dialog(config):
 
 
 def test_clear_spawned_pets_writes_overlay_command(tmp_path, monkeypatch):
-    """overlay 拓扑：写指令文件（主进程消费），不再走 taskkill 回退。"""
+    """写指令文件，由主进程消费。"""
     from pet import overlay_settings_command as cmd
 
-    monkeypatch.setenv(cmd.ENV_TOPOLOGY, cmd.TOPOLOGY_OVERLAY)
     config = Config(base=tmp_path)
     dialog = _clear_dialog(config)
     try:
         dialog._on_clear_spawned_pets()
         command = cmd.read_command(config.dir)
-        assert command is not None, "overlay 拓扑必须写下指令文件"
+        assert command is not None, "必须写下指令文件"
         assert command["command"] == cmd.CMD_EXIT_SPAWNED_PETS
         assert command["target"] is None                # 主身份 = 全部子肥鱼
     finally:
@@ -573,7 +558,6 @@ def test_clear_spawned_pets_child_config_targets_its_slot(tmp_path, monkeypatch)
     """子肥鱼的设置页（--instance slot-N）写下 target=slot-N：只退那一只。"""
     from pet import overlay_settings_command as cmd
 
-    monkeypatch.setenv(cmd.ENV_TOPOLOGY, cmd.TOPOLOGY_OVERLAY)
     config = Config(base=tmp_path, instance_id="slot-2")
     dialog = _clear_dialog(config)
     try:
@@ -584,66 +568,11 @@ def test_clear_spawned_pets_child_config_targets_its_slot(tmp_path, monkeypatch)
         cmd.command_path(config.dir).unlink(missing_ok=True)
 
 
-def test_clear_spawned_pets_legacy_also_uses_command_channel(tmp_path, monkeypatch):
-    """4.4a：legacy 拓扑同样走 D12 指令通道（不再 taskkill 子进程）。"""
-    from pet import overlay_settings_command as cmd
-
-    monkeypatch.delenv(cmd.ENV_TOPOLOGY, raising=False)
-    config = Config(base=tmp_path)
-    dialog = _clear_dialog(config)
-    try:
-        dialog._on_clear_spawned_pets()
-        command = cmd.read_command(config.dir)
-        assert command is not None, "legacy 拓扑也必须写下指令文件"
-        assert command["command"] == cmd.CMD_EXIT_SPAWNED_PETS
-        assert command["target"] is None
-    finally:
-        dialog.deleteLater()
-        cmd.command_path(config.dir).unlink(missing_ok=True)
-
-
-def test_clear_spawned_pets_legacy_child_config_targets_its_slot(tmp_path, monkeypatch):
-    """4.4a：legacy 子肥鱼设置页写 target=slot-N（只退那一只，不再静默早退）。"""
-    from pet import overlay_settings_command as cmd
-
-    monkeypatch.delenv(cmd.ENV_TOPOLOGY, raising=False)
-    config = Config(base=tmp_path, instance_id="slot-1")
-    dialog = _clear_dialog(config)
-    try:
-        dialog._on_clear_spawned_pets()
-        assert cmd.read_command(config.dir)["target"] == 1
-    finally:
-        dialog.deleteLater()
-        cmd.command_path(config.dir).unlink(missing_ok=True)
-
-
-def test_clear_spawned_pets_parent_callback_still_wins(tmp_path, monkeypatch):
-    """进程内设置页（有 PetWindow 回调）优先走回调，指令通道不碰。"""
-    from types import SimpleNamespace
-
-    from pet import overlay_settings_command as cmd
-
-    monkeypatch.setenv(cmd.ENV_TOPOLOGY, cmd.TOPOLOGY_OVERLAY)
-    config = Config(base=tmp_path)
-    dialog = _clear_dialog(config)
-    calls = []
-    monkeypatch.setattr(dialog, "parentWidget",
-                        lambda: SimpleNamespace(on_clear_spawned_pets=lambda: calls.append(1)))
-    try:
-        dialog._on_clear_spawned_pets()
-        assert calls == [1]
-        assert not cmd.command_path(config.dir).exists()
-    finally:
-        dialog.deleteLater()
-
-
 def test_clear_spawned_pets_write_failure_is_not_fatal(tmp_path, monkeypatch, caplog):
     """指令写失败（只读盘/占位文件）：留日志、不抛、不误回退杀进程。"""
-    import logging
 
     from pet import overlay_settings_command as cmd
 
-    monkeypatch.setenv(cmd.ENV_TOPOLOGY, cmd.TOPOLOGY_OVERLAY)
     config = Config(base=tmp_path)
     dialog = _clear_dialog(config)
     monkeypatch.setattr(cmd, "write_command", lambda *a, **k: False)
@@ -661,7 +590,6 @@ def test_clear_spawned_pets_chain_consumed_by_overlay_shell(tmp_path, monkeypatc
     from pet.overlay_shell import OverlayShell
     from pet.pet_sprite import PetSprite
 
-    monkeypatch.setenv(cmd.ENV_TOPOLOGY, cmd.TOPOLOGY_OVERLAY)
     from pet.config import Config as RealConfig
 
     config = RealConfig(base=tmp_path)

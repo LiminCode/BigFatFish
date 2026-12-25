@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """黄金回旋：程序化原地逆时针 360° 插值旋转。
 
-控制器只维护角度状态与计时；绘制由 PetWindow/WindowFeatureGateMixin
-经 pet/window_effects.py 应用。旋转不依赖素材，不与点击动画叠画面：
+控制器只维护角度状态与计时；绘制由宿主经 pet/window_effects.py 应用。旋转不依赖素材，不与点击动画叠画面：
 
 - 常规点击触发（armed）：点击动画结束后调用 consume_click_finished() 接一圈。
 - 直连点击触发（golden_spin_direct）：点击立即调用 spin_direct()；旋转中再点
@@ -27,7 +26,7 @@ GOLDEN_SPIN_CLICK_RUSH_MS = 130  # 点击时把当前圈剩余角度快速转完
 
 
 class GoldenSpinController(QObject):
-    """管理逐圈旋转会话。每个 PetWindow 持有同一实例。"""
+    """管理逐圈旋转会话。"""
 
     def __init__(self, win: Any, *, clock=None, parent=None) -> None:
         super().__init__(parent)

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """B7a 气泡/显隐壳侧接线：改大小 reflow、换角色 refresh_anchor、逐只隐藏收气泡。
 
-旧语义（``base-2786c15/pet/window.py``）：可见气泡在缩放变更时
+旧语义：可见气泡在缩放变更时
 ``bubble.reflow(新锚点, pet_scale=新scale)``（:1000-1004）；换角色换 ``body_box``
 后锚点跟着换；``hide()`` → ``_pause_activity`` → ``bubble.hide()``（:1160-1237）。
 overlay 壳此前三处都缺——``reflow`` 在 B6 进了跟随器却零调用方（改大小只写
@@ -51,8 +51,7 @@ def _make_shell(tmp_path, values=None):
 def test_scale_change_through_refresh_reflows_visible_bubble(tmp_path):
     """设置页改大小（config → refresh_settings）必须按新 pet_scale 重排气泡。
 
-    旧机 refresh_pet_settings 里就是即时 ``change_scale`` → ``bubble.reflow``
-    （window.py:3937-3938 / :1000-1004）；新版设置页文案承诺即时生效。
+    旧机 refresh_pet_settings 里就是即时 ``change_scale`` → ``bubble.reflow``；新版设置页文案承诺即时生效。
     """
     shell, _lib, follower = _make_shell(tmp_path, {"scale": 0.5})
     try:

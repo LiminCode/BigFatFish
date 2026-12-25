@@ -21,7 +21,6 @@ from pet import memory_distill_sink as sink
 from pet import memory_distill_ui as ui
 from pet import memory_distill_wsl_sink as wsink
 from pet import work_notes as wn
-from pet.config import Config
 
 from tests.test_memory_distill_work_sink import CLAUDE_MD, NOW, ORIGINAL, _Host, _proposal, _service, _Wsl, _WslFs
 

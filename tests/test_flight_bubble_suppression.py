@@ -5,8 +5,7 @@
 提醒队列正常恢复。
 
 缺口成因：气泡入口里有一半直写控件（提醒队列 / 自言自语 / 语音报时 / 识屏答复），它们只读设置页抑制位 ``_bubble_suppressed``——而那个位同时
-是 proactive/联动节流信号（multi_window_shared / agent_link / todo_reminder
-读它），飞行期置真会把主动搭话与联动一起掐掉。故飞行态另开一位：行为层报
+是 proactive/联动节流信号，飞行期置真会把主动搭话与联动一起掐掉。故飞行态另开一位：行为层报
 边沿（``BehaviorController.on_flight_changed``），壳按 sprite 维护飞行集合，
 全部气泡入口统一读 ``OverlayShell._bubble_blocked(sprite)``。
 
@@ -187,32 +186,6 @@ def test_flight_bubble_settings_unsuppress_does_not_break_flight_gate(tmp_path):
         assert shell._speech_bubble._raw_text == "审批 A"
         assert shell._speech_bubble.isVisible() is True, "落地后由飞行的那一路恢复"
     finally:
-        shell._delete_runtime_marker()
-
-
-# ---------------------------------------------------------------- 按 sprite 判定
-def test_flight_bubble_other_sprite_still_bubbles(tmp_path):
-    """飞的那只禁泡，其他宠照常（气泡门禁是按 sprite 判的，不是整窗开关）。"""
-    shell, _lib = _make_shell(tmp_path)
-    try:
-        shell.spawn_pet()
-        child = shell._spawned[0]
-        child_bubble = shell._bubble_followers[child].bubble
-        _take_off(shell)
-
-        assert shell._bubble_blocked() is True
-        assert shell._bubble_blocked(child) is False
-        assert shell._sprite_host(child).show_bubble("小肥鱼在") is True
-        app.processEvents()
-        assert child_bubble._raw_text == "小肥鱼在"
-        assert child_bubble.isVisible() is True, "未飞的子宠气泡不受牵连"
-
-        host = shell._self_talk_hosts.get(child)
-        assert host is not None and host._bubble_blocked() is False, \
-            "子宠自言自语宿主同样按自己那只判定"
-        assert host._show_self_talk_text("子宠自语") is True
-    finally:
-        shell.clear_spawned_pets()
         shell._delete_runtime_marker()
 
 
@@ -435,7 +408,7 @@ class _GatedLibrary:
 def test_flight_warm_respects_library_gate(tmp_path, monkeypatch):
     """起飞落地预热必须过库级闸门（设置页关预热 / 隐藏暂停）：零提交，且不占位。
 
-    这条路径直提 ``_WARM_EXECUTOR``，不经过库的 ``warm_predicted``——不查闸门
+    这条路径直提 ``_WARM_EXECUTOR``，不经过库自己的预热入口——不查闸门
     就等于"关闭后台动画预热"的设置对该路径无效。占位（pin + 去重标记）同样要
     留在闸门之后：被一次空跑吃掉标记，开闸后的下一次起飞照样不预热。
     """

@@ -3,21 +3,20 @@
 ## Project shape
 
 This is a PySide6 desktop-pet application. `python -m pet` enters through
-`pet/__main__.py`; `PetApp` owns application-level services, `PetWindow` owns
-interactive pet behavior, and `MovieLibrary` owns animation media. Keep Qt
-objects on their owning thread and communicate across threads with queued
-signals.
+`pet/__main__.py`; `AppShell` (`pet/app.py`) owns application-level services,
+`OverlayShell` (`pet/overlay_shell.py`) owns everything the fish do on screen, and
+`MovieLibrary` owns animation media. Keep Qt objects on their owning thread and
+communicate across threads with queued signals.
 
 ```mermaid
 classDiagram
-    class PetApp {
+    class AppShell {
       +start()
-      +switch_character()
+      +instance
     }
     class Config
-    class PetWindow {
-      +request_link_anim(name)
-      +show_bubble()
+    class PetInstance {
+      +open_chat()
     }
     class MovieLibrary {
       +movie(name)
@@ -27,6 +26,7 @@ classDiagram
       +start()
       +spawn_pet()
       +exit_pet(sprite)
+      +show_bubble()
     }
     class PetSprite {
       +advance(dt)
@@ -36,24 +36,23 @@ classDiagram
       +tick(sprites, dt)
       +add_static_member(id, l, t, w, h)
     }
-    class ChatService
+    class SharedSubsystems
 
-    PetApp *-- Config
-    PetApp *-- PetWindow
-    PetApp *-- OverlayShell
+    AppShell *-- Config
+    AppShell *-- PetInstance
+    AppShell *-- OverlayShell
+    AppShell *-- SharedSubsystems
+    SharedSubsystems ..> OverlayShell : agent link actions
     OverlayShell *-- PetSprite
     OverlayShell *-- SpriteCollisionWorld
-    PetWindow --> MovieLibrary
     PetSprite --> MovieLibrary
-    PetApp ..> ChatService : optional UI
+    PetInstance ..> ChatWindow : optional UI
 ```
 
-**Two render topologies, one process.** `PET_RENDER_TOPOLOGY=overlay` (dev env
-flag, read only in `pet/overlay_shell.is_overlay_topology`) renders every pet as a
-`PetSprite` inside a single `OverlayWindow`; multi-pet is in-process
-(`AppShell.spawn_in_process_window` / `OverlayShell.spawn_pet`, slot identity via
-`pet/overlay_spawn_state.py`). `PetWindow` is kept permanently for the capture-mode
-(streaming) surface and single-pet legacy runs — **fix crashes there only**.
+**One process, one window, many fish.** Every fish is a `PetSprite` inside a single
+transparent `OverlayWindow`; more fish are added in-process (`OverlayShell.spawn_pet`,
+slot identity via `pet/overlay_spawn_state.py`). The older one-window-per-fish
+rendering is gone (`docs/adr/0036-one-overlay-window-only.md`).
 
 **Multi-screen.** The `OverlayWindow` covers one screen. Every sprite still lives in
 its `sprites` list and is advanced by it; other screens get an
@@ -67,17 +66,13 @@ it while it is being dragged; the four controllers read per-sprite bounds throug
 `event.position()` — logical coordinates are piecewise across screens, use
 `OverlayWindow._event_pos`.
 
-The multi-process multi-pet layer (cross-process collision IPC, slot file locks,
-instance launcher, child-pet taskkill cleanup, runtime-marker live consumers) was
-deleted in Phase 4.4b; `tests/test_architecture.py` guards that the retired modules
-stay gone and are never imported again. Collision math is pure (`pet/collision.py`
-+ `pet/sprite_collision.py`); the island's stadium clamp lives in
-`sprite_collision.capsule_circles` via `pet/island_bridge.py`.
+`tests/test_architecture.py` guards that retired modules stay gone. Collision math is
+pure (`pet/collision.py` + `pet/sprite_collision.py`); the island's stadium clamp
+lives in `sprite_collision.capsule_circles` via `pet/island_bridge.py`.
 
-`pet/multi_window_shared.py` is always on: one process-wide agent_link /
-fullscreen watcher fanned out to every window or sprite. Under the
-overlay topology the shared fullscreen watcher is not started (the overlay shell
-owns its own `FullscreenCursorWatcher`).
+`pet/agent_link_shared.py` holds the one process-wide agent-link manager; its host is
+the `OverlayShell`, which also runs the full-screen and cursor watcher
+(`pet/overlay_peripherals.py`).
 
 ## Change discipline
 

@@ -9,12 +9,8 @@ from __future__ import annotations
 import json
 import os
 import random
-from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject
-from PySide6.QtCore import QUrl
-from .i18n import t
 
 STATS_FILE_NAME = "file_eaten_stats.json"
 STATS_HISTORY_LIMIT = 50
@@ -126,112 +122,3 @@ def _pick_eating_animation(pet) -> str | None:
     ]
     return random.choice(candidates) if candidates else random.choice(acts)
 
-
-class FileEaterDropHandler(QObject):
-    """挂在肥鱼窗口上的拖放事件过滤器 + 吃文件反馈控制器。"""
-
-    def __init__(self, pet):
-        super().__init__(pet)
-        self.pet = pet
-        cfg_dir = getattr(getattr(pet, "cfg", None), "dir", None)
-        self.stats_path = Path(cfg_dir) / STATS_FILE_NAME if cfg_dir else None
-        pet.setAcceptDrops(True)
-        pet.installEventFilter(self)
-
-    # ------------------------------------------------------------ 事件
-    def _local_paths(self, mime) -> list[str]:
-        if not mime.hasUrls():
-            return []
-        return [
-            url.toLocalFile()
-            for url in mime.urls()
-            if isinstance(url, QUrl) and url.isLocalFile() and url.toLocalFile()
-        ]
-
-    def eventFilter(self, watched, event):  # noqa: N802 (Qt 命名)
-        if watched is not self.pet:
-            return False
-        event_type = event.type()
-        if event_type in (QEvent.Type.DragEnter, QEvent.Type.DragMove):
-            if self._local_paths(event.mimeData()):
-                event.acceptProposedAction()
-                return True
-            return False
-        if event_type == QEvent.Type.Drop:
-            paths = self._local_paths(event.mimeData())
-            if paths:
-                self.eat_paths(paths)
-                event.acceptProposedAction()
-                return True
-            return False
-        return False
-
-    # ------------------------------------------------------------ 反馈
-    def eat_paths(self, paths) -> dict:
-        """处理一批本地路径：统计、播放动画、气泡提示；文件保持不动。"""
-        files = folders = 0
-        total_bytes = 0
-        for raw in paths:
-            path = Path(raw)
-            file_count, folder_count, size = _measure_path(path)
-            files += file_count
-            folders += folder_count
-            total_bytes += size
-
-        stats = self._record(files, folders, files + folders, total_bytes)
-        self._play_eating_animation()
-        self._show_feedback(files, folders, total_bytes, stats)
-        return {
-            "files": files,
-            "folders": folders,
-            "bytes": total_bytes,
-            "stats": stats,
-        }
-
-    def _record(self, files: int, folders: int, items: int, total_bytes: int) -> dict:
-        if self.stats_path is None:
-            return _default_stats()
-        stats = _load_stats(self.stats_path)
-        stats["feed_count"] += 1
-        stats["file_count"] += max(0, files)
-        stats["folder_count"] += max(0, folders)
-        stats["item_count"] += max(0, items)
-        stats["total_bytes"] += max(0, total_bytes)
-        stats["history"].append({
-            "time": datetime.now().isoformat(timespec="seconds"),
-            "files": max(0, files),
-            "folders": max(0, folders),
-            "bytes": max(0, total_bytes),
-        })
-        del stats["history"][:-STATS_HISTORY_LIMIT]
-        _save_stats(self.stats_path, stats)
-        return stats
-
-    def _play_eating_animation(self) -> None:
-        name = _pick_eating_animation(self.pet)
-        if not name:
-            return
-        request = getattr(self.pet, "request_link_anim", None)
-        if callable(request):
-            request(name)
-            return
-        switch = getattr(self.pet, "switch_clip", None)
-        if callable(switch):
-            switch(name, link_request=True)
-
-    def _show_feedback(self, files: int, folders: int, total_bytes: int, stats: dict) -> None:
-        show = getattr(self.pet, "show_bubble", None)
-        if not callable(show):
-            return
-        if files and folders:
-            batch = t("feeding.ui.files_files_folders_folders", files=files, folders=folders)
-        elif files:
-            batch = t("feeding.ui.files_files", files=files)
-        elif folders:
-            batch = t("feeding.ui.folders_folders", folders=folders)
-        else:
-            batch = t("feeding.ui.thin_air")
-        text = (
-            t("feeding.ui.om_nom_ate_batch_v", batch=batch, v=format_bytes(total_bytes), v2=stats.get('file_count', 0), v3=stats.get('folder_count', 0), v4=format_bytes(stats.get('total_bytes', 0)))
-        )
-        show(text, subtitle=t("feeding.ui.don_t_worry_just_show"))

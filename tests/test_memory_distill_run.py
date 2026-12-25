@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 from pet import memory_distill as md
@@ -140,7 +139,6 @@ def test_truncated_output_salvages_the_complete_items():
     items = run.parse_proposals("```json" + cut)
     assert [p.action for p in items] == ["add", "change"], "前两项完整，抢救回来"
     assert run.parse_proposals("```json\n[\n  {\"action\": \"add\", \"sco") == [], "一项都没完整就是空"
-    assert run._json_array("[1, 2") == [1, 2] or run._json_array("[1, 2") is None
 
 
 def test_proposal_store_merges_tracks_status_and_dismissed(tmp_path):

@@ -18,7 +18,6 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Callable
 
-from . import personal_vault as pv
 from . import work_briefing as wb
 from .i18n import t
 
@@ -204,6 +203,3 @@ def latest(config_dir: Path | str) -> PersonalBriefing | None:
     except (TypeError, ValueError):
         return None
 
-
-def settings_of(config) -> dict:
-    return pv.normalize(config.get(pv.CONFIG_KEY))

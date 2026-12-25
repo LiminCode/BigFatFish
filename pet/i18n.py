@@ -16,7 +16,6 @@ import re
 from pathlib import Path
 
 LANGUAGES = ("zh", "en")
-LANGUAGE_LABELS = {"zh": "中文", "en": "English"}
 DEFAULT_LANGUAGE = "zh"
 CONFIG_KEY = "ui_language"
 LOCALE_DIR = Path(__file__).with_name("locale")
@@ -54,10 +53,6 @@ def table(language: str) -> dict[str, str]:
         cached = {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
         _tables[language] = cached
     return cached
-
-
-def reload_tables() -> None:
-    _tables.clear()
 
 
 def _lookup(language: str, key: str, n) -> str | None:

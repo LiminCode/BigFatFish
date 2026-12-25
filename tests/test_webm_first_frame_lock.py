@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import subprocess
 import threading
-from pathlib import Path
 
 import pytest
 from PySide6.QtGui import QImage
