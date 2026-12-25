@@ -488,7 +488,7 @@ def test_service_once_archive_persists(tmp_path):
     assert TodoStore(todo_items_path(app.config.dir)).load()[0]["enabled"] is False
 
 
-# ------------------------------------------------------------ PetApp 接线
+# ------------------------------------------------------------ AppShell 接线
 
 def test_petapp_settings_finish_applies_todo_prefs(tmp_path, monkeypatch):
     import pet.app as app_mod

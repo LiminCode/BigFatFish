@@ -87,16 +87,12 @@ class ClickSoundPool:
     _PLAYER_POOL_SIZE = 4
 
     def __init__(self) -> None:
-        self._qt_player = None
-        self._qt_audio = None
         self._qt_effects: dict[str, Any] = {}
         self._qt_decoders: dict[str, Any] = {}
         self._qt_player_pool: list[tuple[Any, Any]] = []
         self._qt_player_index = 0
         self._qt_import_failed = False
         self._qt_classes: tuple[Any, ...] | None = None
-        self._wav_duration_cache: dict[str, float] = {}
-        self._click_pair_state: dict[tuple[str, str], dict[str, Any]] = {}
         self._winmm_pool: sound_winmm.WinmmSoundPool | None = None
         self._winmm_unavailable = False
 
@@ -188,40 +184,6 @@ class ClickSoundPool:
             log.warning("QtMultimedia 音效类不可用: %s", exc)
             return None
 
-    def ensure_qt_player(self):
-        """返回模块级单例播放器；不可用返回 None。
-
-        播放器必须持久化，否则 Python GC 会在播放开始前回收对象。
-        """
-        if self._qt_player is not None:
-            return self._qt_player
-        if not self.qt_available():
-            return None
-        try:
-            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-
-            self._qt_player = QMediaPlayer()
-            self._qt_audio = QAudioOutput()
-            self._qt_audio.setVolume(1.0)
-            self._qt_player.setAudioOutput(self._qt_audio)
-            return self._qt_player
-        except Exception:
-            log.exception("创建 QMediaPlayer 失败")
-            return None
-
-    def wav_duration(self, path: Path) -> float:
-        """Read and cache duration from a decoded WAV header."""
-        key = str(path.resolve())
-        if key in self._wav_duration_cache:
-            return self._wav_duration_cache[key]
-        try:
-            with wave.open(str(path), "rb") as source:
-                duration = source.getnframes() / max(1, source.getframerate())
-        except (OSError, EOFError, wave.Error):
-            duration = 0.0
-        self._wav_duration_cache[key] = duration
-        return duration
-
     def effect_for(self, path: Path):
         classes = self.qt_multimedia_classes()
         if classes is None:
@@ -295,8 +257,6 @@ class ClickSoundPool:
             return
         try:
             if not self._qt_player_pool:
-                if self._qt_player is not None and self._qt_audio is not None:
-                    self._qt_player_pool.append((self._qt_player, self._qt_audio))
                 for _ in range(self._PLAYER_POOL_SIZE):
                     if len(self._qt_player_pool) >= self._PLAYER_POOL_SIZE:
                         break
@@ -397,28 +357,6 @@ class ClickSoundPool:
             return True
         return self.player_pool_play(path, volume)
 
-    def set_audio_volume(self, volume: float) -> float:
-        """设置音频输出音量 (0.0..1.0)，返回 clamp 后的实际音量。
-
-        winmm 可用时只设 waveOut 设备音量（与 QAudioOutput 的全局音量同义），
-        不创建任何 QtMultimedia 对象；winmm 不可用时维持原有行为。
-        """
-        try:
-            v = float(volume)
-        except (TypeError, ValueError):
-            v = 1.0
-        v = max(0.0, min(1.0, v))
-        pool = self.winmm_pool()
-        if pool is not None:
-            return pool.set_volume(v)
-        self.ensure_qt_player()
-        if self._qt_audio is not None:
-            try:
-                self._qt_audio.setVolume(v)
-            except Exception:
-                log.exception("设置音量失败")
-        return v
-
     def warm_click_sound_effects(
         self,
         pack: dict | None,
@@ -512,63 +450,6 @@ class ClickSoundPool:
         except Exception:
             log.exception("点击音效预热失败")
 
-    def play_press_sound(self, pair: tuple[Path, Path], volume: float = 1.0) -> bool:
-        """Restart press and cancel any release currently playing."""
-        press, release = pair
-        if self.winmm_pool() is None:
-            # Qt 路径：QSoundEffect 复用同一对象，必须显式 stop 上一次的 release，
-            # 否则新 press 期间旧 release 还会继续响。
-            # winmm 可用时这里刻意不碰 effect_for——它会 import QtMultimedia，
-            # 而"没播过的 release"本来就被下面的 generation 门挡掉；已经在播的
-            # release 会自然播完（小黄鸭尾巴，代价可接受），换来 40MB 不常驻。
-            release_effect = self.effect_for(release)
-            if release_effect is not None:
-                try:
-                    release_effect.stop()
-                    release_effect.setLoopCount(1)
-                    release_effect.setVolume(volume)
-                except Exception:
-                    pass
-        state = self._click_pair_state.setdefault((str(press), str(release)), {})
-        state["generation"] = int(state.get("generation", 0)) + 1
-        state["press_started_at"] = time.monotonic()
-        state["release_scheduled"] = False
-        state["release_played"] = False
-        return self.play_sound(press, volume=volume)
-
-    def play_release_sound(
-        self,
-        pair: tuple[Path, Path], volume: float = 1.0, press_started_at: float | None = None,
-    ) -> bool:
-        """Play release immediately or at the last 100ms of the press sound."""
-        press, release = pair
-        started = press_started_at
-        if started is None:
-            started = self._click_pair_state.get((str(press), str(release)), {}).get("press_started_at")
-        delay_ms = 0
-        if started is not None:
-            remaining = self.wav_duration(press) - (time.monotonic() - float(started))
-            delay_ms = max(0, int(round((remaining - 0.100) * 1000)))
-        state = self._click_pair_state.setdefault((str(press), str(release)), {})
-        if state.get("release_scheduled") or state.get("release_played"):
-            return False
-        state["release_scheduled"] = bool(delay_ms)
-        generation = int(state.get("generation", 0))
-        def play() -> None:
-            if int(state.get("generation", 0)) == generation:
-                state["release_scheduled"] = False
-                state["release_played"] = True
-                self.play_sound(release, volume=volume)
-        if delay_ms:
-            try:
-                from PySide6.QtCore import QTimer
-            except Exception:
-                return self.play_sound(release, volume=volume)
-            QTimer.singleShot(delay_ms, play)
-            return True
-        play()
-        return True
-
     def play_sound(self, path: Path | str, volume: float = 1.0) -> bool:
         """统一音频播放入口。返回 True 表示已提交播放。"""
         try:
@@ -605,10 +486,6 @@ class ClickSoundPool:
 
         log.warning("QtMultimedia 不可用，音频播放跳过: %s", target)
         return False
-
-    def play_click_sound(self, path: Path | str, volume: float = 1.0) -> bool:
-        """兼容旧 API 的薄包装别名。"""
-        return self.play_sound(path, volume=volume)
 
     # ---------------- 生命周期（GUI 线程） ----------------
 
@@ -648,11 +525,7 @@ class ClickSoundPool:
         self._qt_effects.clear()
         self._qt_decoders.clear()
         self._qt_player_pool.clear()
-        self._qt_player = None
-        self._qt_audio = None
         self._qt_player_index = 0
-        self._wav_duration_cache.clear()
-        self._click_pair_state.clear()
 
     def close(self) -> None:
         """close 语义 = clear（本池不拥有后台线程，无 join/等待）。
@@ -671,12 +544,6 @@ _pool = ClickSoundPool()
 # 测试桩点（替换模块级名称），其余模块级 helper 属生产内部实现。
 # ---------------------------------------------------------------------------
 
-# 测试 seam：仅供测试注入，产品侧无调用
-def _warm_player_pool() -> None:
-    """预创建 QMediaPlayer 池，避免首次点击时初始化 QtMultimedia 造成卡顿。"""
-    _pool.warm_player_pool()
-
-
 def _new_winmm_pool() -> sound_winmm.WinmmSoundPool:
     """winmm 直放池工厂（模块级测试替换点：注入替身后端跑真实产品路由）。"""
     return sound_winmm.WinmmSoundPool()
@@ -684,11 +551,6 @@ def _new_winmm_pool() -> sound_winmm.WinmmSoundPool:
 
 def _decode_to_wav(source: Path, cache: Path, volume: float) -> bool:
     return _pool.decode_to_wav(source, cache, volume)
-
-
-def set_audio_volume(volume: float) -> float:
-    """设置音频输出音量 (0.0..1.0)，返回 clamp 后的实际音量。"""
-    return _pool.set_audio_volume(volume)
 
 
 def warm_click_sound_effects(
@@ -705,26 +567,9 @@ def warm_click_sound_effects(
     _pool.warm_click_sound_effects(pack, data_dir, limit)
 
 
-def play_press_sound(pair: tuple[Path, Path], volume: float = 1.0) -> bool:
-    """Restart press and cancel any release currently playing."""
-    return _pool.play_press_sound(pair, volume)
-
-
-def play_release_sound(
-    pair: tuple[Path, Path], volume: float = 1.0, press_started_at: float | None = None,
-) -> bool:
-    """Play release immediately or at the last 100ms of the press sound."""
-    return _pool.play_release_sound(pair, volume, press_started_at)
-
-
 def play_sound(path: Path | str, volume: float = 1.0) -> bool:
     """统一音频播放入口。返回 True 表示已提交播放。"""
     return _pool.play_sound(path, volume)
-
-
-def play_click_sound(path: Path | str, volume: float = 1.0) -> bool:
-    """兼容旧 API 的薄包装别名。"""
-    return _pool.play_click_sound(path, volume)
 
 
 # ---------------------------------------------------------------------------

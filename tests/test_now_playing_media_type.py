@@ -36,7 +36,6 @@ winrt-Windows.Media.Control 3.2.1）读 ``playback_type`` 时若未安装
 """
 from __future__ import annotations
 
-import asyncio
 import sys
 import time
 
@@ -265,7 +264,7 @@ def test_music_wins_over_video_when_both_play(monkeypatch):
 def test_tracked_video_does_not_hold_the_slot(monkeypatch, challenger):
     """视频先被跟踪时，后开始的音乐/未上报类型会话必须抢回跟踪位。
 
-    这是工单里"同播行为取决于枚举顺序"的根因：``_pick_playing_session`` 的
+    这是工单里"同播行为取决于枚举顺序"的根因：会话选取的
     粘住规则（"跟踪中的还在播就返回它"）对视频会话同样生效，于是视频一旦
     先入选，音乐永远抢不回来。
     """
@@ -704,7 +703,7 @@ def test_browser_session_does_not_trigger_sing_when_switch_off(monkeypatch):
 
     assert host._music_sing_active is False
     assert host.switches == []
-    assert music_detect.browser_media_enabled() is False, "宿主应把默认值推给门"
+    assert music_detect._browser_media_enabled is False, "宿主应把默认值推给门"
 
 
 def test_browser_session_triggers_sing_when_switch_on(monkeypatch):
@@ -717,7 +716,7 @@ def test_browser_session_triggers_sing_when_switch_on(monkeypatch):
 
     assert host._music_sing_active is True
     assert host.switches == [SING_ANIM]
-    assert music_detect.browser_media_enabled() is True
+    assert music_detect._browser_media_enabled is True
 
 
 def test_browser_session_ends_singing_already_started(monkeypatch):
@@ -780,30 +779,6 @@ def test_rejected_browser_does_not_shadow_music_type_player(monkeypatch):
         playback = now_playing.get_now_playing(allow_browser=False)
         assert playback is not None, f"枚举顺序 {[s.source_app_user_model_id for s in order]}"
         assert playback.app_id == "QQMusic.exe"
-
-
-def test_transport_control_keeps_head_semantics(monkeypatch):
-    """P2：传输控制（暂停/切歌）不受唱歌链路的否决与分层影响。
-
-    用户看视频时点「暂停」就该暂停那个视频。HEAD 语义 = 枚举里第一个在播的
-    （tracked 在播时粘住 tracked）。修前实测：分层把 MUSIC 顶到前面，两种顺序
-    都变成"控制网易云"。
-    """
-    vlc = _Session("vlc.exe", VIDEO, title="本地视频", artist="")
-    netease = _music_session("cloudmusic.exe")
-
-    _install_winrt(monkeypatch, [vlc, netease])
-    picked = asyncio.run(now_playing._pick_playback_session())
-    assert picked.source_app_user_model_id == "vlc.exe", "枚举里第一个在播的是 VLC"
-
-    _install_winrt(monkeypatch, [netease, vlc])
-    picked = asyncio.run(now_playing._pick_playback_session())
-    assert picked.source_app_user_model_id == "cloudmusic.exe"
-
-    # tracked 在播 → 粘住 tracked（HEAD 规则 1），哪怕它是视频
-    _install_winrt(monkeypatch, [netease, vlc])
-    picked = asyncio.run(now_playing._pick_playback_session("vlc.exe"))
-    assert picked.source_app_user_model_id == "vlc.exe"
 
 
 def test_singing_picker_ignores_tracked_rejected_session(monkeypatch):

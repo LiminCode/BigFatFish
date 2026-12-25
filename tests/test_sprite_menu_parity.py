@@ -196,19 +196,6 @@ def test_chat_gated_entries_follow_chat_availability(tmp_path):
         shell._delete_runtime_marker()
 
 
-def test_music_service_host_is_the_overlay_shell(tmp_path):
-    shell, _instance, _config = _make_overlay(tmp_path, template="legacy")
-    try:
-        facade = SpriteMenuFacade(shell)
-        controller = facade.install_music_lyric()
-        assert controller is shell._music_lyric
-        assert shell.install_music_lyric() is controller      # 幂等
-        assert facade._music_lyric is controller
-    finally:
-        shell.shutdown_music_lyric()
-        shell._delete_runtime_marker()
-
-
 # ---------------------------------------------------------------- 6. 点击路由
 def test_menu_routes_legacy_service_semantics(tmp_path, monkeypatch):
     """逐项点击路由：每项落到与 legacy 窗侧同一服务/同一配置键。"""
@@ -426,17 +413,16 @@ def test_golden_spin_rotates_once_and_restores(tmp_path):
     try:
         sprite = shell.sprite
         shell.trigger_golden_spin()
-        assert shell._golden_spin_timer is not None
-        assert shell._golden_spin_timer.isActive()
+        assert shell._golden_spin._timer.isActive()
         assert sprite.throw_rotation == 0.0
         # 中途：缓动后应落在 (0, -360) 之间（逆时针）
-        shell._golden_spin_started = time.monotonic() - 0.2
-        shell._advance_golden_spin()
+        shell._golden_spin._rev_started_at = time.monotonic() - 0.2
+        shell._golden_spin._update(time.monotonic())
         assert -360.0 < sprite.throw_rotation < 0.0
         # 超过单圈时长：停表 + 回正
-        shell._golden_spin_started = time.monotonic() - 1.0
-        shell._advance_golden_spin()
-        assert not shell._golden_spin_timer.isActive()
+        shell._golden_spin._rev_started_at = time.monotonic() - 1.0
+        shell._golden_spin._update(time.monotonic())
+        assert not shell._golden_spin._timer.isActive()
         assert sprite.throw_rotation == 0.0
     finally:
         shell._delete_runtime_marker()
@@ -452,7 +438,7 @@ def test_golden_spin_skips_while_throw_egg_active(tmp_path):
     try:
         shell._throw_egg = _BusyEgg()
         shell.trigger_golden_spin()
-        assert shell._golden_spin_timer is None or not shell._golden_spin_timer.isActive()
+        assert shell._golden_spin is None or not shell._golden_spin._timer.isActive()
     finally:
         shell._delete_runtime_marker()
 

@@ -1602,11 +1602,6 @@ class WebMClip(QObject):
         # 末帧判断、预缩放缓存的帧号 key 都以此为准，与消费计数无关。
         return self._current_frame_index
 
-    def currentTimeSeconds(self) -> float:
-        if self._fps <= 0:
-            return 0.0
-        return self._current_frame_index / (self._fps * self.playback_speed)
-
     def currentPixmap(self):
         return self._current_pixmap
 

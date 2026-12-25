@@ -20,7 +20,6 @@ from pet.voice_chime import (
     DEFAULT_SHOW_QUOTE,
     DEFAULT_VOICE,
     DEFAULT_VOLUME,
-    SCHEDULE_KEYS,
     VOICE_OPTIONS,
     build_bubble_sentence,
     build_chime_bubble_text,
@@ -37,7 +36,6 @@ from pet.voice_chime import (
     clean_schedule,
     clean_voice,
     clean_volume,
-    default_chime_config,
     edge_pitch_arg,
     edge_rate_arg,
     is_chime_minute,
@@ -50,28 +48,6 @@ from pet.voice_chime_quotes import CHINESE_QUOTES, ENGLISH_QUOTES
 
 
 # ---------------------------------------------------------------- 配置默认值与清洗
-
-
-def test_default_chime_config_has_all_flat_keys():
-    """默认配置与 config.py 平铺键一一对应，且调度模式合法。"""
-    cfg = default_chime_config()
-    assert set(cfg) == {
-        "voice_chime_enabled",
-        "voice_chime_schedule",
-        "voice_chime_custom_times",
-        "voice_chime_show_bubble",
-        "voice_chime_show_quote",
-        "voice_chime_custom_quotes_zh",
-        "voice_chime_custom_quotes_en",
-        "voice_chime_builtin_quotes_zh",
-        "voice_chime_builtin_quotes_en",
-    }
-    assert cfg["voice_chime_schedule"] in SCHEDULE_KEYS
-    assert cfg["voice_chime_enabled"] is False  # 默认关闭：主动打扰型功能，用户显式开启
-    assert cfg["voice_chime_show_bubble"] is DEFAULT_SHOW_BUBBLE
-    assert cfg["voice_chime_show_quote"] is DEFAULT_SHOW_QUOTE
-    assert cfg["voice_chime_custom_quotes_zh"] == ""  # 默认留空 → 回退内置中文库
-    assert cfg["voice_chime_custom_quotes_en"] == ""  # 默认留空 → 回退内置英文库
 
 
 @pytest.mark.parametrize(
@@ -685,7 +661,7 @@ def test_release_stale_busy_resets_timed_out_lock():
 
 
 def test_on_tick_recovers_timed_out_synthesis_lock(monkeypatch):
-    svc = _make_svc({**default_chime_config(), "enabled": True})
+    svc = _make_svc({"enabled": True})
     monkeypatch.setattr(svc, "_maybe_precache", lambda now: None)
     monkeypatch.setattr(svc, "_fire", lambda sentence, now, bubble=None: None)
     svc._busy = True

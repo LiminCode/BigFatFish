@@ -156,6 +156,7 @@ def _lib_on_dir(tmp_path):
 
     lib = MovieLibrary.__new__(MovieLibrary)
     lib._asset_dir = tmp_path
+    lib.move_strides, lib.move_curves = lib._load_move_sidecar()
     return lib
 
 
@@ -163,16 +164,16 @@ def test_move_strides_loaded_numeric_only(tmp_path):
     (tmp_path / 'move_strides.json').write_text(json.dumps(
         {'_comment': '备注字段必须被忽略', '螃蟹走路': 90, 'bad': 'x', 'flag': True},
         ensure_ascii=False), encoding='utf-8')
-    assert _lib_on_dir(tmp_path)._load_move_strides() == {'螃蟹走路': 90.0}
+    assert _lib_on_dir(tmp_path).move_strides == {'螃蟹走路': 90.0}
 
 
 def test_move_strides_missing_file_returns_empty(tmp_path):
-    assert _lib_on_dir(tmp_path)._load_move_strides() == {}
+    assert _lib_on_dir(tmp_path).move_strides == {}
 
 
 def test_move_strides_unparseable_returns_empty(tmp_path):
     (tmp_path / 'move_strides.json').write_text('{oops', encoding='utf-8')
-    assert _lib_on_dir(tmp_path)._load_move_strides() == {}
+    assert _lib_on_dir(tmp_path).move_strides == {}
 
 
 def test_move_strides_object_value_stride(tmp_path):
@@ -180,7 +181,7 @@ def test_move_strides_object_value_stride(tmp_path):
     (tmp_path / 'move_strides.json').write_text(json.dumps(
         {'螃蟹走路': {'stride': 220, 'curve': [0.0, 0.5, 1.0]}, '漂浮踏步': 90},
         ensure_ascii=False), encoding='utf-8')
-    assert _lib_on_dir(tmp_path)._load_move_strides() == {'螃蟹走路': 220.0, '漂浮踏步': 90.0}
+    assert _lib_on_dir(tmp_path).move_strides == {'螃蟹走路': 220.0, '漂浮踏步': 90.0}
 
 
 # ============================================================================
@@ -195,7 +196,7 @@ def test_move_curves_loaded_from_object_values(tmp_path):
          '左转奔跑': {'stride': 240}},  # 无 curve 键：无曲线
         ensure_ascii=False), encoding='utf-8')
     lib = _lib_on_dir(tmp_path)
-    assert lib._load_move_curves() == {'螃蟹走路': [0.0, 0.25, 0.5, 0.5, 1.0]}
+    assert lib.move_curves == {'螃蟹走路': [0.0, 0.25, 0.5, 0.5, 1.0]}
 
 
 @pytest.mark.parametrize('curve', [
@@ -210,11 +211,11 @@ def test_move_curves_rejects_invalid(tmp_path, curve):
     (tmp_path / 'move_strides.json').write_text(json.dumps(
         {'螃蟹走路': {'stride': 220, 'curve': curve}},
         ensure_ascii=False), encoding='utf-8')
-    assert _lib_on_dir(tmp_path)._load_move_curves() == {}
+    assert _lib_on_dir(tmp_path).move_curves == {}
 
 
 def test_move_curves_missing_file_returns_empty(tmp_path):
-    assert _lib_on_dir(tmp_path)._load_move_curves() == {}
+    assert _lib_on_dir(tmp_path).move_curves == {}
 
 
 def test_shenshen_move_curves_cover_move_clips():

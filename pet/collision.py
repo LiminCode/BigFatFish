@@ -32,14 +32,8 @@ DEFAULT_BASE_SCALE: float = 0.72        # 基准缩放
 FLAG_VISIBLE: int = 1 << 0              # 1: 可见
 FLAG_THROWN: int = 1 << 1               # 2: 正在抛掷中
 FLAG_DRAGGING: int = 1 << 2             # 4: 正在拖拽中 (无限质量)
-FLAG_SLINGSHOT_AIMING: int = 1 << 3     # 8: 弹弓蓄力中
-FLAG_LOCK_POSITION: int = 1 << 4        # 16: 锁定位置 (无限质量)
-FLAG_NO_MOVE: int = 1 << 5              # 32: 禁止自主漫游
-FLAG_MOUSE_THROUGH: int = 1 << 6        # 64: 鼠标穿透
-FLAG_AUTO_CURSOR_HIDDEN: int = 1 << 7   # 128: 自动光标穿透/隐藏
 FLAG_PAUSED: int = 1 << 8               # 256: 暂停活动
 FLAG_COLLISION_ENABLED: int = 1 << 9    # 512: 开启碰撞
-FLAG_PREDICTED_BOUNCE: int = 1 << 10    # 1024: 客户端已预测的反弹事件
 FLAG_STATIC: int = 1 << 11              # 2048: 静态布景（无限质量但保留弹性）。
 # 灵动岛静态成员的碰撞世界成员 id（常量，全网唯一）：岛宿主进程以此 id 把岛
 # 几何注册进碰撞世界（几何复制给远端进程挂本地硬墙 + FLAG_STATIC 结算反弹）。

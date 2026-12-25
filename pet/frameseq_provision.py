@@ -1171,11 +1171,6 @@ def note_success(table: dict[str, dict], key: str) -> bool:
     return table.pop(str(key), None) is not None
 
 
-def clear_backoff(frameseq_root: Path | str) -> None:
-    """删掉退避 sidecar（测试隔离/维护口；产品路径无需调用）。"""
-    write_backoff(frameseq_root, {})
-
-
 # ---------------------------------------------------------------- 探测 / 进程
 def probe_fps(webm: Path | str) -> float:
     """用 imageio_ffmpeg.read_frames 的 meta 探测 fps（运行时禁用 ffprobe）。

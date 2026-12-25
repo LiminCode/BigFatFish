@@ -313,15 +313,6 @@ class MessagePanel(QWidget):
             self._row_widgets.append(widget)
         self._refill()
 
-    def set_max_visible(self, count) -> None:
-        try:
-            count = max(1, int(count))
-        except (TypeError, ValueError):
-            count = MAX_VISIBLE_ROWS
-        if count != self._max_visible:
-            self._max_visible = count
-            self._refill()
-
     def set_row_budget(self, rows: int | None) -> None:
         """岛按所在屏幕的高度给的额外上限（``None`` = 不限）：与 ``set_max_visible`` 的配置值取小。
 

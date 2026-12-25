@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import base64
-import json
 import os
 import shutil
 import subprocess
@@ -317,7 +316,3 @@ def obsidian_vault_uri(repo_dir: str | Path, vaults: dict | None = None) -> str:
             return "obsidian://open?path=" + quote(str(target if target.exists() else Path(repo_dir)), safe="")
     return ""
 
-
-def summary_for_log(ok: bool, reason: str) -> str:
-    """日志只记成败和原因，不记随手记的正文。"""
-    return "ok" if ok else json.dumps(reason[-120:], ensure_ascii=False)

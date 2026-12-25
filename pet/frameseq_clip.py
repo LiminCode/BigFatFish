@@ -308,12 +308,6 @@ class FrameSeqClip(QObject):
     def currentFrameNumber(self) -> int:
         return self._cur
 
-    def currentTimeSeconds(self) -> float:
-        frames = self._frame_count()
-        if frames <= 0:
-            return 0.0
-        return self._cur * (self.duration() / frames)
-
     # ---------------------------------------------------------------- 当前帧
     def currentImage(self) -> QImage | None:
         return self._img

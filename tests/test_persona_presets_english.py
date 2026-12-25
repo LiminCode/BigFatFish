@@ -28,7 +28,7 @@ FIELD = re.compile(r"\{([A-Za-z_][A-Za-z0-9_.]*)")
 def _chinese_again():
     yield
     i18n.set_language("zh")
-    pp.reload_builtin_presets()
+    pp.load_builtin_presets()
 
 
 def _read(name: str) -> dict:

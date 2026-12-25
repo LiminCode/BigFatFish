@@ -42,11 +42,6 @@ def set_browser_media_enabled(on: bool) -> None:
     _browser_media_enabled = bool(on)
 
 
-def browser_media_enabled() -> bool:
-    """当前推送的浏览器开关值（默认 False）。"""
-    return _browser_media_enabled
-
-
 def session_vetoed() -> bool:
     """当前 SMTC 会话是否被唱歌链路**明确否决**（视频 / 开关关时的浏览器）。
 

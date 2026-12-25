@@ -182,13 +182,10 @@ def test_people_who_never_use_the_briefing_do_not_get_the_button(tmp_path):
     """装了 WSL 不等于要用简报：没开自动生成、也没生成过，岛上就不该多一个按钮。"""
     off = {"enabled": False, "time": "09:00", "weekdays_only": True, "model": "sonnet"}
     controller, _host, service, _made = _controller(tmp_path, settings=off)
-    states = []
-    controller.state_changed.connect(states.append)
     assert controller.island_state == "hidden"
 
     service._config.set(wb.CONFIG_KEY, {**off, "enabled": True})
-    controller.refresh_state()
-    assert states == ["idle"], "菜单里一打开，按钮就出现"
+    assert controller.island_state == "idle", "一打开，按钮就出现"
 
     service._config.set(wb.CONFIG_KEY, off)
     service.generate_now()

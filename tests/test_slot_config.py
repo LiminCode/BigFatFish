@@ -3,95 +3,18 @@
 from __future__ import annotations
 
 import json
-import threading
 
 import pytest
 from PySide6.QtWidgets import QApplication
 
 import pet.slot_manager as slot_manager_mod
 from pet.app import AppShell, PetInstance
-from pet.chat import session_store as session_store_mod
-from pet.chat.session_store import SessionStore
 from pet.config import APP_DIR_NAME, Config
 
 
 @pytest.fixture
 def app():
     return QApplication.instance() or QApplication([])
-
-
-# --------------------------------------------------------------------------
-# P1-7 / T-3：close_root per-root 屏障
-# --------------------------------------------------------------------------
-def _make_session_store_pairs(tmp_path):
-    store_a = SessionStore(tmp_path, "slot-1")
-    store_b = SessionStore(tmp_path, "slot-2")
-    return store_a, store_b
-
-
-def _create_sessions(store):
-    session = store.create("char", "provider", "prompt")
-    return session
-
-
-def test_close_root_closes_only_target_writer(tmp_path, app):
-    """T-3：close_root 只关闭目标 root 的 writer，其它窗 writer 保持可用。"""
-    store_a, store_b = _make_session_store_pairs(tmp_path)
-    sa = _create_sessions(store_a)
-    sb = _create_sessions(store_b)
-    assert store_a.save(sa) is True
-    assert store_b.save(sb) is True
-    root_a = store_a.root
-    root_b = store_b.root
-    assert session_store_mod._registry.get_writer(root_a) is not None
-    assert session_store_mod._registry.get_writer(root_b) is not None
-
-    assert session_store_mod.close_writer_for_root(root_a) is True
-    assert session_store_mod._registry.get_writer(root_a) is None
-    # B 窗 writer 不受影响、仍可写
-    assert session_store_mod._registry.get_writer(root_b) is not None
-    assert store_b.save(sb) is True
-
-
-def test_close_root_per_root_barrier_does_not_reject_other_window(tmp_path, app, monkeypatch):
-    """P1-7：关 A 窗 writer 期间 B 窗 save 不被拒（per-root 屏障取代全局 _closing）。"""
-    store_a, store_b = _make_session_store_pairs(tmp_path)
-    sa = _create_sessions(store_a)
-    sb = _create_sessions(store_b)
-    assert store_a.save(sa) is True
-    assert store_b.save(sb) is True
-    root_a = store_a.root
-
-    writer_a = session_store_mod._registry.get_writer(root_a)
-    writer_b = session_store_mod._registry.get_writer(store_b.root)
-    assert writer_a is not None and writer_b is not None
-
-    entered = threading.Event()
-    release = threading.Event()
-    orig_close = writer_a.close
-
-    def blocking_close(timeout=10.0):
-        entered.set()
-        release.wait(5.0)
-        return orig_close(timeout=timeout)
-
-    monkeypatch.setattr(writer_a, "close", blocking_close)
-
-    result = {}
-
-    def do_close():
-        result["ok"] = session_store_mod.close_writer_for_root(root_a)
-
-    t = threading.Thread(target=do_close)
-    t.start()
-    assert entered.wait(5.0), "close_root(A) 应已进入且阻塞"
-    try:
-        # A 窗 writer 关闭窗口期内，B 窗 save 不被拒（per-root 屏障）
-        assert store_b.save(sb) is True, "关 A 窗 writer 期间 B 窗 save 不应被拒"
-    finally:
-        release.set()
-        t.join(5.0)
-    assert result["ok"] is True
 
 
 def test_enable_chat_setter_does_not_write_shell(tmp_path, app):

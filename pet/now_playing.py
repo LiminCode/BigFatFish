@@ -248,47 +248,6 @@ def _session_snapshots(manager) -> list[_SessionSnapshot]:
     return [_session_snapshot(session) for session in manager.get_sessions()]
 
 
-async def _pick_playing_session(manager, tracked_app_id: str | None = None):
-    """选出应跟踪的会话（**传输控制**用：切歌 / 暂停恢复 / 启动播放器）。
-
-    实机常见同时存在多个会话（如网易云在播 + 浏览器标签页待机），必须跟随
-    真正在播的那个；但**不能**在用户只是暂停一下的时候跳到别的会话上去。
-
-    规则（按优先级）：
-    1. 当前跟踪的会话仍在播 → 保持它（多会话同播时不被抢走）。
-    2. 否则取正在播的会话（多个时按会话枚举顺序取第一个）。
-    3. 全都没在播 → **留在当前跟踪的会话上**。旧实现直接退回
-       ``sessions[0]``，实测那条正是 Chrome（浏览器标签页），于是用户暂停
-       网易云的瞬间，肥鱼就跳到浏览器里那首歌上去了。
-    4. 没有跟踪对象也无人在播 → 退回第一个（保持旧兼容行为）。
-
-    **这是传输控制的选择器，语义与唱歌链路刻意隔离**：用户在看视频时点
-    「暂停」就该暂停那个视频，所以这里既不做媒体类型分层、也不做唱歌链路的
-    否决（哪怕那句判决是"这不是歌"）。歌词/唱歌用
-    :func:`_pick_singing_session`——只有它会在**可接受候选中**重选。
-    """
-    sessions = list(manager.get_sessions())
-    if not sessions:
-        return None
-    wanted = normalized_app_id(tracked_app_id)
-    tracked_session = None
-    tracked_status: int | None = None
-    playing: list = []
-    for session in sessions:
-        status = _session_status(session)
-        if wanted and normalized_app_id(_session_app_id(session)) == wanted:
-            tracked_session, tracked_status = session, status
-        if status == 4:  # PLAYING
-            playing.append(session)
-    if tracked_session is not None and tracked_status == 4:
-        return tracked_session
-    if playing:
-        return playing[0]
-    if tracked_session is not None:
-        return tracked_session
-    return sessions[0]
-
-
 def _pick_singing_session(
     snapshots: list[_SessionSnapshot],
     tracked_app_id: str | None,
@@ -432,70 +391,13 @@ def _utc_now():
     return datetime.now(timezone.utc)
 
 
-async def _pick_playback_session(tracked_app_id: str | None = None):
-    """取当前应操作的 SMTC 会话（优先正在播放的那个）。
-
-    """
-    manager_cls = _import_winrt()
-    if manager_cls is None:
-        return None
-    manager = await manager_cls.request_async()
-    return await _pick_playing_session(manager, tracked_app_id)
-
-
-async def _skip_async(to_previous: bool) -> bool:
-    session = await _pick_playback_session()
-    if session is None:
-        return False
-    # 先看播放器是否真的声明支持切歌：方法存在不代表允许（比如网络电台）。
-    controls = session.get_playback_info().controls
-    flag = "is_previous_enabled" if to_previous else "is_next_enabled"
-    if not bool(getattr(controls, flag, False)):
-        return False
-    method = (
-        session.try_skip_previous_async if to_previous else session.try_skip_next_async
-    )
-    return bool(await method())
-
-
-def skip_track(direction: str = "next") -> bool:
-    """切换到下一首/上一首（``direction`` 为 ``"next"`` 或 ``"previous"``）。
-
-    返回是否成功；不支持切歌的播放器、或没有会话时返回 ``False``。
-    与 :func:`get_now_playing` 一样绝不抛异常。
-    """
-    if sys.platform != "win32":
-        return False
-    try:
-        return asyncio.run(_skip_async(direction == "previous"))
-    except Exception:
-        return False
-
-
-async def _play_pause_async() -> bool:
-    session = await _pick_playback_session()
-    if session is None:
-        return False
-    return bool(await session.try_toggle_play_pause_async())
-
-
-def toggle_play_pause() -> bool:
-    """暂停/恢复当前播放器。返回是否成功（无会话或不支持时为 False）。"""
-    if sys.platform != "win32":
-        return False
-    try:
-        return asyncio.run(_play_pause_async())
-    except Exception:
-        return False
-
-
 def get_now_playing(
     tracked_app_id: str | None = None, *, allow_browser: bool = True
 ) -> Playback | None:
     """返回当前播放信息；无播放器/无会话/任何异常时返回 ``None``。
 
     ``tracked_app_id`` 是上一次采样得到的 ``Playback.app_id``，用于让会话选取
-    粘住当前跟踪的播放器（见 :func:`_pick_playing_session`）。
+    粘住当前跟踪的播放器（见 :func:`_pick_singing_session`）。
 
     ``allow_browser=False``（设置页「浏览器媒体会话参与歌词」关闭）时，来自
     已知浏览器的会话按"不是歌"处理并返回 ``None``——实测浏览器把网页视频也

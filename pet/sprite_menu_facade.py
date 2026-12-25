@@ -22,7 +22,6 @@ OverlayShell + 被点 sprite + 行为控制器，使**两套建造器原样复�
     on_open_todo_panel / on_voice_chime_*                     → AppShell（进程级服务）
     toggle_agent_link                                         → agent_link_manager（共享 manager）
     trigger_golden_spin / rename_character                    → 壳的 sprite 等价实现（作用被点 sprite）
-    install_music_lyric / _music_lyric                        → 壳的音乐（歌词）宿主
     set_edge_probe_enabled                                    → config（探头世界每 tick 热读）
     set_context_menu_template / reopen_context_menu           → config + 菜单原位重开
 
@@ -181,11 +180,6 @@ class SpriteMenuFacade:
     def show_bubble(self, text: str, duration_ms: int = 3200, **_ignored) -> None:
         """宿主形气泡面。"""
         self._bubble(str(text), duration_ms)
-
-    @property
-    def dialog_parent(self):
-        """模态对话框父窗口（QWidget）：共享建造器里 QMessageBox 需要真父窗。"""
-        return getattr(self._shell, "overlay", None)
 
     # ---------------------------------------------------------------- 菜单图标面
     def icon_pixmap(self, size: int = 64) -> QPixmap:
@@ -472,12 +466,6 @@ class SpriteMenuFacade:
         """场上有没有小肥鱼（手动生的 / 会话小鱼）：没有时「护驾」置灰。"""
         return bool(getattr(self._shell, "_spawned", None))
 
-    def on_open_settings(self) -> None:
-        """打开设置页（D13：按被点 sprite 的 config 身份传给独立设置进程）。"""
-        opener = getattr(self._shell, "open_settings_for", None)
-        if callable(opener):
-            opener(self.sprite)
-
     def on_exit_pet(self) -> None:
         """「退出这只」：退掉菜单作用对象（主宠退出则提升列表首只子宠为主）。"""
         self._shell.exit_pet(self.sprite)
@@ -656,27 +644,6 @@ class SpriteMenuFacade:
 
 
     # ---------------------------------------------------------------- 音乐（歌词）宿主
-    def _music_host(self):
-        """音乐服务宿主：AppShell → PetInstance → 本壳（首个持有宿主面的）。"""
-        for host in self._hosts():
-            if host is None:
-                continue
-            if callable(getattr(host, "install_music_lyric", None)):
-                return host
-            if getattr(host, "_music_lyric", None) is not None:
-                return host
-        return None
-
-    @property
-    def _music_lyric(self):
-        host = self._music_host()
-        return getattr(host, "_music_lyric", None) if host is not None else None
-
-    def install_music_lyric(self):
-        """``shared.set_music_mode`` 的安装面（幂等；无宿主 → None 静默降级）。"""
-        host = self._music_host()
-        installer = getattr(host, "install_music_lyric", None)
-        return installer() if callable(installer) else None
 
     # ---------------------------------------------------------------- 菜单模板
     def set_context_menu_template(self, template_id: str) -> None:

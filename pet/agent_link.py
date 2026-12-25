@@ -671,10 +671,6 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
         }
 
     @classmethod
-    def _is_our_hook_entry(cls, entry: Any) -> bool:
-        return claude_hooks.is_our_entry(entry)
-
-    @classmethod
     def install_hooks(cls, events_file: Path) -> bool:
         """注入 Claude Code 官方 hooks（数组对象格式），事件追加到 jsonl。
         只移除/新增带本肥鱼结构化标记的条目，用户已有 hooks 不受影响。"""

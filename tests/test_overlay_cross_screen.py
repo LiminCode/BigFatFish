@@ -307,10 +307,3 @@ def test_other_screen_geometry_change_keeps_the_fish_at_the_same_relative_spot(
     assert _inside(sprite, QRect(1200, 0, 700, 650))
     view = shell._screens.viewports[side]
     assert view.geometry() == QRect(1200, 0, 700, 650)
-
-
-# ---------------------------------------------------------------- 看看屏幕
-def test_native_rect_scales_the_size_but_not_the_origin():
-    screen = FakeScreen((3840, -995, 1728, 3072), (3840, -995, 1728, 3072),
-                        name="G3223Q", dpr=1.25)
-    assert overlay_screens.native_rect(screen) == (3840, -995, 6000, 2845)

@@ -35,7 +35,7 @@
 - **新增顶层配置键**要改三处：`pet/config.py` 的默认值字典、`Config.reload()` 的白名单、
   `tests/test_config_schema.py` 的两个快照。白名单里没有的键，保存后读不回来。
   `version` / `agent_link` / `chat` 走各自的合并路径，不进普通白名单。
-  `config_domains.py` 只做取子键和聚合，不写第二份清洗逻辑。详见 [配置与数据](config-and-data.md)。
+  详见 [配置与数据](config-and-data.md)。
 - **新增右键菜单项**要同步四处：`context_menus/registry.py` 的动作、`menu_templates/modern-default-v1.json`
   的节点、`tests/test_menu_layout.py`、`tests/test_desktop_pet_features.py` 的期望标签。
   详见 [设置与右键菜单](settings-and-menu.md)。
@@ -102,7 +102,7 @@ ffmpeg 取帧进程，撞上的概率接近 100%。
 | 部件 | 位置 | 要点 |
 |---|---|---|
 | 闸门 | `pet/webm_clip.py`：`session_ending()` / `set_session_ending()` | 四条派生路径全部先查它：播放 reader、首帧预解码、元数据探测、ffmpeg 可执行文件探测。`start()` 返回 `False`，复用「启动被拒」的既有降级 |
-| 预热 | `pet/library.py`：`stop_all_clips()`、`warm_predicted()` | 关机时只 `stop()`，不 join、不登记孤儿 |
+| 预热 | `pet/library.py`：`stop_all_clips()` | 关机时只 `stop()`，不 join、不登记孤儿 |
 | 探测 | `pet/session_watcher.py` | 应用级原生事件过滤器抓 `WM_QUERYENDSESSION` / `WM_ENDSESSION`，Qt 的 `commitDataRequest` / `aboutToQuit` 兜底。只读 `MSG` 的 `message` 字段，命中才解引用。恒返回 `(False, 0)`：只观测，不拦关机。同一个过滤器还处理锁屏 / 解锁和挂起 / 恢复 |
 | 编排 | `AppShell._on_session_end()` | 幂等：置闸门 → 放开单实例锁 → 记日志 |
 | 肥鱼 | `OverlayShell._on_session_end()` | 停掉主库和每只肥鱼自己那份素材库的全部 clip，停 tick |

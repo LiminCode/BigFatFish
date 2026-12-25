@@ -17,7 +17,6 @@
 
 from __future__ import annotations
 
-from .i18n import t
 
 #: 顺序即菜单里的顺序
 CARD_THEMES: dict[str, dict[str, str]] = {
@@ -76,12 +75,6 @@ def card_theme(value) -> dict[str, str]:
     return CARD_THEMES[normalize_theme_id(value)]
 
 
-def theme_choices() -> list[tuple[str, str]]:
-    """``[(id, 名字), …]``，给菜单用。"""
-    # 显示名跟随界面语言；CARD_THEMES 里的中文是 zh 原文
-    return [(theme_id, t(f"menu.card_theme.{theme_id}")) for theme_id in CARD_THEMES]
-
-
 #: 详情卡文字大小（百分比，100 = 标准）。2026-10-28 起和气泡文字大小脱钩：原来跟着气泡放大，
 #: 再乘 1.25，用户嫌大；现在单独一项，四档里选。
 TEXT_SIZE_KEY = "session_card_text_size"        # 也存在 agent_link 这个配置字典里
@@ -102,11 +95,6 @@ def normalize_text_size(value) -> int:
 def text_size_name(size: int) -> str:
     """档位的英文名（``small`` / ``standard`` / ``large`` / ``larger``），文案键 ``menu.card_text_size.<名>`` 的后半。"""
     return _TEXT_SIZE_NAMES[normalize_text_size(size)]
-
-
-def text_size_choices() -> list[tuple[int, str]]:
-    """``[(百分比, 名字), …]``，给菜单用。"""
-    return [(size, t(f"menu.card_text_size.{_TEXT_SIZE_NAMES[size]}")) for size in TEXT_SIZES]
 
 
 def _luminance(color: str) -> float:

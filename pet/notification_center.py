@@ -392,24 +392,6 @@ def available() -> bool:
     return _import_winrt() is not None
 
 
-def access_status() -> str:
-    """``allowed`` / ``denied`` / ``unavailable``：Windows「让应用访问通知」的开关。"""
-    mods = _import_winrt()
-    if mods is None:
-        return "unavailable"
-    listener_cls, status_enum, _kinds = mods
-
-    async def ask():
-        return await listener_cls.current.request_access_async()
-
-    try:
-        status = asyncio.run(ask())
-    except Exception:  # noqa: BLE001 - 系统侧任何失败都当不可用
-        log.debug("通知中心：询问权限失败", exc_info=True)
-        return "unavailable"
-    return "allowed" if status == status_enum.ALLOWED else "denied"
-
-
 def _texts_of(notification) -> list[str]:
     binding = notification.visual.get_binding("ToastGeneric")
     if binding is None:

@@ -198,6 +198,3 @@ def _settings_stylesheet(theme: str = "system") -> str:
     return sheet + _DARK_BROWSER_OVERRIDE if dark else sheet
 
 
-# 兼容：旧名字仍可 import（有用例按它找浅色表）
-_LIGHT_SETTINGS_STYLESHEET = metro_stylesheet(False)
-_DARK_OVERRIDE = metro_stylesheet(True)

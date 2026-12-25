@@ -666,10 +666,6 @@ def _dialogue_scope_values(host, scope: str) -> dict[str, list[str]]:
     }
 
 
-def _dialogue_phrase_values(host) -> dict[str, list[str]]:
-    return _dialogue_scope_values(host, "")
-
-
 def _current_dialogue_template(host) -> dict:
     # 导出 = 字段参考模板 + **当前显示的台词**（内置模式就是那套内置台词，自定义就是用户的 global 层）：
     # 既能当备份，也能直接交给 AI 依角色卡改写（用户 2026-10-18：内置模式不能是黑箱）。

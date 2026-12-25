@@ -151,11 +151,6 @@ _PS_HOOK_SCRIPT = (
 )
 
 
-def hook_script_text() -> str:
-    """sh hook 脚本正文（LF 行尾；与输出路径无关，两个通道共用同一份）。"""
-    return _HOOK_SCRIPT
-
-
 def ps_hook_script_text() -> str:
     return _PS_HOOK_SCRIPT
 

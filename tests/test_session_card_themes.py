@@ -36,8 +36,6 @@ def test_the_old_borrowed_colours_were_unreadable_with_the_breath_bubble_style()
 
 def test_there_are_a_handful_of_named_themes_and_one_is_the_default():
     assert 3 <= len(THEME_IDS) <= 5
-    labels = [label for _id, label in themes.theme_choices()]
-    assert all(labels) and len(set(labels)) == len(labels), "每个方案都要有名字，且不重名"
     assert themes.DEFAULT_CARD_THEME in themes.CARD_THEMES
 
 

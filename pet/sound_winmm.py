@@ -762,13 +762,6 @@ def default_api() -> "WinmmApi | None":
     return _default_api
 
 
-def reset_default_api_for_tests() -> None:
-    """复位"只探一次"的缓存（测试隔离用）。"""
-    global _default_api, _default_api_probed
-    _default_api = None
-    _default_api_probed = False
-
-
 def _clear_live_pools_for_tests() -> None:
     """收口所有仍存活的池，并清空中立解析缓存（conftest 每测后调用，不改变产品语义）。
 

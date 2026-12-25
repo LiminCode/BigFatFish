@@ -73,9 +73,7 @@ from .pet_sprite import PetSprite
 from .session_watcher import install_session_watcher
 from .speech_bubble_text import SELF_TALK_IMAGE_MAX_EDGE_DEFAULT, clamp_image_max_edge
 from .speech_bubble import (
-    SELF_TALK_IMAGE_BOX_H,
     image_display_edge,
-    SELF_TALK_IMAGE_BOX_W,
     list_self_talk_images,
 )
 from .sprite_behavior import (
@@ -110,26 +108,6 @@ _TRAY_ICON_SLOW_POLL_MS = 5000
 # 吸收 Qt 把逻辑矩形映射到设备像素时的取整。超出部分本来就会被 Smooth
 # 缩放掉，不追求精确贴合。
 _SELF_TALK_IMAGE_CACHE_SLACK = 1.1
-
-
-def self_talk_image_cache_edge(image_scale: float, dpr: float = 1.0) -> int:
-    """自言自语配图解码缓存的目标长边（像素）＝显示盒长边 × 配图大小 × DPR × 余量。
-
-    旧实现把每张图固定缩到长边 ≤640：用户 ``self_talk_image_scale=146``、DPR=1
-    时实际只画 ~321×204（``speech_bubble.SELF_TALK_IMAGE_BOX_*`` × scale），
-    多出来的像素纯占内存（实机 24 张 36.8MB）。改成按现算的显示盒定目标后，
-    同一批素材降到 ~1/3；2× 屏（DPR=2）则按物理像素放大到 2 倍——够锐利、
-    又不为没画的尺寸付内存。
-
-    两个入参都钳位（配图大小 0.5..3.0，与 ``speech_bubble.show_image`` 同口径；
-    DPR ≥ 1，读不到 DPR 时不按"更省内存"裁掉物理像素）。
-    """
-    scale = max(0.5, min(3.0, float(image_scale)))
-    ratio = max(1.0, float(dpr))
-    box = max(SELF_TALK_IMAGE_BOX_W, SELF_TALK_IMAGE_BOX_H) * scale * ratio
-    # 取整前扣掉浮点噪声：220×1.1 在二进制下是 242.00000000000003，直接 ceil
-    # 会凭空多要一整像素（内存上无所谓，但边界语义要稳、断言要能复现）。
-    return int(math.ceil(box * _SELF_TALK_IMAGE_CACHE_SLACK - 1e-6))
 
 
 def self_talk_image_cache_edge_for_limit(max_edge: int, dpr: float = 1.0, style_id: str = "") -> int:
@@ -375,60 +353,6 @@ class _SpriteConfig:
 
     def __getattr__(self, name):
         return getattr(self._shell._config, name)
-
-
-class _SpritePetHost:
-    """被点 sprite 的 pet 形宿主（host 形消费方的 per-sprite 落点）。
-
-    ``window_alerts`` 这类消费方只读宿主的 ``show_bubble`` / ``cfg`` / ``isVisible``。
-    给子 sprite 一只最小宿主，"点小肥鱼 → 气泡出现在小肥鱼头顶"；主 sprite 直接用壳本身。
-
-    刻意不暴露 ``request_link_anim``：联动动作链的落点是主 sprite 的行为控制器，
-    子宠没有等价面。
-    """
-
-    def __init__(self, shell, sprite) -> None:
-        self._shell = shell
-        self._sprite = sprite
-
-    @property
-    def cfg(self):
-        return self._shell._sprite_config(self._sprite)
-
-    @property
-    def scale(self) -> float:
-        return float(getattr(self._sprite, "scale", 1.0) or 1.0)
-
-    def isVisible(self) -> bool:  # noqa: N802 (Qt 命名)
-        return self._shell._sprite_speech_visible(self._sprite)
-
-    def _sprite_in_flight(self, sprite=None) -> bool:
-        """这一只是否正在飞行（宿主面：默认就是本宿主绑定的 sprite）。"""
-        return self._shell._sprite_in_flight(
-            self._sprite if sprite is None else sprite)
-
-    def _bubble_blocked(self, sprite=None) -> bool:
-        """本 sprite 的气泡门禁（设置页抑制期或这一只正在飞行）。"""
-        return self._shell._bubble_blocked(
-            self._sprite if sprite is None else sprite)
-
-    def visible_content_rect(self) -> QRect:
-        overlay = getattr(self._shell, "overlay", None)
-        if overlay is None:
-            return QRect()
-        return sprite_anchor_rect_global(self._sprite, overlay.geometry().topLeft())
-
-    def show_bubble(self, text: str, duration_ms: int = 3200, **_kwargs) -> bool:
-        if self._bubble_blocked():
-            return False  # 飞行期不弹（飞的那只禁泡，见 OverlayShell._bubble_blocked）
-        return self._shell._show_bubble_text_for(
-            self._sprite, str(text), int(duration_ms), **_kwargs)
-
-    def hold_bubble(self, seconds: float) -> None:
-        self._shell.hold_bubble(seconds)
-
-    def hide_bubble(self) -> None:
-        self._shell._hide_bubble_for_sprite(self._sprite)
 
 
 class _SpriteSelfTalkHost:
@@ -929,7 +853,6 @@ class OverlayShell(QObject):
         # 的各自主气泡跟随器/自言自语宿主/ pet 形宿主。
         self._sprite_cfg_cache: dict = {}
         self._bubble_followers: dict = {}
-        self._sprite_hosts: dict = {}
         self._self_talk_hosts: dict = {}
         # 子宠 slot 配置的 (mtime_ns, size) 签名缓存：目录事件/既有 3s 兜底轮询时
         # 用它筛出"配置真的变了"（只 stat；内容读只在命中变化时发生）。
@@ -1287,16 +1210,6 @@ class OverlayShell(QObject):
             return False
         return self._sprite_visible(sprite)
 
-    def _sprite_host(self, sprite):
-        """sprite 的 pet 形宿主（host 形消费方用；主 = 壳本身）。"""
-        if sprite is None or sprite is getattr(self, "sprite", None):
-            return self
-        host = self._sprite_hosts.get(sprite)
-        if host is None:
-            host = _SpritePetHost(self, sprite)
-            self._sprite_hosts[sprite] = host
-        return host
-
     def on_sprite_scale_changed(self, sprite=None) -> None:
         """sprite 缩放变更后的气泡刷新。
 
@@ -1447,12 +1360,6 @@ class OverlayShell(QObject):
             host = _SpriteSelfTalkHost(self, sprite)
             self._self_talk_hosts[sprite] = host
         return host
-
-    def _self_talk_host(self, sprite):
-        """该 sprite 的自言自语宿主（主 sprite = 壳自身，兼容 host 形调用）。"""
-        if sprite is None or sprite is getattr(self, "sprite", None):
-            return self
-        return self._self_talk_hosts.get(sprite)
 
     def _close_self_talk_host(self, sprite) -> None:
         host = self._self_talk_hosts.pop(sprite, None)
@@ -2142,11 +2049,6 @@ class OverlayShell(QObject):
         controller.apply_lead()
         controller.sync_enabled(enabled)
 
-    def pause_music_lyric(self) -> None:
-        controller = getattr(self, "_music_lyric", None)
-        if controller is not None:
-            controller.pause()
-
     def shutdown_music_lyric(self) -> None:
         controller = getattr(self, "_music_lyric", None)
         if controller is not None:
@@ -2170,18 +2072,6 @@ class OverlayShell(QObject):
             self._golden_spin = spin
         self._golden_spin_target = sprite
         return spin
-
-    def _spin_direct(self, sprite) -> bool:
-        """立即开转（空闲开一圈；旋转中累计一圈并让当前圈快速收尾）。
-
-        语义 = ``GoldenSpinController.spin_direct``（golden_spin.py:75-82）：
-        累计圈数与逐圈加速都在控制器内部，本壳只负责选定目标 sprite。
-        """
-        spin = self._ensure_golden_spin(sprite)
-        if spin is None:
-            return False
-        spin.spin_direct()
-        return True
 
     def trigger_golden_spin(self, sprite=None) -> None:
         """右键菜单入口：让**被点的那一只**原地逆时针转一圈（探头/彩蛋在跑时让路）。
@@ -2232,34 +2122,6 @@ class OverlayShell(QObject):
         spin = getattr(self, "_golden_spin", None)
         if spin is not None:
             spin.consume_click_finished()
-
-    def _advance_golden_spin(self) -> None:
-        """兼容面（**deprecation**）：同步驱动控制器走一帧。
-
-        M5e 后角度状态机归 ``GoldenSpinController``（16ms 自带 QTimer）；本方法
-        保留给旧调用点/测试手动推进（不等真实时钟）。
-        """
-        spin = getattr(self, "_golden_spin", None)
-        if spin is not None:
-            spin._update(time.monotonic())
-
-    @property
-    def _golden_spin_timer(self):
-        """兼容面（**deprecation**）：控制器内部计时器（无控制器 → None）。"""
-        spin = getattr(self, "_golden_spin", None)
-        return getattr(spin, "_timer", None)
-
-    @property
-    def _golden_spin_started(self) -> float:
-        """兼容面（**deprecation**）：当前圈的起算时刻（控制器私有字段映射）。"""
-        spin = getattr(self, "_golden_spin", None)
-        return float(getattr(spin, "_rev_started_at", 0.0))
-
-    @_golden_spin_started.setter
-    def _golden_spin_started(self, value: float) -> None:
-        spin = getattr(self, "_golden_spin", None)
-        if spin is not None:
-            spin._rev_started_at = float(value)
 
     # ---- 联动动作（agent_link 的 request_link_* 落点） ----
     def _link_anim_busy(self) -> bool:
@@ -3736,7 +3598,6 @@ class OverlayShell(QObject):
         self.overlay.remove_sprite(sprite)
         self._close_self_talk_host(sprite)
         self._close_sprite_bubble(sprite)
-        self._sprite_hosts.pop(sprite, None)
         self._sprite_cfg_cache.pop(sprite, None)
         shutdown = getattr(lib, "shutdown", None)
         if callable(shutdown):
@@ -3969,7 +3830,6 @@ class OverlayShell(QObject):
         self.sprite = promoted
         self.lib = promoted_lib
         self.overlay.remove_sprite(old_main)
-        self._sprite_hosts.pop(old_main, None)   # 旧主的 pet 形宿主随之作废
         self._persist_active_slots()
         self._refresh_tray_menu()
         self._invalidate_sprite_configs()  # 身份换位：子视角快照全部作废
@@ -3998,7 +3858,6 @@ class OverlayShell(QObject):
         """
         self.overlay.add_position_listener(self.sprite, self._on_main_sprite_moved)
         self._bind_feeding()
-        self._sprite_hosts.pop(self.sprite, None)   # 提升者的子宠宿主作废（主=壳）
         promoted_follower = self._bubble_followers.pop(self.sprite, None)
         if promoted_follower is None:
             self._bind_bubble()
