@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import threading
 
 import shiboken6
 
@@ -573,45 +572,6 @@ def add_edge_probe(menu: QMenu, pet, *, icons: bool = True):
     return action
 
 
-def _music_controller(pet):
-    """取歌词控制器。**不**在这里创建——仅打开菜单不该装一套定时器。
-
-    必须校验类型而不是只判断 None：宿主可能用 ``__getattr__`` 兜底返回任意
-    对象（测试替身就这么干），那样会把一个无关对象当成控制器。
-    """
-    from ..music_lyric_controller import MusicLyricController
-
-    controller = getattr(pet, "_music_lyric", None)
-    return controller if isinstance(controller, MusicLyricController) else None
-
-
-def _skip_track(pet, direction: str) -> bool:
-    controller = _music_controller(pet)
-    if controller is None:
-        return False
-    return controller.skip_track(direction)
-
-
-def music_mode_active(pet) -> bool:
-    """音乐模式是否在跑（含"临时退出"状态），供菜单勾选态与可用性判断。"""
-    controller = _music_controller(pet)
-    if controller is not None:
-        return controller.music_mode_active()
-    return bool(pet.cfg.get("music_lyric_enabled", False))
-
-
-def set_music_mode(pet, on: bool) -> None:
-    """临时进入/退出音乐模式（仅本次运行，不写设置）。"""
-    controller = _music_controller(pet)
-    if controller is None:
-        installer = getattr(pet, "install_music_lyric", None)
-        if callable(installer):
-            controller = installer()
-    enable = getattr(controller, "set_music_mode_enabled", None)
-    if callable(enable):
-        enable(on)
-
-
 def add_vscode_workspaces_menu(menu: QMenu, pet, *, icons: bool = True):
     """「VS Code 工作区」子菜单：开着的（带 ●）、最近用过的、用户目录里的；点一条切过去或打开。
 
@@ -659,100 +619,6 @@ def add_desktop_layout_menu(menu: QMenu, pet, *, icons: bool = True):
     sub.addSeparator()
     add_action(sub, t("menu.shared.desktop_layout_settings"), None, pet.open_desktop_layout_settings, close_on_trigger=True)
     return sub
-
-
-def _run_off_main(callable_) -> None:
-    """把播放器控制丢到后台线程执行。
-
-    now_playing 的控制接口内部走 asyncio.run() 调 WinRT，实测会在主线程
-    永久阻塞（窗口未响应）。菜单回调都在主线程，必须挪走。
-    """
-    threading.Thread(target=callable_, name="music-menu", daemon=True).start()
-
-
-def add_music_pause(menu: QMenu, pet, *, icons: bool = True):
-    """音乐子菜单：暂停 / 播放。"""
-    from .. import now_playing
-
-    return add_action(
-        menu, t("menu.shared.let_me_take_breather_pause"), "pause" if icons else None,
-        lambda: _run_off_main(now_playing.toggle_play_pause), close_on_trigger=True,
-    )
-
-
-def add_music_next(menu: QMenu, pet, *, icons: bool = True):
-    """音乐子菜单：切歌。"""
-    return add_action(
-        menu, t("menu.shared.play_you_another_one_next"), "play" if icons else None,
-        lambda: _run_off_main(lambda: _skip_track(pet, "next")), close_on_trigger=True,
-    )
-
-
-def add_music_prev(menu: QMenu, pet, *, icons: bool = True):
-    """音乐子菜单：切到上一首。"""
-    return add_action(
-        menu, t("menu.shared.i_want_last_one_again"), "play" if icons else None,
-        lambda: _run_off_main(lambda: _skip_track(pet, "previous")), close_on_trigger=True,
-    )
-
-
-def add_music_quit(menu: QMenu, pet, *, icons: bool = True):
-    """音乐子菜单开关：临时退出音乐模式（勾选=已退出）。"""
-    action = add_action(menu, t("menu.shared.no_more_singing_today_leave"), "stop" if icons else None)
-    action.setCheckable(True)
-    action.setChecked(not music_mode_active(pet))
-    action.toggled.connect(lambda off: set_music_mode(pet, not off))
-    return action
-
-
-def _align_lyric(pet, kind: str) -> bool:
-    """执行一次歌词对齐；返回是否真的动作了。
-
-    **纯内存操作，必须留在 GUI 线程**（其余音乐菜单项走 ``_run_off_main`` 是因为
-    它们要调 WinRT）。这里只改 LyricTracker 的本地时钟基准，微秒级。
-    """
-    controller = _music_controller(pet)
-    if controller is None:
-        return False
-    if kind == "start":
-        return controller.resync_to_start()
-    if kind == "prev":
-        return controller.resync_to_line(-1)
-    if kind == "next":
-        return controller.resync_to_line(1)
-    if kind == "back5":
-        return controller.nudge(-5.0)
-    if kind == "fwd5":
-        return controller.nudge(5.0)
-    return False
-
-
-def add_music_lyric_align(menu: QMenu, pet, *, icons: bool = True):
-    """「歌词对齐」子菜单：纠正快进 / 中途开始播放造成的歌词错位。
-
-    为什么是"一个 id 挂子菜单"而不是五个平级项：
-    菜单模板与用户自己编排过的布局里只会出现 ``music_lyric_align`` 这一个 id。
-
-    为什么用「上一句 / 下一句」做主手柄：用户听到的是"现在唱这句"，而不是
-    "现在第几秒"，按行步进比按秒微调快得多；±5 秒留给最后一点偏差。
-
-    实测依据（2026-09-21）：网易云音乐完全不上报播放进度，歌词只能按本地时钟
-    估算，快进或中途开始播放后必然错位，且没有任何自动信号可利用——所以给用户
-    一个一次点击就能对准的入口，是这个功能唯一诚实的做法。
-    """
-    icon = "play" if icons else None
-    submenu = add_submenu(menu, t("menu.shared.lyric_alignment"), icon)
-    add_action(submenu, t("menu.shared.back_start_line_start"), icon,
-               lambda: _align_lyric(pet, "start"), close_on_trigger=True)
-    add_action(submenu, t("menu.shared.previous_line"), icon,
-               lambda: _align_lyric(pet, "prev"), close_on_trigger=True)
-    add_action(submenu, t("menu.shared.next_line"), icon,
-               lambda: _align_lyric(pet, "next"), close_on_trigger=True)
-    add_action(submenu, t("menu.shared.back_5_seconds"), icon,
-               lambda: _align_lyric(pet, "back5"), close_on_trigger=True)
-    add_action(submenu, t("menu.shared.forward_5_seconds"), icon,
-               lambda: _align_lyric(pet, "fwd5"), close_on_trigger=True)
-    return submenu
 
 
 #: 「YouTube Music」打开的地址：首页，由默认浏览器打开（不带播放参数，不自动开始播放）

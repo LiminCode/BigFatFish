@@ -13,10 +13,8 @@
   与当前动画一致且代次未变（gap 期间另要求 gap 仍激活），不符即弃、现场掷骰
   —— 退化为现状行为。点击/拖拽/联动/唱歌打断全部经「换掉 self.anim」自然
   作废，不在各交互入口手动清状态。
-- 预热深度 = Phase 1 only：只调 MovieLibrary.warm_predicted（复用交互让路/
-  隐藏暂停/幂等三重闸门），webm_clip.py 零改动；不预起 reader（Phase 2 挂起）。
-- perfstats 计数器：predict.made / predict.hit / predict.miss_invalid /
-  prewarm.ff_ms（后者在 library.warm_predicted 内计时，见 library.py）。
+- 预热深度 = 只解首帧（``warm_first_frame``，幂等），不预起 reader。
+- perfstats 计数器：predict.made / predict.hit / predict.miss_invalid。
 
 本模块是纯控制器：不 import window / webm_clip；对窗口的依赖（掷骰、预热、
 可否预测判定）经构造注入回调，避免循环依赖。

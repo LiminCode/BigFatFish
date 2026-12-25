@@ -2054,10 +2054,6 @@ class ChatWindow(QDialog):
                           "认证失败", "未授权", "授权")   # 错误文案里的关键词（中英都认），不是给人看的文案
         )
 
-    def notify_authorization_required(self, message: str = "") -> None:
-        """供“需要授权/审批”类事件调用：切走窗口时弹系统通知并跳回聊天页。"""
-        self._show_system_notice(t("chat.window.authorization_needed"), message or t("chat.window.authorization_request_waiting"))
-
     def _started(self, request_id: str) -> None:
         if request_id != self._active_request_id:
             return

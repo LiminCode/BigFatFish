@@ -276,7 +276,7 @@ class TestCollisionImpulseAndMomentum:
         # Case A: 一个无限质量 (如被锁定的肥鱼)，一个普通质量
         m_fixed = collision.MemberState(
             runtime_id="fixed", x=100.0, y=0.0, radius_x=50.0, radius_y=50.0,
-            vx=0.0, vy=0.0, mass=1.0, is_infinite_mass=True, flags=collision.FLAG_LOCK_POSITION,
+            vx=0.0, vy=0.0, mass=1.0, is_infinite_mass=True, flags=collision.FLAG_DRAGGING,
         )
         m_dynamic = collision.MemberState(
             runtime_id="dyn", x=20.0, y=0.0, radius_x=50.0, radius_y=50.0,

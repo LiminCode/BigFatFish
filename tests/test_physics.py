@@ -14,7 +14,6 @@ from pet.physics import (
     slingshot_speed,
     slingshot_trajectory,
     soft_clamp_speed,
-    spring_velocity,
     throw_speed_cap,
     throw_step,
 )
@@ -83,15 +82,6 @@ def test_accel_gain_capped():
     vx, _ = estimate_release_velocity(tr, tr[-1][0])
     assert vx <= MAX_THROW_SPEED
     assert ACCEL_GAIN_MAX <= 1.0
-
-
-def test_spring_is_overdamped_no_overshoot():
-    x, v, target = 0.0, 0.0, 100.0
-    for _ in range(600):
-        v = spring_velocity(v, x, target, 0.016)
-        x += v * 0.016
-        assert x <= target + 1.0  # 不允许明显过冲
-    assert abs(x - target) < 1.0 and abs(v) < 1.0
 
 
 def test_throw_bounces_and_settles():

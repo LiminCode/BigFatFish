@@ -2925,10 +2925,6 @@ def _configure_linux_fcitx_input_method() -> None:
         os.environ["QT_IM_MODULE"] = "fcitx"
 
 
-# Historical public name retained for integrations and older tests.
-PetApp = AppShell
-
-
 def main(argv: list[str] | None = None, enable_chat: bool = True) -> int:
     _default_xcb_platform_on_wayland()
     # 必须在 QApplication 构造前设置，Qt 才会按随包 Fcitx 插件创建输入法上下文。

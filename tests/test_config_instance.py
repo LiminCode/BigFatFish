@@ -37,7 +37,7 @@ def test_save_redacts_api_keys_from_disk(tmp_path):
     settings = config.chat_settings()
     provider = settings.active_config
     provider.api_key = "sk-plaintext"
-    config.set_chat_settings(settings)
+    config.data["chat"] = settings.to_dict(include_secrets=True)
     assert config.save() is True
 
     raw = json.loads(config.path.read_text(encoding="utf-8"))
@@ -90,7 +90,7 @@ def test_reload_preserves_memory_api_key_when_keyring_unavailable(tmp_path, monk
     settings = config.chat_settings()
     provider = settings.active_config
     provider.api_key = "sk-plaintext"
-    config.set_chat_settings(settings)
+    config.data["chat"] = settings.to_dict(include_secrets=True)
     assert config.save() is True
 
     # 磁盘文件确实不含明文 key（防回归）

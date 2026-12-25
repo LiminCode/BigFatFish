@@ -536,7 +536,7 @@ def test_island_reprobes_when_the_settings_process_saves_a_new_service(tmp_path,
         chat = settings_process.chat_settings()
         chat.providers["api-2"].name = "Claude Opus"
         chat.providers["api-2"].base_url = "https://api.anthropic.com"
-        settings_process.set_chat_settings(chat)
+        settings_process.data["chat"] = chat.to_dict(include_secrets=True)
         settings_process.save()
         store["provider/api-2"] = "sk-ant-new"
 

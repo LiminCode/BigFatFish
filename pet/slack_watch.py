@@ -31,7 +31,6 @@ from . import work_briefing as wb
 CONFIG_KEY = "slack_watch"
 STATE_FILE = "slack-watch.json"
 DEFAULT_INTERVAL_MIN = 15
-INTERVAL_CHOICES = (5, 10, 15, 30, 60)
 INTERVAL_RANGE = (5, 240)
 DEFAULT_IDLE_MIN = 10
 IDLE_RANGE = (1, 240)

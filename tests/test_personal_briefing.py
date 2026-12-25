@@ -12,7 +12,6 @@ import pytest
 
 from pet import i18n
 from pet import personal_briefing as pb
-from pet import personal_vault as pv
 from pet.chat.models import ProviderConfig
 
 SAT_0900 = dt.datetime(2026, 10, 17, 9, 0)       # 星期六
@@ -169,4 +168,3 @@ def test_the_state_file_keeps_the_latest_briefing_with_its_usage(tmp_path):
     pb.record(tmp_path, pb.PersonalBriefing(error="boom"), SAT_0900.replace(hour=10))
     assert pb.latest(tmp_path) == briefing and pb.load_state(tmp_path)["error"] == "boom"
     assert pb.load_state(tmp_path)["attempts"] == 2
-    assert pb.settings_of(type("C", (), {"get": lambda self, key: {"enabled": True}})()) == pv.normalize({"enabled": True})

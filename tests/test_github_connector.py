@@ -366,7 +366,7 @@ def test_config_resolves_connectors_from_the_saved_settings(tmp_path, store):
     settings.providers = {"claude": _claude()}
     settings.active_provider = "claude"
     settings.github_connector = True
-    config.set_chat_settings(settings)
+    config.data["chat"] = settings.to_dict(include_secrets=True)
     store.shared[connectors.GITHUB_TOKEN_REF] = "ghp_live"
 
     servers = config.resolve_mcp_servers(config.chat_settings().active_config)
@@ -398,7 +398,7 @@ def _github_ready_config(tmp_path, store):
     settings.providers = {"claude": _claude(api_key="")}
     settings.active_provider = "claude"
     settings.github_connector = True
-    config.set_chat_settings(settings)
+    config.data["chat"] = settings.to_dict(include_secrets=True)
     store.shared.update({"provider/claude": "sk-ant-test", connectors.GITHUB_TOKEN_REF: "ghp_live"})
     return config
 

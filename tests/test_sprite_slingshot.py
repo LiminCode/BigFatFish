@@ -8,7 +8,7 @@
   随后落进既有 sprite_physics 通道；
 - config 热读：进判定前读 slingshot_enabled，禁用时回 V-13 合成 release；
 - 瞄准免疫：behavior / collision / physics / advance 四路都不推进瞄准 sprite
-  （碰撞世界 FLAG_SLINGSHOT_AIMING 的等价物 = drag 无限质量）；
+  （碰撞世界里 = drag 无限质量）；
 - 多 sprite 只影响被 grab 者；
 - 瞄准 UI：橡皮带 + 轨迹预览只在瞄准期间绘制，取消/发射后零残留，
   脏区走 overlay.update(region) 局部刷新。
@@ -465,7 +465,7 @@ def test_aiming_sprite_not_advanced_by_behavior_collision_and_physics():
 
 
 def test_aiming_sprite_is_infinite_mass_in_collision_world():
-    """碰撞世界 FLAG_SLINGSHOT_AIMING 等价物：drag 态 = 无限质量，撞不动。"""
+    """drag 态 = 无限质量，撞不动。"""
     overlay = OverlayWindow()
     sprite = _make_sprite(pos=(200, 200))
     overlay.add_sprite(sprite)

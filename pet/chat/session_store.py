@@ -348,33 +348,6 @@ class _WriterRegistry:
                     self._closing = False
         return ok
 
-    def close_root(self, root: Path, timeout: float = 10.0) -> bool:
-        """落盘并关闭指定 root 的 writer（批5.2「退出这只」窗级收口），
-        不置永久屏障——其它窗的 writer 保持不变。
-
-        批5.2 P1-7：关闭屏障改为 per-root（_closing_roots 只含目标 root），
-        关 A 窗 writer 期间 B 窗 save() 不被拒（旧实现用全局 _closing 会跨窗
-        拒绝，与 docstring「不影响其它窗」承诺相悖）。仍与 close_all 共用
-        关闭深度计数：重叠关窗期间全局 _closing 保持为真直到全部关闭者结束。
-        只 pop 目标 root，其它窗的 writer 原样保留。
-        """
-        with self._lock:
-            self._closing_roots.add(root)
-            self._closing_depth += 1
-            w = self._writers.pop(root, None)
-        ok = True
-        try:
-            if w is not None and not w.close(timeout=timeout):
-                ok = False
-        finally:
-            with self._lock:
-                self._closing_roots.discard(root)
-                self._closing_depth -= 1
-                if self._closing_depth <= 0:
-                    self._closing_depth = 0
-                    self._closing = False
-        return ok
-
     def reset_for_tests(self) -> None:
         """公开测试重置接口：关闭全部 writer 并复位永久关闭屏障。
 
@@ -452,12 +425,6 @@ def close_all_writers(timeout: float = 10.0, *, permanent: bool = False) -> bool
     permanent=False（测试隔离）：允许后续提交重建 writer。
     """
     return _registry.close_all(timeout=timeout, permanent=permanent)
-
-
-def close_writer_for_root(root: Path, timeout: float = 10.0) -> bool:
-    """落盘并关闭指定会话根目录的 writer（批5.2「退出这只」窗级收口），
-    不置永久屏障、不影响其它窗。返回是否干净关闭。"""
-    return _registry.close_root(Path(root), timeout=timeout)
 
 
 def reset_writers_for_tests() -> None:

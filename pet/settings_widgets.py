@@ -935,7 +935,6 @@ class ModernSelect(QAbstractButton):
         self._popup: QMenu | None = None
         # 置灰项（能力暂不可用，如非 Windows 的「桌面端界面」）：只影响弹窗里
         # 该项能否被点中。自绘文本区永远是当前值，调用方保证当前值不是置灰项。
-        self._disabled: set[int] = set()
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFixedHeight(BROWSER_CONTROL_SPEC["field_height"])
@@ -952,22 +951,9 @@ class ModernSelect(QAbstractButton):
 
     def clear(self) -> None:
         self._items.clear()
-        self._disabled.clear()
         self._index = -1
         self.setText("")
         self.update()
-
-    def setItemDisabled(self, index: int, disabled: bool = True) -> None:  # noqa: N802
-        """置灰单项：弹窗里点不动（平台能力暂不可用，见 docs/settings-and-menu.md 设置变更门禁 §4）。"""
-        if not 0 <= index < len(self._items):
-            return
-        if disabled:
-            self._disabled.add(index)
-        else:
-            self._disabled.discard(index)
-
-    def isItemDisabled(self, index: int) -> bool:  # noqa: N802
-        return index in self._disabled
 
     def itemData(self, index: int):  # noqa: N802
         return self._items[index][1] if 0 <= index < len(self._items) else None
@@ -983,13 +969,6 @@ class ModernSelect(QAbstractButton):
         if index == self._index:
             self.setText(self._items[index][0])
             self.update()
-
-    def setItemData(self, index: int, value, role=None) -> None:  # noqa: N802
-        # Foreground roles are unnecessary because the custom popup owns its
-        # palette; other calls update the stored data payload.
-        if role is None and 0 <= index < len(self._items):
-            text, _old = self._items[index]
-            self._items[index] = (text, value)
 
     def findData(self, data) -> int:  # noqa: N802
         for index, (_, item_data) in enumerate(self._items):
@@ -1038,7 +1017,6 @@ class ModernSelect(QAbstractButton):
             action = popup.addAction(text)
             action.setCheckable(True)
             action.setChecked(index == self._index)
-            action.setEnabled(index not in self._disabled)
             action.triggered.connect(
                 lambda _checked=False, index=index: self.setCurrentIndex(index)
             )
@@ -1259,58 +1237,6 @@ class ResponsiveActionRow(QWidget):
             for index, action in enumerate(self.actions, start=1):
                 self.grid.addWidget(action, 0, index)
         self.grid.setColumnStretch(0, 1)
-        self.updateGeometry()
-
-class ResponsiveToggleActionRow(QWidget):
-    """Reflow a toggle, an expanding detail editor, and one trailing action."""
-
-    def __init__(self, toggle: QWidget, detail: QWidget, action: QWidget, parent=None):
-        super().__init__(parent)
-        self.toggle = toggle
-        self.detail = detail
-        self.action = action
-        self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setHorizontalSpacing(6)
-        self.grid.setVerticalSpacing(6)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self._stacked = None
-        self._reflow(True)
-
-    def preferred_inline_width(self) -> int:
-        return (
-            self.toggle.sizeHint().width()
-            + self.detail.sizeHint().width()
-            + self.action.sizeHint().width()
-            + self.grid.horizontalSpacing() * 2
-        )
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        # Localized controls need breathing room; reflow before they touch the
-        # card edge rather than waiting for literal minimum-size overflow.
-        self._reflow(self.width() < self.preferred_inline_width() + 48)
-
-    def _reflow(self, stacked: bool) -> None:
-        if self._stacked is stacked:
-            return
-        self._stacked = stacked
-        self.setProperty("responsiveStacked", stacked)
-        while self.grid.count():
-            self.grid.takeAt(0)
-        if stacked:
-            self.grid.addWidget(self.toggle, 0, 0)
-            self.grid.addWidget(self.action, 0, 1, Qt.AlignmentFlag.AlignRight)
-            self.grid.addWidget(self.detail, 1, 0, 1, 2)
-            self.grid.setColumnStretch(0, 1)
-            self.grid.setColumnStretch(1, 0)
-        else:
-            self.grid.addWidget(self.toggle, 0, 0)
-            self.grid.addWidget(self.detail, 0, 1)
-            self.grid.addWidget(self.action, 0, 2)
-            self.grid.setColumnStretch(0, 0)
-            self.grid.setColumnStretch(1, 1)
-            self.grid.setColumnStretch(2, 0)
         self.updateGeometry()
 
 class SettingsCard(QFrame):

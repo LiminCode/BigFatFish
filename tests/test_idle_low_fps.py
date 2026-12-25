@@ -137,7 +137,6 @@ class TestWebMClipFrameContract:
             assert emitted == [5, 6, 8]
             assert clip.currentFrameNumber() == 8
             assert clip._frame_index == 3  # 播放计数 = 已消费帧数（1-based）
-            assert clip.currentTimeSeconds() > 0
         finally:
             clip.cleanup()
             app.processEvents()

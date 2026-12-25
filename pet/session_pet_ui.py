@@ -50,7 +50,6 @@ from .context_menus.icons import vector_widget_icon
 
 log = logging.getLogger(__name__)
 
-_WAIT_TEXT = "menu.session.waiting_for_you"   # 文案键，用时 t()
 #: 启动后多久预热详情卡的来源图标（比岛上那次晚一点，岛取过的同尺寸图标就直接命中缓存）
 _ICON_WARM_DELAY_MS = 4000
 

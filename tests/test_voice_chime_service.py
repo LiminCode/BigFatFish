@@ -180,9 +180,7 @@ def test_apply_config_tolerates_invalid_persisted_values(tmp_path, monkeypatch):
 def test_service_cfg_matches_contract_shape_at_construction(tmp_path, monkeypatch):
     """构造即进入契约形状（enabled/schedule/custom_times/voice/rate/pitch/volume）。
 
-    实测缺陷：__init__ 用 default_chime_config()（带 voice_chime_ 前缀的镜像
-    键）初始化 _cfg，与 _fire/_on_tick 读取的契约键不同形；任何绕过
-    apply_config 的路径都会读到 None 并被当成"未启用"静默吞掉。
+    任何绕过 apply_config 的路径都会按这些键读，缺了就被当成「未启用」静默吞掉。
     """
     service, _app, _cfg = _service(tmp_path, monkeypatch)
     # 契约键（服务内部读写的最小集）必须全部在场；气泡/台词开关与自定义台词

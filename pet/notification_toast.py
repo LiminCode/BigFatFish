@@ -49,7 +49,6 @@ from .i18n import t
 from .settings_theme_qss import METRO_TOKENS
 from .settings_widgets import _system_dark, tilt_transform
 
-CORNERS = nc.TOAST_CORNERS
 SCREEN_PRIMARY = nc.TOAST_SCREEN_PRIMARY
 SCREEN_CURSOR = nc.TOAST_SCREEN_CURSOR
 THEMES = ("system", "light", "dark")

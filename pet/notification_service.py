@@ -90,10 +90,6 @@ class NotificationService(QObject):
     def unread_count(self) -> int:
         return len(self._unread)
 
-    @property
-    def unread_uids(self) -> frozenset:
-        return frozenset(self._unread)
-
     def notice(self, uid) -> nc.Notice | None:
         for item in self._notices:
             if item.uid == uid:

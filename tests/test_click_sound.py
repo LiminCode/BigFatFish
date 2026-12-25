@@ -11,7 +11,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QTimer
 
 from pet import click_sound
 class FakeQtAudio:
@@ -125,7 +124,7 @@ def test_mp3_decode_failure_falls_back_to_player_pool(monkeypatch, tmp_path):
     monkeypatch.setattr(click_sound, "_sound_cache_dir", lambda: tmp_path / "cache")
 
     path = _make_file(tmp_path, "click.mp3")
-    assert click_sound.play_click_sound(path) is True
+    assert click_sound.play_sound(path) is True
     assert len(click_sound._pool._qt_player_pool) == 4
     assert click_sound._pool._qt_player_pool[0][0].played is True
 
@@ -135,7 +134,7 @@ def test_nonwav_qt_unavailable_on_windows_skips_silently(monkeypatch, tmp_path):
     monkeypatch.setattr(click_sound._pool, "qt_multimedia_classes", lambda: None)
 
     path = _make_file(tmp_path, "click.mp3")
-    assert click_sound.play_click_sound(path) is False
+    assert click_sound.play_sound(path) is False
 
 
 def test_mp3_second_click_uses_decoded_cache(monkeypatch, tmp_path):
@@ -173,10 +172,8 @@ def test_mp3_second_click_uses_decoded_cache(monkeypatch, tmp_path):
 def test_warm_player_pool_precreates_qt_players(monkeypatch):
     monkeypatch.setattr(click_sound._pool, "qt_multimedia_classes", _fake_classes)
     monkeypatch.setattr(click_sound._pool, "_qt_player_pool", [])
-    monkeypatch.setattr(click_sound._pool, "_qt_player", None)
-    monkeypatch.setattr(click_sound._pool, "_qt_audio", None)
 
-    click_sound._warm_player_pool()
+    click_sound._pool.warm_player_pool()
 
     assert len(click_sound._pool._qt_player_pool) == 4
 
@@ -186,8 +183,6 @@ def test_warm_click_sound_effects_precreates_wav_effect_and_pool(monkeypatch, tm
     monkeypatch.setattr(click_sound._pool, "qt_multimedia_classes", _fake_classes)
     monkeypatch.setattr(click_sound._pool, "_qt_effects", {})
     monkeypatch.setattr(click_sound._pool, "_qt_player_pool", [])
-    monkeypatch.setattr(click_sound._pool, "_qt_player", None)
-    monkeypatch.setattr(click_sound._pool, "_qt_audio", None)
 
     wav = _make_file(tmp_path, "click.wav")
     pack = {"kind": "file", "id": "custom", "path": str(wav)}
@@ -267,57 +262,19 @@ def test_resolve_click_sound_pair_duck_and_non_duck(monkeypatch, tmp_path):
     assert click_sound.resolve_click_sound_pair({"kind": "file", "id": "custom"}) is None
 
 
-def test_press_sound_stops_release_and_restarts_press(monkeypatch, tmp_path):
-    pair = (_make_file(tmp_path, "press.wav"), _make_file(tmp_path, "release.wav"))
-    release_effect = SimpleNamespace(
-        stopped=False, stop=lambda: setattr(release_effect, "stopped", True),
-        setLoopCount=lambda count: None, setVolume=lambda volume: None,
-    )
-    played = []
-    monkeypatch.setattr(click_sound._pool, "effect_for", lambda path: release_effect)
-    monkeypatch.setattr(click_sound._pool, "play_sound", lambda path, volume=1.0: played.append((path, volume)) or True)
-    assert click_sound.play_press_sound(pair, 0.6) is True
-    assert release_effect.stopped is True
-    assert played == [(pair[0], 0.6)]
-
-
-def test_release_sound_schedules_press_tail(monkeypatch, tmp_path):
-    press = tmp_path / "press.wav"
-    release = tmp_path / "release.wav"
-    for path in (press, release):
-        with wave.open(str(path), "wb") as out:
-            out.setnchannels(1)
-            out.setsampwidth(2)
-            out.setframerate(1000)
-            out.writeframes(b"\0\0" * 1000)
-    calls = []
-    monkeypatch.setattr(click_sound._pool, "play_sound", lambda path, volume=1.0: calls.append((path, volume)) or True)
-    monkeypatch.setattr(click_sound.time, "monotonic", lambda: 0.2)
-    scheduled = []
-    monkeypatch.setattr(QTimer, "singleShot", lambda delay, callback: scheduled.append((delay, callback)))
-    click_sound.play_release_sound((press, release), 0.5, press_started_at=0.0)
-    assert scheduled and scheduled[0][0] == 700
-    scheduled[0][1]()
-    assert calls == [(release, 0.5)]
-
-
 def test_second_pool_instance_state_is_isolated_from_singleton(tmp_path):
     """批4：第二个 ClickSoundPool 实例与模块单例 _pool 的状态互相隔离。
 
-    类方法一律走 self.<method>()，实例的可变状态（音效/解码器/播放器池/
-    时长缓存/配对状态）必须各自独立。不造 Qt 对象，仅轻量状态断言。
+    类方法一律走 self.<method>()，实例的可变状态（音效/解码器/播放器池）必须各自独立。不造 Qt 对象，仅轻量状态断言。
     """
     other = click_sound.ClickSoundPool()
     singleton = click_sound._pool
 
     # 1) 可变状态容器不是同一对象
-    for attr in ("_qt_effects", "_qt_decoders", "_qt_player_pool",
-                 "_wav_duration_cache", "_click_pair_state"):
+    for attr in ("_qt_effects", "_qt_decoders", "_qt_player_pool"):
         assert getattr(other, attr) is not getattr(singleton, attr), attr
 
     # 2) 直接写互不串
-    other._wav_duration_cache["a.wav"] = 1.5
-    assert "a.wav" not in singleton._wav_duration_cache
     other._qt_effects["k"] = object()
     assert "k" not in singleton._qt_effects
     index_before = singleton._qt_player_index
@@ -332,10 +289,6 @@ def test_second_pool_instance_state_is_isolated_from_singleton(tmp_path):
         out.setsampwidth(2)
         out.setframerate(1000)
         out.writeframes(b"\0\0" * 100)
-
-    assert other.wav_duration(wav) == 0.1
-    assert str(wav.resolve()) in other._wav_duration_cache
-    assert str(wav.resolve()) not in singleton._wav_duration_cache
 
     class _FakeEffect:
         def __init__(self):

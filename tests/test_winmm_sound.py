@@ -6,7 +6,7 @@
    因为同进程里其它用例早已 import 过 QtMultimedia）；
 2. winmm 池的并发语义：快速连播优先占用空闲句柄、不足时增长、全忙时排队，
    一个音都不丢、不抛异常；
-3. 音量映射边界（0 / 0.5 / 1.0）与 set_audio_volume 的语义对齐；
+3. 音量映射边界（0 / 0.5 / 1.0）；
 4. winmm 不可用 / 打开设备失败 / 写入失败时逐级回退到既有 Qt 路径；
    预热在 winmm 可用时只预热 winmm 池，绝不创建 QSoundEffect/QMediaPlayer。
 """
@@ -458,7 +458,7 @@ def test_winmm_api_close_resets_before_unprepare_and_close():
 
 
 # ---------------------------------------------------------------------------
-# 3. 音量映射（0 / 0.5 / 1.0）与 set_audio_volume 对齐
+# 3. 音量映射（0 / 0.5 / 1.0）
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize(
@@ -474,24 +474,6 @@ def test_winmm_volume_clamped_to_unit_range():
     assert sound_winmm.pack_volume(2.5) == 0xFFFFFFFF
     assert sound_winmm.pack_volume("bad") == 0xFFFFFFFF
     assert sound_winmm.pack_volume(None) == 0xFFFFFFFF
-
-
-def test_winmm_set_volume_applies_to_open_and_later_devices(tmp_path, monkeypatch):
-    api = FakeWinmmApi()
-    pool = click_sound.ClickSoundPool()
-    _install_winmm(monkeypatch, pool, api)
-    wav = _pcm16_wav(tmp_path / "click.wav")
-
-    assert pool.set_audio_volume(0.5) == 0.5
-    assert pool._qt_player is None, "winmm 可用时 set_audio_volume 不得创建 QMediaPlayer"
-    assert api.volumes == [], "此时还没有打开任何设备"
-
-    assert pool.play_sound(wav, 0.5) is True
-    assert api.volumes == [(1, 0x80008000)], "新开的设备必须继承已设置的全局音量"
-
-    assert pool.set_audio_volume(1.0) == 1.0
-    assert api.volumes[-1] == (1, 0xFFFFFFFF)
-    assert pool.set_audio_volume(9.0) == 1.0, "越界音量必须 clamp 到 1.0"
 
 
 def test_winmm_per_play_volume_scales_pcm(tmp_path, monkeypatch):
@@ -528,8 +510,6 @@ def _qt_fallback_fixture(monkeypatch, pool, tmp_path):
     monkeypatch.setattr(pool, "_qt_effects", {})
     monkeypatch.setattr(pool, "_qt_player_pool", [])
     monkeypatch.setattr(pool, "_qt_player_index", 0)
-    monkeypatch.setattr(pool, "_qt_player", None)
-    monkeypatch.setattr(pool, "_qt_audio", None)
     monkeypatch.setattr(pool, "qt_available", lambda: True)
     monkeypatch.setattr(pool, "qt_multimedia_classes", _fake_qt_classes)
     FakeQtEffect.instances.clear()
@@ -627,24 +607,6 @@ def test_uncached_compressed_audio_keeps_qt_path(tmp_path, monkeypatch):
     assert pool.play_sound(source, 0.7) is True
     assert api.writes == [], "无缓存时 winmm 不应拿到任何数据"
     assert pool._qt_player_pool and pool._qt_player_pool[0][0].played is True
-
-
-def test_press_sound_with_winmm_does_not_create_qsound_effect(tmp_path, monkeypatch):
-    """小黄鸭 press/release：winmm 可用时连 release 的 QSoundEffect 都不许建。
-
-    play_press_sound 原来无条件 effect_for(release)（会 import QtMultimedia），
-    这会抵消 winmm 直放的全部收益。
-    """
-    api = FakeWinmmApi()
-    pool = click_sound.ClickSoundPool()
-    _install_winmm(monkeypatch, pool, api)
-    touched = _forbid_qt(monkeypatch, pool)
-    press = _pcm16_wav(tmp_path / "Ya1.wav", samples=2000)
-    release = _pcm16_wav(tmp_path / "Ya2.wav", samples=2000)
-
-    assert pool.play_press_sound((press, release), 0.6) is True
-    assert touched == []
-    assert len(api.writes) == 1, "press 音必须真的交给 winmm"
 
 
 # ---------------------------------------------------------------------------

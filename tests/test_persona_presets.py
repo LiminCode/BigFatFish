@@ -13,10 +13,8 @@ from pathlib import Path
 
 from pet.persona_phrases import (
     PhrasePicker,
-    builtin_phrases,
     load_builtin_presets,
     phrase_keys,
-    reload_builtin_presets,
 )
 
 PRESET_DIR = Path(__file__).resolve().parents[1] / "pet" / "persona_presets"
@@ -45,7 +43,7 @@ def test_preset_keys_define_the_event_vocabulary():
 def test_loader_snapshot_and_reload_are_idempotent():
     snap = load_builtin_presets()
     assert set(snap) == set(BUILTIN_MODES)
-    assert reload_builtin_presets() == snap
+    assert load_builtin_presets() == snap
 
 
 def test_picker_renders_builtin_preset_and_rotates_variants():
@@ -80,18 +78,6 @@ def test_custom_reads_unified_global_layer_and_fills_text():
 
     # 未命中（双层但该 key 无 global 文案）→ 返回 fallback 原文，由调用方格式化
     assert picker.custom({"global": {}}, "agent.missing", "安装情况：{text}", text="0") == "安装情况：{text}"
-
-
-def test_default_phrases_prefer_legacy_first_variant():
-    from pet.persona_phrases import default_phrases
-
-    defaults = default_phrases()
-    assert set(defaults) == set(phrase_keys())
-    legacy = builtin_phrases("legacy")
-    for key, first in defaults.items():
-        variants = legacy.get(key)
-        if variants:
-            assert first == variants[0]
 
 
 def test_preset_placeholders_stay_within_the_rendering_contract():

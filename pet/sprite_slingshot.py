@@ -14,8 +14,6 @@ sprite 侧只走公有交互协议（``interaction_state`` / ``set_pos`` /
   "normal" 积分、``BehaviorController`` 只在 "normal" 驱动、
   ``ThrowPhysicsController`` 只在 "thrown" 积分、``SpriteCollisionWorld``
   把 "drag" 视为无限质量（``_is_dragging``）——瞄准期间 sprite 定锚不动。
-  这一条同时是碰撞世界 ``FLAG_SLINGSHOT_AIMING``（collision.py:35）在单窗
-  架构里的等价物：无需新旗标，drag 的无限质量语义已覆盖（测试锁定）。
 - **发射**：``on_release`` 收掉拖拽态（协议里唯一公有的收尾口：判 false
   ``_dragging`` + 清轨迹），立刻把位置钉回锚点、写初速、置 "thrown"，
   直接落进既有 sprite_physics 通道（``ThrowPhysicsController.tick`` 下一
@@ -163,11 +161,6 @@ class SlingshotController:
     def anchor(self) -> QPointF:
         """锚点：进入瞄准时的 sprite 位置（取消回锚点 / 发射起点）。"""
         return QPointF(self._anchor)
-
-    @property
-    def anchor_cursor(self) -> QPointF:
-        """锚点光标：进瞄准时的光标位置（拉拽矢量的原点）。"""
-        return QPointF(self._anchor_cursor)
 
     @property
     def cursor(self) -> QPointF:

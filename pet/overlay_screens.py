@@ -39,19 +39,6 @@ def screen_label(screen) -> str:
         return ""
 
 
-def native_rect(screen) -> tuple[int, int, int, int]:
-    """屏幕在虚拟桌面里的物理像素矩形 ``(左, 上, 右, 下)``（截屏用）。
-
-    Qt 在 Windows 上保留每块屏的原生原点，只把尺寸按缩放换成逻辑值，所以
-    原点直接取、宽高乘回 DPR。
-    """
-    geo = screen.geometry()
-    dpr = float(screen.devicePixelRatio() or 1.0)
-    width = max(1, int(round(geo.width() * dpr)))
-    height = max(1, int(round(geo.height() * dpr)))
-    return geo.x(), geo.y(), geo.x() + width, geo.y() + height
-
-
 class ScreenRouter:
     """sprite ↔ 屏幕的归属表 + 副屏视口的生灭。
 

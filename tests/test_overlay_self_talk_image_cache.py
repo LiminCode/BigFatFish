@@ -74,36 +74,6 @@ def _cached(shell, path):
     return cached
 
 
-# ---------------------------------------------------------------- 1. 尺寸口径
-def test_cache_edge_tracks_display_box_scale_and_dpr():
-    """目标长边 = 显示盒长边 × 配图大小 × DPR × 余量（向上取整）。
-
-    显示盒 = ``speech_bubble`` 的配图基准盒（220×140，用户配图大小再乘上去），
-    两处共用同一份常量，避免"缓存改了显示没改"。
-    """
-    edge = overlay_shell_mod.self_talk_image_cache_edge
-    from pet.speech_bubble import SELF_TALK_IMAGE_BOX_H, SELF_TALK_IMAGE_BOX_W
-
-    box = max(SELF_TALK_IMAGE_BOX_W, SELF_TALK_IMAGE_BOX_H)
-
-    assert box == 220, "基准盒常量变了：下面的期望值要跟着重算"
-    assert edge(1.0, 1.0) == 242      # 220 × 1.0 × 1.0 × 1.1
-    assert edge(1.5, 1.0) == 363      # 用户实测场景：只画 321×204
-    assert edge(1.5, 2.0) == 726      # 2× 屏：物理像素翻倍
-    assert edge(3.0, 1.0) == 726
-
-    # 配图大小钳位 0.5..3.0（与 speech_bubble.show_image 同口径）
-    assert edge(0.1, 1.0) == edge(0.5, 1.0) == 121
-    assert edge(9.9, 1.0) == edge(3.0, 1.0)
-
-    # DPR 钳位下限 1.0（读不到 DPR 时绝不按"更省内存"裁掉物理像素）
-    assert edge(1.0, 0.5) == edge(1.0, 1.0)
-
-    # 单调：两个维度都只能放大目标
-    assert edge(1.0, 2.0) > edge(1.0, 1.0)
-    assert edge(2.0, 1.0) > edge(1.0, 1.0)
-
-
 # ---------------------------------------------------------------- 2. 预热尺寸
 def test_warm_builds_cache_at_computed_edge(tmp_path):
     """2000×1000 原图按现算长边落缓存：上限 330 + DPR=2 → 726×363（330 × 2 × 1.1）。"""

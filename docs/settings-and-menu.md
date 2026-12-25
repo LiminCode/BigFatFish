@@ -383,4 +383,3 @@
 | 删掉的菜单项在编辑器里显示「此平台不可用」 | id 没进 `_MENU_LAYOUT_DROPPED_ACTIONS` |
 | 英文界面里某个子菜单名还是中文 | 用户旧编排里存的是更早的模板原名：把那个旧名加进 `SUBMENU_LABEL_KEYS` 的原名元组 |
 | 离屏截图里文字全是方块 | 离屏平台没有中文字体，只能核布局与配色；要看字用 `QT_QPA_PLATFORM=windows` 跑 `scripts/capture_settings_pages.py` / `capture_context_menu.py` |
-| 歌词提示让用户去「音乐 → 歌词对齐」 | 那个菜单已下线，提示文案（`lyrics.ui.player_doesn_t_report_playback`）没跟着改；只在播放器不上报进度时出现 |

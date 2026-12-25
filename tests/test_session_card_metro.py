@@ -320,7 +320,7 @@ def test_text_size_is_its_own_setting_with_four_steps(tmp_path):
         config.set("agent_link", {**config.get("agent_link"), "session_card_text_size": bad})
         config.save()
         assert Config(tmp_path).get("agent_link")["session_card_text_size"] == 100
-    assert [size for size, _label in themes.text_size_choices()] == [85, 100, 115, 130]
+    assert tuple(themes.TEXT_SIZES) == (85, 100, 115, 130)
 
 
 def test_the_card_follows_its_text_size_not_the_bubble_scale(tmp_path):

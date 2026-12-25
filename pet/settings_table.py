@@ -551,8 +551,6 @@ _AGENT_LINK_GROUPS = {
                     "sound_cooldown_seconds", "waiting_callout_enabled", "waiting_callout_seconds", "waiting_next_enabled"),
 }
 
-#: 提示音的可选值：内置的几个（``builtin:<id>``，表在 click_sound）；「自定义…」填音频文件的完整路径。
-_SOUND_EVENTS = ("start", "attention", "done", "error")
 _SOUND_CHOICES = tuple(f"builtin:{sound_id}" for sound_id, _file in BUILTIN_AGENT_SOUNDS)
 # 文案键不能带连字符（i18n 的键名规则），所以 agent-start 的文字在 settings.link_sounds.builtin.agent_start
 _SOUND_LABELS = tuple((f"builtin:{sound_id}", f"settings.link_sounds.builtin.{sound_id.replace('-', '_')}")

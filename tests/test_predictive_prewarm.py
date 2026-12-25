@@ -9,16 +9,14 @@ d) gap=0 与 gap>0 两路径各一条；
 f) 隐藏期间预测作废。
 
 另含控制器单测（roll_next 分布 / on_frame 触发时机 / consume 校验）、
-config 键归一化、library.warm_predicted 三重闸门薄方法。
+config 键归一化。
 
 全部用假时钟/假 clip/可控 random 驱动，不起真实 ffmpeg，无平台限定。
 """
 from __future__ import annotations
 
-import time
 
 
-import pet.library as library_mod
 from pet import catalog
 from pet.config import Config
 from pet.predictive_prewarm import PredictivePrewarm, roll_next
@@ -177,7 +175,7 @@ class TestPredictivePrewarmController:
 
 
 # ============================================================================
-# config 键归一化 + library.warm_predicted 闸门
+# config 键归一化
 # ============================================================================
 class TestConfig:
     def test_default_and_range(self, tmp_path):
@@ -187,75 +185,6 @@ class TestConfig:
         assert cfg.get("predict_prewarm_lead_ms") == 200  # 夹到下限
         cfg.set("predict_prewarm_lead_ms", 1000)
         assert cfg.get("predict_prewarm_lead_ms") == 600  # 夹到上限
-
-
-class _NoopWarmClip:
-    """库级假 clip：resolves manifest 文件名，warm_first_frame 即时完成。"""
-
-    def __init__(self, path, parent=None):
-        self.path = path
-        self.warm_calls = 0
-        self._first_image = None
-
-    def warm_first_frame(self):
-        self.warm_calls += 1
-
-
-def _make_lib(tmp_path, monkeypatch):
-    monkeypatch.setattr(library_mod, "WebMClip", _NoopWarmClip)
-    videos = tmp_path / "videos"
-    for folder, files in {
-        "idle": ["待机呼吸休闲.webm"],
-        "turn": ["东张西望.webm"],
-        "move": ["螃蟹走路.webm"],
-        "click": ["点击回应 - 开心跃动.webm"],
-        "drag": ["被鼠标拖拽悬空反馈.webm"],
-        "random": ["写代码.webm"],
-    }.items():
-        directory = videos / folder
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / files[0]).write_bytes(b"fake")
-    return library_mod.MovieLibrary(asset_dir=videos, prewarm_policy="minimal")
-
-
-def _wait_until(predicate, timeout=3.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return
-        time.sleep(0.01)
-    raise AssertionError(f"等待超时: {predicate!r}")
-
-
-class TestWarmPredicted:
-    def test_warm_predicted_triggers_first_frame(self, tmp_path, monkeypatch):
-        lib = _make_lib(tmp_path, monkeypatch)
-        clip = lib.movie("写代码")
-        lib.warm_predicted("写代码")
-        _wait_until(lambda: clip.warm_calls >= 1)
-        assert clip.warm_calls == 1
-
-    def test_warm_predicted_noop_when_paused(self, tmp_path, monkeypatch):
-        lib = _make_lib(tmp_path, monkeypatch)
-        clip = lib.movie("写代码")
-        lib.pause_warm()  # 隐藏/切角色暂停
-        lib.warm_predicted("写代码")
-        time.sleep(0.05)
-        assert clip.warm_calls == 0
-
-    def test_warm_predicted_noop_when_prewarm_disabled(self, tmp_path, monkeypatch):
-        """省电模式（prewarm_enabled=False）下预测预热不启动——冷启动省电
-        时 _warm_paused 为 False，必须另有 _prewarm_enabled 总闸。"""
-        monkeypatch.setattr(library_mod, "WebMClip", _NoopWarmClip)
-        videos = tmp_path / "videos"
-        directory = videos / "random"
-        directory.mkdir(parents=True)
-        (directory / "写代码.webm").write_bytes(b"fake")
-        lib = library_mod.MovieLibrary(asset_dir=videos, prewarm_policy="minimal", prewarm_enabled=False)
-        clip = lib.movie("写代码")
-        lib.warm_predicted("写代码")
-        time.sleep(0.05)
-        assert clip.warm_calls == 0
 
 
 class TestDistributionParity:

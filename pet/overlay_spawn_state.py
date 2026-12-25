@@ -34,7 +34,6 @@ ACTIVE_PETS_VERSION = 1
 # slot 扫描上限（128：与前垃圾槽位分配器的 max_scan_slots 同口径）
 MAX_SCAN_SLOTS = 128
 
-_GEOMETRY_KEYS = ("rx", "ry", "facing", "scale")
 _SLOT_CONFIG_RE = re.compile(r"^config-slot-(\d+)\.json$")
 
 

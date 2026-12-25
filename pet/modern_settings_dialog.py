@@ -687,9 +687,6 @@ class ModernSettingsDialog(QDialog):
         """scope buffer 某层的非空事件 → list[str]（供保存/导出）。"""
         return settings_pet_controls._dialogue_scope_values(self, scope)
 
-    def _dialogue_phrase_values(self) -> dict[str, list[str]]:
-        return settings_pet_controls._dialogue_phrase_values(self)
-
     def _current_dialogue_template(self) -> dict:
         return settings_pet_controls._current_dialogue_template(self)
 

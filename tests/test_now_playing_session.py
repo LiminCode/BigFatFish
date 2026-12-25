@@ -104,10 +104,6 @@ def _install(monkeypatch, sessions):
     return _Manager(sessions)
 
 
-def _pick(sessions, tracked=None):
-    return asyncio.run(now_playing._pick_playing_session(_Manager(sessions), tracked))
-
-
 def _read(monkeypatch, sessions, tracked=None):
     _install(monkeypatch, sessions)
     return asyncio.run(now_playing._read_async(tracked))
@@ -151,59 +147,6 @@ def test_read_returns_none_without_sessions(monkeypatch):
 
 
 # ------------------------------------------------------------ 会话选取
-
-
-def test_pick_prefers_playing_over_paused():
-    paused = _Session("cloudmusic.exe", status=PAUSED, title="发如雪")
-    playing = _Session("Chrome", status=PLAYING, title="正在播的视频")
-    assert _pick([paused, playing]).source_app_user_model_id == "Chrome"
-
-
-def test_pick_keeps_tracked_session_while_it_is_playing():
-    """多个会话同时在播时，不能被别的会话抢走。"""
-    tracked = _Session("cloudmusic.exe", status=PLAYING, title="发如雪")
-    other = _Session("Chrome", status=PLAYING, title="视频")
-    picked = _pick([other, tracked], tracked="cloudmusic.exe")
-    assert picked.source_app_user_model_id == "cloudmusic.exe"
-
-
-def test_pick_keeps_tracked_paused_session_instead_of_first():
-    """实测缺陷回归：全部暂停时必须留在当前跟踪对象上。
-
-    旧实现退回 sessions[0]，实测 sessions[0] 是 Chrome，于是肥鱼会跳到浏览器
-    里那首歌上（用户的网易云只是暂停了一下）。
-    """
-    chrome_paused = _Session("Chrome", status=PAUSED, title="浏览器里的歌")
-    netease_paused = _Session("cloudmusic.exe", status=PAUSED, title="发如雪")
-    picked = _pick([chrome_paused, netease_paused], tracked="cloudmusic.exe")
-    assert picked.source_app_user_model_id == "cloudmusic.exe"
-
-
-def test_pick_switches_when_tracked_is_paused_and_another_plays():
-    """当前跟踪对象暂停、另一个真的在播 —— 应该让位给正在播的那个。"""
-    tracked = _Session("cloudmusic.exe", status=PAUSED, title="发如雪")
-    playing = _Session("Chrome", status=PLAYING, title="视频")
-    picked = _pick([tracked, playing], tracked="cloudmusic.exe")
-    assert picked.source_app_user_model_id == "Chrome"
-
-
-def test_pick_falls_back_to_first_when_nothing_tracked_or_playing():
-    """没有任何线索时保持旧兼容行为（第一个）。"""
-    a = _Session("cloudmusic.exe", status=PAUSED, title="发如雪")
-    b = _Session("Chrome", status=PAUSED, title="视频")
-    assert _pick([a, b]).source_app_user_model_id == "cloudmusic.exe"
-
-
-def test_pick_ignores_stale_tracked_id():
-    """跟踪对象已经退出：退回正常规则，不能返回 None。"""
-    a = _Session("Chrome", status=PLAYING, title="视频")
-    picked = _pick([a], tracked="cloudmusic.exe")
-    assert picked is not None
-    assert picked.source_app_user_model_id == "Chrome"
-
-
-def test_pick_returns_none_without_sessions():
-    assert _pick([]) is None
 
 
 def test_get_now_playing_accepts_tracked_id(monkeypatch):

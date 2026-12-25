@@ -68,10 +68,6 @@ class WorkBriefingController(QObject):
             return "idle"
         return "hidden"
 
-    def refresh_state(self) -> None:
-        """设置变了（菜单里开 / 关了自动生成）：让岛重新问一次按钮该不该在。"""
-        self.state_changed.emit(self.island_state)
-
     def _set_unread(self, unread: bool) -> None:
         if unread != self._unread:
             self._unread = unread

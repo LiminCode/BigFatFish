@@ -53,9 +53,6 @@ class SlackWatchController(QObject):
             return
         self._host.show_bubble(t("slack.bubble.page_failed"), 7000)
 
-    def refresh_state(self) -> None:
-        self.state_changed.emit()
-
     # ---------------------------------------------------------- 服务回调
     def _on_finished(self, result, manual: bool, fresh) -> None:
         fresh = list(fresh or [])
