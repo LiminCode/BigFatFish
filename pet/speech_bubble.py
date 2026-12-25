@@ -62,6 +62,7 @@ from .speech_bubble_text import (
     PAGE_FADE_IN_MS,
     PAGE_FADE_OUT_MS,
     PAGE_RETURN_PAUSE_MS,
+    SELF_TALK_IMAGE_MAX_EDGE_DEFAULT,
     SELF_TALK_IMAGE_SUFFIXES,
     breath_bubble_size_for_anchor,
     breath_bubble_size_for_scale,
@@ -94,8 +95,6 @@ __all__ = [
     "PAGE_DWELL_MAX_MS",
     "PAGE_DWELL_MIN_MS",
     "PAGE_RETURN_PAUSE_MS",
-    "SELF_TALK_IMAGE_BOX_H",
-    "SELF_TALK_IMAGE_BOX_W",
     "SELF_TALK_IMAGE_SUFFIXES",
     "BUBBLE_STYLE_PRESETS",
     "breath_bubble_size_for_anchor",
@@ -125,19 +124,6 @@ _MAC = sys.platform == "darwin"
 # 左边跟着跳（实测 200px 与 264px 相差 32px）。锁宽后位置不再抖。
 TITLE_FIRST_COLUMN = BUBBLE_TEXT_COLUMN
 
-# 交互按钮行里除 ``(label, callback)`` 按钮外的结构化行标记：
-# - (SECTION_HEADER_LABEL, text) —— 分支/小节标题（独占一行、加粗）
-# - (SECTION_HINT_LABEL, text)  —— 灰色提示行（独占一行）
-# 由 agent_link 的多分支问题收集模式生成，SpeechBubble 负责渲染。
-SECTION_HEADER_LABEL = "__pet_section_header__"
-SECTION_HINT_LABEL = "__pet_section_hint__"
-
-# 配图气泡的显示盒（逻辑像素，**未乘**用户「配图大小」系数）：标准气泡按它
-# 把配图等比适配进 QLabel，呼吸气泡的内容安全区也由它推算。overlay 壳的配图
-# 解码缓存按「本盒长边 × 配图大小 × 屏幕 DPR × 余量」定目标像素
-# （``overlay_shell.self_talk_image_cache_edge``）——两处共用同一份数字，
-# 免得缓存尺寸与显示尺寸各改一半（N2）。
-SELF_TALK_IMAGE_BOX_W = 220
 # 吐气水泡里能放配图的区域占画布的比例（实测值，见 _breath_size_for_content）
 _BREATH_IMAGE_SAFE_W = 0.55
 _BREATH_IMAGE_SAFE_H = 0.585
@@ -152,7 +138,6 @@ def image_display_edge(max_edge: int, style_id: str) -> int:
     if preset.get("shape") == "breath_bubble":
         return max(1, int(ceil(max_edge * _BREATH_IMAGE_SAFE_W - 1e-6)))   # 扣掉浮点噪声再取整
     return max(1, int(max_edge))
-SELF_TALK_IMAGE_BOX_H = 140
 
 
 class FlowLayout(QLayout):
@@ -324,7 +309,6 @@ class PetSpeechBubble(QFrame):
         self._subtitle_label.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
-        self._subtitle_label.setMaximumWidth(248)
         self._subtitle_label.setAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
         )
@@ -372,10 +356,7 @@ class PetSpeechBubble(QFrame):
         self._breath_paths: list[QPainterPath] = []
         self._breath_image_rect = QRectF()
         self._breath_image_clip_path = QPainterPath()
-        self._standard_image_rect = QRectF()
         self._water_fill = ""
-        self._water_start_ratio = 0.0
-        self._highlight_width_ratios = (0.0, 0.0)
         self._breath_scale = 1.0
         self._shadow_alpha = 18
         self._tail_base = (QPointF(), QPointF())
@@ -424,8 +405,7 @@ class PetSpeechBubble(QFrame):
         self._image_token = 0
         self._pet_scale: float | None = None
         self._image_scale: float = 1.0
-        # 配图尺寸上限（逻辑像素）；None = 旧的固定框口径（见 show_image）
-        self._image_max_edge: int | None = None
+        self._image_max_edge = SELF_TALK_IMAGE_MAX_EDGE_DEFAULT    # 配图长边上限（逻辑像素）
         self._text_scale: float = 1.0
         self.set_style(style_id)
         self._hide_timer = QTimer(self)
@@ -482,17 +462,28 @@ class PetSpeechBubble(QFrame):
             f"color: {self._preset['foreground']}; "
             f"{font_css()}font-size: {scale_bubble_font_px(BUBBLE_BODY_FONT_PX, self._text_scale)}px; }}"
         )
-        self._subtitle_label.setStyleSheet(
-            "QLabel#pet-speech-subtitle { background: transparent; border: none; padding: 0; "
-            f"color: {self._preset['foreground']}; "
-            f"{font_css()}font-size: {scale_bubble_font_px(BUBBLE_SUBTITLE_FONT_PX, self._text_scale)}px; }}"
-        )
+        self._set_subtitle_font_px(BUBBLE_SUBTITLE_FONT_PX)
         self._page_indicator.setStyleSheet(
             "QLabel#pet-page-indicator { background: transparent; border: none; padding: 0; "
             f"color: {self._preset['foreground']}; "
             f"{font_css()}font-size: {scale_bubble_font_px(BUBBLE_SUBTITLE_FONT_PX, self._text_scale)}px; }}"
         )
         self.update()
+
+    def _set_subtitle_font_px(self, px: int) -> None:
+        self._subtitle_label.setStyleSheet(
+            "QLabel#pet-speech-subtitle { background: transparent; border: none; padding: 0; "
+            f"color: {self._preset['foreground']}; "
+            f"{font_css()}font-size: {scale_bubble_font_px(px, self._text_scale)}px; }}"
+        )
+
+    def _fit_subtitle(self, column: int) -> None:
+        """副标题最宽到正文那一栏。折行；标题在上时放得下就不折（断成两行很难看）。"""
+        label = self._subtitle_label
+        label.setMaximumWidth(column)
+        label.ensurePolished()
+        label.setWordWrap(
+            not self._title_first or QFontMetrics(label.font()).horizontalAdvance(label.text()) > column)
 
     def _configure_breath_content(
         self,
@@ -504,16 +495,11 @@ class PetSpeechBubble(QFrame):
             if pet_scale is not None
             else breath_bubble_size_for_anchor(anchor_rect)
         )
-        # 内容缩放系数按形态选：配图吃「配图大小」，文字吃「气泡文字大小」。
-        content_scale = (
-            self._image_scale if self._content_kind == "image" else self._text_scale
-        )
-        if self._content_kind == "image" and self._image_max_edge is not None:
-            content_scale = 1.0   # 按原始大小显示：水泡多大由图片决定，见 _breath_size_for_content
-        if content_scale != 1.0:
+        # 配图时水泡多大由图片决定（见 _breath_size_for_content），文字才吃「气泡文字大小」
+        if self._content_kind == "text" and self._text_scale != 1.0:
             base_size = QSize(
-                int(base_size.width() * content_scale),
-                int(base_size.height() * content_scale),
+                int(base_size.width() * self._text_scale),
+                int(base_size.height() * self._text_scale),
             )
         bubble_size = self._breath_size_for_content(base_size)
         self._breath_scale = bubble_size.width() / 240.0
@@ -560,13 +546,11 @@ class PetSpeechBubble(QFrame):
     def _breath_size_for_content(self, base_size: QSize) -> QSize:
         """Grow the reference canvas when content needs more safe-area space.
 
-        ``base_size`` 已含用户内容缩放系数，本方法按同一系数推算内容安全区
-        （配图 150×122 目标框、文字加宽步进、320px 参考画布上限都乘系数），
-        否则放大后的内容会顶出呼吸气泡的安全区被裁。
+        文字：``base_size`` 已乘文字缩放系数，320px 的参考画布上限也乘同一系数，否则放大后的字
+        会顶出安全区被裁。
         """
         width = base_size.width()
-        if (self._content_kind == "image" and not self._source_pixmap.isNull()
-                and self._image_max_edge is not None):
+        if self._content_kind == "image" and not self._source_pixmap.isNull():
             # 按原始大小显示：水泡长到刚好装下图片，但整个水泡不超过上限。小图不撑大
             # 水泡，保持与肥鱼相称的基础尺寸。能放图的安全区实测是画布宽的 55%、高的
             # 58.5%（_rebuild 几何里按水泡主体的外接框再内缩得到；240～600 宽下恒定）。
@@ -576,23 +560,11 @@ class PetSpeechBubble(QFrame):
                          ceil(target.height() / (_BREATH_IMAGE_SAFE_H * 195 / 240)))
             width = min(max(width, needed), self._image_max_edge)
             return QSize(width, int(width * 195 / 240 + 0.5))
-        if self._content_kind == "image" and not self._source_pixmap.isNull():
-            target = self._source_pixmap.size()
-            target.scale(QSize(150, 122), Qt.AspectRatioMode.KeepAspectRatio)
-            # Image safe area occupies 65% of the width and 66% of the height.
-            width = max(
-                width,
-                ceil(target.width() / 0.65),
-                ceil(target.height() / (0.66 * 195 / 240)),
-            )
-        elif self._content_kind == "text":
+        if self._content_kind == "text":
             length = len(normalize_bubble_text(self._raw_text))
             if length > 24:
                 width += min(104, ceil((length - 24) / 8) * 14)
-        content_scale = (
-            self._image_scale if self._content_kind == "image" else self._text_scale
-        )
-        width = max(base_size.width(), min(int(round(320 * content_scale)), width))
+        width = max(base_size.width(), min(int(round(320 * self._text_scale)), width))
         return QSize(width, int(width * 195 / 240 + 0.5))
 
     def set_interactive(self, on: bool) -> None:
@@ -657,34 +629,10 @@ class PetSpeechBubble(QFrame):
         if subtitle:
             self._subtitle_label.setText(subtitle)
             self._subtitle_label.show()
-            if self._title_first:
-                # 标题态：标题在上、字号 11px（比歌词略小，但仍是一行主角）。
-                # 两者都按「气泡文字大小」系数缩放（度量从 label.font() 读回，
-                # 与绘制同源，放大后不会切字）。
-                self.label.setStyleSheet(
-                    "QLabel#pet-speech-label { background: transparent; border: none; "
-                    f"padding: 0; color: {self._preset['foreground']}; "
-                    f"{font_css()}font-size: {scale_bubble_font_px(BUBBLE_BODY_FONT_PX, self._text_scale)}px; }}"
-                )
-                self._subtitle_label.setStyleSheet(
-                    "QLabel#pet-speech-subtitle { background: transparent; border: none; "
-                    f"padding: 0; color: {self._preset['foreground']}; "
-                    f"{font_css()}font-size: {scale_bubble_font_px(BUBBLE_TITLE_FONT_PX, self._text_scale)}px; }}"
-                )
-                # 短标题不换行：气泡宽度会被歌词带窄，若标题跟着折行就会断成
-                # 两行、很难看。先按实际字体量宽度——放得下就关掉换行（宁可让
-                # 气泡为标题让出宽度），真的超长才允许折行。
-                self._subtitle_label.ensurePolished()
-                title_metrics = QFontMetrics(self._subtitle_label.font())
-                width = title_metrics.horizontalAdvance(subtitle)
-                # 留出左右内边距（13px×2，随文字系数缩放）的余量再判断。
-                fit_width = bubble_column_for_text(subtitle, self._text_scale) - 26
-                self._subtitle_label.setWordWrap(width > fit_width)
-                self._layout.removeWidget(self._subtitle_label)
-                self._layout.insertWidget(0, self._subtitle_label)
-            else:
-                self._layout.removeWidget(self._subtitle_label)
-                self._layout.addWidget(self._subtitle_label)
+            # 标题在上时（歌名 + 歌词）标题比普通副标题大一号。两种气泡共用这个控件，每次都要设全
+            self._set_subtitle_font_px(BUBBLE_TITLE_FONT_PX if self._title_first else BUBBLE_SUBTITLE_FONT_PX)
+            self._layout.removeWidget(self._subtitle_label)
+            self._layout.insertWidget(0 if self._title_first else 1, self._subtitle_label)
         else:
             self._subtitle_label.setText("")
             self._subtitle_label.hide()
@@ -702,6 +650,7 @@ class PetSpeechBubble(QFrame):
         else:
             self._teardown_interactive()
         if self._preset.get("shape") == "breath_bubble" and not interactive:
+            self._fit_subtitle(int(round(BUBBLE_TEXT_COLUMN * self._text_scale)))
             self._configure_breath_content(anchor_rect, pet_scale)
         else:
             # 自适应列宽：短文案维持 248px，长文案逐步放宽到 360px 上限
@@ -727,6 +676,7 @@ class PetSpeechBubble(QFrame):
                     # 重锁宽（新歌）时锁高一起作废，从新首句重新累计。
                     self._locked_lines = None
                 column = self._locked_column
+            self._fit_subtitle(column)
             # 长文本分页：每页不超过 bubble_max_lines 行，自动翻页直到全文展示完，
             # 底部显示圆点页码（● ○ ○）。每页停留按该页字数自适应，
             # 末页多压一拍回首页停顿，总时长相应扩展。
@@ -740,8 +690,12 @@ class PetSpeechBubble(QFrame):
                 bubble_max_lines(text, keep_breaks=self._multi_line),
                 keep_breaks=self._multi_line,
             )
+            if len(pages) > 1 and (sticky or interactive):      # 这两种不翻页：截断处写上省略号
+                pages = [elide_bubble_text(
+                    metrics, text, bubble_wrap_width(column, text_slack),
+                    bubble_max_lines(text, keep_breaks=self._multi_line), keep_breaks=self._multi_line)]
             display_text = pages[0] if pages else ""
-            if len(pages) > 1 and not sticky and not interactive:
+            if len(pages) > 1:
                 dwells = page_dwells_ms(pages)
                 total_ms = max(duration_ms, sum(dwells))
                 self._pages = pages
@@ -791,14 +745,7 @@ class PetSpeechBubble(QFrame):
             self._hide_timer.start(max(500, int(duration_ms)))
 
     def _setup_buttons(self, buttons: list[tuple[str, object]]) -> None:
-        """清空旧按钮并按元素重建按钮行（仅交互气泡用）。
-
-        元素除普通 ``(label, callback)`` 按钮外，还支持两类结构化行：
-        - ``("__header__", text)``：分支标题行（独占一行、加粗）——多分支问题
-          弹窗按分支分组展示的标题。
-        - ``("__hint__", text)``：灰色提示行（独占一行）——例如自由文本问题
-          「去它那边输入文本回答」。
-        """
+        """清空旧按钮，按 ``(label, callback)`` 重建按钮行（仅交互气泡用）。"""
         while self._button_layout.count():
             item = self._button_layout.takeAt(0)
             w = item.widget()
@@ -806,31 +753,6 @@ class PetSpeechBubble(QFrame):
                 w.deleteLater()
         self._interactive_buttons = []
         for label, callback in buttons:
-            if label == SECTION_HEADER_LABEL:
-                header = QLabel(str(callback), self._button_row)
-                header.setObjectName("pet-speech-branch-header")
-                header.setWordWrap(True)
-                header.setFixedWidth(220)
-                header.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-                header.setStyleSheet(
-                    "QLabel { background: transparent; border: none;"
-                    f" font-weight:600; {font_css()}font-size:11px; color:#2b3a4a;"
-                    " padding:2px 0 0 0; }"
-                )
-                self._button_layout.addWidget(header)
-                continue
-            if label == SECTION_HINT_LABEL:
-                hint = QLabel(str(callback), self._button_row)
-                hint.setObjectName("pet-speech-branch-hint")
-                hint.setWordWrap(True)
-                hint.setFixedWidth(220)
-                hint.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-                hint.setStyleSheet(
-                    "QLabel { background: transparent; border: none;"
-                    f" {font_css()}font-size:10px; color:#7a8a9a; padding:1px 0 0 0; }}"
-                )
-                self._button_layout.addWidget(hint)
-                continue
             button_text = str(label)
             btn = QPushButton(button_text, self._button_row)
             btn.setObjectName("pet-speech-button")
@@ -1014,8 +936,8 @@ class PetSpeechBubble(QFrame):
         pixmap: QPixmap | None = None,
         image_max_edge: int | None = None,
     ) -> bool:
-        # image_max_edge 给了：配图按原始大小（× image_scale）显示，长边超过它才缩小，
-        # 气泡跟着图片的大小走。没给：旧口径，图片缩放进固定的框再乘 image_scale。
+        # 配图按原始大小（× image_scale）显示，长边超过 image_max_edge（不给就用默认上限）才缩小，
+        # 气泡跟着图片的大小走。
         # pixmap 直供（调用方已解码/预热）：跳过同步磁盘读+解码——GUI 线程
         # 上的 QPixmap(str(path)) 是大图 100ms+ 级慢帧源（py-spy 实测）。
         self._stop_movie()
@@ -1040,23 +962,15 @@ class PetSpeechBubble(QFrame):
         self._pet_scale = pet_scale
         # 用户可调的配图显示尺寸（self_talk_image_scale，百分比/100），双保险钳位
         self._image_scale = max(0.5, min(3.0, float(image_scale)))
-        self._image_max_edge = None if image_max_edge is None else clamp_image_max_edge(image_max_edge)
+        self._image_max_edge = clamp_image_max_edge(image_max_edge)
         self._reset_paging()
         self._subtitle_label.setText("")
         self._subtitle_label.hide()
         if self._preset.get("shape") == "breath_bubble":
             self._configure_breath_content(anchor_rect, pet_scale)
         else:
-            if self._image_max_edge is not None:
-                target = natural_image_size(pixmap.size(), self._image_max_edge, self._image_scale)
-            else:
-                box = QSize(int(SELF_TALK_IMAGE_BOX_W * self._image_scale),
-                            int(SELF_TALK_IMAGE_BOX_H * self._image_scale))
-                target = pixmap.size()
-                target.scale(box, Qt.AspectRatioMode.KeepAspectRatio)
-                target.setWidth(max(int(96 * self._image_scale), target.width()))
-                target.setHeight(max(int(64 * self._image_scale), target.height()))
-            self.label.setFixedSize(target)
+            self.label.setFixedSize(
+                natural_image_size(pixmap.size(), self._image_max_edge, self._image_scale))
             self.label.setText("")
             self.label.show()
             # Keep QLabel only as a layout placeholder. Parent painting uses
@@ -1450,12 +1364,11 @@ class PetSpeechBubble(QFrame):
             )
             target = self._source_pixmap.size()
             target.scale(safe.size().toSize(), Qt.AspectRatioMode.KeepAspectRatio)
-            if self._image_max_edge is not None:
-                # 只缩不放：小图不为了填满安全区被放大
-                natural = natural_image_size(
-                    self._source_pixmap.size(), self._image_max_edge, self._image_scale)
-                if target.width() > natural.width():
-                    target = natural
+            # 只缩不放：小图不为了填满安全区被放大
+            natural = natural_image_size(
+                self._source_pixmap.size(), self._image_max_edge, self._image_scale)
+            if target.width() > natural.width():
+                target = natural
             image_rect = QRectF(0, 0, target.width(), target.height())
             image_rect.moveCenter(safe.center())
             rounded = QPainterPath()
@@ -1478,7 +1391,6 @@ class PetSpeechBubble(QFrame):
         painter.setBrush(background)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawPath(self._surface_path)
-        self._standard_image_rect = QRectF()
         if self._content_kind == "image" and not self._source_pixmap.isNull():
             image_rect = QRectF(self.label.geometry())
             image_clip = QPainterPath()
@@ -1492,7 +1404,6 @@ class PetSpeechBubble(QFrame):
                 QRectF(self._source_pixmap.rect()),
             )
             painter.restore()
-            self._standard_image_rect = image_rect
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(QPen(border, 1.0))
         painter.drawPath(self._surface_path)
@@ -1532,8 +1443,7 @@ class PetSpeechBubble(QFrame):
             painter.restore()
 
         water = QPainterPath()
-        self._water_start_ratio = 0.48
-        water.moveTo(bounds.left() - 2, bounds.top() + bounds.height() * self._water_start_ratio)
+        water.moveTo(bounds.left() - 2, bounds.top() + bounds.height() * 0.48)
         water.cubicTo(
             bounds.left() + bounds.width() * 0.13, bounds.top() + bounds.height() * 0.70,
             bounds.left() + bounds.width() * 0.30, bounds.top() + bounds.height() * 0.88,
@@ -1578,7 +1488,3 @@ class PetSpeechBubble(QFrame):
         glint.moveTo(bounds.left() + bounds.width() * glint_start, bounds.top() + bounds.height() * 0.30)
         glint.lineTo(bounds.left() + bounds.width() * glint_end, bounds.top() + bounds.height() * 0.35)
         painter.drawPath(glint)
-        self._highlight_width_ratios = (
-            highlight_end - highlight_start,
-            glint_end - glint_start,
-        )

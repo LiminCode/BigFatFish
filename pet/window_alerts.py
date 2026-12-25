@@ -95,25 +95,10 @@ def restore_after_suppression(host) -> None:
     if current is not None and alert_survives_suppression(
             current.get("alertType", ""), sticky=bool(current.get("sticky")),
             buttons=current.get("buttons"), priority=int(current.get("priority", 3))):
-        bubble = getattr(host, "_speech_bubble", None)
-        if current.get("sticky"):
-            if bubble is not None:
-                bubble.show_text(
-                    current["text"], host.visible_content_rect(), 0,
-                    pet_scale=host.scale, subtitle=current.get("subtitle", ""),
-                    sticky=True, buttons=current.get("buttons"),
-                )
-        elif bubble is not None:
-            # 存活但非 sticky 的 current（task_complete/turn 等）：
-            # 抑制期被隐藏且 hidden 链路被抑制守卫截断——不重挂则
-            # _alert_current 永不清除，pump_alerts 永久 early-return，
-            # 后续提醒全部被吞（队列死锁）。按原时长重挂，超时后走正常
-            # hidden → 清除 → 推进闭环。
-            bubble.show_text(
-                current["text"], host.visible_content_rect(),
-                current.get("duration_ms") or 6000,
-                pet_scale=host.scale, subtitle=current.get("subtitle", ""),
-            )
+        # 限时的（task_complete / turn 等）也要重挂：抑制期它被隐藏、hidden 链路又被门禁截断，
+        # 不重挂 _alert_current 就永不清除，后面的提醒全被吞。按原时长再展示一遍，超时后照常推进。
+        if getattr(host, "_speech_bubble", None) is not None:
+            _show_current(host)
     elif current is None:
         pump = getattr(host, "_pump_alerts", None)
         if callable(pump):
@@ -164,9 +149,9 @@ def show_alert(host, text: str, *, subtitle: str = "", duration_ms: int = 0,
     if not host.isVisible():
         # 肥鱼隐藏：非交互提醒（无按钮）改道灵动岛反馈面；交互气泡与
         # 设置页抑制期维持原丢弃行为。
-        if not buttons and not bubble_blocked(host) and redirect_hidden_bubble(
-                host, text, subtitle=subtitle, duration_ms=duration_ms or 3200, origin=origin):
-            return
+        if not buttons and not bubble_blocked(host):
+            redirect_hidden_bubble(
+                host, text, subtitle=subtitle, duration_ms=duration_ms or 3200, origin=origin)
         return
     if bubble_blocked(host) and not alert_survives_suppression(
             alert_type, sticky=sticky, buttons=buttons, priority=priority):
@@ -203,12 +188,8 @@ def show_alert(host, text: str, *, subtitle: str = "", duration_ms: int = 0,
             host._sticky_text = item["text"]
             host._sticky_subtitle = item["subtitle"]
             host._sticky_buttons = item["buttons"]
-            if item["sticky"]:
-                host._speech_bubble.show_text(
-                    item["text"], host.visible_content_rect(), 0,
-                    pet_scale=host.scale, subtitle=item["subtitle"],
-                    sticky=True, buttons=item["buttons"],
-                )
+            if not bubble_blocked(host):        # 挡着时先不上屏，restore_after_suppression 会补
+                _show_current(host)
             return
         # 同 id 在排队：移除旧条目，由新条目接管
         host._alert_queue = deque(
@@ -216,8 +197,7 @@ def show_alert(host, text: str, *, subtitle: str = "", duration_ms: int = 0,
         )
     current = host._alert_current
     if current is not None and item["priority"] < int(current.get("priority", 3)):
-        # High-priority interactions preempt low-priority watchdog/status
-        # alerts. Sticky watchdog interactions remain recoverable.
+        # 更要紧的先上：让位的那条若是粘滞的（等人处理），回到队列里等着再出来
         old = current
         host._alert_current = None
         host._sticky_bubble_active = False
@@ -227,7 +207,7 @@ def show_alert(host, text: str, *, subtitle: str = "", duration_ms: int = 0,
             "alert preempted alertType=%s priority=%s alertId=%s by=%s",
             old.get("alertType", ""), old.get("priority", 3), old.get("id", ""), item.get("id", ""),
         )
-        if old.get("sticky") and int(old.get("priority", 3)) >= 2:
+        if old.get("sticky"):
             host._alert_queue.appendleft(old)
     host._alert_queue.append(item)
     host._alert_queue = deque(sorted(
@@ -260,6 +240,22 @@ def resolve_alert(host, alert_id: str) -> None:
     )
 
 
+def _show_current(host) -> None:
+    """把 ``_alert_current`` 画到气泡上：粘滞的一直挂着，限时的按时长收起。"""
+    current = host._alert_current
+    if current.get("sticky"):
+        host._speech_bubble.show_text(
+            current["text"], host.visible_content_rect(), 0,
+            pet_scale=host.scale, subtitle=current.get("subtitle", ""),
+            sticky=True, buttons=current.get("buttons"),
+        )
+    else:
+        host._speech_bubble.show_text(
+            current["text"], host.visible_content_rect(), current.get("duration_ms") or 6000,
+            pet_scale=host.scale, subtitle=current.get("subtitle", ""),
+        )
+
+
 def pump_alerts(host) -> None:
     """若当前无提醒展示且队列非空，弹出队首展示。"""
     if host._alert_current is not None:
@@ -275,17 +271,7 @@ def pump_alerts(host) -> None:
         host._sticky_text = item["text"]
         host._sticky_subtitle = item.get("subtitle", "")
         host._sticky_buttons = item.get("buttons")
-        host._speech_bubble.show_text(
-            item["text"], host.visible_content_rect(), 0,
-            pet_scale=host.scale, subtitle=item.get("subtitle", ""),
-            sticky=True, buttons=item.get("buttons"),
-        )
-    else:
-        duration_ms = item.get("duration_ms") or 6000
-        host._speech_bubble.show_text(
-            item["text"], host.visible_content_rect(), duration_ms,
-            pet_scale=host.scale, subtitle=item.get("subtitle", ""),
-        )
+    _show_current(host)
 
 
 def clear_alerts(host) -> None:
@@ -328,13 +314,10 @@ def on_speech_bubble_hidden(host) -> None:
             # 防抖：同一 sticky 内容在 300ms 内不重复恢复
             now = time.monotonic()
             if abs(now - getattr(host, "_last_sticky_restore", 0.0)) < 0.3:
+                QTimer.singleShot(300, host, lambda: _restore_if_still_hidden(host, cur))
                 return
             host._last_sticky_restore = now
-            host._speech_bubble.show_text(
-                cur["text"], host.visible_content_rect(), 0,
-                pet_scale=host.scale, subtitle=cur.get("subtitle", ""),
-                sticky=True, buttons=cur.get("buttons"),
-            )
+            _show_current(host)
         else:
             # 限时提醒（硬失败/卡住）：展示结束，弹出下一条
             host._alert_current = None
@@ -347,6 +330,12 @@ def on_speech_bubble_hidden(host) -> None:
             pet_scale=host.scale, subtitle=host._sticky_subtitle, sticky=True,
             buttons=host._sticky_buttons,
         )
+
+
+def _restore_if_still_hidden(host, alert: dict) -> None:
+    """防抖挡下的那次恢复过一会儿补上：不补的话它留在「正在展示」却看不见，后面的提醒全排着队。"""
+    if host._alert_current is alert and not host._speech_bubble.isVisible():
+        on_speech_bubble_hidden(host)
 
 
 def read_self_talk_texts(value) -> list[str]:
