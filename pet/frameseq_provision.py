@@ -1277,23 +1277,6 @@ def pull_mask(im, neighbor, reach):
         ImageChops.multiply(pull_band(im.split()[3]), hot), reach)
 
 
-def pull_white_contamination(im, neighbor, mask):
-    """把 ``mask`` 为 255 的像素颜色替换成 ``neighbor``（alpha 一位不动，纯函数）。
-
-    判据与替换色**同源**（都来自 ``neighbor_color_map`` 那一张图），所以效果方向是
-    定死的：只有 ``own 亮度 > neighbor 亮度 + 30`` 的像素才会被替换，新亮度 = 邻居
-    亮度 < 旧亮度 − 30 ⇒ **收色只会变暗**。"修后不许异常变亮（>30）"因此不是靠事后
-    检查兜住的，是这条替换规则本身的性质（单测按逐像素不变量钉住）。
-    """
-    Image, _ImageMath, _ImageFilter, _ImageChops = _pil()
-    if im.mode != "RGBA":
-        raise ValueError(f"pull_white_contamination 只接受 RGBA，收到 {im.mode}")
-    if mask.getbbox() is None:              # 整帧无事（白艺术品 / 干净素材）
-        return im
-    return Image.merge("RGBA", (*Image.composite(
-        neighbor, im.convert("RGB"), mask).split(), im.split()[3]))
-
-
 def erode_alpha(im, *, px: int = UNBLEND_ERODE_PX):
     """alpha 微缩 ``px`` 像素（3x3 最小值滤波一次；RGB 一位不动，纯函数）。
 
