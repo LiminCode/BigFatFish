@@ -36,7 +36,6 @@ from . import catalog
 from . import overlay_instance_gate as overlay_gate_mod
 from . import self_talk_voice
 from . import tts_settings
-from . import slot_manager as slot_manager_mod
 from . import webm_clip as webm_clip_mod
 from .config import APP_DIR_NAME, Config, _default_base
 from .desktop_notify import DesktopNotification, position_stack
@@ -2925,23 +2924,6 @@ def main(argv: list[str] | None = None, enable_chat: bool = True) -> int:
     # 必须在 QApplication 构造前设置，Qt 才会按随包 Fcitx 插件创建输入法上下文。
     _configure_linux_fcitx_input_method()
     argv = list(argv if argv is not None else sys.argv)
-    preferred_slot = None
-
-    if "--slot" in argv:
-        index = argv.index("--slot")
-        if index + 1 < len(argv):
-            try:
-                preferred_slot = int(argv[index + 1])
-                if preferred_slot < 0 or preferred_slot > 127:
-                    logging.error("无效的 --slot 参数 (必须在 0~127 范围内): %s", argv[index + 1])
-                    return 1
-            except ValueError:
-                logging.error("无效的 --slot 参数: %s", argv[index + 1])
-                return 1
-        else:
-            logging.error("缺少 --slot 参数值")
-            return 1
-
     # 系统里的身份（任务栏分组与图标）：要在创建任何窗口之前声明
     from . import app_identity
     app_identity.set_process_identity()
@@ -2968,31 +2950,18 @@ def main(argv: list[str] | None = None, enable_chat: bool = True) -> int:
         )
         return overlay_gate_mod.DUPLICATE_EXIT_CODE
 
-    # ``--slot`` 兼容保留：旧快捷方式 / 自启项仍按它选择 config-slot-N.json 身份；缺省即主身份（slot 0）。
-    slot_id = preferred_slot if preferred_slot is not None else 0
-
     from . import shuffle_bag
     try:
         # 洗牌式抽取（彩蛋弹窗的图 / 自言自语的配图与台词）的进度记在配置目录里：
         # 重启后接着上一轮往下出。过了单实例门才接上——被拒的第二实例不碰它。
         shuffle_bag.STORE.attach(config_dir / shuffle_bag.STATE_FILE_NAME)
-        instance_id = slot_manager_mod.slot_to_instance_id(slot_id)
-        os.environ["DSH_PET_INSTANCE"] = instance_id
-
-        # 迁移旧 spawn 实例（主槽或无并发运行旧实例时触发）
-        if slot_id == 0:
-            slot_manager_mod.migrate_legacy_spawns(config_dir)
-
-        # 新 slot 落种：走共享落种函数。无存档 slot 按主设置落种；存在但未在该
-        # 子肥鱼设置界面自定义过的 slot 按主设置刷新；已自定义（user_customized）
-        # 的 slot 一个键都不碰。落种/刷新永不写位置键。
-        slot_manager_mod.seed_slot_config_from_main(config_dir, slot_id)
-
-        config = Config(instance_id=instance_id)
+        # 主进程总是主肥鱼。开机自启的命令里带着 --slot 0，旧快捷方式也可能带：认这个参数，不看它的值
+        os.environ["DSH_PET_INSTANCE"] = ""
+        config = Config(instance_id="")
         _mac_set_dock_icon_visible(bool(config.get("show_dock_icon", True)))
         _setup_logging(config)
 
-        logging.info("big-fat-fish 启动 (slot: %s, instance: %s)", slot_id, instance_id)
+        logging.info("big-fat-fish 启动")
         if migrated_data_dir:
             logging.info("已把改名前的数据目录迁移到 %s", config_dir)
         _cleanup_stale_runtime_dirs()

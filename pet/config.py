@@ -950,8 +950,6 @@ class Config:
             "spawn_inherit_size": True,  # 生小肥鱼继承主肥鱼大小（False 用 spawn_scale）
             "spawn_smaller_than_main": True,  # 继承大小时再小一号（主、小一眼可分）；固定大小时不适用
             "spawn_scale": catalog.DEFAULT_SCALE,  # 关闭继承时生小肥鱼使用的尺寸
-            "spawn_inherit_dynamic_island": False,  # 生小肥鱼继承主肥鱼灵动岛（默认关=不开灵动岛）
-            "user_customized": False,  # 批 C：仅当用户在该子肥鱼自己的设置界面保存过才置真
             "on_top": True,
             "show_dock_icon": True,
             "tray_icon": "",  # 自定义托盘图标（图片的绝对路径）；空 = 用角色头像，见 pet/tray_icon.py
@@ -1108,17 +1106,7 @@ class Config:
             pass
 
     def _seed_slot_config_from_main(self) -> None:
-        """新建副槽时继承主配置（批 C）：委托 slot_manager 的共享落种函数。
-
-        只在该槽位还没有个体配置文件时执行；已有存档的 slot-N 配置（用户改过
-        的）一律保持独立记忆，「生小肥鱼」复用旧槽位也不覆盖。副本生成逻辑
-        （spawn_inherit_size / spawn_scale / spawn_inherit_dynamic_island、位置键
-        剔除、脱敏、user_customized 置假）统一收敛在
-        ``slot_manager.seed_slot_config_from_main``，这里只负责把 instance_id
-        解析成 slot_id 后转发。
-        """
-        if not self.instance_id:
-            return
+        """新的小肥鱼第一次建配置：从主配置抄一份（``slot_manager.seed_slot_config_from_main``）。"""
         if not self.instance_id.startswith("slot-"):
             return
         suffix = self.instance_id[len("slot-") :]
@@ -1441,7 +1429,6 @@ class Config:
         self.data["spawn_inherit_size"] = _bool_or_default(self.data.get("spawn_inherit_size"), True)
         self.data["spawn_smaller_than_main"] = _bool_or_default(self.data.get("spawn_smaller_than_main"), True)
         self.data["spawn_scale"] = _float_or_default(self.data.get("spawn_scale"), catalog.DEFAULT_SCALE, 0.1, 4.0)
-        self.data["spawn_inherit_dynamic_island"] = _bool_or_default(self.data.get("spawn_inherit_dynamic_island"), False)
         self.data["show_dock_icon"] = bool(self.data.get("show_dock_icon", True))
         self.data["self_talk_texts"] = _clean_self_talk_texts(self.data.get("self_talk_texts"))
         bubble_style = str(self.data.get("self_talk_bubble_style") or "")
@@ -1655,7 +1642,6 @@ class Config:
             "spawn_inherit_size",
             "spawn_smaller_than_main",
             "spawn_scale",
-            "spawn_inherit_dynamic_island",
             "todo_reminder_enabled",
             "todo_reminder_lead_minutes",
             "music_sing_enabled",

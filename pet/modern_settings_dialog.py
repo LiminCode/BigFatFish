@@ -269,12 +269,6 @@ class ModernSettingsDialog(QDialog):
                     SettingRow("spawn_smaller_than_main", t("settings.dlg.one_size_smaller_than_main"), t("settings.dlg.when_inheriting_size_new_little"), self.spawn_smaller_check),
                     SettingRow("spawn_scale", t("settings.dlg.little_fish_size"), t("settings.dlg.desktop_size_new_little_fish"), self.spawn_scale_combo, stacked=True),
                     SettingRow(
-                        "spawn_inherit_dynamic_island",
-                        t("settings.dlg.little_fish_inherit_dynamic_island"),
-                        t("settings.dlg.off_by_default_new_little"),
-                        self.spawn_inherit_dynamic_island_check,
-                    ),
-                    SettingRow(
                         "clear_spawned_pets", t("settings.dlg.close_all_little_fish"), t("settings.dlg.close_every_spawned_little_fish"), self.clear_spawned_pets_btn
                     ),
                 ],
@@ -908,7 +902,7 @@ class ModernSettingsDialog(QDialog):
                 (t("settings.dlg.music"), claim("music_sing", "music_lyric", "music_lyric_lead", "music_browser_media")),
                 (t("settings.dlg.drag_fling"), claim("drag_physics", "throw_strength", "slingshot_enabled", "lock_position", "shift_drag")),
                 (t("settings.dlg.peek_from_edge"), claim("edge_probe")),
-                (t("settings.dlg.spawn_little_fish"), claim("spawn_inherit_size", "spawn_smaller_than_main", "spawn_scale", "spawn_inherit_dynamic_island", "clear_spawned_pets")),
+                (t("settings.dlg.spawn_little_fish"), claim("spawn_inherit_size", "spawn_smaller_than_main", "spawn_scale", "clear_spawned_pets")),
                 (t("settings.dlg.multi_fish_collisions"), collision_primary),
                 (t("settings.dlg.collision_parameters_advanced"), collision_advanced, True),
             ]
@@ -1212,10 +1206,6 @@ class ModernSettingsDialog(QDialog):
         now = (self.config.get("click_sound_enabled"), self.config.get("click_sound_pack"))
         if now[0] and now != click_sound:
             warm_click_sound_effects(now[1], data_dir=self.config.dir)
-        # 批 C：落种占位语义——仅当用户在该子肥鱼自己的设置界面保存过才置真；
-        # 位置自动保存等一切后台写盘不得置位。主配置（slot 0/主肥鱼）保存不置位。
-        if self.config.instance_id:
-            self.config.set("user_customized", True)
         ok = self.config.save()
         if not ok:
             QMessageBox.warning(

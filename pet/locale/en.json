@@ -336,8 +336,6 @@
   "settings.dlg.collisions": "Collisions",
   "settings.dlg.close_every_spawned_little_fish": "Close every spawned little fish and delete their config, sessions and to-dos.",
   "settings.dlg.close_all_little_fish": "Close all little fish",
-  "settings.dlg.off_by_default_new_little": "Off by default: new little fish don't open their own Dynamic Island. When on, they inherit the main fish's island settings.",
-  "settings.dlg.little_fish_inherit_dynamic_island": "Little fish inherit the Dynamic Island",
   "settings.dlg.desktop_size_new_little_fish": "Desktop size for new little fish when “inherit size” is off.",
   "settings.dlg.little_fish_size": "Little fish size",
   "settings.dlg.when_inheriting_size_new_little": "When inheriting size, new little fish are one step smaller than the main fish; if the main fish is already the smallest, they are half its size.",

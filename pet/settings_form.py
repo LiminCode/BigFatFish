@@ -28,7 +28,6 @@ def collect(dialog) -> dict:
         "spawn_inherit_size": d.spawn_inherit_size_check.isChecked(),
         "spawn_smaller_than_main": d.spawn_smaller_check.isChecked(),
         "spawn_scale": float(d.spawn_scale_combo.currentData()),
-        "spawn_inherit_dynamic_island": d.spawn_inherit_dynamic_island_check.isChecked(),
         "no_move": d.no_move_check.isChecked(),
         "mouse_through": d.mouse_through_check.isChecked(),
         "drag_physics": d.drag_physics_check.isChecked(),
