@@ -492,14 +492,14 @@ class SpriteMenuFacade:
         return manager
 
     def toggle_session_pets(self, on: bool) -> None:
-        """「每个会话一只小鱼」开关：落盘；关掉时在场的会话小鱼立即离场。"""
+        """「每个会话一只小鱼」开关：落盘；关掉时在场的会话小鱼立即离场，打开时开着的对话当场补上。"""
         ag_data = dict(self.cfg.get("agent_link", {}) or {})
         ag_data["session_pets"] = bool(on)
         self.cfg.set("agent_link", ag_data)
         self._save()
         controller = getattr(self._shell, "session_pets", None)
-        if not on and controller is not None:
-            controller.clear()
+        if controller is not None:
+            controller.reconcile() if on else controller.clear()
 
     def toggle_session_history(self, on: bool) -> None:
         """「记录最近的对话」开关：落盘；冻结的小鱼立刻跟着回来 / 离场。"""

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Phase 4.1a pet_sprite 硬化 offscreen 单测（PHASE4_DESIGN.md D2/D3）。
+"""pet_sprite 的两条约定（offscreen）。
 
 D2 DPR：只看非法值被拒绝，其余在 test_sprite_dpr.py。
 D3 位置出口收口 + body_box 钳制：set_pos 是唯一写入口，身体框必须完整

@@ -152,6 +152,14 @@ def test_an_answer_that_fits_between_two_looks_is_still_reported():
     assert _feed(tracker, _row(A, asked=NOW - 1)) == [(A, "working"), (A, "resting")]
 
 
+def test_an_old_conversation_that_was_only_opened_is_not_a_new_question():
+    """只读最近几天动过的对话：很久以前的那个被点开、又读得到了，它没有新提问，不生鱼。"""
+    tracker = ags.AntigravityTracker()
+    _feed(tracker, _row(B))
+    assert _feed(tracker, _row(B), _row(A, asked=NOW - 30 * 86400, seen=NOW)) == []
+    assert _feed(tracker, _row(B), _row(A, asked=NOW - 1, seen=NOW)) == [(A, "working"), (A, "resting")]
+
+
 def test_after_a_restart_only_chats_that_had_a_fish_come_back():
     tracker = ags.AntigravityTracker()
     update, = tracker.feed([_row(A), _row(B)], running={"antigravity"}, known={A}, now=NOW)
@@ -183,9 +191,9 @@ def test_looking_at_the_answer_is_passed_on_once():
 
 # ---------------------------------------------------------------- 定时看一眼
 def _service(home, clock, reads, **kwargs):
-    def read(base, *, texts):
-        reads.append(texts)
-        return records.read_rows(base, texts=texts, now=NOW)
+    def read(base, *, texts, days):
+        reads.append((texts, days))
+        return records.read_rows(base, texts=texts, days=days, now=NOW)
 
     service = ags.AntigravitySessions(enabled=kwargs.pop("enabled", lambda: True), base=home.base, read=read, running=lambda: {"antigravity"},
                                       clock=lambda: clock[0], spawn=lambda work: work(), **kwargs)
@@ -201,7 +209,7 @@ def test_an_unchanged_database_is_not_read_again(home):
     for _ in range(5):
         service.poll()
         clock[0] += 2
-    assert reads == [False]                                   # 只读了一次，而且没读正文
+    assert reads == [(False, 4)]                              # 只读了一次，没读正文，也只看保留天数以内的
     clock[0] += ags.AntigravitySessions.IDLE_READ_S
     service.poll()
     assert len(reads) == 2
@@ -282,7 +290,7 @@ def test_board_open_goes_to_the_client_even_without_a_folder():
 def test_no_claude_resume_command_is_ever_offered():
     detail = claude_session_info.SessionDetail(agent="antigravity", session_id=A, entrypoint="antigravity")
     entry = claude_session_history.HistoryEntry(agent="antigravity", session_id=A, entrypoint="antigravity")
-    assert detail.resume_command == entry.resume_command == "" and entry.host == detail.host == "antigravity"
+    assert detail.resume_command == "" and entry.host == detail.host == "antigravity"
     assert claude_session_history.default_action(entry) == "client"
     cli = claude_session_info.SessionDetail(agent="antigravity_wsl", session_id=A, entrypoint="antigravity-cli")
     assert cli.resume_command == f"agy --resume {A}" and cli.is_wsl

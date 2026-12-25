@@ -16,6 +16,7 @@ import pytest
 from pet import autostart as autostart_mod
 from pet import config as config_mod
 from pet.config import Config
+from tests.link_host import LinkHost
 
 OLD, NEW = "dsh-pet-standalone", "big-fat-fish"
 
@@ -328,7 +329,7 @@ def _manager(tmp_path, **agent_link):
     QApplication.instance() or QApplication([])
     config = Config(base=tmp_path)
     config.set("agent_link", {"claude": False, "claude_wsl": False, **agent_link})
-    return AgentLinkManager(None, config)
+    return AgentLinkManager(LinkHost(), config)
 
 
 def test_the_link_manager_refreshes_hooks_once_after_a_migration(tmp_path, monkeypatch):
@@ -337,7 +338,7 @@ def test_the_link_manager_refreshes_hooks_once_after_a_migration(tmp_path, monke
     _legacy_dir(tmp_path)
     settings = _installed_hooks(tmp_path, monkeypatch, tmp_path / OLD / "agent-events" / "claude.jsonl")
     wsl_calls: list = []
-    monkeypatch.setattr(ClaudeCodeMonitor, "install_wsl_hooks",
+    monkeypatch.setattr(ClaudeCodeMonitor, "refresh_wsl_hooks",
                         classmethod(lambda cls, events_file, **_k: (wsl_calls.append(events_file), (True, ""))[1]))
     marker = tmp_path / NEW / "agent-hooks-refresh.pending"
     Config(base=tmp_path)                               # 目录迁移在这里完成，并留下待办标记
@@ -346,6 +347,22 @@ def test_the_link_manager_refreshes_hooks_once_after_a_migration(tmp_path, monke
     try:
         assert OLD not in settings.read_text(encoding="utf-8")
         assert not marker.exists() and wsl_calls == [], "没开 WSL 通道：不去动 WSL"
+    finally:
+        manager.shutdown()
+
+
+def test_a_failed_local_refresh_is_tried_again_next_time(tmp_path, monkeypatch):
+    _legacy_dir(tmp_path)
+    settings = _installed_hooks(tmp_path, monkeypatch, tmp_path / OLD / "agent-events" / "claude.jsonl")
+    good = settings.read_text(encoding="utf-8")
+    settings.write_text("{半截", encoding="utf-8")
+    marker = tmp_path / NEW / "agent-hooks-refresh.pending"
+    manager = _manager(tmp_path, claude=True)
+    try:
+        assert marker.is_file(), "读不懂 settings.json：标记留着"
+        settings.write_text(good, encoding="utf-8")
+        manager.apply_config()
+        assert not marker.exists() and OLD not in settings.read_text(encoding="utf-8")
     finally:
         manager.shutdown()
 
@@ -378,7 +395,7 @@ def test_wsl_hooks_are_refreshed_in_the_background_and_retried_until_they_succee
         finally:
             done.set()
 
-    monkeypatch.setattr(ClaudeCodeMonitor, "install_wsl_hooks", classmethod(fake_install))
+    monkeypatch.setattr(ClaudeCodeMonitor, "refresh_wsl_hooks", classmethod(fake_install))
     monkeypatch.setattr(ClaudeCodeMonitor, "get_settings_path", staticmethod(lambda: tmp_path / "none.json"))
     manager = _manager(tmp_path, claude_wsl=True)       # 构造时应用配置：第一次尝试在后台开始
     marker = tmp_path / NEW / "agent-hooks-refresh.pending"

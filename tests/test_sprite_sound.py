@@ -239,7 +239,7 @@ def test_pack_id_mutated_in_place_resolves_new_source(monkeypatch):
 
     缓存键若持 pack 同一引用，``==`` 会拿对象和它自己比、判不出变化。
     已知 pack 是平面配置（`config._clean_click_sound_pack` 只产 kind/id/path
-    三个字符串字段；`click_sound.py:871-873` 也只读这三个），故浅拷贝快照足够；
+    三个字符串字段；`click_sound.py` 也只读这三个），故浅拷贝快照足够；
     解析入口仍必须拿到**原始** pack 对象。
     """
     pack = {"kind": "builtin", "id": "duck"}
@@ -409,7 +409,7 @@ def test_duck_collision_plays_press_source(monkeypatch, tmp_path):
 
 
 def test_folder_pack_collision_uses_random_pick(monkeypatch, tmp_path):
-    """非 duck 包（自定义文件夹多文件）碰撞每次随机挑，旧 window.py:3537-3540。
+    """非 duck 包（自定义文件夹多文件）碰撞每次随机挑。
 
     候选列表进缓存、随机结果不进缓存：缓存把随机钉死成固定一个就等于取消随机。
     """

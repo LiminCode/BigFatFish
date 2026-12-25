@@ -28,9 +28,9 @@ def alert_survives_suppression(alert_type: str, *, sticky: bool, buttons, priori
     """Settings only suppress ordinary presentation; stateful events survive."""
     kind = str(alert_type or "").strip().lower()
     if kind in {
-        "approval", "question", "interaction", "approval/resolved", "question/resolved",
+        "approval", "interaction", "approval/resolved",
         "interaction/resolved", "lifecycle", "turn/end", "task_complete",
-        "execution/failed", "agent/request-error", "session/end",
+        "agent/request-error", "session/end",
     }:
         return True
     return bool(sticky or buttons) and int(priority) <= 1

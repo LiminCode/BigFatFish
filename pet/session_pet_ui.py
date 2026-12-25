@@ -980,8 +980,8 @@ class SessionPetActions(QObject):
             detail.distro = detail.distro or str(info["distro"])
         cached = self._cache.get(key)
         if cached is not None:
-            for name in ("last_prompt", "git_branch", "entrypoint", "version", "name", "pid",
-                         "started_at", "alive", "distro", "model", "effort", "context_tokens", "extra"):
+            for name in ("last_prompt", "git_branch", "entrypoint", "name", "pid",
+                         "alive", "distro", "model", "effort", "context_tokens", "extra"):
                 setattr(detail, name, getattr(cached, name))
             detail.cwd = detail.cwd or cached.cwd
         if isinstance(info.get("workspace"), dict) and info["workspace"] and not detail.extra.get("workspace"):
@@ -1021,14 +1021,14 @@ class SessionPetActions(QObject):
     def _ensure_card(self) -> SessionDetailCard:
         if (self._card is not None and shiboken6.isValid(self._card)
                 and self._card.scale != _card_scale(self._shell._config)):
-            self.close()                # 菜单里改了文字大小：卡片按新字号重搭
+            self.close()                # 配置里改了文字大小：卡片按新字号重搭
         if self._card is None or not shiboken6.isValid(self._card):
             card = SessionDetailCard(self._shell._config)
             card.jump_requested.connect(lambda: self._card_action(self.jump_key))
             card.folder_requested.connect(lambda: self._card_action(self.open_folder_key))
             card.copy_requested.connect(lambda: self._card_action(self.copy_resume_key))
             self._card = card
-        # 卡片是复用的：每次要用之前对一下配置里选的方案，菜单里改了下次打开就是新的
+        # 卡片是复用的：每次要用之前对一下配置里选的方案，改了下次打开就是新的
         self._card.apply_theme(_configured_theme_id(self._shell._config))
         return self._card
 

@@ -338,8 +338,7 @@ class _StubQSoundEffect:
 class _StickyErrorEffect:
     """复刻 QSoundEffect 的错误态粘滞：status()==Error 时 play() 是静默空操作。
 
-    实机取证见 .scratch/issue116-probe/probe_sound_status.py：对 status 停在
-    Error 的 QSoundEffect 反复 play()，status 恒为 Error、isPlaying() 恒为
+    实机：对 status 停在 Error 的 QSoundEffect 反复 play()，status 恒为 Error、isPlaying() 恒为
     False，既不抛异常也不打日志——调用方只能靠 status 识别，且只有重建对象
     才能恢复（真实表现就是"日志照打但没声"）。
 
@@ -522,7 +521,7 @@ def test_cache_path_falls_back_to_stat_key_when_unreadable(tmp_path, monkeypatch
 # ---------------------------------------------------------------------------
 # 碰撞音效每次发声的路径解析成本（C1）
 #
-# 实机取证（.scratch/windows-parity-20260926-a/fix-20260928-C1/bench-before.json）：
+# 实测：
 # `_sound_cache_dir()` 0.25ms（QStandardPaths + mkdir 每次发声都跑一次）、
 # `Path(__file__).resolve()` 0.22ms（音源根目录每次发声都重新 resolve）。
 # 两项都在 tick 里的碰撞事件链上（每秒最多 12.5 次）。

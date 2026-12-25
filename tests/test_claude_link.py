@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 from pet import claude_hooks, uninstall_cleanup
 from pet.agent_link import AgentLinkManager, ClaudeCodeMonitor
 from pet.config import Config
+from tests.link_host import LinkHost
 from pet.context_menus import shared as menu_shared
 
 _REAL_DEFAULT_TESTS = {"test_claude_code_links_are_on_by_default_but_an_explicit_choice_is_kept"}
@@ -72,8 +73,8 @@ def _monitor(tmp_path, key: str = "claude"):
     mon.events_file.touch()
     mon._tailer.read_new_lines()        # 首读：定位到末尾（之后的追加才算新事件）
     got = _Got()
-    mon.state_changed.connect(lambda k, s: got.append(("state", k, s)))
-    mon.activity.connect(lambda k, t: got.append(("tool", k, t)))
+    mon.state_event.connect(lambda ev: got.append(("state", ev.agent, ev.state)))
+    mon.activity_event.connect(lambda ev: got.append(("tool", ev.agent, ev.tool)))
     mon.session_done.connect(lambda k, p: got.append(("session_done", k, p)))
     mon.approval_requested.connect(lambda k, p: got.append(("approval_request", k, p)))
     mon.approval_resolved.connect(lambda k, p: got.append(("approval_resolved", k, p)))
@@ -251,10 +252,9 @@ def test_events_file_is_not_emptied_while_a_session_is_busy(tmp_path, monkeypatc
 
 # ---------------------------------------------------------------- 管理器：气泡
 
-class _Win:
+class _Win(LinkHost):
     cats = {"acts": ["写代码", "吃Token"]}
     idles = ["待机呼吸"]
-    _bubble_busy_until = 0.0
 
     def __init__(self) -> None:
         self.bubbles: list[str] = []
@@ -271,7 +271,7 @@ class _Win:
     def request_link_idle(self):
         self.idle_requests += 1
 
-    def show_bubble(self, text, duration_ms=3000):
+    def show_bubble(self, text, duration_ms=3000, **_kw):
         self.bubbles.append(text)
 
     def show_alert(self, text, **kwargs):
@@ -477,6 +477,44 @@ def test_disabling_the_wsl_link_removes_hooks_off_the_gui_thread(tmp_path, monke
     assert done.wait(20.0)
     assert seen["thread"] == "claude-wsl-hooks-uninstall"
     assert mgr.cfg.get("agent_link", {}).get("claude_wsl") is False
+
+
+def test_a_late_wsl_uninstall_cannot_strip_the_hooks_just_installed(tmp_path, monkeypatch):
+    """关了马上又开：卸载那条线程排在安装后面才轮到，不许把刚装好的卸掉；两件事也不许同时动同一个文件。"""
+    mgr, _win = _manager(tmp_path)
+    entered, release = threading.Event(), threading.Event()
+    log: list[str] = []
+
+    def _uninstall(cls, **_kw):
+        log.append("uninstall")
+        entered.set()
+        assert release.wait(20.0)
+        log.append("uninstalled")
+        return True
+
+    monkeypatch.setattr(ClaudeCodeMonitor, "uninstall_wsl_hooks", classmethod(_uninstall))
+    monkeypatch.setattr(ClaudeCodeMonitor, "install_wsl_hooks",
+                        classmethod(lambda cls, _file, **_kw: (log.append("install"), (True, ""))[1]))
+    mgr._uninstall_hooks("claude_wsl")
+    assert entered.wait(20.0)
+    mgr._uninstall_hooks("claude_wsl")                      # 又关了一次：这一条排在后面
+    assert mgr.install_hooks_consented("claude_wsl") == "pending"
+    release.set()
+    assert _pump_until(lambda: "install" in log and mgr._install_pending == {})
+    assert _pump_until(lambda: not any(t.name.startswith("claude-wsl-hooks") for t in threading.enumerate()))
+    assert log == ["uninstall", "uninstalled", "install"]
+
+
+def test_a_refresh_never_installs_wsl_hooks_nobody_agreed_to(tmp_path):
+    events_file = _wsl_events_file(tmp_path)
+    fake = _FakeWsl(json.dumps({"model": "x"}))
+    assert ClaudeCodeMonitor.refresh_wsl_hooks(events_file, runner=fake) == (True, "") and fake.writes == 0
+    (tmp_path / "old").mkdir()
+    ClaudeCodeMonitor.install_wsl_hooks(tmp_path / "old" / "claude_wsl.jsonl", runner=fake)
+    assert "/old/" in fake.content
+    assert ClaudeCodeMonitor.refresh_wsl_hooks(events_file, runner=fake) == (True, "")
+    assert "/old/" not in fake.content and "agent-events/claude_wsl.jsonl" in fake.content
+    assert ClaudeCodeMonitor.refresh_wsl_hooks(events_file, runner=_FakeWsl("{}", fail_read=True))[0] is False
 
 
 # ---------------------------------------------------------------- 菜单与卸载清理

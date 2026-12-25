@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """Phase 4.2b：活跃宠集合 + 无锁 slot 身份分配 + 每身份几何持久化。
 
-设计稿：.scratch/single-overlay-window/PHASE4_DESIGN.md（D5/D6/T5）。
-
 - **D5 活跃宠集合**：启动恢复依据 = 显式"活跃宠"清单（运行时状态文件
   ``overlay-active-pets.json``），**不是**"slot 配置存在"。旧多进程路径里
   "退出子肥鱼"只关进程、slot 配置保留；若按配置存在复活，退出的子肥鱼会在
@@ -10,8 +8,8 @@
 - **D6 无锁 slot 分配器**：进程内扫 ``config-slot-N.json`` + 活跃身份分配
   最小空闲 N，替代 ``spawn_in_process_window`` 的文件锁分配。由 D4 进程门保证单实例，不再需要 slot 锁做跨进程互斥。
 - **每身份几何持久化**：每只子肥鱼按各自 slot 身份把 rx/ry/facing/scale 合并
-  写回 ``config-slot-N.json``（命名冻结：``agent_link.other_instances_use_agent``
-  依赖 ``config-*.json`` glob，T5）。
+  写回 ``config-slot-N.json``（文件名不能改：``agent_link.other_instances_use_agent`` 按
+  ``config-slot-`` 前缀认出它不是另一份肥鱼）。
 
 纯逻辑零 Qt（便于单测）：磁盘访问只走 Path + json，写盘原子（tmp + replace，
 对齐 Config.save / slot_manager 既有惯例）。
@@ -319,7 +317,7 @@ def read_slot_collision_enabled(config_dir: Path | str, slot_id: int, *,
     """读 slot 身份配置里的 ``collision_enabled``（旧契约：每只肥鱼各自的 config）。
 
     旧实现（base-2786c15）：子宠进程按 ``--instance slot-N`` 起自己的 ``Config``
-    （``config.py:683-689``：该 slot 文件不存在 → 先按主配置落种；存在 → 一个键
+    （``config.py``：该 slot 文件不存在 → 先按主配置落种；存在 → 一个键
     都不碰），运行期读的也是**自己的** ``config-slot-N.json``。本函数把这条语义收敛成
     一个只读"读点"：
 

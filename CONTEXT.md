@@ -12,8 +12,9 @@ vary without changing this contract.
 _Avoid_: Pixel parity, identical native chrome
 
 **Settings System**:
-The Qt window for pet preferences. Settings of the AI features are edited on the config panorama instead (ADR 0014); each preference has exactly one place to edit it. Legacy
-settings may temporarily redirect into it but do not define a second contract.
+The Qt window for pet preferences. More and more
+groups are edited on the config panorama instead (ADR 0014); the window then
+keeps a row that opens the page. Each preference has exactly one place to edit it.
 _Avoid_: Modern settings, legacy settings
 
 **Menu Action Model**:
@@ -76,28 +77,11 @@ A stable sidebar destination organized by user intent. Every persistent setting
 has one owning domain; platform support changes availability, not ownership.
 _Avoid_: Module page, Windows settings page
 
-**Report Gate**:
-The single control for how much of one aggregated event class the pet reports.
-It is a pass probability in `0.00–1.00` (`0.00` silences the class, `1.00`
-reports every occurrence) and there is no boolean switch: the settings slider is
-the only fine-grained control, while the pet menu offers only the two endpoints.
-A gate governs the bubble step alone — detectors and the raw-record chain are
-never sampled — and it never covers the whole feature.
-_Avoid_: Notification toggle, report percentage, global mute
-
-**Gate Group**:
-The collapsible settings block that collects every report gate with the
-bubble-phrase rows of its own event class, so a gate sits next to what it
-controls. It is expanded by default and auto-expands when a search matches a row
-inside it.
-_Avoid_: Hidden advanced panel, per-feature switch list
-
 **Session-End Spawn Freeze**:
 The process-wide latch armed when the operating system announces that the
 session is ending (`WM_QUERYENDSESSION`/`WM_ENDSESSION`, or Qt's session
 signals as a fallback). While armed, no child ffmpeg process may be spawned and
 existing readers are stopped, because a process created inside a tearing-down
 Windows session fails DLL initialization (0xc0000142) and blocks shutdown.
-The freeze is one-way: a process that survives a cancelled shutdown stays
-frozen rather than resuming animation.
+When the shutdown is cancelled, the latch opens again and the animations resume.
 _Avoid_: Shutdown option, ffmpeg kill switch

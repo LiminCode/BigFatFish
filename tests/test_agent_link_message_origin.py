@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""联动气泡的来源标注：``_show_link_bubble`` / 提醒带 ``origin``（通道 + 最近一条记录的会话），
-旧桩 / 窄签名的窗不认 ``origin`` 也照样收到气泡。"""
+"""联动气泡的来源标注：``_show_link_bubble`` / 提醒带 ``origin``（通道 + 最近一条记录的会话）。"""
 from __future__ import annotations
 
 import os
@@ -11,42 +10,21 @@ from PySide6.QtWidgets import QApplication
 
 from pet.agent_link import AgentLinkManager
 from pet.config import Config
+from tests.link_host import LinkHost
 
 app = QApplication.instance() or QApplication([])
 
 
-class _WideWin:
-    """认 origin 的窗（OverlayShell 的签名）。"""
-
+class _WideWin(LinkHost):
     def __init__(self) -> None:
         self.bubbles: list[tuple[str, dict | None]] = []
         self.alerts: list[tuple[str, dict]] = []
-
-    def isVisible(self):  # noqa: N802
-        return True
 
     def show_bubble(self, text, duration_ms=3000, origin=None, **_kw):
         self.bubbles.append((text, origin))
 
     def show_alert(self, text, **kwargs):
         self.alerts.append((text, kwargs))
-
-
-class _NarrowWin:
-    """旧桩：show_bubble / show_alert 都不认 origin。"""
-
-    def __init__(self) -> None:
-        self.bubbles: list[str] = []
-        self.alerts: list[str] = []
-
-    def isVisible(self):  # noqa: N802
-        return True
-
-    def show_bubble(self, text, duration_ms=3000):
-        self.bubbles.append(text)
-
-    def show_alert(self, text, subtitle="", duration_ms=0, buttons=None, sticky=True, alert_id=""):
-        self.alerts.append(text)
 
 
 def _manager(tmp_path, win):
@@ -74,31 +52,13 @@ def test_link_bubble_carries_the_channel_and_the_session_of_the_latest_record(tm
         mgr.shutdown()
 
 
-def test_failure_alert_and_interaction_alert_carry_their_session(tmp_path):
+def test_an_approval_alert_carries_its_session(tmp_path):
     win = _WideWin()
     mgr = _manager(tmp_path, win)
     try:
-        mgr._on_execution_failed("claude", {"sessionId": "sess-9", "failureType": "tool_failed"})
-        assert len(win.alerts) == 1
-        text, kwargs = win.alerts[0]
-        assert "失败" in text and kwargs["origin"] == {"agent": "claude", "session_id": "sess-9", "name": "Claude Code"}
-        mgr._register_interaction("claude", kind="approval", text="有审批等你决定", rpc_id="r1", session_id="sess-7")
-        text, kwargs = win.alerts[-1]
-        assert text == "有审批等你决定" and kwargs["origin"]["session_id"] == "sess-7"
+        mgr._on_approval_request("claude", {"approvalId": "a1", "sessionId": "sess-7"})
+        (_text, kwargs), = win.alerts
+        assert kwargs["origin"] == {"agent": "claude", "session_id": "sess-7", "name": "Claude Code"}
         assert kwargs["alert_type"] == "approval" and kwargs["priority"] == 0
-    finally:
-        mgr.shutdown()
-
-
-def test_narrow_windows_still_get_the_bubble_and_the_alert(tmp_path):
-    win = _NarrowWin()
-    mgr = _manager(tmp_path, win)
-    try:
-        mgr._remember_dialogue_record("claude", {"event": "Stop", "sessionId": "sess-1"})
-        mgr._show_link_bubble("干完活啦", important=True, agent_key="claude")
-        mgr._on_execution_failed("claude", {"sessionId": "sess-9"})
-        mgr._register_interaction("claude", kind="question", text="有问题要你答", rpc_id="q1", session_id="sess-7")
-        assert win.bubbles == ["干完活啦"]
-        assert len(win.alerts) == 2 and win.alerts[-1] == "有问题要你答"
     finally:
         mgr.shutdown()

@@ -83,11 +83,9 @@ def test_all_advertised_fields_reach_presentation_layer():
 
     # variables/upstream 结构 sanity：cordis 等死字段不得回流
     assert set(VARIABLES) == {
-        "name", "command", "label", "body", "count", "reasons",
-        "tool", "toolName", "argsKey", "callId", "step",
+        "name", "command", "label", "reasons",
+        "tool", "argsKey", "callId", "step",
         "sessionName", "projectName",
-        "errorCode", "errorMessage",
-        "retries", "retryExhausted", "failureType",
     }
     assert "cordis" not in data["upstream"]["fields"]
     assert set(PARAMETERS) == set(entries) == set(phrase_keys())
@@ -144,7 +142,6 @@ def test_all_advertised_fields_reach_presentation_layer():
         assert set(CONDITIONAL_PARAMETERS.get(key, ())), (
             key + " 使用了 **conditional 展开，但 CONDITIONAL_PARAMETERS 未声明")
 
-    # 审批/提问：与调用点一致
+    # 审批：与调用点一致
     assert "approval.command" not in entries, "命令明文审批文案已随脱敏减法移除"
-    assert set(entries["approval.tool"]["parameters"]) >= {"name", "label", "toolName"}
-    assert set(entries["question.one"]["parameters"]) >= {"name", "body", "sessionName"}
+    assert set(entries["approval.generic"]["parameters"]) == {"name", "sessionName", "projectName", "label"}

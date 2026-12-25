@@ -242,7 +242,7 @@ FEATURES: tuple[Feature, ...] = (
     # 会话提示音：开始干活 / 等批准 / 停下来 / 出错各一声。不调模型，吃的是联动事件，所以和会话小鱼一样走 link 这条路
     Feature("link_sounds", "link", "bell", "agent_link.sound_*", _link("sound_enabled", False), settings_group="link_sounds",
             note="link_sounds", inside="settings"),
-    # 人设与我搬到了配置全景（2026-12-23）；模型服务和对话窗口的外观还在设置窗口，说明里写着。能不能查知识库 / GitHub 那两行由
+    # 人设与我。能不能查知识库 / GitHub 那两行由
     # sources 写：开着但用不了（没有克隆、没存 Token）要看探针读来的事实
     Feature("chat", "personal", "chat", "chat", _chat, follows_provider=True, note="chat",
             writes=(("gh_personal", "github", _chat_uses_github),)),

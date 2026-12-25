@@ -10,7 +10,7 @@
 
     <配置目录>/self_talk_voice/<md5(文本 utf-8)[:16]>.wav
 
-产出侧脚本是 ``F:\\dsh\\tts\\build_self_talk_voice.py``；两侧算法必须一致。
+文件也可以由外部脚本产出，按这个名字放进去就会被用上。
 
 **名单**：全局自言自语（``self_talk_texts``）＋各角色**点击动画绑定**台词
 （``character_profiles.<角色>.click_talk_bindings.<动画id>``），按文本去重。

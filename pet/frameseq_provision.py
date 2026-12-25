@@ -22,8 +22,7 @@ WebP 帧序列。全部 clip 统一一档：**无损** + 白底反解 v6（``ENC
 unlink 而不是一整趟编码。成本对比见 PR 报告的性能分析。
 
 转换结束（含部分成功）由 MovieLibrary 在 GUI 线程 rescan，此后新请求的 clip
-自动走 FrameSeqClip（已创建的 clip 不动）。依据与实测数字见
-.scratch/frame-seq-feasibility/FEASIBILITY.md。
+自动走 FrameSeqClip（已创建的 clip 不动）。机制见 docs/upstream.md「帧序列档位」。
 
 硬约束（实现即契约）：
 

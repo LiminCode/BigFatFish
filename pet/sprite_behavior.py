@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """行为状态机（单合成窗架构 Phase 1b）：游荡/走路/待机/转向/点击反应。
 
-架构背景见 .scratch/single-overlay-window/spec.md。本控制器由
+本控制器由
 ``TickDriver.tick_sim`` 每 tick 第一个调用（位置积分仍由 sprite.advance 统一完成）。
 
 只在 sprite.interaction_state == "normal" 时驱动掷骰链（写 velocity/facing/

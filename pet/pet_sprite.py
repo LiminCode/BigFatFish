@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 """宠物 sprite（单合成窗架构 Phase 1a）：overlay 窗口内的可绘制/可命中单元。
 
-架构背景见 .scratch/single-overlay-window/spec.md：宠物不再是顶层窗口，
+宠物不再是顶层窗口，
 而是 overlay 内按 z-order 合成的 sprite；移动 = 改 pos + 上报脏矩形，
 不再经过 WM/DWM 的窗口移动路径。
 
 镜像与帧缓存（facing=='right' 且 clip 不在
 library.no_mirror 时镜像；帧签名不变则复用已缩放的 QPixmap）。
 
-Phase 4.1a 硬化（PHASE4_DESIGN.md D2/D3）：
+渲染与 clip 的两条约定：
 - D2 DPR 归一化：pos/rect/命中全部留在 overlay 局部逻辑坐标系；
   只有渲染像素随 DPR——pixmap 按 CANVAS*scale*dpr 物理像素生成并
   setDevicePixelRatio(dpr)。
@@ -32,7 +32,7 @@ from .library import MovieLibrary, clip_current_image
 from .window_effects import (begin_rotation, end_rotation, rotated_region_bounds,
                              unrotate_point)
 
-# 交互状态（跨模块协调协议，见 .scratch/single-overlay-window/spec.md）：
+# 交互状态（跨模块协调协议）：
 # "normal" = 行为状态机驱动（游荡/待机/转向）；"drag" = 被用户拖拽；
 # "thrown" = 抛掷物理接管。行为控制器只在 "normal" 下写 velocity；
 # 碰撞世界只在双方非 "drag" 时结算；物理控制器只在 "thrown" 下积分。
@@ -155,7 +155,7 @@ class PetSprite(QObject):
         # 暂时整只退出碰撞世界（护驾飞行段，见 sprite_rally）：不撞鱼、不撞岛，
         # 也不被撞；与 collision_enabled（用户的宠-宠碰撞开关）无关。
         self.collision_suspended = False
-        # 逐只显隐（M14 / PHASE4_DESIGN 4.1b）：False = 不绘制、不命中、不进
+        # 逐只显隐：False = 不绘制、不命中、不进
         # 位置 fanout（隐藏是"整只退出合成与交互面"，不是"变透明"）。默认 True。
         self._visible = True
         # 播放节拍暂停有两个互不相干的来源，任一为真就停：
@@ -766,8 +766,8 @@ class PetSprite(QObject):
 
         先
         ``jumpToFrame(0)`` 再 ``start()``——WebMClip 的软停续圈前提
-        ``_soft_parked`` 只在 ``stop()`` 里置位（webm_clip.py:1594-1627），
-        而 ``jumpToFrame`` 内部会走 ``stop()``（webm_clip.py:1756-1757）；
+        ``_soft_parked`` 只在 ``stop()`` 里置位（webm_clip.py），
+        而 ``jumpToFrame`` 内部会走 ``stop()``（webm_clip.py）；
         只调 ``start()`` 会落 fresh start：换代、退役 reader、每圈新起一个
         ffmpeg。
         帧序列 clip 的 ``jumpToFrame(0)`` 是同步取首帧，同样有益。
@@ -831,7 +831,7 @@ class PetSprite(QObject):
         """把当前 clip 播放速率复位回用户速率（落地 / 飞行被打断的唯一出口）。
 
         必须复位：``duration()`` 会除以 clip.playback_speed
-        （webm_clip.py:1387-1390），留着飞行期的加速倍率会让下一次
+        （webm_clip.py），留着飞行期的加速倍率会让下一次
         ``_plan_move`` 按加速后的时长量化位移（步态与墙钟失配）。
         """
         clip = self._clip
@@ -1308,7 +1308,7 @@ class PetSprite(QObject):
     def collision_id(self) -> str:
         """碰撞世界成员稳定身份：进程内唯一、生命周期内稳定、**永不复用**。
 
-        起因（REVIEW_VERDICT §4 GLM C4 / Q6）：碰撞世界此前用 ``id(sprite)``
+        起因：碰撞世界此前用 ``id(sprite)``
         当 runtime_id，对象销毁后 CPython 复用地址 → 新 sprite 拿到老 id，
         世界侧 ``_prev_circles`` / 去抖表把新成员当成老成员，产生"幽灵扫掠"
         （对早已不存在的圆链做扫掠碰撞）。``SpriteCollisionWorld._member_id``

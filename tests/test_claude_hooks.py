@@ -227,8 +227,12 @@ def test_tool_events_do_not_touch_the_transcript(tmp_path):
 
 # ---------------------------------------------------------------- settings.json 合并
 
-def _entries(marker: str = "new") -> dict:
-    return {name: ch.hook_entry(f"{marker}-{name}", shell="bash") for name in ch.HOOK_EVENTS}
+def _command(event: str) -> str:
+    return ch.sh_hook_command("C:/data/claude_event_hook.sh", "C:/data/claude.jsonl", "claude", event)
+
+
+def _entries() -> dict:
+    return {name: ch.hook_entry(_command(name), shell="bash") for name in ch.HOOK_EVENTS}
 
 
 def test_hook_entry_shape():
@@ -247,14 +251,15 @@ def test_merge_is_idempotent_and_keeps_user_hooks():
 
     pre = data["hooks"]["PreToolUse"]
     assert pre[0] == user
-    assert [g for g in pre if g.get(ch.HOOK_FLAG)] == [ch.hook_entry("new-PreToolUse", shell="bash")]
+    assert [g for g in pre if g.get(ch.HOOK_FLAG)] == [_entries()["PreToolUse"]]
     assert len(data["hooks"]["Stop"]) == 1, "非列表的脏值按空处理"
     assert data["other"] == 1
 
 
 def test_merge_removes_our_entries_from_events_we_no_longer_use():
     """旧版本注入过、新版本不再用的事件：升级后不留指向旧脚本的孤儿条目。"""
-    stale = {"matcher": "", "hooks": [{"type": "command", "command": "old"}], ch.HOOK_FLAG: True}
+    stale = {"matcher": "", "hooks": [{"type": "command", "command": _command("SubagentStop")}],
+             ch.HOOK_FLAG: True}
     legacy = {"matcher": "", "hooks": [{"type": "command",
                                         "command": 'powershell -File "x\\claude_event_hook.ps1" Stop'}]}
     data = {"hooks": {"SubagentStop": [stale], "Stop": [legacy]}}
@@ -262,7 +267,7 @@ def test_merge_removes_our_entries_from_events_we_no_longer_use():
     ch.merge_hooks(data, _entries())
 
     assert "SubagentStop" not in data["hooks"]
-    assert data["hooks"]["Stop"] == [ch.hook_entry("new-Stop", shell="bash")]
+    assert data["hooks"]["Stop"] == [_entries()["Stop"]]
 
 
 def test_strip_removes_only_ours_and_drops_emptied_events():
@@ -273,6 +278,30 @@ def test_strip_removes_only_ours_and_drops_emptied_events():
     ch.strip_hooks(data)
 
     assert data["hooks"] == {"Stop": [user]}
+
+
+def test_a_user_command_inside_our_group_survives_reinstall_and_uninstall():
+    """用户（或别的工具）把自己的命令加进我们那个 matcher 组：重装、卸载都只拿走我们的那一条。"""
+    mine = {"type": "command", "command": "my-own-notify.sh"}
+    data = ch.merge_hooks({}, _entries())
+    data["hooks"]["Stop"][0]["hooks"].append(mine)
+
+    ch.merge_hooks(data, _entries())
+    commands = [hook["command"] for group in data["hooks"]["Stop"] for hook in group["hooks"]]
+    assert commands == ["my-own-notify.sh", _command("Stop")], "重装后两条都在，我们的不重复"
+
+    ch.strip_hooks(data)
+    assert data["hooks"] == {"Stop": [{"matcher": "", "hooks": [mine]}]}, "剩下的组不再带我们的标记"
+
+
+def test_a_marked_group_holding_only_foreign_commands_is_not_ours():
+    """用户把我们那个组里的命令换成了自己的：标记还在，但里面没有我们的命令，不能删。"""
+    mine = {"type": "command", "command": "my-own-notify.sh"}
+    data = {"hooks": {"Stop": [{"matcher": "", "hooks": [mine], ch.HOOK_FLAG: True}]}}
+
+    assert "Stop" in ch.missing_hook_events(data)
+    ch.strip_hooks(data)
+    assert data["hooks"] == {"Stop": [{"matcher": "", "hooks": [mine]}]}
 
 
 def test_missing_hook_events_lists_what_lost_our_entry_in_install_order():
@@ -323,14 +352,58 @@ def test_wsl_store_reports_missing_file_as_empty_and_failure_as_none():
     assert ch.WslSettingsStore(_FakeWsl(fail=True)).read() is None, "读失败必须能与「文件不存在」区分"
 
 
-def test_wsl_store_write_pipes_text_and_keeps_file_mode():
-    fake = _FakeWsl('{"a": 1}')
-    assert ch.WslSettingsStore(fake).write('{"b": 2}') is True
-    args, text = fake.calls[-1]
-    assert text == '{"b": 2}'
-    script = args[-1]
-    assert "mv -f" in script and "stat -c %a" in script, "原子替换且照抄原权限"
+def _distro(home: Path, *, cut_input: int | None = None):
+    """拿本机的 sh 当发行版：``~`` 指到临时目录，真跑那几段脚本。``cut_input``：只送得到这么多字节。"""
+    shell = _shell()
+    if shell is None:
+        pytest.skip("本机没有可用的 sh / Git Bash")
+    env = {**os.environ, "HOME": home.as_posix()}
+
+    def run(args, *, input_text=None, timeout=60.0):
+        data = None if input_text is None else input_text.encode("utf-8")[:cut_input]
+        proc = subprocess.run([shell, *args[2:]], input=data, capture_output=True, timeout=timeout, env=env)
+        return proc.returncode, proc.stdout.decode("utf-8", "replace")
+
+    return run
+
+
+def test_wsl_store_replaces_the_settings_it_read(tmp_path):
+    settings = tmp_path / ".claude" / "settings.json"
+    store = ch.WslSettingsStore(_distro(tmp_path))
+    assert store.read() == ""
+    assert store.write('{"名字": 1}') is True, "还没有这个文件：建一个"
+    assert settings.read_text(encoding="utf-8") == '{"名字": 1}' == store.read()
+    assert store.write('{"b": 2}') is True and store.read() == '{"b": 2}'
+    assert [p.name for p in settings.parent.iterdir()] == ["settings.json"], "临时文件不留下"
+    assert "stat -c %a" in store._WRITE, "照抄原文件的权限（里面可能有密钥）"
     assert ch.WslSettingsStore(_FakeWsl(fail=True)).write("{}") is False
+
+
+def test_wsl_store_does_not_overwrite_a_change_made_after_it_read(tmp_path):
+    """读和写是两次 wsl.exe，隔着几秒：这中间 Claude Code 或用户存过一次，就不能拿旧内容盖回去。"""
+    settings = tmp_path / ".claude" / "settings.json"
+    store = ch.WslSettingsStore(_distro(tmp_path))
+    store.read()
+    settings.parent.mkdir()
+    settings.write_text('{"new": 1}', encoding="utf-8")
+    assert store.write('{"ours": 1}') is False, "读的时候还没有这个文件"
+    store.read()
+    settings.write_text('{"new": 2}', encoding="utf-8")
+    assert store.write('{"ours": 1}') is False
+    assert settings.read_text(encoding="utf-8") == '{"new": 2}'
+    store.read()
+    assert store.write('{"ours": 1}') is True
+
+
+def test_wsl_store_never_installs_a_cut_or_undecodable_file(tmp_path):
+    settings = tmp_path / ".claude" / "settings.json"
+    settings.parent.mkdir()
+    settings.write_text('{"a": 1}', encoding="utf-8")
+    cut = ch.WslSettingsStore(_distro(tmp_path, cut_input=5))
+    cut.read()
+    assert cut.write('{"ours": 1}') is False and settings.read_text(encoding="utf-8") == '{"a": 1}'
+    settings.write_bytes(b'{"a": "\xff"}')
+    assert ch.WslSettingsStore(_distro(tmp_path)).read() is None, "不是 UTF-8 的字节写回去会变样：当读不了"
 
 
 def test_to_wsl_path_uses_wslpath_and_rejects_failures():
@@ -471,6 +544,21 @@ def test_idle_prompt_releases_an_interrupted_session():
     _feed(tracker, _ev("UserPromptSubmit"), _ev("PreToolUse"))
     assert tracker.feed(_ev("Notification", ntype="idle_prompt")) == [("state", "attention")]
     assert tracker.any_busy() is False
+
+
+@pytest.mark.parametrize("before, extra", [
+    ([_ev("UserPromptSubmit"), _ev("PreToolUse")], [("state", "attention")]),
+    ([], []),                      # 肥鱼启动时它就停在确认上：没记过它在忙
+])
+def test_idle_prompt_after_esc_on_an_approval_closes_the_approval(before, extra):
+    """在权限确认上按 Esc 没有事件；「等输入满 60 秒」来了说明早就不在等批准了：提示要收掉。"""
+    tracker = ClaudeSessionTracker()
+    out = _feed(tracker, *before, _ev("Notification", ntype="permission_prompt"))
+    kind, approval = out[-1]
+    assert kind == "approval_request"
+    tracker.take_session_updates()
+    assert tracker.feed(_ev("Notification", ntype="idle_prompt")) == [("approval_resolved", approval), *extra]
+    assert [u["phase"] for u in tracker.take_session_updates()] == ["resting"]
 
 
 def test_records_without_session_id_behave_as_one_session():
@@ -704,6 +792,22 @@ def test_tracker_notes_registry_facts_for_sessions_already_present():
     assert not tracker.note_registry("nobody", host_session="x"), "没出场的不记"
     updates = tracker.take_session_updates()
     assert len(updates) == 1 and updates[0]["host_session"] == "local_abc123def456"
+
+
+def test_an_adopted_session_follows_the_run_list_until_a_hook_event_arrives():
+    """联动开着、hooks 没装（新装的常态）：一条事件都不会来，阶段只能跟着清单走。来过事件的归事件管，清单慢半拍不许倒着改。"""
+    tracker = ClaudeSessionTracker()
+    assert tracker.adopt("S1", phase="working", project="Pet")
+    tracker.take_session_updates()
+    assert tracker.note_registry("S1", phase="resting")
+    (update,) = tracker.take_session_updates()
+    assert update["phase"] == "resting" and update["adopted"] == "1", "还是清单在喂，通道没报过"
+    assert not tracker.note_registry("S1", phase="resting") and not tracker.note_registry("S1", phase="unheard-of")
+
+    tracker.feed({"event": "UserPromptSubmit", "sessionId": "S1"})
+    tracker.take_session_updates()
+    assert not tracker.note_registry("S1", phase="resting")
+    assert tracker.take_session_updates() == []
 
 
 def test_tracker_counts_a_registry_session_that_vanished_from_the_registry():

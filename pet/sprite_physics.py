@@ -2,8 +2,7 @@
 """抛掷物理控制器（单合成窗架构 Phase 1b）："thrown" sprite 的子步积分。
 
 直接复用 pet/physics.py 的纯函数（throw_step / is_at_rest /
-soft_clamp_speed，见 .scratch/single-overlay-window/spec.md「直接复用」
-表）：
+soft_clamp_speed）：
 ≤8ms 子步积分 + 四边反弹 + 地面摩擦，落地静止（is_at_rest）后停住并把
 interaction_state 切回 "normal"（行为控制器随后接管）。
 
@@ -116,7 +115,7 @@ class ThrowPhysicsController:
             # 归零后原地不动），交还行为控制器
             sprite.set_velocity(QPointF(0, 0))
             # F4：速率必须先复位——duration() 除以 playback_speed
-            # （webm_clip.py:1387-1390），留着飞行倍率会让落地后的第一次
+            # （webm_clip.py），留着飞行倍率会让落地后的第一次
             # _plan_move 按加速后的时长量化位移（步态与墙钟失配）
             self._reset_flight_speed(sprite)
             sprite.interaction_state = INTERACTION_NORMAL

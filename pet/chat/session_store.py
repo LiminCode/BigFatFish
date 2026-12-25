@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """聊天会话持久化：读穿 pending 的异步写盘（B8 进程内版）。
 
-设计要点（复审档案 _plan/REVIEW_B8*.md 的全部教训）：
+设计要点：
 - 写盘（json 落盘 + fsync + atomic replace）在串行后台 worker 线程执行，
   GUI 线程只负责把 session 序列化成字节快照并提交——worker 绝不触碰可变 session 对象；
 - 同一路径的连续写合并（流式 delta 只落最终快照）；

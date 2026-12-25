@@ -44,11 +44,6 @@
     "{name} is waiting for you to confirm {label} in session {sessionName}.",
     "Please confirm whether {name} in session {sessionName} may continue."
   ],
-  "approval.tool": [
-    "In session {sessionName}, {name} asks to use the tool {toolName}.",
-    "Please confirm whether {name} in session {sessionName} may run {label}.",
-    "{name} is waiting in session {sessionName} for approval to use {toolName}."
-  ],
   "bridge.uninstall.failed": [
     "The bridge for {name} was not fully removed.",
     "Leftovers of the {name} bridge remain; please check.",
@@ -63,36 +58,6 @@
     "{name} finished this round.",
     "{name} is done; the result is ready to look at.",
     "{name} completed the current task."
-  ],
-  "failure.generic": [
-    "In session {sessionName}, this round of {name} failed; failure type: {failureType}.",
-    "{name} failed in session {sessionName}; error code {errorCode}: {errorMessage}",
-    "{name} in session {sessionName} retried {retries} times; retries exhausted: {retryExhausted}."
-  ],
-  "failure.retry": [
-    "In session {sessionName}, {name} still failed after several retries.",
-    "{name} in session {sessionName} retried {retries} times; error code {errorCode}.",
-    "{name} in session {sessionName} still fails after retrying: {errorMessage}; failure type: {failureType}."
-  ],
-  "failure.tool": [
-    "In session {sessionName}, a tool run by {name} failed.",
-    "{name} hit an error calling a tool in session {sessionName}: {errorMessage}",
-    "A tool run by {name} in session {sessionName} failed; failure type: {failureType}, error code {errorCode}."
-  ],
-  "question.empty": [
-    "In session {sessionName}, {name} is waiting for your choice.",
-    "{name} has a {label} in session {sessionName} that needs your confirmation.",
-    "{name} in session {sessionName} is waiting for you to pick an option."
-  ],
-  "question.many": [
-    "In session {sessionName}, {name} has {count} questions waiting for answers.",
-    "{name} has {count} questions for you to confirm in session {sessionName}.",
-    "{name} in session {sessionName} is waiting for you to handle these {count} questions."
-  ],
-  "question.one": [
-    "In session {sessionName}, {name} asks: {body}",
-    "{name} has a question for you to decide in session {sessionName}: {body}",
-    "Please answer the question from {name} in session {sessionName}: {body}"
   ],
   "start": [
     "{name} has started the task.",

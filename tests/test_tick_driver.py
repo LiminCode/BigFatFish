@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """M-2 统一 tick 驱动器回归（QT_QPA_PLATFORM=offscreen 可跑）。
 
-覆盖（REVIEW_VERDICT.md M-2 / 设计稿 PHASE4_DESIGN.md T2）：
+覆盖：
 - tick_sim 顺序协议（行为→碰撞→物理）与**成员快照完整性**：仿真成员聚合自
   全部已挂载 overlay（多 overlay 预留；单 overlay 时等价于该 overlay.sprites）；
 - advance+paint 段：驱动器逐个 overlay 调 ``tick_advance``，advance/脏矩形/

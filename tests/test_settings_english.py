@@ -178,7 +178,7 @@ def test_static_tables_follow_the_language():
     i18n.set_language("en")
     assert dlg.dialogue_label("done.success") == "Task done"
     assert dlg.dialogue_label("not.a.key") == "not.a.key"
-    assert dlg.dialogue_param("errorCode").startswith("error code")
+    assert dlg.dialogue_param("projectName").startswith("project")
     assert domain_label("自动化与联动") == "Automation" and domain_label("whatever") == "whatever"
     assert i18n.maybe_t(IMAGE_NAME_FILTER).startswith("Image files (")
     assert i18n.maybe_t(AUDIO_NAME_FILTER).startswith("Audio files (")

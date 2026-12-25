@@ -351,7 +351,7 @@ class FrameSeqClip(QObject):
 
         pinned clip 也清（2026-09-27 真机 A/B 撤回 O1 的 pinned 保留）：保留
         每 pinned clip 1 帧在三宠下实测多占私有内存 ~17.5MB（7 段 × 3 库 ×
-        0.88MB，`.scratch/windows-parity-20260926-a/opt-ab-20260927-b/`），换来的
+        0.88MB），换来的
         只是一次 ~1.2ms 的帧 0 解码——与 WebMClip 不同，帧序列冷解码本来就快，
         不值得常驻。惰性 pixmap 同样丢掉（下个消费者按需重建）。
         """

@@ -195,8 +195,7 @@ def read_pcm16(path: str | Path) -> WavClip | None:
 
     解析结果按 (绝对化路径, mtime_ns, size) 缓存：密集碰撞（实机 5 次/秒）每次都
     重读重解析同一个音源，实测 45.7KB 的碰撞音读盘+解析 0.11~0.22ms/次，是
-    GUI 线程的纯税（``.scratch/windows-parity-20260926-a/fix-20260928-C1/
-    bench-before.json``）。读不出来的结果不进缓存：转码/写入中途的失败必须下次
+    GUI 线程的纯税。读不出来的结果不进缓存：转码/写入中途的失败必须下次
     还能重试。
     """
     key = _parse_cache_key(path)

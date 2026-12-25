@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """单合成窗 overlay：一个全屏透明窗口承载全部宠物 sprite。
 
-架构背景见 .scratch/single-overlay-window/spec.md：「每宠一个顶层窗口」在
+「每宠一个顶层窗口」在
 Windows 合成器上是结构性税负（move() 1.5-4.3ms/次 + DWM 多窗竞争）；单
 overlay 内合成后，宠物移动 = 改 sprite 坐标 + update(脏矩形)，完全不经过
 WM/DWM 的窗口移动路径。Phase 0 实测（同目录 probe_report）该路线 GO。

@@ -28,12 +28,6 @@ THEME_IDS = list(themes.CARD_THEMES)
 
 # ---------------------------------------------------------------- 方案本身
 
-def test_the_old_borrowed_colours_were_unreadable_with_the_breath_bubble_style():
-    """现场：按钮底 = 气泡边框色，按钮字 = 气泡正文色。"""
-    bubble = BUBBLE_STYLE_PRESETS["breath_bubble"]
-    assert themes.contrast_ratio(bubble["foreground"], bubble["border"]) < 1.5
-
-
 def test_there_are_a_handful_of_named_themes_and_one_is_the_default():
     assert 3 <= len(THEME_IDS) <= 5
     assert themes.DEFAULT_CARD_THEME in themes.CARD_THEMES
@@ -45,7 +39,6 @@ def test_every_theme_is_readable(theme_id):
     assert contrast(t["text"], t["background"]) >= 7, "正文"
     assert contrast(t["muted"], t["background"]) >= 4.5, "次要文字"
     assert contrast(t["button_text"], t["button"]) >= 7, "按钮上的字"
-    assert contrast(t["hover_text"], t["hover"]) >= 7, "鼠标悬停时按钮上的字"
     assert contrast(t["button_border"], t["background"]) >= 2, "按钮的描边：让按钮从卡片底上分出来"
     assert contrast(t["button"], t["background"]) >= 1.15, "按钮底不能和卡片底是同一个颜色"
     assert contrast(t["border"], t["background"]) >= 2, "卡片的边"

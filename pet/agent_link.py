@@ -12,7 +12,7 @@
    - error -> 气泡提示 ("好像遇到报错了…")
    - sleeping -> 待机
    - idle -> 待机
-5. 低功耗：功能默认全关，每个 Agent 独立开关；隐藏时全线 pause()，显示时 resume()；
+5. 每个 Agent 独立开关；肥鱼隐藏时监视器照常跑，气泡改道灵动岛（见 ``_show_link_bubble``）；
 6. 写入外部配置/hooks 前必须弹窗征得用户明确同意。
 """
 
@@ -300,16 +300,11 @@ class AgentEvent:
 class BaseAgentMonitor(QObject):
     """Agent 监视器抽象基类。"""
 
-    state_changed = Signal(str, str)  # (agent_key, state)
-    activity = Signal(str, str)       # (agent_key, 工具名) —— 过程汇报用，仅事件带工具名时发
-    # Worker 事件载荷：保留上面的旧信号作为测试/外部兼容 API，管理器使用
-    # 带代次的事件信号做接收端校验。
+    # 载荷都是 AgentEvent：带启动代次，管理器据此丢掉停掉之后才送到的旧事件。
     state_event = Signal(object)
-    activity_event = Signal(object)
-    approval_requested = Signal(str, object)  # (agent_key, payload) —— 审批请求（纯提示气泡）
-    approval_resolved = Signal(str, object)   # (agent_key, payload) —— 审批已结束，气泡应消失
-    question_requested = Signal(str, object)  # (agent_key, payload) —— ask_user_question 阻塞交互
-    question_resolved = Signal(str, object)   # (agent_key, payload) —— 问题已解决，气泡应消失
+    activity_event = Signal(object)           # 过程汇报用，仅事件带工具名时发
+    approval_requested = Signal(str, object)  # (agent_key, {"approvalId"}) —— 在等用户批准（纯提示气泡）
+    approval_resolved = Signal(str, object)   # (agent_key, {"approvalId"}) —— 答复了，气泡应消失
     # 多会话 Agent 的一个会话收工、但同 Agent 还有别的会话在忙：(agent_key, payload)。
     # 只该弹一条提示——Agent 级状态仍是忙，不进状态机（见 ClaudeSessionTracker）。
     session_done = Signal(str, object)
@@ -318,9 +313,6 @@ class BaseAgentMonitor(QObject):
     session_update = Signal(str, object)
     # 原始记录转发（供台词模板取字段）：(agent_key, record)
     raw_record = Signal(str, object)
-    # Unified protocol output; legacy signals below remain the compatibility API.
-    # 硬失败（execution/failed）：Agent 已决定本轮不再继续，不经行为分析直接提醒
-    execution_failed = Signal(str, object)   # (agent_key, payload)
 
     def __init__(self, agent_key: str, config_dir: Path, parent=None) -> None:
         super().__init__(parent)
@@ -330,16 +322,12 @@ class BaseAgentMonitor(QObject):
         self.events_dir = self.config_dir / "agent-events"
         self.events_file = self.events_dir / f"{agent_key}.jsonl"
         self._running = False
-        self._paused = False
         self._tailer = ByteOffsetTailer(self.events_file)
         self._worker: threading.Thread | None = None
         self._worker_stop = threading.Event()
         self._gen = 0
         self._emit_gen = 0
         self._mkdir_on_start = True
-        self._outbox: list[tuple] = []
-        self._outbox_lock = threading.Lock()
-        self._OUTBOX_CAP = 500
         # QObject 的 destroyed 槽在 PySide6 下不可靠地调用 bound method；
         # 连接无 receiver 的 callable，避免窗口销毁后遗留 daemon worker。
         self._destroyed_conn = self.destroyed.connect(
@@ -349,11 +337,20 @@ class BaseAgentMonitor(QObject):
         self._destroy_guard_lock = threading.Lock()
 
     def is_running(self) -> bool:
-        return self._running and not self._paused
+        return self._running
+
+    def _old_worker_gone(self) -> bool:
+        """上一个 worker 退干净了没有。已经叫停的等它一小会：平时几毫秒就退，只有卡在读 WSL 时才久。"""
+        worker = self._worker
+        if worker is not None and self._worker_stop.is_set():
+            worker.join(self._RESTART_JOIN_S)
+        if worker is None or not worker.is_alive():
+            return True
+        log.warning("Agent 监视器 [%s] 旧 worker 未退出，拒绝重启", self.agent_key)
+        return False
 
     def start(self) -> bool:
-        if self._worker is not None and self._worker.is_alive():
-            log.warning("Agent 监视器 [%s] 旧 worker 未退出，拒绝重启", self.agent_key)
+        if not self._old_worker_gone():
             return False
         if self._destroyed_conn is None:
             self._destroyed_conn = self.destroyed.connect(
@@ -366,7 +363,6 @@ class BaseAgentMonitor(QObject):
         self._gen += 1
         self._emit_gen = self._gen
         self._running = True
-        self._paused = False
         if self._mkdir_on_start:
             self.events_dir.mkdir(parents=True, exist_ok=True)
         self._tailer.reset()
@@ -383,9 +379,6 @@ class BaseAgentMonitor(QObject):
         """作废当前代次并发出停止信号，不阻塞 GUI。"""
         self._emit_gen = -1
         self._running = False
-        self._paused = False
-        with self._outbox_lock:
-            self._outbox.clear()
         self._worker_stop.set()
 
     def finish_stop(self, deadline: float | None = None) -> None:
@@ -397,17 +390,18 @@ class BaseAgentMonitor(QObject):
             worker.join(timeout=remaining)
             if worker.is_alive():
                 log.warning("Agent 监视器 [%s] worker 退出超时", self.agent_key)
-        conn = getattr(self, "_destroyed_conn", None)
-        if conn is not None:
+        if self._destroyed_conn is not None:
             try:
-                self.destroyed.disconnect(conn)
+                self.destroyed.disconnect(self._destroyed_conn)
             except RuntimeError:
                 pass
             self._destroyed_conn = None
 
-    def stop(self) -> None:
+    def stop(self, *, wait: bool = True) -> None:
+        """``wait=False``：只叫停、不等线程退（界面上关一个开关）；它读完手头那一次自己退，读到的不再送出。"""
         self.begin_stop()
-        self.finish_stop()
+        if wait:
+            self.finish_stop()
         log.info("Agent 监视器 [%s] 已停止", self.agent_key)
 
     @classmethod
@@ -418,19 +412,6 @@ class BaseAgentMonitor(QObject):
                 monitor.stop()
             except Exception:
                 log.debug("测试收口 Agent monitor 失败", exc_info=True)
-
-    def pause(self) -> None:
-        if self._running:
-            self._paused = True
-
-    def resume(self) -> None:
-        if self._running and self._paused:
-            self._paused = False
-            with self._outbox_lock:
-                pending = list(self._outbox)
-                self._outbox.clear()
-            for signal, args in pending:
-                signal.emit(*args)
 
     @staticmethod
     def _destroyed_guard(mon: "BaseAgentMonitor") -> None:
@@ -444,12 +425,10 @@ class BaseAgentMonitor(QObject):
             # "Failed to disconnect" 告警，并在解释器退出时的 GC 场景下诱发原生
             # 访问违规（Windows 0xC0000005）。连接由 Qt 在对象析构时自动清理；
             # 这里只需作废引用以断开 Python 引用环（lambda 捕获 self）。
-            if getattr(mon, "_destroyed_conn", None) is not None:
-                mon._destroyed_conn = None
+            mon._destroyed_conn = None
             mon._worker_stop.set()
             mon._emit_gen = -1
             mon._running = False
-            mon._paused = False
             worker = mon._worker
             if worker is not None and worker.is_alive():
                 threading.Thread(
@@ -467,66 +446,19 @@ class BaseAgentMonitor(QObject):
             log.warning("Agent 监视器 [%s] 销毁兜底 worker 退出超时", agent_key)
 
     def _emit_state(self, state: str, gen: int) -> None:
-        event = AgentEvent(self.agent_key, "state", gen=gen, state=state)
-        self._emit_pair(
-            self.state_changed, (self.agent_key, state),
-            self.state_event, (event,), state=state,
-        )
+        self.state_event.emit(AgentEvent(self.agent_key, "state", gen=gen, state=state))
 
     def _emit_tool(self, tool: str, gen: int) -> None:
-        event = AgentEvent(self.agent_key, "tool", gen=gen, tool=tool)
-        self._emit_pair(
-            self.activity, (self.agent_key, tool),
-            self.activity_event, (event,), state=None,
-        )
-
-    def _emit_pair(self, legacy_signal, legacy_args: tuple,
-                   event_signal, event_args: tuple, *, state: str | None) -> None:
-        """Emit legacy + generation-aware signals as one pause-buffered unit."""
-        if not (self._paused and self._running):
-            legacy_signal.emit(*legacy_args)
-            event_signal.emit(*event_args)
-            return
-        with self._outbox_lock:
-            if state is not None:
-                for signal, args in reversed(self._outbox):
-                    if signal is self.state_event and args[0].state == state:
-                        return
-            while len(self._outbox) + 2 > self._OUTBOX_CAP:
-                for i, (signal, _) in enumerate(self._outbox):
-                    if signal in (self.activity, self.activity_event):
-                        del self._outbox[i]
-                        break
-                else:
-                    if state is None:
-                        return
-                    break
-            self._outbox.extend(((legacy_signal, legacy_args), (event_signal, event_args)))
-
-    def _emit(self, signal, args: tuple) -> None:
-        if self._paused and self._running:
-            with self._outbox_lock:
-                if len(self._outbox) >= self._OUTBOX_CAP:
-                    for i, (sig, _) in enumerate(self._outbox):
-                        if sig in (self.activity, self.activity_event):
-                            del self._outbox[i]
-                            break
-                    else:
-                        if signal in (self.activity, self.activity_event):
-                            return
-                self._outbox.append((signal, args))
-            return
-        signal.emit(*args)
+        self.activity_event.emit(AgentEvent(self.agent_key, "tool", gen=gen, tool=tool))
 
     _POLL_INTERVAL_S = 1.5
     _STOP_JOIN_TIMEOUT_S = 2.0
+    _RESTART_JOIN_S = 0.2
 
     def _work_loop(self, gen: int) -> None:
         # 首轮等待一个周期，避免测试直调 _poll 与 worker 争抢 tailer。
         self._worker_started()
         while not self._worker_stop.wait(self._POLL_INTERVAL_S):
-            if self._paused:
-                continue
             try:
                 self._poll(gen=gen)
             except Exception:
@@ -551,26 +483,7 @@ class BaseAgentMonitor(QObject):
                 ev = str(data.get("event", ""))
                 st = str(data.get("state", ""))
                 tool = str(data.get("tool", "") or "").strip()
-                # 原始记录转发（兼容旧消费者）
-                self._emit(self.raw_record, (self.agent_key, data))
-                # 审批请求提醒：一次性事件，收到即发信号（不进入状态机，因为等审批时
-                # Agent 仍在 running，状态还是 working）。裸 approval/asked 只是
-                # 状态/审计信号，绝不驱动审批弹窗。气泡是纯提示（无点选回写）。
-                if ev in ("approval/request", "approval/requested"):
-                    self._emit(self.approval_requested, (self.agent_key, data))
-                # 审批已结束（approval/decided 会话事件 或 approval/resolved 帧）：
-                # 审批气泡应消失。
-                if ev in ("approval/decided", "approval/resolved"):
-                    self._emit(self.approval_resolved, (self.agent_key, data))
-                # 用户问题（ask_user_question 阻塞交互）：与审批同等待遇，
-                # question/requested 常驻气泡、question/resolved 收尾（纯提示）。
-                if ev == "question/requested":
-                    self._emit(self.question_requested, (self.agent_key, data))
-                if ev == "question/resolved":
-                    self._emit(self.question_resolved, (self.agent_key, data))
-                # 硬失败（execution/failed）：Agent 已决定本轮不再继续，不经行为分析直接提醒
-                if ev == "execution/failed":
-                    self._emit(self.execution_failed, (self.agent_key, data))
+                self.raw_record.emit(self.agent_key, data)
                 if tool:
                     self._emit_tool(tool, emit_gen)
                 self._dispatch_state(data, ev, st, emit_gen)
@@ -602,7 +515,7 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
     - hook 命令不依赖 sys.executable（PyInstaller 打包后它是肥鱼 exe，不能跑 -c），
       也不起任何解释器：source 一段只用 shell 内建命令的 sh 脚本。Windows 上
       Claude Code 用 Git Bash 跑 hook；找不到 Git Bash 才回退到 PowerShell 脚本；
-    - 注入/卸载只动带 ``x-dsh-pet`` 标记的条目，用户已有的其他 hooks 条目原样保留；
+    - 注入/卸载只动命令里带本肥鱼脚本文件名的那几条，用户自己的命令原样保留；
     - 同一 Claude Code 的多个会话写同一个事件文件：按 ``sessionId`` 记账后收敛成
       一个 Agent 级状态（``ClaudeSessionTracker``），一个会话收工不等于全部收工；
     - 事件文件归本肥鱼所有：启动时先建好（tailer 对首次见到的文件会跳到末尾防
@@ -611,7 +524,6 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
     """
 
     HOOK_EVENTS = claude_hooks.HOOK_EVENTS
-    HOOK_MARKER = "claude_event_hook"  # 识别本肥鱼注入条目的标记
     HOOK_FLAG = claude_hooks.HOOK_FLAG  # 结构化字段标识
     _TRIM_BYTES = 1_000_000
     #: 新建的监视器是否从运行清单认领会话。联动默认开之后，测试里建的每个管理器都会起监视器：
@@ -622,15 +534,20 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
         super().__init__(agent_key, config_dir, parent)
         self._sessions = claude_hooks.ClaudeSessionTracker()
         self.adopt_from_registry = self.ADOPT_FROM_REGISTRY   # 从运行清单认领还没出场的会话（测试里关掉，别读真机的清单）
+        self._last_run_list: float | None = None      # 上次读运行清单的时刻（monotonic）；None = 这次启动后还没读过
+        self._session_lock = threading.RLock()        # 逐会话更新的发出与停止互斥：停了之后 worker 不许再发
 
     def start(self) -> bool:
         """启动时刷新 hook 脚本（脚本整体归本肥鱼所有，升级版本自动覆盖旧版）。"""
+        if not self._old_worker_gone():
+            return False                     # 它还在用会话表
         try:
             self._ensure_hook_script(self.events_file)
             self.events_file.touch(exist_ok=True)
         except Exception as exc:
             log.debug("刷新 Claude hook 脚本失败: %s", exc)
         self._sessions.reset()
+        self._last_run_list = None
         return super().start()
 
     @staticmethod
@@ -639,7 +556,8 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
 
     @staticmethod
     def _write_settings_atomic(settings_path: Path, data: dict) -> None:
-        """原子写入 settings.json（tmp + os.replace，防中途崩溃留下损坏 JSON）。"""
+        """原子写入 settings.json（tmp + os.replace，防中途崩溃留下损坏 JSON）。是软链接时换它指向的那份。"""
+        settings_path = Path(os.path.realpath(settings_path))
         tmp = settings_path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, settings_path)
@@ -673,7 +591,7 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
     @classmethod
     def install_hooks(cls, events_file: Path) -> bool:
         """注入 Claude Code 官方 hooks（数组对象格式），事件追加到 jsonl。
-        只移除/新增带本肥鱼结构化标记的条目，用户已有 hooks 不受影响。"""
+        只移除/新增本肥鱼自己的命令，用户已有 hooks 不受影响。"""
         settings_path = cls.get_settings_path()
         try:
             entries = cls._local_entries(events_file)
@@ -696,29 +614,36 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
             log.warning("注入 Claude Code hooks 失败: %s", exc)
             return False
 
+    @staticmethod
+    def _our_groups(data: Any) -> list[dict]:
+        """settings.json 里肥鱼自己装的那几组。"""
+        hooks = data.get("hooks") if isinstance(data, dict) else None
+        return [group for groups in (hooks if isinstance(hooks, dict) else {}).values() if isinstance(groups, list)
+                for group in groups if claude_hooks.is_our_entry(group)]
+
     @classmethod
-    def refresh_hooks(cls, events_file: Path) -> bool:
+    def refresh_hooks(cls, events_file: Path) -> bool | None:
         """已注入的 hooks 指向的不是现在的事件文件（数据目录搬了家）→ 换成现在的。
 
-        返回是否改写了 settings.json。从没注入过的不动：注入要经用户同意
-        （``AgentLinkManager.set_enabled``），刷新只更新已经同意过的那几条。"""
-        try:
-            data = json.loads(cls.get_settings_path().read_text(encoding="utf-8"))
-            hooks = data.get("hooks") if isinstance(data, dict) else None
-            ours = [group for groups in (hooks or {}).values() if isinstance(groups, list)
-                    for group in groups if claude_hooks.is_our_entry(group)]
-        except (OSError, ValueError):
+        返回是否改写了 settings.json；该改却没改成（读不懂、写不进）返回 None。从没注入过的不动：
+        注入要经用户同意（``AgentLinkManager.set_enabled``），刷新只更新已经同意过的那几条。"""
+        path = cls.get_settings_path()
+        if not path.is_file():
             return False
+        try:
+            ours = cls._our_groups(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            return None
         if not ours:
             return False
         expected = list(cls._local_entries(events_file).values())
         if len(ours) == len(expected) and all(group in expected for group in ours):
             return False
-        return cls.install_hooks(events_file)
+        return cls.install_hooks(events_file) or None
 
     @classmethod
     def uninstall_hooks(cls) -> bool:
-        """关闭联动时移除本肥鱼注入的 hooks 条目（仅带标记的，用户自有条目不碰）。"""
+        """关闭联动时移除本肥鱼注入的 hooks（用户自己的命令不碰）。"""
         settings_path = cls.get_settings_path()
         if not settings_path.is_file():
             return True
@@ -768,11 +693,24 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
             }
             claude_hooks.merge_hooks(data, entries)
             if not store.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n"):
-                return False, "写入 WSL 里的 settings.json 失败"
+                return False, "写入 WSL 里的 settings.json 失败，或它刚被别处改过（没有改动它），再试一次"
             return True, ""
         except Exception as exc:
             log.warning("注入 WSL Claude Code hooks 失败: %s", exc)
             return False, str(exc) or type(exc).__name__
+
+    @classmethod
+    def refresh_wsl_hooks(cls, events_file: Path, *,
+                          runner: claude_hooks.WslRunner = claude_hooks.run_wsl) -> tuple[bool, str]:
+        """WSL 里的同一件事（见 ``refresh_hooks``；阻塞）：装过的换成现在的路径，没装过的不动。返回同 ``install_wsl_hooks``。"""
+        text = claude_hooks.WslSettingsStore(runner).read()
+        if text is None:
+            return False, "读不到 WSL 里的 ~/.claude/settings.json"
+        try:
+            installed = bool(cls._our_groups(json.loads(text) if text.strip() else {}))
+        except ValueError:
+            return False, "WSL 里的 settings.json 解析失败（没有改动它）"
+        return cls.install_wsl_hooks(events_file, runner=runner) if installed else (True, "")
 
     @classmethod
     def uninstall_wsl_hooks(cls, *, runner: claude_hooks.WslRunner = claude_hooks.run_wsl) -> bool:
@@ -835,111 +773,105 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
             if kind == "state":
                 self._emit_state(payload, gen)
             elif kind == "session_done":
-                self._emit(self.session_done, (self.agent_key, payload))
+                self.session_done.emit(self.agent_key, payload)
             elif kind == "approval_request":
-                self._emit(self.approval_requested, (self.agent_key, payload))
+                self.approval_requested.emit(self.agent_key, payload)
             elif kind == "approval_resolved":
-                self._emit(self.approval_resolved, (self.agent_key, payload))
-        self._flush_session_updates()
+                self.approval_resolved.emit(self.agent_key, payload)
+        self._flush_session_updates(gen)
 
-    def _flush_session_updates(self) -> None:
-        for update in self._sessions.take_session_updates():
-            self._emit(self.session_update, (self.agent_key, update))
+    def _stale(self, gen: int | None) -> bool:
+        """``gen`` 那次启动已经被叫停了（None = 不在 worker 上，直接调用的）。"""
+        return gen is not None and gen != self._emit_gen
 
-    def stop(self) -> None:
-        # 通道关掉：它名下的会话全部离场（先发完再停，停了之后信号就不该再出了）
-        self._sessions.end_all()
-        self._flush_session_updates()
-        super().stop()
+    def _flush_session_updates(self, gen: int | None = None) -> None:
+        with self._session_lock:
+            if self._stale(gen):
+                return
+            for update in self._sessions.take_session_updates():
+                self.session_update.emit(self.agent_key, update)
+
+    def stop(self, *, wait: bool = True) -> None:
+        # 通道关掉：它名下的会话全部离场。锁住先叫停再发，worker 手里没发出去的就不会跟在离场后面
+        with self._session_lock:
+            self.begin_stop()
+            self._sessions.end_all()
+            for update in self._sessions.take_session_updates():
+                if update["phase"] == "gone":
+                    self.session_update.emit(self.agent_key, update)
+        super().stop(wait=wait)
 
     def _poll(self, gen: int | None = None) -> None:
         super()._poll(gen)
         self._trim_events_file()
-        self._reap_dead_sessions(gen)
-        self._adopt_registry_sessions()
+        self._sync_run_list(gen)
 
-    #: 每隔这么久核对一次会话进程是否还在
-    _LIVENESS_PERIOD_S = 60.0
+    #: 每隔这么久读一次运行清单（启动后第一轮就读：重启后空闲的会话马上回来）
+    _RUN_LIST_PERIOD_S = 60.0
 
-    def _reap_dead_sessions(self, gen: int | None) -> None:
+    def _sync_run_list(self, gen: int | None) -> None:
+        """对一遍 Claude Code 自己的运行清单（``claude_session_info.RunList``，一个进程一个文件）：先收掉进程没了的，
+        再认领还没出场的。两件事用同一次读取：WSL 那边每读一次要起一个 ``wsl.exe``。"""
+        if not self.adopt_from_registry:
+            return
+        now, last = time.monotonic(), self._last_run_list
+        if last is not None and now - last < self._RUN_LIST_PERIOD_S:
+            return
+        self._last_run_list = now
+        from . import claude_session_info
+        reader = (claude_session_info.wsl_run_list if self.agent_key == "claude_wsl"
+                  else claude_session_info.local_run_list)
+        try:
+            listed = reader()
+        except Exception:
+            log.debug("读取 Claude Code 运行清单失败", exc_info=True)
+            return
+        if self._stale(gen):
+            return                           # 读的时候通道被关了
+        self._reap_dead_sessions(listed.alive, gen)
+        self._adopt_registry_sessions(listed.sessions, gen)
+
+    def _reap_dead_sessions(self, alive: dict[str, bool | None], gen: int | None) -> None:
         """进程已经不在的会话按「已关闭」处理。
 
         Claude Code 被直接杀掉（关窗口、崩溃、断电重启）时不发 ``SessionEnd``：它的
-        会话小鱼会一直留着，忙到一半的还会让肥鱼一直停在「工作中」。这里拿 Claude
-        Code 自己的运行中会话清单核对进程（见 ``claude_session_info``）；清单里
+        会话小鱼会一直留着，忙到一半的还会让肥鱼一直停在「工作中」。清单里
         没有记录的会话不动——没有记录不等于没了。
         """
-        now = time.monotonic()
-        last = getattr(self, "_last_liveness", None)
-        if last is None:
-            self._last_liveness = now
-            return
-        if now - last < self._LIVENESS_PERIOD_S:
-            return
-        self._last_liveness = now
-        ids = self._sessions.session_ids()
-        if not ids:
-            return
-        from . import claude_session_info
-        probe = (claude_session_info.wsl_liveness if self.agent_key == "claude_wsl"
-                 else claude_session_info.local_liveness)
-        try:
-            verdicts = probe(ids)
-        except Exception:
-            log.debug("核对 Claude Code 会话进程失败", exc_info=True)
-            return
-        for sid, alive in verdicts.items():
-            if alive is None:
-                # 清单里没有记录：从没见过的不动（没有记录不等于没了）；以前在清单里见过、现在连着几轮
-                # 没有的，是进程退出时清单文件被删了——被直接杀掉或肥鱼自己的无界面运行都不发 SessionEnd
+        for sid in self._sessions.session_ids():
+            if sid in alive:
+                self._sessions.mark_registry(sid)
+                if alive[sid] is not False:
+                    continue
+                log.info("Claude Code 会话进程已不在，按已关闭处理 agent=%s session=%s",
+                         self.agent_key, sid[:8])
+            else:
+                # 从没在清单里见过的不动；以前见过、现在连着几轮没有的，是进程退出时清单文件被删了——
+                # 被直接杀掉或肥鱼自己的无界面运行都不发 SessionEnd
                 if not self._sessions.registry_vanished(sid):
                     continue
                 log.info("Claude Code 会话已从运行清单消失，按已关闭处理 agent=%s session=%s",
                          self.agent_key, sid[:8])
-                self._dispatch_state({"event": "SessionEnd", "sessionId": sid}, "SessionEnd", "", gen)
-                continue
-            self._sessions.mark_registry(sid)
-            if alive is False:
-                log.info("Claude Code 会话进程已不在，按已关闭处理 agent=%s session=%s",
-                         self.agent_key, sid[:8])
-                self._dispatch_state({"event": "SessionEnd", "sessionId": sid}, "SessionEnd", "", gen)
+            self._dispatch_state({"event": "SessionEnd", "sessionId": sid}, "SessionEnd", "", gen)
 
-    #: 每隔这么久从运行清单认领一次还没出场的会话（第一轮就认：重启后空闲的会话马上回来）
-    _ADOPT_PERIOD_S = 60.0
-
-    def _adopt_registry_sessions(self) -> None:
-        """运行清单里活着、却还没出场的会话认领进来；已出场的补上只有清单里才有的事实。
+    def _adopt_registry_sessions(self, found: dict[str, dict], gen: int | None) -> None:
+        """运行清单里活着、却还没出场的会话认领进来；已出场的补上只有清单里才有的事实，从没来过 hook 事件的
+        连阶段也跟着清单走（``ClaudeSessionTracker.note_registry``）。
 
         hook 事件只在会话有动静时才来：肥鱼重启后，空闲的会话一声不响，光靠事件它们永远不出场
-        （用户 2026-11-02：「重启后只剩工作中的那只」）。清单是 Claude Code 自己写的（一个进程一个文件），
-        进程不在的条目不认——会话真关了的不会回来。"""
-        if not getattr(self, "adopt_from_registry", True):
-            return
-        now = time.monotonic()
-        last = getattr(self, "_last_adopt", None)
-        if last is not None and now - last < self._ADOPT_PERIOD_S:
-            return
-        self._last_adopt = now
-        from . import claude_session_info
-        reader = (claude_session_info.wsl_registry_sessions if self.agent_key == "claude_wsl"
-                  else claude_session_info.local_registry_sessions)
-        try:
-            found = reader()
-        except Exception:
-            log.debug("读取 Claude Code 运行清单失败", exc_info=True)
-            return
+        （用户 2026-11-02：「重启后只剩工作中的那只」）。"""
         known = set(self._sessions.session_ids())
         awaited = self._awaited_since(found, [sid for sid, item in found.items()
                                               if sid not in known and item.get("phase") == "resting"])
         for sid, item in found.items():
             facts = {key: item.get(key, "") for key in ("cwd", "transcript", "entrypoint", "host_session")}
             if sid in known:
-                self._sessions.note_registry(sid, **facts)
+                self._sessions.note_registry(sid, phase=item["phase"], **facts)
             elif self._sessions.adopt(sid, phase=item["phase"], title=item.get("title", ""),
                                       project=item.get("project", ""), awaited=awaited.get(sid, 0.0), **facts):
                 log.info("从运行清单认领 Claude Code 会话 agent=%s session=%s phase=%s",
                          self.agent_key, sid[:8], item["phase"])
-        self._flush_session_updates()
+        self._flush_session_updates(gen)
 
     def _awaited_since(self, found: dict, sids: list[str]) -> dict[str, float]:
         """刚要认领的那几个休息中的会话里，哪些的记录最后说话的是 Claude（用户还没回）、从哪一刻起
@@ -1146,9 +1078,9 @@ class OpenCodeMonitor(BaseAgentMonitor):
 
 
 class CustomAgentMonitor(BaseAgentMonitor):
-    """自定义联动 Agent 监视器（agent_link.custom_agents 配置驱动）。"""
+    """自定义联动 Agent 监视器（agent_link.custom_agents 配置驱动）。
 
-    """只读监听用户指定路径的统一协议 JSONL 事件文件（docs/agent-link-protocol.md §4）：
+    只读监听用户指定路径的统一协议 JSONL 事件文件（docs/agent-link-protocol.md §4）：
     不创建目录、不写任何外部位置、无需授权弹窗；文件不存在时静默空转等待，
     出现后自动开始增量读取（backfill 防护跳过历史内容）。"""
 
@@ -1158,20 +1090,13 @@ class CustomAgentMonitor(BaseAgentMonitor):
         self.events_file = Path(events_path).expanduser()
         self.events_dir = self.events_file.parent
         self._tailer = ByteOffsetTailer(self.events_file)
-        self._mkdir_on_start = False
-
-    def start(self) -> bool:
-        # 覆写基类 start：基类会 mkdir 事件目录，这里只读监听外部文件，
-        # 不替用户在任意路径创建目录
-        ok = super().start()
-        if not ok:
-            return False
-        log.info("Agent 监视器 [%s] 已启动 (%s)", self.agent_key, self.events_file)
-        return True
+        self._mkdir_on_start = False    # 不替用户在任意路径创建目录
 
 
 def other_instances_use_agent(config, agent_key: str) -> bool:
-    """Return whether another local variant still uses a global Agent integration."""
+    """同机的另一份肥鱼（别的数据目录 / 别的 ``config-*.json``）是不是还开着这个联动。
+
+    ``config-slot-*.json`` 不算：那是本进程里小鱼的设置，落种时照抄了主配置的联动开关。"""
     config_dir = Path(config.dir)
     seen: set[Path] = set()
     candidates: list[Path] = []
@@ -1186,7 +1111,7 @@ def other_instances_use_agent(config, agent_key: str) -> bool:
     except OSError:
         pass
     for path in candidates:
-        if path in seen:
+        if path in seen or path.name.startswith("config-slot-"):
             continue
         seen.add(path)
         if config.path and path == config.path:
@@ -1209,11 +1134,12 @@ class AgentLinkManager(QObject):
 
     装配与编排：
     - 装配：内置 + 配置驱动的自定义监视器，并完成信号接线；
-    - 监视器生命周期：pause / resume / shutdown / apply_config；
+    - 监视器生命周期：apply_config / shutdown；
     - set_enabled 安装/卸载编排（授权弹窗、后台安装、hooks 注入/移除）；
     - 对既有调用面的薄转发。
     去抖/节流/完成确认与气泡/音效/动画调度都在本类内实现。
     持有各 Agent 的监视器，并根据状态驱动肥鱼动作与气泡。
+    ``window`` 是 ``agent_link_shared.PetHostProxy``（测试用 ``tests/link_host.py``）。
     """
 
     install_finished = Signal(str, bool, str, int)  # (agent_key, ok, message, install_token)
@@ -1249,12 +1175,14 @@ class AgentLinkManager(QObject):
     CHECK_HOOKS_PRESENT = True
     #: 通道起来后过这么久再查：让桌宠先出场（气泡只发给可见的窗），也不跟启动抢 wsl.exe
     _HOOKS_CHECK_DELAY_MS = 5000
+    #: 开关关了又开、旧的监视线程还没退：过这么久再试着起
+    _RESTART_RETRY_MS = 2000
     #: 要靠注入 hooks 才收得到事件的通道
     _HOOKED_AGENTS = ("claude", "claude_wsl")
 
     def __init__(self, window: Any, config: Any, *, min_interval: float = 2.0,
                  clock: Callable[[], float] = time.time) -> None:
-        super().__init__(window if hasattr(window, "winId") else None)
+        super().__init__()
         self.win = window
         self.cfg = config
         self.config_dir = config.dir
@@ -1262,10 +1190,12 @@ class AgentLinkManager(QObject):
         _LIVE_AGENT_LINK_MANAGERS.add(self)
         self._install_token = 0
         self._install_pending: dict[str, int] = {}
+        self._wsl_hooks_lock = threading.Lock()      # WSL 里的 settings.json 一次只许一条后台线程动
         # 联动开着、hooks 在不在：通道 → 缺的事件（``()`` = 查过没缺 / 判断不了；没有键 = 还没查）。
         # 轮次在「装好了」和「通道关了」时加一：在那之前发起的检查，结果回来就是旧结论，丢掉。
         self._hooks_state: dict[str, tuple[str, ...]] = {}
         self._hooks_epoch: dict[str, int] = {}
+        self._hooks_refresh_thread: threading.Thread | None = None
         self.hooks_checked.connect(self._on_hooks_checked)
         # 状态节流：同一 Agent 相同状态去抖；同 Agent 两次动作切换最小间隔
         # （Cursor 等 transcript 密集写入时防止动画"抽搐"）
@@ -1294,16 +1224,9 @@ class AgentLinkManager(QObject):
         # 过程汇报气泡与 tool 信号同轮触发，用它把 target 等字段显式送进气泡，
         # 不再依赖「恰好是最后一条记录」的隐式上下文。
         self._last_tool_records: dict[str, dict[str, Any]] = {}
-        # 待处理阻塞型交互：interaction_id → {"agent_key", "kind": "approval"|"question",
-        # "text": str, "tool"?: str, "questions"?: list, "rpc_id"?, "approval_id"?,
-        # "session_id"?, "alert_id"}。审批 / 用户问题都是「阻塞 Agent 等待用户输入」的
-        # 交互，统一处理：气泡「一直挂到 resolved」。
-        # interaction_id 优先用 rpcId（同一审批/问题的稳定标识），无 rpcId 时用
-        # agent+kind+本地序号（降级提示路径）——**同一 agent 的多个审批各自独立
-        # 存储**，不再以 agent_key 为键互相覆盖；resolved 按 rpcId 精确匹配关闭，
-        # 绝不错关闭其他并发的审批。
+        # 挂着的「等你批准」：id（通道 + approvalId）→ {"agent_key", "text", "alert_id"}。
+        # 同一通道可以有几个会话各自在等，按 id 分开记、按 id 关。
         self._pending_interactions: dict[str, dict] = {}
-        self._interaction_seq = 0  # 无 rpcId 的降级提示交互本地序号
 
         self.monitors: dict[str, BaseAgentMonitor] = {
             "claude": ClaudeCodeMonitor("claude", self.config_dir, self),
@@ -1312,7 +1235,7 @@ class AgentLinkManager(QObject):
             "claude_wsl": ClaudeCodeMonitor("claude_wsl", self.config_dir, self),
             "cursor": CursorMonitor(self.config_dir, self),
             "opencode": OpenCodeMonitor(self.config_dir, self),
-            }
+        }
         # 自定义联动 Agent：配置驱动的只读监视器（key/path 已在 config 清洗时
         # 保证合法唯一）；显示名合并进实例级 agent_names，类级 AGENT_NAMES
         # 保持仅内置（modern_settings_dialog 等按内置枚举处不受影响）。
@@ -1334,17 +1257,12 @@ class AgentLinkManager(QObject):
         for mon in self.monitors.values():
             self._connect_monitor(mon)
         self.install_finished.connect(self._on_install_finished)
-        # 联动动作链：一次性动作播完后若仍有 Agent 在忙，由 window 回调取下一个动作
-        if hasattr(self.win, "set_link_next_provider"):
-            self.win.set_link_next_provider(self._next_busy_anim)
-
         self.apply_config()
 
     def apply_config(self) -> None:
-        """根据配置启停各个 Agent 监视器。
-
-        注意用 _running（生命周期状态）而非 is_running()（会被 pause 置 False）——
-        否则"隐藏期间关配置"不会真正 stop，恢复显示时又会被 resume 拉起。"""
+        """根据配置启停各个 Agent 监视器。"""
+        if self._shutdown:
+            return
         agent_cfg = self.cfg.get("agent_link", {})
         if not isinstance(agent_cfg, dict):
             agent_cfg = {}  # 脏配置（agent_link 不是 dict）：按全关处理，不抛
@@ -1352,10 +1270,13 @@ class AgentLinkManager(QObject):
         for key, monitor in self.monitors.items():
             should_run = bool(agent_cfg.get(key, False))
             if should_run and not monitor._running:
-                monitor.start()
-                self._schedule_hooks_check(key)
+                if monitor.start():
+                    self._schedule_hooks_check(key)
+                else:
+                    QTimer.singleShot(self._RESTART_RETRY_MS, self, self.apply_config)
             elif not should_run and monitor._running:
-                monitor.stop()
+                monitor.stop(wait=False)
+                self._forget_agent(key)
                 self._forget_hooks_state(key)
                 if key in self._HOOKED_AGENTS:
                     # 通道从别处（配置全景、设置进程）被关掉：和菜单关闭一样卸掉肥鱼自己装的 hooks（同意文案里写着
@@ -1363,13 +1284,24 @@ class AgentLinkManager(QObject):
                     self._uninstall_hooks(key)
         self._refresh_moved_hooks(agent_cfg)
 
+    def _forget_agent(self, agent_key: str) -> None:
+        """通道停了 / 被移除：它的状态、等着确认的完成、挂着的「等你批准」都作废。它刚才还没回待机、
+        又没有别的通道在忙，就让主肥鱼回待机——之后不会再有它的事件来做这件事了。"""
+        self._cancel_done_check(agent_key)
+        self._drop_interactions(agent_key)
+        state = self._last_raw.pop(agent_key, "")
+        self._last_applied.pop(agent_key, None)
+        self._saw_alert.discard(agent_key)
+        self._saw_error.discard(agent_key)
+        if state not in ("", "idle", "sleeping") and not self.any_busy() and self.win.isVisible():
+            self.win.request_link_idle()
+
     #: 每个监视器接进管理器的信号 → 槽；构造时和热加自定义通道时都走它，热删时按同一张表断开
     _MONITOR_SIGNALS = (
         ("raw_record", "_remember_dialogue_record"),
         ("state_event", "_on_agent_state_event"), ("activity_event", "_on_agent_activity_event"),
         ("approval_requested", "_on_approval_request"), ("approval_resolved", "_on_approval_resolved"),
-        ("session_done", "_on_session_done"), ("question_requested", "_on_question_request"),
-        ("question_resolved", "_on_question_resolved"), ("execution_failed", "_on_execution_failed"),
+        ("session_done", "_on_session_done"),
     )
 
     def _connect_monitor(self, monitor) -> None:
@@ -1400,6 +1332,7 @@ class AgentLinkManager(QObject):
                 continue
             if monitor._running:
                 monitor.stop()
+            self._forget_agent(key)
             self._disconnect_monitor(monitor)
             monitor.deleteLater()
             del self.monitors[key]
@@ -1447,8 +1380,7 @@ class AgentLinkManager(QObject):
             self._install_token += 1
             token = self._install_token
             self._install_pending["claude_wsl"] = token
-            if hasattr(self.win, "show_bubble"):
-                self.win.show_bubble("正在配置 WSL 里的 Claude Code hooks…", duration_ms=4000)
+            self.win.show_bubble("正在配置 WSL 里的 Claude Code hooks…", duration_ms=4000)
             threading.Thread(target=self._install_claude_wsl_worker, args=(token,), daemon=True,
                              name="claude-wsl-hooks-install").start()
             return "pending"
@@ -1462,16 +1394,16 @@ class AgentLinkManager(QObject):
                 log.info("其他实例仍在使用 Claude 联动，保留 hooks")
             elif not ClaudeCodeMonitor.uninstall_hooks():
                 log.warning("Claude hooks 卸载未完全成功（配置已关闭，hooks 可能残留）")
-                if hasattr(self.win, "show_bubble"):
-                    name = self.AGENT_NAMES.get(agent_key, agent_key)
-                    self.win.show_bubble(self._dialogue("bridge.uninstall.failed", "Claude hooks 卸载未完全成功，可手动检查 ~/.claude/settings.json", name=name), duration_ms=6000)
+                self.win.show_bubble(
+                    self._dialogue("bridge.uninstall.failed", "Claude hooks 卸载未完全成功，可手动检查 ~/.claude/settings.json",
+                                   name=self._name(agent_key)), duration_ms=6000)
         elif agent_key == "claude_wsl":
             self._install_pending.pop("claude_wsl", None)
             self._install_token += 1
             if self._other_instances_enabled("claude_wsl"):
                 log.info("其他实例仍在使用 WSL Claude 联动，保留 hooks")
             else:
-                threading.Thread(target=ClaudeCodeMonitor.uninstall_wsl_hooks, daemon=True,
+                threading.Thread(target=self._uninstall_claude_wsl_worker, args=(self._install_token,), daemon=True,
                                  name="claude-wsl-hooks-uninstall").start()
 
     def _schedule_hooks_check(self, agent_key: str) -> None:
@@ -1511,15 +1443,13 @@ class AgentLinkManager(QObject):
         if self._shutdown or epoch != self._hooks_epoch.get(agent_key, 0):
             return      # 检查在路上时已经装好了 / 通道关了：旧结论
         self._hooks_state[agent_key] = tuple(missing or ())
-        name = self.agent_names.get(agent_key, agent_key)
+        name = self._name(agent_key)
         if not missing:
             log.info("%s 联动：hooks %s", name, "判断不了，不提示" if missing is None else "都在")
             return
         log.warning("%s 联动开着，但 settings.json 里缺肥鱼的 hooks（%d 个事件）：%s",
                     name, len(missing), ", ".join(missing))
-        if hasattr(self.win, "show_bubble"):
-            self.win.show_bubble(i18n.t("agent_link.hooks_missing", name=name, n=len(missing)),
-                                 duration_ms=9000)
+        self.win.show_bubble(i18n.t("agent_link.hooks_missing", name=name, n=len(missing)), duration_ms=9000)
 
     def _note_hooks_installed(self, agent_key: str) -> None:
         self._hooks_epoch[agent_key] = self._hooks_epoch.get(agent_key, 0) + 1
@@ -1534,31 +1464,39 @@ class AgentLinkManager(QObject):
         """数据目录搬过家（程序改名迁移）后，把已注入的 Claude Code hooks 改到新路径。
 
         只在迁移留下待办标记时才做：平时的配置应用不读写用户的 ~/.claude/settings.json。
-        本机通道直接改；WSL 通道每步都要起 wsl.exe，放后台线程，没成功就留着标记下次再试。
+        只改用户同意装过的，没装过的不碰。本机通道直接改；WSL 通道每步都要起 wsl.exe，放后台线程。
+        哪一边没成功都留着标记，下次再试。
         """
         from .config import HOOKS_REFRESH_MARKER
 
         marker = Path(self.config_dir) / HOOKS_REFRESH_MARKER
         if not marker.exists():
             return
+        done = True
         if agent_cfg.get("claude", False):
             try:
-                if ClaudeCodeMonitor.refresh_hooks(self.monitors["claude"].events_file):
-                    log.info("Claude Code hooks 已改到新的数据目录")
+                changed = ClaudeCodeMonitor.refresh_hooks(self.monitors["claude"].events_file)
             except Exception:  # noqa: BLE001 - 附加步骤，失败不影响联动本身
                 log.exception("更新 Claude Code hooks 路径失败")
+                changed = None
+            done = changed is not None
+            if changed:
+                log.info("Claude Code hooks 已改到新的数据目录")
         if not agent_cfg.get("claude_wsl", False):
-            marker.unlink(missing_ok=True)
+            if done:
+                marker.unlink(missing_ok=True)
             return
-        running = getattr(self, "_hooks_refresh_thread", None)
+        running = self._hooks_refresh_thread
         if running is not None and running.is_alive():
             return
         events_file = self.monitors["claude_wsl"].events_file
 
         def run() -> None:
-            ok, message = ClaudeCodeMonitor.install_wsl_hooks(events_file)
+            with self._wsl_hooks_lock:
+                ok, message = ClaudeCodeMonitor.refresh_wsl_hooks(events_file)
             if ok:
-                marker.unlink(missing_ok=True)
+                if done:
+                    marker.unlink(missing_ok=True)
                 log.info("WSL 里的 Claude Code hooks 已改到新的数据目录")
             else:
                 log.warning("更新 WSL 里的 Claude Code hooks 路径失败（下次启动再试）：%s", message)
@@ -1567,16 +1505,23 @@ class AgentLinkManager(QObject):
         self._hooks_refresh_thread.start()
 
     def wait_for_hooks_refresh(self, timeout: float | None = None) -> bool:
-        """等后台的 WSL hooks 路径更新结束（测试与收口用）；没在跑时立即返回 True。"""
-        thread = getattr(self, "_hooks_refresh_thread", None)
+        """等后台的 WSL hooks 路径更新结束（只有测试用）；没在跑时立即返回 True。"""
+        thread = self._hooks_refresh_thread
         if thread is None:
             return True
         thread.join(timeout)
         return not thread.is_alive()
 
+    def _uninstall_claude_wsl_worker(self, token: int) -> None:
+        """后台线程：卸掉 WSL 默认发行版里的 hooks。排队等到时又开过 / 又关过一次就不做，后来的那条管。"""
+        with self._wsl_hooks_lock:
+            if token == self._install_token or self._shutdown:
+                ClaudeCodeMonitor.uninstall_wsl_hooks()
+
     def _install_claude_wsl_worker(self, token: int) -> None:
         """后台线程：向 WSL 默认发行版注入 Claude Code hooks，完成后信号回主线程。"""
-        ok, msg = ClaudeCodeMonitor.install_wsl_hooks(self.monitors["claude_wsl"].events_file)
+        with self._wsl_hooks_lock:
+            ok, msg = ClaudeCodeMonitor.install_wsl_hooks(self.monitors["claude_wsl"].events_file)
         if token != self._install_token:
             log.info("WSL Claude hooks 安装结果已过期，丢弃")
             return
@@ -1590,10 +1535,10 @@ class AgentLinkManager(QObject):
         # 自定义 Agent：事件文件尚未出现时提示路径，避免"勾了没反应"的困惑
         mon = self.monitors.get(agent_key)
         if isinstance(mon, CustomAgentMonitor):
-            if mon.events_file.exists() or not hasattr(self.win, "show_bubble"):
+            if mon.events_file.exists():
                 return
             self.win.show_bubble(
-                f"已开启 {self.agent_names.get(agent_key, agent_key)} 联动监听，"
+                f"已开启 {self._name(agent_key)} 联动监听，"
                 f"但事件文件还没出现——{mon.events_file} 有事件我才能感知到哦",
                 duration_ms=6000,
             )
@@ -1606,7 +1551,7 @@ class AgentLinkManager(QObject):
         if not item:
             return
         name, marker = item
-        if not marker.exists() and hasattr(self.win, "show_bubble"):
+        if not marker.exists():
             self.win.show_bubble(
                 self._dialogue("agent.missing", f"已开启 {name} 联动监听，但没检测到本机安装 {name}——装了它我才能感知到哦", name=name),
                 duration_ms=6000,
@@ -1623,7 +1568,7 @@ class AgentLinkManager(QObject):
         if token is not None:
             self._install_pending.pop(agent_key, None)
         # 目前只有 claude_wsl 走后台安装
-        name = self.AGENT_NAMES.get(agent_key, agent_key)
+        name = self._name(agent_key)
         if ok:
             self._note_hooks_installed(agent_key)
             ag_cfg = dict(self.cfg.get("agent_link", {}))
@@ -1635,8 +1580,7 @@ class AgentLinkManager(QObject):
         else:
             log.warning("%s hooks 配置失败: %s", name, msg)
             text = f"{name} 联动没开成：{msg}"
-        if hasattr(self.win, "show_bubble"):
-            self.win.show_bubble(text, duration_ms=4000 if ok else 6000)
+        self.win.show_bubble(text, duration_ms=4000 if ok else 6000)
 
     def _other_instances_enabled(self, agent_key: str) -> bool:
         """其他多开实例（含默认实例）是否也开着该 Agent 联动。
@@ -1654,10 +1598,12 @@ class AgentLinkManager(QObject):
             # 针对需要注入 hooks 的 Agent 弹窗征求用户同意
             if agent_key == "claude":
                 res = QMessageBox.question(
-                    self.win if hasattr(self.win, "winId") else None,
+                    None,
                     "开启 Claude Code 联动",
                     "开启联动需要在 ~/.claude/settings.json 中配置事件 hooks，\n"
-                    "用于在 Agent 干活时同步通知肥鱼播放对应动作。\n\n"
+                    "用于在 Agent 干活时同步通知肥鱼播放对应动作。\n"
+                    "事件只写到本机肥鱼目录，内容有时间、事件名、会话 ID、工具名，以及对话标题、项目文件夹、\n"
+                    "工作目录、记录文件路径和模型名。\n\n"
                     "是否允许注入 hooks 配置？（关闭联动时会自动移除）",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )
@@ -1665,17 +1611,18 @@ class AgentLinkManager(QObject):
                     return False
                 if self.install_hooks_consented("claude") != "installed":
                     QMessageBox.warning(
-                        self.win if hasattr(self.win, "winId") else None,
+                        None,
                         "开启 Claude Code 联动",
                         "hooks 配置写入失败，联动未开启。\n可查看日志了解详情。",
                     )
                     return False
             elif agent_key == "claude_wsl":
                 res = QMessageBox.question(
-                    self.win if hasattr(self.win, "winId") else None,
+                    None,
                     "开启 Claude Code (WSL) 联动",
                     "开启联动需要在 WSL 默认发行版的 ~/.claude/settings.json 中配置事件 hooks。\n"
-                    "事件只写到本机肥鱼目录，内容仅有时间、事件名、会话 ID 和工具名。\n\n"
+                    "事件只写到本机肥鱼目录，内容有时间、事件名、会话 ID、工具名，以及对话标题、项目文件夹、\n"
+                    "工作目录、记录文件路径和模型名。\n\n"
                     "是否允许注入 hooks 配置？（关闭联动时会自动移除）",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )
@@ -1697,22 +1644,6 @@ class AgentLinkManager(QObject):
         if enabled:
             self._warn_if_agent_absent(agent_key)
         return True
-
-    def pause(self) -> None:
-        """肥鱼隐藏时暂停所有监视器，丢弃待播联动动作，并取消所有完成确认计时器
-        （否则隐藏期间计时器到期会在隐藏窗口上切动画/弹气泡）。"""
-        for mon in self.monitors.values():
-            mon.pause()
-        if hasattr(self.win, "clear_pending_link_anim"):
-            self.win.clear_pending_link_anim()
-        for key in list(self._done_pending):
-            self._cancel_done_check(key)
-        self._sound_last_event.clear()
-
-    def resume(self) -> None:
-        """肥鱼恢复显示时恢复活动的监视器。"""
-        for mon in self.monitors.values():
-            mon.resume()
 
     def shutdown(self) -> None:
         """窗口销毁/角色切换时停止所有 monitor worker，且作废安装回调。"""
@@ -1786,30 +1717,16 @@ class AgentLinkManager(QObject):
         """接收 Agent 状态变更并调度肥鱼动作/气泡（带去抖与节流）。"""
         if not self._gen_current(agent_key, gen):
             return
-        # 兜底：该 agent 已回待机（任务结束）但审批/问题还没收到 resolved → 交互必然失效。
+        # 兜底：该 agent 已回待机（任务结束）但审批还没收到答复 → 必然失效。
         # 放在可见性判断之前：窗口隐藏期间也要清 pending，避免恢复显示时挂出陈旧气泡。
         if state in ("idle", "sleeping"):
-            # 改为按交互 id 遍历清理（同一 agent 可能有多个并发审批/问题）
-            for iid in [i for i, v in self._pending_interactions.items()
-                        if v.get("agent_key") == agent_key]:
-                item = self._pending_interactions.pop(iid, None)
-                if item is None:
-                    continue
-                alert_id = item.get("alert_id", "")
-                if alert_id and hasattr(self.win, "resolve_alert"):
-                    self.win.resolve_alert(alert_id)
-                elif hasattr(self.win, "hide_bubble"):
-                    self.win.hide_bubble()
+            self._drop_interactions(agent_key)
 
         # 肥鱼隐藏：动画/声音不呈现，但状态簿记（_last_raw / 成本 / 完成确认
         # 调度）照常推进——岛反馈面可用时气泡经 _show_link_bubble 改道灵动岛
         # （无注入时维持丢弃）。此前整段 return 会连簿记一起丢，隐藏期间
         # start/done 反馈气泡全部消失（岛反馈面引入后用户实测）。
-        hidden = not hasattr(self.win, "isVisible") or not self.win.isVisible()
-
-        mark = getattr(self.win, "mark_activity", None)
-        if callable(mark) and not hidden:
-            mark()
+        hidden = not self.win.isVisible()
 
         now = self._clock()
         # --- 原始状态流（绕开去抖/节流）：busy→idle 完成检测 ---
@@ -1857,26 +1774,27 @@ class AgentLinkManager(QObject):
             # 经 request_link_anim 平滑衔接：正在播的一次性动作不被打断。
             # 隐藏中不切动画（零功耗语义），气泡仍经改道上岛。
             anim = self._next_link_anim_rotation()
-            if anim and not hidden and hasattr(self.win, "request_link_anim"):
+            if anim and not hidden:
                 self.win.request_link_anim(anim)
             self._maybe_notify_start(agent_key, prev_raw, state)
         elif state == "attention":
             # busy 后的 attention（如 Claude Stop=回合结束）由完成确认流程接管，
             # 避免「需要看一眼」和「完成通知」双气泡；独立出现的才立即提醒
             if prev_raw not in self._BUSY_STATES:
-                name = self.AGENT_NAMES.get(agent_key, agent_key)
-                self._show_link_bubble(self._dialogue("agent.attention", "主人，Agent 这边需要你看一眼～", agent_key=agent_key, name=name), important=True, agent_key=agent_key)
+                self._show_link_bubble(
+                    self._dialogue("agent.attention", "主人，Agent 这边需要你看一眼～",
+                                   agent_key=agent_key, name=self._name(agent_key)),
+                    important=True, agent_key=agent_key)
         elif state == "error":
             if prev_raw not in self._BUSY_STATES:
-                name = self.AGENT_NAMES.get(agent_key, agent_key)
-                self._show_link_bubble(self._dialogue("agent.error", "Agent 执行好像遇到报错了…", agent_key=agent_key, name=name), important=True, agent_key=agent_key)
+                self._show_link_bubble(
+                    self._dialogue("agent.error", "Agent 执行好像遇到报错了…",
+                                   agent_key=agent_key, name=self._name(agent_key)),
+                    important=True, agent_key=agent_key)
         elif state in ("sleeping", "idle"):
             # 回到待机：一次性动作播完自然回，待机/移动中立即回（隐藏中不切）
             if not hidden:
-                if hasattr(self.win, "request_link_idle"):
-                    self.win.request_link_idle()
-                elif hasattr(self.win, "switch_clip") and getattr(self.win, "idles", None):
-                    self.win.switch_clip(self.win.idles[0])
+                self.win.request_link_idle()
 
     # ------------------------------------------------------------------
     # 联动动作池（写代码/吃Token 交替为主，每第 3 次插播短摸鱼）
@@ -1891,19 +1809,16 @@ class AgentLinkManager(QObject):
 
         ``_last_raw`` intentionally keeps the latest state after a monitor is
         stopped, so it must be paired with the monitor lifecycle flag here.
-        Using ``is_running()`` would incorrectly treat a paused monitor as
-        disabled; ``_running`` is the lifecycle state used by ``apply_config``
-        and is therefore the authoritative check for the idle-FPS gate.
         """
         return any(
-            bool(getattr(monitor, "_running", False))
+            monitor._running
             and self._last_raw.get(agent_key) in self._BUSY_STATES
             for agent_key, monitor in self.monitors.items()
         )
 
     def _next_link_anim_rotation(self) -> str | None:
         """下一个联动动作：主动作严格交替；每第 3 次插播摸鱼（独立节奏）。"""
-        acts = list(getattr(self.win, "cats", {}).get("acts", []) or [])
+        acts = list(self.win.cats.get("acts") or [])
         main = [a for a in self._LINK_MAIN if a in acts]
         brk = [a for a in self._LINK_BREAK if a in acts]
         # 不同角色包的动作名不统一：精确名缺失时按语义关键词回退。
@@ -1930,7 +1845,6 @@ class AgentLinkManager(QObject):
             return self._next_link_anim_rotation()
         self._link_seq = 0
         return None
-
 
     # ------------------------------------------------------------------
     # 联动气泡（开始干活可选 / 任务完成通知）
@@ -1962,12 +1876,9 @@ class AgentLinkManager(QObject):
         session_id = str(session_id or "").strip() or self._last_session_id.get(agent_key, "")
         return {"agent": agent_key, "session_id": session_id, "name": self.agent_names.get(agent_key, agent_key)}
 
-    def _win_show_bubble(self, text: str, duration_ms: int, origin: dict | None) -> None:
-        """``win.show_bubble`` 带来源；旧桩 / 窄签名的窗不认 ``origin`` 就不带。"""
-        try:
-            self.win.show_bubble(text, duration_ms=duration_ms, origin=origin)
-        except TypeError:
-            self.win.show_bubble(text, duration_ms=duration_ms)
+    def _name(self, agent_key: str) -> str:
+        """气泡里的显示名；自定义 Agent 用用户起的名字。"""
+        return self.agent_names.get(agent_key, agent_key)
 
     def _dialogue(self, key: str, fallback: str, *, agent_key: str = "", **values) -> str:
         """Render an event with explicit aliases plus latest upstream fields.
@@ -1994,7 +1905,7 @@ class AgentLinkManager(QObject):
 
         返回 sessionName（会话名）/ projectName（项目名）/ label（会话标签），
         三者语义独立：sessionName 只取会话自己的名字，绝不拼进 projectName。
-        注意 label 同名双义：activity.*/approval.tool 的 label 是工具标签，
+        注意 label 同名双义：activity.* 的 label 是工具标签，
         由调用点显式传入——那些调用点不要用本方法返回值覆盖 label。
         """
         record = record if isinstance(record, dict) else {}
@@ -2008,10 +1919,7 @@ class AgentLinkManager(QObject):
     def _thinking_text(self, agent_key: str) -> str:
         """thinking 气泡文案：统一预设 agents delta/global > 旧 per-Agent 自定义 > 内置默认。"""
         agent_cfg = self.cfg.get("agent_link", {})
-        name = self.agent_names.get(
-            agent_key,
-            self.AGENT_NAMES.get(agent_key, agent_key),
-        )
+        name = self._name(agent_key)
 
         # 1) 统一预设（dialogue_mode=custom 且配置了 agents/global 时优先）
         mode = str(self.cfg.get("dialogue_mode", "legacy") or "legacy")
@@ -2044,7 +1952,7 @@ class AgentLinkManager(QObject):
         低优先级：气泡位被占时直接丢弃。thinking 状态用更有趣的文案。"""
         if prev_raw in self._BUSY_STATES:
             return
-        name = self.agent_names.get(agent_key, agent_key)
+        name = self._name(agent_key)
         if state == "thinking":
             self._show_link_bubble(self._thinking_text(agent_key), important=False, duration_ms=3000, agent_key=agent_key)
         else:
@@ -2058,9 +1966,6 @@ class AgentLinkManager(QObject):
         白名单工具映射 + 三重限流（同 Agent 10s / 同文案 60s / 全局 8s）。"""
         if not self._gen_current(agent_key, gen):
             return
-        mark = getattr(self.win, "mark_activity", None)
-        if callable(mark):
-            mark()
         label = self.TOOL_LABELS.get(str(tool).strip().lower(), self._UNKNOWN_TOOL_LABEL)
         now = self._clock()
         last = self._last_activity.get(agent_key)
@@ -2073,7 +1978,7 @@ class AgentLinkManager(QObject):
             return
         self._last_activity[agent_key] = (label, now)
         self._activity_global_last = now
-        name = self.agent_names.get(agent_key, agent_key)
+        name = self._name(agent_key)
         # 低优先级：气泡位被占直接丢弃，不与重要气泡竞争
         tool_key = str(tool).strip().lower()
         if tool_key in {"read", "read_page"}:
@@ -2111,280 +2016,50 @@ class AgentLinkManager(QObject):
         self._show_link_bubble(text, important=False, duration_ms=2600, agent_key=agent_key, record=False)
 
     def _on_approval_request(self, agent_key: str, payload: dict) -> None:
-        """审批请求提醒：一直挂到审批结束的纯提示气泡（减法后无代点按钮）。
+        """有会话停在权限确认上：挂一条常驻提示，直到同一个 ``approvalId`` 的「答复了」到来。
 
-        只登记**具备可关联身份**的审批（rpcId / approvalId / requestId / callId
-        任一非空）：这类记录能与其 approval/resolved 配对精确关闭。
-
-        无任何稳定身份的记录无法与 resolved 配对，创建 sticky 弹窗必然无法关闭——直接忽略。
-
-        脱敏口径：气泡只提示「有审批等你决定」，不显示被审批的命令。"""
-        payload = payload if isinstance(payload, dict) else {}
-        # 可关联身份门禁：无 rpcId/approvalId/requestId/callId 一律不弹窗。
-        if not (payload.get("rpcId") or payload.get("approvalId")
-                or payload.get("requestId") or payload.get("callId")):
-            log.debug("approval/request 缺可关联身份，忽略（不弹窗）: %s", str(payload)[:200])
+        只提示「有审批等你决定」，不显示被审批的命令；处理要回 Agent 自己的界面。
+        没有 ``approvalId`` 的关不掉，不挂。"""
+        monitor = self.monitors.get(agent_key)
+        if monitor is not None and monitor._emit_gen < 0:
+            return                               # 通道停了之后才送到：不会再有「答复了」来关它
+        approval_id = str(payload.get("approvalId") or "")
+        iid = f"{agent_key}:{approval_id}"
+        if not approval_id or iid in self._pending_interactions:
             return
         # 「等批准」提示音：和 start / done / error 同一条漏斗（总开关、各时刻开关、全局冷却），肥鱼隐藏时不出声。
-        # Claude Code 的 Notification(permission_prompt) 和自定义 Agent 的 approval/request 都走到这里。
-        if hasattr(self.win, "isVisible") and self.win.isVisible():
+        if self.win.isVisible():
             self._emit_sound("attention", agent_key)
-        name = self.AGENT_NAMES.get(agent_key, agent_key)
-        tool = str(payload.get("toolName") or payload.get("tool") or "").strip()
-        session_id = str(payload.get("sessionId") or "")
-        # 条件会话字段 + 原始工具名（缺失不注入，渲染端自动隐藏占位符）
-        conditional = self._session_conditional(payload)
-        if tool:
-            conditional["toolName"] = tool
-        tool_lower = tool.lower()
-        label = self.TOOL_LABELS.get(tool_lower, "")
-        if label:
-            text = self._dialogue(
-                "approval.tool", f"{name} 在请求审批：{label}，去它那边处理一下～",
-                label=label, name=name, **conditional,
-            )
-        elif tool:
-            text = self._dialogue("approval.tool", f"{name} 有审批等你决定（{tool}），去它那边处理一下～",
-                                  label=tool, name=name, **conditional)
-        else:
-            text = self._dialogue("approval.generic", f"{name} 有审批等你决定，去它那边处理一下～",
-                                  name=name, **conditional)
-        self._register_interaction(
-            agent_key, kind="approval", text=text, tool=tool,
-            rpc_id=payload.get("rpcId"),
-            approval_id=payload.get("approvalId"),
-            request_id=payload.get("requestId"),
-            # callId 是审批收尾的精确身份：登记端必须存下，_on_approval_resolved 的 callId 分支才能配对关闭。
-            call_id=payload.get("callId"),
-            session_id=session_id,
-        )
-
-    def _on_question_request(self, agent_key: str, payload: dict) -> None:
-        """用户问题（ask_user_question）阻塞交互：与审批同待遇的常驻纯提示气泡
-        （不能在气泡里直接回答，要到 Agent 那边去答）。
-
-        只登记**具备可关联身份**的问题（rpcId 或 callId 任一非空），靠它与
-        question/resolved 配对精确关闭；两者皆无的记录无法可靠关闭，直接忽略。"""
-        payload = payload if isinstance(payload, dict) else {}
-        # 可关联身份门禁：rpcId 或 callId（tool/call 兜底）任一非空才登记。
-        if not (payload.get("rpcId") or payload.get("callId")):
-            log.debug("question/requested 缺可关联身份，忽略（不弹窗）: %s", str(payload)[:200])
-            return
-        name = self.AGENT_NAMES.get(agent_key, agent_key)
-        questions = payload.get("questions") or []
-        if not isinstance(questions, list):
-            questions = []
-        session_id = str(payload.get("sessionId") or "")
-        conditional = self._session_conditional(payload)
-        self._register_interaction(
-            agent_key, kind="question", text=self._question_text(name, questions, conditional=conditional),
-            questions=questions,
-            rpc_id=payload.get("rpcId"),
-            call_id=payload.get("callId"),
-            session_id=session_id,
-        )
-
-    def _question_text(self, name: str, questions: list, *, conditional: dict | None = None) -> str:
-        """把 questions 载荷排版成气泡文案（单行紧凑）。
-
-        泡泡是图片气泡：normalize_bubble_text 会把换行折叠成空格，且 sticky 只
-        显示第一页——所以选项用「 / 」内联拼接而非强行多行，保证「常驻问题弹窗」
-        在小气泡里完整可见。"""
-        conditional = conditional or {}
-        if not questions:
-            return self._dialogue("question.empty", f"{name} 在等你回答一个问题，快去看一下～",
-                                  name=name, **conditional)
-        if len(questions) > 1:
-            return self._dialogue("question.many", f"{name} 有 {len(questions)} 个问题等你回答，快去看一下～",
-                                  count=len(questions), name=name, **conditional)
-        q = questions[0]
-        if not isinstance(q, dict):
-            q = {}
-        body = str(q.get("question") or "（问题）")
-        header = str(q.get("header") or "").strip()
-        if header:
-            body = f"{header}：{body}"
-        opts = q.get("options") or []
-        labels = []
-        for o in opts:
-            label = str(o.get("label") or "") if isinstance(o, dict) else str(o)
-            if label:
-                labels.append(label)
-        multi = "（可多选）" if q.get("multiSelect") else ""
-        if labels:
-            return f"{name} 在问你：{body}（{' / '.join(labels)}）{multi}去它那边选一下～"
-        if multi:
-            return f"{name} 在问你：{body}（可多选）去它那边选一下～"
-        return self._dialogue(
-            "question.one",
-            f"{name} 在问你：{body}，要你输入文字回答，去它那边看一下～",
-            body=body, name=name, **conditional,
-        )
-
-    def _interaction_key(self, agent_key: str, kind: str, rpc_id) -> str:
-        """生成稳定交互 id：有 rpcId 用 rpcId（同一审批/问题的稳定标识），
-        无 rpcId（旧路径降级提示）用 agent+kind+本地序号保证唯一。"""
-        if rpc_id:
-            return f"{kind}:{rpc_id}"
-        self._interaction_seq += 1
-        return f"{kind}:{agent_key}:hint{self._interaction_seq}"
-
-    def _register_interaction(self, agent_key: str, *, kind: str, text: str, **extra) -> str | None:
-        """统一登记一条阻塞型交互：进 pending + 打 alert 标记 + 挂常驻气泡。
-
-        返回该交互的稳定 interaction_id（resolve 按它精确定位）。
-
-        - **同一 agent 的多个审批/问题各自独立存储**（按 interaction_id），
-          不再以 agent_key 为键互相覆盖——resolved 按 id 精确绑定，
-          绝不错关闭其他并发的审批。
-        """
-        iid = self._interaction_key(agent_key, kind, extra.get("rpc_id"))
-        rpc_id = extra.get("rpc_id")
-        # An rpcId is normally globally unique, but isolate malformed or
-        # concurrent transports that reuse it across sessions.
-        if iid in self._pending_interactions and rpc_id:
-            iid = f"{iid}:{str(extra.get('session_id') or '')}"
+        name = self._name(agent_key)
+        text = self._dialogue("approval.generic", f"{name} 有审批等你决定，去它那边处理一下～",
+                              name=name, **self._session_conditional(payload))
         alert_id = f"interaction:{iid}"
-        self._pending_interactions[iid] = {
-            "kind": kind, "text": text, "alert_id": alert_id,
-            "agent_key": agent_key, **extra,
-        }
-        # 交互打断算"需要主人看一眼"：任务完成后不误说"干完活啦"
+        self._pending_interactions[iid] = {"agent_key": agent_key, "text": text, "alert_id": alert_id}
+        # 等过批准的这一轮收工时不说「干完活啦」，说「结果要你自己看一眼」
         self._saw_alert.add(agent_key)
-        # 常驻气泡：不自动消失，等 resolved / 离线 / 空闲再收尾
-        self._show_interaction_bubble(iid)
-        return iid
+        self.win.show_alert(
+            text, subtitle="", sticky=True, alert_id=alert_id, priority=0, alert_type="approval",
+            origin=self._bubble_origin(agent_key, str(payload.get("sessionId") or "")),
+        )
 
-    def _on_approval_resolved(self, agent_key: str, payload: dict | None = None) -> None:
-        """审批结束（approval/resolved 帧带 rpcId/approvalId，或旧路径
-        approval/decided 无 id）：按 id 精确关闭对应交互记录。
-
-        并发多个审批时，带 id 的 resolved 帧只关闭自己那一条。**带 id 但
-        未匹配到任何 pending 的帧是陈旧的已解决帧**——绝不能回退去关闭
-        其他 pending 审批。
-        兜底仅用于无任何 id 的旧路径 approval/decided（单 pending 时关闭）。"""
-        payload = payload if isinstance(payload, dict) else {}
-        call_id = payload.get("callId")
-        if call_id:
-            call_id = str(call_id)
-            for iid, item in self._pending_interactions.items():
-                if (item.get("kind") == "approval"
-                        and str(item.get("call_id") or "") == call_id):
-                    self._resolve_interaction(iid)
-                    return
-            return  # 带 callId 但未匹配：陈旧已解决帧，不动其他审批
-        rpc_id = payload.get("rpcId")
-        approval_id = payload.get("approvalId")
-        if rpc_id:
-            for iid, item in self._pending_interactions.items():
-                if item.get("kind") == "approval" and item.get("rpc_id") == rpc_id:
-                    self._resolve_interaction(iid)
-                    return
-            return  # 带 id 但未匹配：陈旧已解决帧，不动其他审批
-        if approval_id:
-            for iid, item in self._pending_interactions.items():
-                if item.get("kind") == "approval" and item.get("approval_id") == approval_id:
-                    self._resolve_interaction(iid)
-                    return
-            return  # 同上：带 approvalId 未匹配即陈旧帧，不兜底
-        # 无 id 的旧路径 approval/decided：只对「无 rpc_id 的纯提示」兜底关闭。
-        # 带 rpc_id 的审批由同 id 的 approval/resolved 帧精确关闭——若这里
-        # 对它们兜底，回发的 A 的 decided（无 id）会把还在等待的 B 误关
-        # （表现为第二个弹窗延迟 0.5~1s 后自动消失）。
-        candidates = [iid for iid, item in self._pending_interactions.items()
-                      if item.get("kind") == "approval" and item.get("agent_key") == agent_key
-                      and not item.get("rpc_id")]
-        if len(candidates) == 1:
-            self._resolve_interaction(candidates[0])
-
-    def _on_question_resolved(self, agent_key: str, payload: dict | None = None) -> None:
-        """问题结束（question/resolved）：按 rpcId/callId 精确关闭对应交互记录。
-
-        与审批同理：带 id 的 resolved 帧只关闭自己那一条；带 id 但未匹配的
-        帧是陈旧已解决帧，绝不回退关闭其他 pending 问题；兜底（无 id 的旧
-        路径）仅对无 rpc_id 的纯提示问题生效。"""
-        payload = payload if isinstance(payload, dict) else {}
-        call_id = payload.get("callId")
-        if call_id:
-            call_id = str(call_id)
-            session_id = str(payload.get("sessionId") or "")
-            for iid, item in self._pending_interactions.items():
-                if (item.get("kind") == "question"
-                        and str(item.get("call_id") or "") == call_id
-                        and (not session_id or str(item.get("session_id") or "") == session_id)):
-                    self._resolve_interaction(iid)
-                    return
-            return  # 带 callId 但未匹配：陈旧已解决帧，不动其他问题
-        rpc_id = payload.get("rpcId")
-        if rpc_id:
-            session_id = str(payload.get("sessionId") or "")
-            for iid, item in self._pending_interactions.items():
-                if (item.get("kind") == "question" and str(item.get("rpc_id") or "") == str(rpc_id)
-                        and (not session_id or str(item.get("session_id") or "") == session_id)):
-                    self._resolve_interaction(iid)
-                    return
-            return  # 带 id 但未匹配：陈旧已解决帧，不动其他问题
-        candidates = [iid for iid, item in self._pending_interactions.items()
-                      if item.get("kind") == "question" and item.get("agent_key") == agent_key
-                      and not item.get("rpc_id")]
-        if len(candidates) == 1:
-            self._resolve_interaction(candidates[0])
+    def _on_approval_resolved(self, agent_key: str, payload: dict) -> None:
+        """答复了：只关同一个 ``approvalId`` 的那条，别的会话在等的不动。"""
+        self._resolve_interaction(f"{agent_key}:{payload.get('approvalId') or ''}")
 
     def _resolve_interaction(self, interaction_id: str) -> None:
-        """阻塞型交互结束：按 interaction_id 精确清掉该条记录，并让提醒队列自然推进。
-
-        注意：队列（window.show_alert）自己会逐条展示，这里用 resolve_alert
-        按 alert_id 精确定位关闭，避免 hide_bubble 误关其他 agent/其他并发审批
-        的提醒。"""
+        """清掉一条挂着的提示；提醒队列按 alert_id 关它，再自己放下一条。"""
         item = self._pending_interactions.pop(interaction_id, None)
-        if item is None:
-            return
-        alert_id = item.get("alert_id", "")
-        if alert_id and hasattr(self.win, "resolve_alert"):
-            self.win.resolve_alert(alert_id)
-        elif hasattr(self.win, "hide_bubble"):
-            self.win.hide_bubble()
+        if item is not None:
+            self.win.resolve_alert(item["alert_id"])
+
+    def _drop_interactions(self, agent_key: str) -> None:
+        for iid in self.pending_interactions_for(agent_key):
+            self._resolve_interaction(iid)
 
     def pending_interactions_for(self, agent_key: str) -> dict[str, dict]:
-        """返回该 agent 的全部 pending 交互（interaction_id → item）。
-
-        同一 agent 可同时存在多条阻塞交互（多个并发审批/问题），以稳定
-        interaction_id 索引；本方法供上层/测试按 agent 检索。"""
+        """这个通道挂着的全部「等你批准」（id → 内容）。"""
         return {iid: item for iid, item in self._pending_interactions.items()
-                if item.get("agent_key") == agent_key}
-
-    def _show_interaction_bubble(self, interaction_id: str) -> None:
-        """把某条 pending 阻塞交互以 sticky 气泡挂上（纯提示，无按钮）。
-
-        走提醒消息队列（show_alert）：审批/问题入队后一次只展示一个，
-        队列非空时其他弹窗不覆盖；resolved 时经 resolve_alert 弹下一条。
-        以 interaction_id 精确定位，保证并发审批各自的气泡互不干扰。"""
-        pending = self._pending_interactions.get(interaction_id)
-        if not pending:
-            return
-        if not hasattr(self.win, "show_alert"):
-            if hasattr(self.win, "show_bubble"):
-                # 旧桩/无 show_alert 的窗口：退化为普通气泡，绝不因签名差异崩溃
-                try:
-                    self.win.show_bubble(pending["text"], sticky=True)
-                except TypeError:
-                    self.win.show_bubble(pending["text"])
-            return
-        self._show_alert_compat(
-            pending["text"], subtitle="", sticky=True,
-            alert_id=pending.get("alert_id", ""), priority=0, alert_type=pending.get("kind", "approval"),
-            origin=self._bubble_origin(str(pending.get("agent_key") or ""), str(pending.get("session_id") or "")),
-        )
-
-    def _show_alert_compat(self, text: str, **kwargs) -> None:
-        """Use enriched alert metadata while remaining compatible with test/old windows."""
-        try:
-            self.win.show_alert(text, **kwargs)
-        except TypeError:
-            legacy = dict(kwargs)
-            for key in ("priority", "alert_type", "metadata", "origin"):
-                legacy.pop(key, None)
-            self.win.show_alert(text, **legacy)
+                if item["agent_key"] == agent_key}
 
     def _on_session_done(self, agent_key: str, payload: dict | None = None) -> None:
         """多会话 Agent 的一个会话收工，但同 Agent 还有别的会话在忙。
@@ -2396,10 +2071,10 @@ class AgentLinkManager(QObject):
         if now - self._done_cooldown.get(agent_key, 0.0) < self._DONE_COOLDOWN_S:
             return
         self._done_cooldown[agent_key] = now
-        hidden = not hasattr(self.win, "isVisible") or not self.win.isVisible()
+        hidden = not self.win.isVisible()
         if not hidden:
             self._emit_sound("done", agent_key)
-        name = self.agent_names.get(agent_key, agent_key)
+        name = self._name(agent_key)
         self._show_link_bubble(
             self._dialogue("done.attention", f"{name} 那边停了，结果怎么样要主人自己看一眼哦",
                            agent_key=agent_key, name=name),
@@ -2430,10 +2105,8 @@ class AgentLinkManager(QObject):
         if timer is not None:
             timer.stop()
             timer.deleteLater()
-        # 隐藏中：不切动画不出声，气泡改道灵动岛反馈面（岛反馈面可用时；
-        # pause_agent_link_for_hide 让监视器隐藏期保持运行，本兜底必须感知，
-        # 否则 done 气泡在隐藏期被静默吞掉）。
-        hidden = not hasattr(self.win, "isVisible") or not self.win.isVisible()
+        # 隐藏中：监视器照常跑，不切动画不出声，气泡改道灵动岛反馈面（见下）。
+        hidden = not self.win.isVisible()
         if self._last_raw.get(agent_key) in self._BUSY_STATES:
             return
         if not hidden and agent_key not in self._saw_error:
@@ -2442,7 +2115,7 @@ class AgentLinkManager(QObject):
         if now - self._done_cooldown.get(agent_key, 0.0) < self._DONE_COOLDOWN_S:
             return
         self._done_cooldown[agent_key] = now
-        name = self.agent_names.get(agent_key, agent_key)
+        name = self._name(agent_key)
         if agent_key in self._saw_alert:
             # busy 期间出现过 attention/error：不暗示"成功完成"
             text = self._dialogue("done.attention", f"{name} 那边停了，结果怎么样要主人自己看一眼哦", agent_key=agent_key, name=name)
@@ -2458,18 +2131,12 @@ class AgentLinkManager(QObject):
             return
         # 恢复待机动画：Claude 回合结束没有 idle 事件，不靠这步会一直停在干活动作。
         # 仅当没有其他 Agent 仍在忙时恢复（避免 A 完成顶掉 B 的工作动画）。
-        # 必须走 request_link_idle（它会清 _link_anim_current 并尊重一次性动作），
-        # 不能裸 _switch——否则残留的 link 状态会把以后的普通同名动作劫持进联动链。
+        # 走 request_link_idle：正在播的一次性动作播完再回待机。
         if not any(k != agent_key and s in self._BUSY_STATES
                    for k, s in self._last_raw.items()):
-            if hasattr(self.win, "request_link_idle"):
-                self.win.request_link_idle()
-            elif hasattr(self.win, "switch_clip") and getattr(self.win, "idles", None):
-                self.win.switch_clip(self.win.idles[0])
+            self.win.request_link_idle()
             self._last_applied[agent_key] = ("idle", now)
         self._show_link_bubble(text, important=True, agent_key=agent_key)
-
-    # ------------------------------------------------------------ 本轮消费
 
     def _emit_sound(self, event_name: str, agent_key: str) -> None:
         """播放 Agent 生命周期音效；所有 Agent 共用一组全局冷却。
@@ -2502,103 +2169,33 @@ class AgentLinkManager(QObject):
 
     def _show_link_bubble(self, text: str, *, important: bool, duration_ms: int = 4500,
                           _retried: int = 0, agent_key: str = "", record: bool = True) -> None:
-        """联动气泡：提醒消息队列非空时一律让路（审批/问题/失败等常驻提醒优先）。
+        """联动气泡：提醒消息队列非空时一律让路（等批准这类常驻提醒优先）。
 
         无提醒队列时：普通气泡直接让路丢弃；重要气泡每 2.5s 重试至多 4 次
         （约 10s 窗口），仍被占才放弃——主动识屏长答复可能占位 15-20s。
         ``agent_key`` 只给消息记录定来源（哪个通道 / 会话）；``record=False`` 的不进消息记录
         （过程汇报「正在读文件…」每次工具调用一条，记下来只会把记录淹掉）。"""
-        if not hasattr(self.win, "show_bubble"):
-            return
         origin = self._bubble_origin(agent_key)
         if not record:
             origin = {**(origin or {}), "log": False}
         # 肥鱼隐藏时 show_bubble/show_alert 会静默丢弃：改道灵动岛反馈面
         # （AppShell 经 hidden_bubble_redirect 注入；无注入/岛不可用维持丢弃）。
-        # 审批/问题等常驻提示气泡不经本函数（走 show_alert 队列），仍需肥鱼可见。
-        is_visible = getattr(self.win, "isVisible", None)
-        if callable(is_visible) and not is_visible():
+        # 等批准的常驻提示不经本函数（走 show_alert 队列），仍需肥鱼可见。
+        if not self.win.isVisible():
             from . import window_alerts as _window_alerts
 
             if _window_alerts.redirect_hidden_bubble(self.win, text, duration_ms=duration_ms, origin=origin):
                 return
         # 提醒消息队列激活：任何其他弹窗（含重要气泡）都不覆盖提醒
-        if getattr(self.win, "_alert_current", None) is not None or \
-                getattr(self.win, "_alert_queue", None):
+        if self.win.alert_open:
             return
-        if not important and getattr(self.win, "_sticky_bubble_active", False):
-            # 兼容旧路径：审批等一直挂着的气泡优先
-            return
-        busy_until = getattr(self.win, "_bubble_busy_until", 0.0)
-        # window.hold_bubble 以 time.monotonic() 写入 _bubble_busy_until，这里必须
-        # 用同一时钟域比较——曾误用 time.time()（epoch 秒），在真实肥鱼上恒判
-        # "未被占用"，让位/重试门禁失效（普通气泡顶掉识屏占位、重要气泡不排队
-        # 重试直接覆盖）。同步修正于 PR57 合并后审计（F1）。
-        if time.monotonic() < busy_until:
+        if not important and self.win.sticky_bubble_active:
+            return      # 一直挂着的气泡优先
+        if time.monotonic() < self.win.bubble_busy_until:
             if not important or _retried >= 4:
                 return
             QTimer.singleShot(2500, self,
                               lambda t=text, n=_retried: self._show_link_bubble(
                                   t, important=True, _retried=n + 1, agent_key=agent_key, record=record))
             return
-        self._win_show_bubble(text, duration_ms, origin)
-
-    # ------------------------------------------------------------------
-    # 会话元数据缓存与显示名称解析
-    # ------------------------------------------------------------------
-
-    # ------------------------------------------------------------------
-    # 模型访问失败提醒
-    # ------------------------------------------------------------------
-
-    # ------------------------------------------------------------------
-    # 硬失败（execution/failed）：Agent 已决定本轮不再继续，直接提醒
-    # ------------------------------------------------------------------
-    _FAIL_ANIM_KEYWORDS = ("失败", "冒烟", "晕", "倒下", "昏", "扑街", "求救", "哭了", "委屈")
-    _FAIL_REMINDER_MS = 6000
-
-    def _pick_fail_anim(self) -> str | None:
-        """从当前角色动作池里按语义挑选「失败/冒烟」动画；缺素材静默跳过。"""
-        acts = list(getattr(self.win, "cats", {}).get("acts", []) or [])
-        for kw in self._FAIL_ANIM_KEYWORDS:
-            for a in acts:
-                if kw in a:
-                    return a
-        return None
-
-    def _on_execution_failed(self, agent_key: str, payload: dict) -> None:
-        """硬失败直接提醒：不经行为分析，播失败动画 + 气泡告知本轮运行失败。
-
-        failureType 取值（与活动/过程事件的 tool 字段解耦）：
-          - model_retry_exhausted：模型请求链连续重试后仍失败
-          - tool_failed：工具调用最终失败
-        """
-        if not hasattr(self.win, "isVisible") or not self.win.isVisible():
-            return
-        payload = payload if isinstance(payload, dict) else {}
-        name = self.AGENT_NAMES.get(agent_key, agent_key)
-
-        # 失败动画（若角色素材有）；没有就保持当前动作，仅弹气泡
-        anim = self._pick_fail_anim()
-        if anim and hasattr(self.win, "request_link_anim"):
-            self.win.request_link_anim(anim)
-        failure_type = str(payload.get("failureType") or "").strip()
-        retry_exhausted = bool(payload.get("retryExhausted"))
-        # execution/failed 记录条件字段（缺失不注入，渲染端自动隐藏占位符）
-        conditional: dict[str, Any] = {}
-        for field in ("failureType", "errorCode", "errorMessage", "retries", "retryExhausted"):
-            value = payload.get(field)
-            if value not in (None, ""):
-                conditional[field] = value
-        conditional.update(self._session_conditional(payload))
-        if retry_exhausted or failure_type == "model_retry_exhausted":
-            text = self._dialogue("failure.retry", f"{name} 本轮运行失败——模型请求多次重试后仍未成功，需要检查或重新运行", name=name, **conditional)
-        elif failure_type == "tool_failed":
-            text = self._dialogue("failure.tool", f"{name} 本轮运行失败——工具执行最终失败，需要检查或重新运行", name=name, **conditional)
-        else:
-            text = self._dialogue("failure.generic", f"{name} 本轮运行失败，需要检查或重新运行", name=name, **conditional)
-        origin = self._bubble_origin(agent_key, str(payload.get("sessionId") or ""))
-        if hasattr(self.win, "show_alert"):
-            self._show_alert_compat(text, duration_ms=self._FAIL_REMINDER_MS, sticky=False, origin=origin)
-        elif hasattr(self.win, "show_bubble"):
-            self._win_show_bubble(text, self._FAIL_REMINDER_MS, origin)
+        self.win.show_bubble(text, duration_ms=duration_ms, origin=origin)

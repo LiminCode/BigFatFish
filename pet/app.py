@@ -638,7 +638,7 @@ class AppShell:
     def self_talk_voice_file(self, text: str) -> Path | None:
         """预缓存台词音频的查找路径；没有就返回 None。
 
-        命名约定与产出脚本（F:\\dsh\\tts\\build_self_talk_voice.py）一致：
+        命名约定（可以用外部脚本按它产出，见 ``self_talk_voice``）：
         ``<配置目录>/self_talk_voice/<md5(文本)[:16]>.wav``。刻意放配置目录而不是
         仓库 assets —— 它属于用户数据（换资源包/更新不该丢），与报时缓存
         voice_chime_cache 同级。
@@ -1610,13 +1610,6 @@ class AppShell:
         sync = getattr(inst, "sync_chat_windows", None)
         if callable(sync):
             sync(session_id, focus=focus)
-
-    def _island_feedback_available(self) -> bool:
-        """肥鱼隐藏期间灵动岛反馈面是否可用（window 的联动暂停决策探针）。
-
-        可用时隐藏不暂停联动监视器：联动事件继续驱动岛反馈气泡；
-        不可用（无聊天模块 / 岛未启用 / hidden_chat 关）时照旧暂停省电。"""
-        return self._island_chat_available()
 
     def _island_feedback_bubble(self, text: str, subtitle: str = "",
                                 duration_ms: int = 3200, origin: dict | None = None) -> bool:

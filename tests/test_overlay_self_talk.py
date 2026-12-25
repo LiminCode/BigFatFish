@@ -243,7 +243,7 @@ def test_click_uses_bound_talk_text_for_current_anim_and_speaks(tmp_path):
 
 
 def test_click_without_binding_falls_back_to_random_self_talk(tmp_path):
-    """未绑定当前动画 → 回退全局随机自言自语（window_alerts.py:474-477）。"""
+    """未绑定当前动画 → 回退全局随机自言自语。"""
     shell, _config = _make_shell(
         tmp_path, _talk_values(click_show_self_talk=True))
     try:

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """素材池「非播放中 clip 不留像素」不变量回归（内存瘦身第一刀）。
 
-实测背景（.scratch/mem-probe/base-overlay-trace，tracemalloc 口径 B）：
-稳态下 50.1MB Python 堆落在 ``pet/webm_clip.py:2545``（``frame = next(it)``，
+实测背景：
+稳态下 50.1MB Python 堆落在 ``pet/webm_clip.py``（``frame = next(it)``，
 即 reader 解码出来的 RGBA 帧），共 57 块 × 0.879MB —— 恰好是"若干被切走
 且不再播放的 clip 各攥着一整条 8 帧队列"。
 

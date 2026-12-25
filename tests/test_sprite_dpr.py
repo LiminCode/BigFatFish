@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Phase 4 D2 HiDPI 渲染归一化 offscreen 单测（PHASE4_DESIGN.md §4 D2 / §11 v1.2）。
+"""HiDPI 渲染归一化（offscreen）。
 
 口径：DPR 只影响渲染采样与命中图生成——pixmap 按 CANVAS*scale*dpr 物理像素
 生成并 setDevicePixelRatio(dpr)，绘制逻辑尺寸不变；pos/rect/body_box 钳制/
@@ -13,7 +13,7 @@
 - DPR 变化 → 旧 pixmap 与旧命中图立即重建 + 报脏（不许命中错缓存）；
 - 重建失败（首帧未就绪）不提前记账：sprite 侧等价物 = _frame_sig 只在成功后写入；
 - scale setter 与帧重建路径同步（scale 进签名，命中图不残留旧尺寸）；
-- overlay 侧能力断言（对照 tests/test_window_dpr_signals.py 改写的 sprite 等价物）：
+- overlay 侧能力断言：
   add_sprite/showEvent/geometryChanged 喂 DPR；DPI 信号静止也重喂**全部** sprite；
   screenChanged 换屏重挂信号并按新 DPR 重建；showEvent 接线 / 摘线后不再触发。
 
@@ -306,7 +306,7 @@ def test_scale_change_rebuilds_with_same_dpr():
 
 
 def test_rebuild_failure_does_not_poison_cache():
-    """等价 test_window_dpr_signals「记账只在成功后」：空帧不写签名，恢复后按新 DPR 重建。"""
+    """记账只在成功后：空帧不写签名，恢复后按新 DPR 重建。"""
     clip = FakeClip(_block_frame())
     sprite = _make_sprite(dpr=1.0, clip=clip)
     pm1 = sprite._pixmap

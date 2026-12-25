@@ -114,7 +114,7 @@ and leaves final geometry intact.
   API so search deep links work unchanged.
 - `ModernSelect`, `BrowserSpinBox`, and `BrowserDoubleSpinBox` own shared field geometry (square) and focus treatment.
 - `TiltButton` / `TiltItemDelegate` own the tilt.
-- `MenuLayoutEditor` and `QuickLaunchEditor` behave as before, on square panels.
+- `MenuLayoutEditor` sits on a square panel.
 
 Reuse these classes. A new control variant must define light/dark, hover, pressed, focus, disabled, and High DPI
 behavior before adoption.

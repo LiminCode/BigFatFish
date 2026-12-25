@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """D12：独立设置进程 → 主进程的指令通道（零 Qt 纯逻辑）：「收起子肥鱼」，以及「打开配置全景并翻到某一组设置」。
 
-设计稿：``.scratch/single-overlay-window/PHASE4_DESIGN.md``（§4 D12 / §5 4.2c）。
-
 问题：子肥鱼是**进程内 sprite**，独立设置进程（``--settings``，
 settings.lock 单实例）里点「收起子肥鱼」无法跨进程删 sprite；已退役的
 旧回退链（runtime 标记/slot 锁 + taskkill 子进程）在进程内形态下找不到任何

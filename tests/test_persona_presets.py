@@ -95,8 +95,7 @@ def test_preset_placeholders_stay_within_the_rendering_contract():
 def test_event_descriptions_cover_all_keys():
     """EVENT_DESCRIPTIONS 覆盖全部事件且给一句话语义（≠ key 占位）。
 
-    回归（ticket 08）：entries[].description 曾等于 key，AI 会把 failure.tool
-    （工具执行失败=出错）误读成“工具执行中”。描述需逐 key 存在、非空、非占位。
+    entries[].description 等于 key 时，改写台词的 AI 会误读这句话的场景。描述需逐 key 存在、非空、非占位。
     """
     from pet.persona_template import EVENT_DESCRIPTIONS
 

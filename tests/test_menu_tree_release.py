@@ -6,8 +6,7 @@
 ``apply_modern_menu_style`` / ``install_modern_check_indicators`` 的
 ``aboutToShow.connect(lambda menu=menu: ...)`` 自引用连接让 Python 侧也永不释放。
 
-量化（offscreen，经 facade 构建 modern 全量菜单，10 轮；探针
-``.scratch/windows-parity-20260926-a/fix-20260928-M1M2/probe-menu-counts.py``）：
+量化（offscreen，经 facade 构建 modern 全量菜单，10 轮）：
 
 - 不释放：+153 QMenu / +780 QAction；
 - 走 ``release_menu_tree``：增量 0。

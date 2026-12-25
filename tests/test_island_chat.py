@@ -383,20 +383,20 @@ def test_island_feedback_disabled_when_hidden_chat_off(tmp_path):
         _teardown_shell(shell)
 
 
-# ------------------------------------------------------ 隐藏期联动暂停决策
+# ------------------------------------------------------ 隐藏期气泡能不能上岛
 
 
-def test_appshell_island_feedback_available(tmp_path):
-    """注入探针透传 _island_chat_available（enable_chat / 岛在 / hidden_chat 门）。"""
+def test_appshell_island_chat_available(tmp_path):
+    """三道门：enable_chat / 岛在 / hidden_chat。"""
     _qapp()
     shell = _make_shell(tmp_path, hidden_chat=True)
     try:
-        assert shell._island_feedback_available() is False  # 岛未建
+        assert shell._island_chat_available() is False  # 岛未建
         shell.island = _island(tmp_path)
         shell.island.show()
         shell.enable_chat = True
-        assert shell._island_feedback_available() is True
+        assert shell._island_chat_available() is True
         shell.enable_chat = False
-        assert shell._island_feedback_available() is False
+        assert shell._island_chat_available() is False
     finally:
         _teardown_shell(shell)

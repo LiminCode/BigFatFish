@@ -25,37 +25,22 @@ DIALOGUE_LABELS = {
     "agent.error": "Agent 出错",
     "agent.missing": "未找到 Agent",
     "bridge.uninstall.failed": "桥接卸载失败",
-    "approval.tool": "审批工具",
     "approval.generic": "审批提示",
-    "question.empty": "等待选择",
-    "question.one": "单个用户问题",
-    "question.many": "多个用户问题",
     "done.success": "任务完成",
     "done.attention": "任务暂停待确认",
-    "failure.retry": "重试后失败",
-    "failure.tool": "工具执行失败",
-    "failure.generic": "执行失败",
 }
 
 DIALOGUE_PARAMS = {
     "name": "Agent 名称",
     "command": "命令文本（已退役：恒隐藏）",
     "label": "标签（工具标签/会话标签随事件而定）",
-    "body": "问题内容",
-    "count": "数量",
     "reasons": "判断原因（已退役：恒隐藏）",
     "tool": "原始工具名",
     "callId": "工具调用 ID",
     "step": "步骤序号",
-    "toolName": "审批原始工具名",
     "argsKey": "工具参数摘要键（已退役：恒隐藏）",
     "sessionName": "会话显示名",
     "projectName": "项目名",
-    "errorCode": "错误码",
-    "errorMessage": "错误信息原文",
-    "retries": "已重试次数",
-    "retryExhausted": "是否重试耗尽",
-    "failureType": "失败类型",
 }
 
 

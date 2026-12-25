@@ -154,7 +154,7 @@ class SpriteSoundPlayer:
         缓存键存 pack 的**浅拷贝快照**而非原对象：pack 是 config 里的原对象，
         键持同一引用时原地改 id/path 会让 ``==`` 拿对象和它自己比、判不出变化。
         浅拷贝足够——pack 是平面配置（``config._clean_click_sound_pack`` 只产
-        kind/id/path 三个字符串字段，``click_sound.py:871-873`` 也只读这三个）；
+        kind/id/path 三个字符串字段，``click_sound.py`` 也只读这三个）；
         解析入口仍传原 pack。
 
         B7b：``cfg`` = 该 sprite 自己的配置面（音效包也可以逐只不同）。

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """GLM Q6 / M-2：sprite collision_id 稳定身份回归（offscreen 可跑）。
 
-背景（REVIEW_VERDICT.md §4 GLM C4 + M-2 条款）：碰撞世界的成员身份此前是
+背景：碰撞世界的成员身份此前是
 ``f"sprite-{id(sprite)}"``——对象销毁后 CPython 复用地址，新 sprite 拿到老
 runtime_id，世界侧 ``_prev_circles`` / 去抖表把新成员当成老成员，产生"幽灵
 扫掠"（对早已不存在的圆链做扫掠碰撞）。Q6 要求 sprite 暴露稳定的

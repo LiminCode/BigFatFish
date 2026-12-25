@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""TickGovernor：overlay tick 的闲置降档决策（M-1，REVIEW_VERDICT 阻断项 V-1 的解）。
+"""TickGovernor：overlay tick 的闲置降档决策。
 
 问题：tick 恒按屏幕刷新率（170Hz=6ms PreciseTimer）唤醒并全量跑行为/
 碰撞/物理——成本恒定，与"有没有活干"无关。电池模式下恒定成本撞上

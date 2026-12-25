@@ -44,10 +44,10 @@ def _history(tmp_path=None, **kwargs):
 # ---------------------------------------------------------------- 路径归一
 
 @pytest.mark.parametrize("raw, expected", [
-    ("C:\\Users\\limin\\Github\\dsh-pet", "C:\\Users\\limin\\Github\\dsh-pet"),
-    ("c:\\Users\\limin\\Github\\dsh-pet", "C:\\Users\\limin\\Github\\dsh-pet"),
-    ("/c/Users/limin/Github/dsh-pet", "C:\\Users\\limin\\Github\\dsh-pet"),
-    ("C:/Users/limin/Github/dsh-pet/", "C:\\Users\\limin\\Github\\dsh-pet"),
+    ("C:\\Users\\dev\\Github\\tomato", "C:\\Users\\dev\\Github\\tomato"),
+    ("c:\\Users\\dev\\Github\\tomato", "C:\\Users\\dev\\Github\\tomato"),
+    ("/c/Users/dev/Github/tomato", "C:\\Users\\dev\\Github\\tomato"),
+    ("C:/Users/dev/Github/tomato/", "C:\\Users\\dev\\Github\\tomato"),
     ("D:\\", "D:\\"),
     ("", ""),
 ])
@@ -56,9 +56,9 @@ def test_windows_paths_are_normalised_to_one_spelling(raw, expected):
 
 
 def test_wsl_paths_stay_posix():
-    assert hist.normalize_cwd("claude_wsl", "/home/limin/work/") == "/home/limin/work"
+    assert hist.normalize_cwd("claude_wsl", "/home/dev/work/") == "/home/dev/work"
     assert hist.normalize_cwd("claude_wsl", "/") == "/"
-    assert hist.normalize_cwd("claude_wsl", "/c/Users/limin") == "/c/Users/limin", "WSL 里 /c/ 就是个普通目录"
+    assert hist.normalize_cwd("claude_wsl", "/c/Users/dev") == "/c/Users/dev", "WSL 里 /c/ 就是个普通目录"
 
 
 # ---------------------------------------------------------------- 记录规则
@@ -86,7 +86,7 @@ def test_two_sessions_in_the_same_folder_are_two_rows():
 def test_same_session_id_on_both_channels_is_kept_apart():
     history = _history()
     history.record("claude", SID_A, cwd="C:\\work")
-    history.record("claude_wsl", SID_A, cwd="/home/limin/work")
+    history.record("claude_wsl", SID_A, cwd="/home/dev/work")
     assert len(history.entries()) == 2
 
 
@@ -162,6 +162,17 @@ def test_record_reports_whether_anything_worth_saving_changed():
     assert history.record("claude", SID_A, title="T2") is True
 
 
+def test_small_steps_of_activity_add_up_to_one_worth_saving():
+    """每 50 秒动一下的对话：单步都不到一分钟，攒够了也要落盘，不然重启后按很久以前的时间排。"""
+    history = _history()
+    history.record("claude", SID_A, cwd="C:\\work")
+    results = []
+    for _ in range(6):
+        history.clock.now += 50
+        results.append(history.record("claude", SID_A, cwd="C:\\work"))
+    assert results == [False, True] * 3
+
+
 # ---------------------------------------------------------------- 置顶（2026-10-20）
 
 def test_pinned_rows_stay_on_top_until_unpinned():
@@ -229,7 +240,7 @@ def test_pin_state_round_trips_through_disk(tmp_path):
 def test_round_trip_through_disk(tmp_path):
     history = _history(tmp_path)
     history.record("claude", SID_A, cwd="C:\\work\\api", title="Fix login loop", entrypoint="cli", git_branch="main")
-    history.record("claude_wsl", SID_B, cwd="/home/limin/work", distro="Ubuntu", entrypoint="claude-vscode")
+    history.record("claude_wsl", SID_B, cwd="/home/dev/work", distro="Ubuntu", entrypoint="claude-vscode")
     assert history.save() is True
 
     again = _history(tmp_path, clock=history.clock)
@@ -355,17 +366,17 @@ def test_scan_reads_only_the_ends_of_huge_transcripts(tmp_path):
 # ---------------------------------------------------------------- 回填：WSL
 
 def test_wsl_scan_output_is_parsed():
-    head_a = json.dumps({"type": "user", "cwd": "/home/limin/work", "entrypoint": "cli", "gitBranch": "dev"})
+    head_a = json.dumps({"type": "user", "cwd": "/home/dev/work", "entrypoint": "cli", "gitBranch": "dev"})
     tail_a = json.dumps({"type": "ai-title", "aiTitle": "WSL chat"})
     text = "\n".join([
         "@@distro Ubuntu-24.04",
-        f"@@file 1799990000.5 /home/limin/.claude/projects/-home-limin-work/{SID_A}.jsonl",
+        f"@@file 1799990000.5 /home/dev/.claude/projects/-home-dev-work/{SID_A}.jsonl",
         head_a, "@@tail", "{cut-off line", tail_a, "@@end",
-        "@@file 1799980000 /home/limin/.claude/projects/-x/agent-zz.jsonl", "{}", "@@tail", "{}", "@@end",
-        f"@@file nonsense /home/limin/.claude/projects/-y/{SID_B}.jsonl", "{}", "@@tail", "{}", "@@end",
+        "@@file 1799980000 /home/dev/.claude/projects/-x/agent-zz.jsonl", "{}", "@@tail", "{}", "@@end",
+        f"@@file nonsense /home/dev/.claude/projects/-y/{SID_B}.jsonl", "{}", "@@tail", "{}", "@@end",
     ])
     assert hist.parse_wsl_scan(text) == [{
-        "agent": "claude_wsl", "session_id": SID_A, "cwd": "/home/limin/work", "title": "WSL chat",
+        "agent": "claude_wsl", "session_id": SID_A, "cwd": "/home/dev/work", "title": "WSL chat",
         "git_branch": "dev", "entrypoint": "cli", "distro": "Ubuntu-24.04", "seen": 1799990000.5,
     }]
 
@@ -405,9 +416,9 @@ def test_terminal_resume_falls_back_to_a_plain_console():
 
 
 def test_terminal_resume_for_wsl_enters_the_distro_in_that_folder():
-    entry = _entry("claude_wsl", cwd="/home/limin/work", distro="Ubuntu")
+    entry = _entry("claude_wsl", cwd="/home/dev/work", distro="Ubuntu")
     argv = hist.terminal_resume_argv(entry, which=_which({"wt": "C:\\wt.exe"}), wsl="C:\\wsl.exe")
-    assert argv == ["C:\\wt.exe", "C:\\wsl.exe", "-d", "Ubuntu", "--cd", "/home/limin/work", "--",
+    assert argv == ["C:\\wt.exe", "C:\\wsl.exe", "-d", "Ubuntu", "--cd", "/home/dev/work", "--",
                     "bash", "-lic", f"claude --resume {SID_A}\\; exec bash"], "wt 把 ; 当子命令分隔符，要转义"
     plain = hist.terminal_resume_argv(entry, which=_which({}), wsl="C:\\wsl.exe")
     assert plain[-1] == f"claude --resume {SID_A}; exec bash", "不经 wt 的那条不能转义"

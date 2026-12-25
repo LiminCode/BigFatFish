@@ -16,7 +16,7 @@ import logging
 import time
 from typing import Any, Callable
 
-from PySide6.QtCore import QObject, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 from . import claude_hooks
 from .session_fish_decisions import SessionFishDecisions
@@ -74,6 +74,7 @@ class SessionPetController(QObject):
         # 只要名字时的轻量读法 ``{(agent, sessionId): 名字}``：不查进程、不找记录文件（本机实测 0.6 ms，
         # 完整的认领读法 15 ms）。没给就从 ``registry`` 里取。
         self._run_list_names = run_list_names
+        self._local_channel = None               # 本机 Claude Code 通道的监视器（``attach`` 之后才有）
         # 按清单认领一个休息中的会话时问一次它的记录：最后说话的是 Claude → 最后那条记录的时刻，不是 → 0
         # （``session_board.awaiting_since_local``）。只在第一次认领时问：一次读记录尾部，本机实测约 1 ms。
         self.awaited = awaited if awaited is not None else _record_awaited
@@ -106,8 +107,8 @@ class SessionPetController(QObject):
         # 是认领进来的、通道还没喂过它的会话：清单里带 ``adopted``。「下一个」据此分得清一个会话第一次出现就在干活，
         # 是用户刚给它发了第一句，还是肥鱼启动后把本来就在跑的认领了进来。
         self._adopted: set[tuple[str, str]] = set()
-        # 该有鱼、却因为满员没拿到或被挤掉的活会话：有位置时先补它们（``_seat_fishless_live``）。
-        # 只记这两种——第一次见到就在休息的、用户手动退掉的都不在这里，不会被补回来。
+        # 该有鱼、却因为满员、被挤掉、开关关着而没有的活会话：有位置时先补它们（``_seat_fishless_live``）。
+        # 只记这几种——第一次见到就在休息的、用户手动退掉的都不在这里，不会被补回来。
         self._unseated: set[tuple[str, str]] = set()
         # 用户点了「收起子肥鱼」、还没「召回」：空出来的位置不补（冻结的、认领来的都不出场），只有又活跃起来的会话
         # 自己带鱼回来。只在内存里，重启就忘。
@@ -217,7 +218,7 @@ class SessionPetController(QObject):
         title = str(title or "").strip()
         if info is None or not title or info.get("title") == title:
             return False
-        self.on_session_update(key[0], {**info, **self._extras.get(key, {}), "title": title})
+        self._apply_update(key[0], {**info, **self._extras.get(key, {}), "title": title})   # 不算通道喂的：照旧跟着清单走
         return True
 
     def remodel(self, key: tuple[str, str], model: str) -> bool:
@@ -264,10 +265,6 @@ class SessionPetController(QObject):
                 self._shell.set_session_pet_caption(sprite, sprite.caption, tone=sprite.caption_tone,
                                                     badge=self._badge_for(key), host=sprite.caption_host)
 
-    def seen_models(self) -> list[str]:
-        """在场会话用过的模型 id（菜单里列具体型号用）。"""
-        return [extras["model"] for extras in self._extras.values() if extras.get("model")]
-
     def sessions(self) -> list[dict]:
         """在用的会话：``{"agent", "sessionId", "phase", "title", "project"}``，按出场先后。
 
@@ -281,19 +278,19 @@ class SessionPetController(QObject):
     def attach(self, manager) -> None:
         """订阅联动管理器里两个 Claude Code 通道的逐会话更新。"""
         monitors = getattr(manager, "monitors", None) or {}
+        self._local_channel = monitors.get("claude")
         for key in self.AGENT_KEYS:
             signal = getattr(monitors.get(key), "session_update", None)
             if signal is not None:
-                signal.connect(self.on_session_update)
+                # 排队送：通道停掉时「离场」是在 GUI 线程上发的，不能插到监视线程已经发出、还没送到的前面
+                signal.connect(self.on_session_update, Qt.ConnectionType.QueuedConnection)
 
     def send_away(self) -> None:
         """「收起子肥鱼」：在场的全部离场，位置空着，等 ``recall``。不是「关闭这只」——不落决定，也不影响「等你回复」。"""
-        live = set(self._pets)
-        if not live and not self._frozen:
+        if not self._pets and not self._frozen:
             return                               # 本来就没有会话小鱼：没什么可召回的
         self.clear()
         self.away = True
-        self._unseated |= live
 
     def recall(self) -> None:
         """「召回子肥鱼」：退掉的活会话先补位，再按名册补冻结的（``_reconcile_roster``）。"""
@@ -306,9 +303,11 @@ class SessionPetController(QObject):
         self.reconcile()
 
     def clear(self) -> None:
-        """所有会话小鱼离场（功能被关掉时）。"""
+        """所有会话小鱼离场（功能被关掉时）；再打开时在场的那些先补回来（``_unseated``）。"""
         self.away = False
         for key in list(self._pets):
+            if self._shell.is_session_pet(self._pets[key]):      # 用户自己退掉的不算
+                self._unseated.add(key)
             self._retire(key)
         for key in list(self._frozen):
             self._retire_frozen(key)
@@ -348,8 +347,14 @@ class SessionPetController(QObject):
     def _sync_registry(self) -> None:
         """运行清单里活着、却没有联动通道在喂的会话：按清单的状态认领成活的鱼、跟着清单换阶段，
         进程走了（清单里没了）就按 ``gone`` 收掉——它随即落进名册成为冻结鱼。通道喂过的会话一律不碰：
-        阶段和离场都归通道。读几个小 JSON + 查进程，实测 ~2 ms，只在定时 / 历史变了时跑。"""
+        阶段和离场都归通道。完整读法要查进程、找记录文件，约 15 ms，在 GUI 线程上跑：本机通道开着、这里又
+        没有认领过的会话时不读，只给没名字的会话用轻量读法找名字。"""
         if self._registry is None:
+            return
+        channel = self._local_channel
+        if channel is not None and channel.is_running() and not self._self_adopted:
+            for key in [key for key, info in self._sessions.items() if key[0] == "claude" and not info["title"]]:
+                self.retitle(key, self._run_list_title(key))
             return
         try:
             live = dict(self._registry() or {})
@@ -471,7 +476,8 @@ class SessionPetController(QObject):
         和休息中的一样让——按记录恢复之后开着的对话大多是等你回复，都不让的话干活的又没有鱼了。
         认领来的休息中会话只挤冻结鱼——否则每轮认领互相挤来挤去。"""
         if self._frozen:
-            self._retire_frozen(next(reversed(self._frozen)))
+            seen = {key: float(getattr(self.history_entry(key), "last_seen", 0.0)) for key in self._frozen}
+            self._retire_frozen(min(seen, key=seen.get))
             return True
         if phase not in ("working", "waiting"):
             return False
@@ -550,7 +556,10 @@ class SessionPetController(QObject):
     def on_session_update(self, agent_key, update) -> None:
         """联动通道的逐会话更新：从此这个会话归通道管（运行清单不再替它认领 / 换阶段）。"""
         if isinstance(update, dict):
-            self._self_adopted.pop((str(agent_key), str(update.get("sessionId") or "")), None)
+            key = (str(agent_key), str(update.get("sessionId") or ""))
+            self._self_adopted.pop(key, None)
+            if not update.get("adopted"):
+                self._adopted.discard(key)
         self._apply_update(agent_key, update)
 
     def _apply_update(self, agent_key, update) -> None:
@@ -576,9 +585,7 @@ class SessionPetController(QObject):
             except (TypeError, ValueError):
                 awaited = 0.0
             was_quiet = key in self._quiet
-            if not update.get("adopted"):
-                self._adopted.discard(key)
-            elif previous_info is None:
+            if update.get("adopted") and previous_info is None:
                 self._adopted.add(key)
             phase = self._presented_phase(key, phase, previous_phase, awaited)
             # hook 截不到标题时报空串：那不是「没名字了」，已知的留着；一直没有就去运行清单里找桌面版给的名字
@@ -614,7 +621,10 @@ class SessionPetController(QObject):
             self._phases.pop(key, None)
             sprite = None
         if phase == "gone" or not self._enabled() or self._decisions.is_dismissed(key):
-            self._unseated.discard(key)
+            if phase == "gone" or self._decisions.is_dismissed(key):
+                self._unseated.discard(key)
+            elif phase in ("working", "waiting") or update.get("adopted"):
+                self._unseated.add(key)      # 只是开关关着：打开时补上
             self._retire(key)
             self._after_update()
             return

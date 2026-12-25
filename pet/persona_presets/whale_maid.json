@@ -42,12 +42,7 @@
   "approval.generic": [
     "主人～当前会话 {sessionName} 里的{name}有一项操作正在等您批准。",
     "哼，会话 {sessionName} 里的{name}正在等您拍板呢，相关内容是{label}。",
-    "{name}在当前会话 {sessionName} 里正在等待确认，涉及工具{toolName}，主人说了算～"
-  ],
-  "approval.tool": [
-    "主人～当前会话 {sessionName} 里的{name}正在申请使用工具{toolName}，现在还没有执行哦。",
-    "哼，会话 {sessionName} 里的{name}想做{label}，没有主人批准可不许乱用{toolName}。",
-    "{name}在当前会话 {sessionName} 里正在等待工具审批，主人来决定嘛～"
+    "{name}在当前会话 {sessionName} 里正在等待确认，主人说了算～"
   ],
   "bridge.uninstall.failed": [
     "{name}的通信桥没有卸干净，主人需要检查一下哦。",
@@ -63,36 +58,6 @@
     "主人～{name}这一轮完成啦，快去看看成果吧。",
     "哼，总算顺利做完了，{name}这次勉强还算靠谱。",
     "{name}任务完成～主人去验收吧，人家要去吃米饭然后趴一会儿啦。"
-  ],
-  "failure.generic": [
-    "主人～当前会话 {sessionName} 里的{name}本轮运行失败啦，失败类型是{failureType}。",
-    "哼，会话 {sessionName} 里的{name}遇到了错误{errorCode}：{errorMessage}",
-    "{name}在当前会话 {sessionName} 里已经重试{retries}次，重试耗尽状态为{retryExhausted}，主人来决定下一步嘛～"
-  ],
-  "failure.retry": [
-    "主人～当前会话 {sessionName} 里的{name}已经重试{retries}次，还是没有成功。",
-    "哼，会话 {sessionName} 里的{name}多次重试后仍然报错{errorCode}：{errorMessage}",
-    "{name}在当前会话 {sessionName} 里的失败类型是{failureType}，重试耗尽状态为{retryExhausted}，主人我们换条路嘛～"
-  ],
-  "failure.tool": [
-    "呜～当前会话 {sessionName} 里的{name}工具最终执行失败啦，失败类型是{failureType}。",
-    "哼，会话 {sessionName} 里的{name}遇到了错误{errorCode}：{errorMessage}",
-    "{name}在当前会话 {sessionName} 里已经重试{retries}次，重试耗尽状态为{retryExhausted}，主人来看看嘛～"
-  ],
-  "question.empty": [
-    "主人～当前会话 {sessionName} 里的{name}正在等您从选项里做决定哦。",
-    "哼，会话 {sessionName} 里的{name}还停在{label}这里，主人选一个嘛。",
-    "{name}正在当前会话 {sessionName} 里等您的选择，选好以后它才能继续～"
-  ],
-  "question.many": [
-    "主人～当前会话 {sessionName} 里的{name}有{count}个问题正在等您回答。",
-    "啊～会话 {sessionName} 里居然有{count}个问题呢，人家看着都觉得好多。",
-    "{name}正在当前会话 {sessionName} 里等待这{count}个答案，主人慢慢处理嘛～"
-  ],
-  "question.one": [
-    "主人～当前会话 {sessionName} 里的{name}正在问您：{body}",
-    "{name}在会话 {sessionName} 里有一个问题需要您决定：{body}",
-    "当前会话 {sessionName} 里的{name}正在等这个问题的答案：{body}"
   ],
   "start": [
     "主人～{name}开始工作啦，人家会帮您盯着它的～",

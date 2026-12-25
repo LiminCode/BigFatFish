@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """V-5~V-15 overlay/sprite 硬化回归（QT_QPA_PLATFORM=offscreen 可跑）。
 
-覆盖（REVIEW_VERDICT.md 小修批）：
+覆盖：
 - V-6  tick 间隔公式（90Hz 边界）与刷新率重读入口；
 - V-7  _press_global 丢失 release 的看门狗（全屏吞点击兜底）；
 - V-8  remove_sprite 释放 clip（release_clip=False 保留）+ 移除通知；

@@ -559,8 +559,7 @@ _SOUND_CACHE_DIR: Path | None = None
 def _sound_cache_dir() -> Path:
     """音效缓存目录（进程内只解析一次）。
 
-    ``QStandardPaths.writableLocation`` + ``mkdir`` 每次调用实测 0.25ms
-    （``.scratch/windows-parity-20260926-a/fix-20260928-C1/bench-before.json``），
+    ``QStandardPaths.writableLocation`` + ``mkdir`` 每次调用实测 0.25ms，
     而本函数在碰撞事件链上每个合格事件都会被 ``_cache_path`` 调一次（实机密集
     碰撞每秒最多 12.5 次）。QStandardPaths 的结果在进程内稳定（首个调用发生在
     ``QApplication`` 命名之后），故缓存；测试用 ``_reset_caches_for_tests()`` 复位。

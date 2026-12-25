@@ -9,8 +9,8 @@
    （2026-10-10 实测，n=10/100）。只读 stdin 前 4096 字节——``session_id`` /
    ``tool_name`` / ``notification_type`` 都排在载荷最前面，而 ``PostToolUse`` 的
    ``tool_response`` 可以有几百 KB（shell 的 ``read`` 逐字节读，300KB 实测 600ms）。
-2. **settings.json 合并**（``merge_hooks`` / ``strip_hooks``）：只动带
-   ``x-dsh-pet`` 标记的条目，用户自己的 hooks 原样保留。
+2. **settings.json 合并**（``merge_hooks`` / ``strip_hooks``）：只拿走命令里带我们
+   脚本文件名的那几条；用户自己的命令原样保留，哪怕它和我们的在同一个 matcher 组里。
 3. **WSL 通道**（``WslSettingsStore`` / ``to_wsl_path``）：肥鱼跑在 Windows，
    Claude Code 跑在 WSL 发行版里——读写发行版内的 ``~/.claude/settings.json``
    一律经 ``wsl.exe``，事件文件仍落在 Windows 侧（WSL 里看是 ``/mnt/c/…``）。
@@ -18,12 +18,14 @@
    会话，全部写同一个事件文件。按 ``sessionId`` 分别记账，再收敛成一个 Agent 级
    状态——否则一个会话收工会被当成「全都干完了」。
 
-隐私口径（docs/agent-link-protocol.md §6）：脚本只落时间戳 / 事件名 / 会话 ID /
-工具名 / 通知类型；提问、代码、命令、路径一律不写。
+隐私口径（docs/agent-link-protocol.md §6）：脚本落时间戳 / 事件名 / 会话 ID /
+工具名 / 通知类型，回合边界再落对话标题 / 项目文件夹名 / 工作目录 / 记录文件路径 / 模型名；
+提问、回答、代码、命令一律不写。
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Mapping
 import shutil
@@ -45,12 +47,13 @@ HOOK_SCRIPT_NAME = "claude_event_hook.sh"
 #: 肥鱼自己无界面跑 Claude Code 时（工作简报）带上这个环境变量：hook 认出来就什么都
 #: 不落，这次运行不会冒出一只会话小鱼。
 HEADLESS_ENV = "BIG_FAT_FISH_HEADLESS"
-#: 无标记旧条目的兜底识别（早期版本注入）：命令里带这些脚本文件名才算我们的。
-_LEGACY_SCRIPT_MARKERS = ("claude_event_hook.ps1", "claude_event_hook.py", HOOK_SCRIPT_NAME)
+#: 命令里带这些脚本文件名才算我们的（前两个是早期版本 / 没有 Git Bash 时用的）。
+_SCRIPT_MARKERS = ("claude_event_hook.ps1", "claude_event_hook.py", HOOK_SCRIPT_NAME)
 
 _HOOK_SCRIPT = r"""# dsh-pet: Claude Code 事件 hook。由肥鱼生成、每次启动刷新，请勿手改。
 # 由 hook 命令 source 执行；事件名 / Agent 名 / 输出文件经环境变量传入。
-# 只落元数据（时间戳、事件名、会话 ID、工具名、通知类型），其余一概不写。
+# 只落元数据：时间戳、事件名、会话 ID、工具名、通知类型；回合边界另有对话标题、项目文件夹名、工作目录、
+# 记录文件路径和模型名。提问、回答、代码、命令一概不写。
 if [ -n "${BASH_VERSION:-}" ]; then
     IFS= read -r -n 4096 _dp_in || :
 else
@@ -220,21 +223,30 @@ def find_git_bash() -> str | None:
 
 # ---------------------------------------------------------------- settings.json 合并
 
+def _is_our_command(hook: Any) -> bool:
+    command = str(hook.get("command", "")) if isinstance(hook, dict) else ""
+    return any(marker in command for marker in _SCRIPT_MARKERS)
+
+
 def is_our_entry(entry: Any) -> bool:
-    """是不是本肥鱼注入的 matcher 组（新格式认标记，旧格式认脚本文件名）。"""
-    if not isinstance(entry, dict):
-        return False
-    if entry.get(HOOK_FLAG) is True:
-        return True
-    for hook in entry.get("hooks") or []:
-        command = str(hook.get("command", "")) if isinstance(hook, dict) else ""
-        if any(marker in command for marker in _LEGACY_SCRIPT_MARKERS):
-            return True
-    return False
+    """这个 matcher 组里有没有本肥鱼的命令。
+
+    认命令、不认 ``HOOK_FLAG``：标记贴在整个组上，用户往组里加、换成自己的命令时标记还在。"""
+    return isinstance(entry, dict) and any(_is_our_command(hook) for hook in entry.get("hooks") or [])
+
+
+def _without_our_commands(group: Any) -> Any:
+    """拿走组里我们的命令和标记；一条命令都不剩返回 None。不是我们碰过的组原样返回。"""
+    if not isinstance(group, dict) or not (is_our_entry(group) or group.get(HOOK_FLAG) is True):
+        return group
+    rest = [hook for hook in group.get("hooks") or [] if not _is_our_command(hook)]
+    if not rest:
+        return None
+    return {**{key: value for key, value in group.items() if key != HOOK_FLAG}, "hooks": rest}
 
 
 def strip_hooks(data: dict) -> dict:
-    """移除本肥鱼的全部条目（就地改并返回）；清空的事件键一并删掉。"""
+    """移除本肥鱼的全部命令（就地改并返回）；清空的组和事件键一并删掉。"""
     hooks = data.get("hooks")
     if not isinstance(hooks, dict):
         return data
@@ -242,7 +254,7 @@ def strip_hooks(data: dict) -> dict:
         entries = hooks.get(name)
         if not isinstance(entries, list):
             continue
-        kept = [group for group in entries if not is_our_entry(group)]
+        kept = [group for group in map(_without_our_commands, entries) if group is not None]
         if kept:
             hooks[name] = kept
         else:
@@ -338,27 +350,38 @@ class WslSettingsStore:
 
     不走 ``\\\\wsl.localhost`` 共享：经共享 ``os.replace`` 出来的文件权限会被重置成
     644（实测 600 → 644），而 settings.json 的 ``env`` 里可能放着密钥。这里在发行版
-    内写临时文件、照抄原文件权限再 ``mv``——原子替换，权限不变。
+    内写临时文件、照抄原文件权限再 ``mv``——原子替换，权限不变。文件是软链接时替换它指向的那份。
+
+    读和写是两次 ``wsl.exe``，隔着几秒：``write`` 带上读到的内容的校验和，文件这中间变过就不写；
+    送过去的字节数对不上（被截断）也不写。
     """
 
     _READ = ('f="$HOME/.claude/settings.json"; '
              f'[ -f "$f" ] || {{ printf %s {_MISSING}; exit 0; }}; cat "$f"')
     _PEEK = ('d="$HOME/.claude"; '
              f'[ -d "$d" ] || {{ printf %s {_NO_CLAUDE}; exit 0; }}; ' + _READ)
-    _WRITE = ('d="$HOME/.claude"; f="$d/settings.json"; t="$f.dsh-pet.tmp"; '
-              'mkdir -p "$d" && umask 077 && cat > "$t" && '
-              '{ [ ! -e "$f" ] || chmod "$(stat -c %a "$f")" "$t"; } && mv -f "$t" "$f"')
+    #: ``$1`` = 该收到的字节数，``$2`` = 读到时的 sha256（空 = 那时还没有这个文件）
+    _WRITE = ('d="$HOME/.claude"; f="$d/settings.json"; [ ! -L "$f" ] || f=$(readlink -f "$f"); '
+              't="$f.dsh-pet.tmp"; trap \'rm -f "$t"\' EXIT; '
+              'mkdir -p "$d" && umask 077 && cat > "$t" && [ "$(wc -c < "$t")" -eq "$1" ] && '
+              '{ [ ! -e "$f" ] || chmod "$(stat -c %a "$f")" "$t"; } && '
+              '{ now=; [ ! -e "$f" ] || now=$(sha256sum < "$f" | cut -c1-64); [ "$now" = "$2" ]; } && mv -f "$t" "$f"')
 
     def __init__(self, runner: WslRunner = run_wsl) -> None:
         self._run = runner
+        self._seen = ""                 # 上一次 ``read`` 到的内容的 sha256
 
     def read(self) -> str | None:
         """文件内容；文件不存在返回 ``""``；**读失败返回 None**（调用方必须中止，
-        绝不能拿空配置覆盖用户的 settings.json）。"""
+        绝不能拿空配置覆盖用户的 settings.json）。有解不出来的字节也算读失败：写回去就变样了。"""
         code, out = self._run(["-e", "sh", "-c", self._READ])
-        if code != 0:
+        if code != 0 or "\ufffd" in out:
             return None
-        return "" if out.strip() == _MISSING else out
+        if out.strip() == _MISSING:
+            self._seen = ""
+            return ""
+        self._seen = hashlib.sha256(out.encode("utf-8")).hexdigest()
+        return out
 
     def peek(self) -> str | None:
         """同 ``read``，但发行版里连 ``~/.claude`` 都没有（没用过 Claude Code）时也返回 None。
@@ -371,7 +394,9 @@ class WslSettingsStore:
         return "" if out.strip() == _MISSING else out
 
     def write(self, text: str) -> bool:
-        code, _out = self._run(["-e", "sh", "-c", self._WRITE], input_text=text)
+        """换成 ``text``。上一次 ``read`` 之后文件变过、或没写全 → False，原文件不动。"""
+        size = str(len(text.encode("utf-8")))
+        code, _out = self._run(["-e", "sh", "-c", self._WRITE, "sh", size, self._seen], input_text=text)
         return code == 0
 
 
@@ -503,6 +528,7 @@ class ClaudeSessionTracker:
         # 在运行清单里见过的会话 → 之后连着几轮没查到它。进程退出时 Claude Code 会删掉清单文件；
         # 被直接杀掉或肥鱼自己起的无界面运行（hook 不报 SessionEnd）都靠这个收场。
         self._registry_missed: dict[str, int] = {}
+        self._hooked: set[str] = set()        # 来过 hook 事件的会话：阶段归事件管，不看清单
 
     #: 清单里连着这么多轮没查到才算没了（第一轮可能只是清单文件正在重写）
     _REGISTRY_MISSES = 2
@@ -514,6 +540,7 @@ class ClaudeSessionTracker:
         self._extras.clear()
         self._updates.clear()
         self._registry_missed.clear()
+        self._hooked.clear()
 
     def mark_registry(self, sid: str) -> None:
         """这一轮在运行清单里看到了这个会话（活着或死了都算看到）。"""
@@ -574,16 +601,24 @@ class ClaudeSessionTracker:
         self.mark_registry(sid)
         return True
 
-    def note_registry(self, sid: str, **extras: str) -> bool:
+    def note_registry(self, sid: str, *, phase: str = "", **extras: str) -> bool:
         """已出场的会话从运行清单又知道了点什么（桌面版那边的会话 id、入口）：变了就补一条更新。
-        不管变没变，都算这一轮在清单里见到了它。"""
+        不管变没变，都算这一轮在清单里见到了它。
+
+        ``phase``：清单此刻说它在干什么。只对从没来过 hook 事件的会话算数（hooks 没装，或它在装之前就开着）；
+        来过事件的不看：清单一分钟才读一次，拿它改会倒着走。"""
         sid = str(sid or "")
         if sid not in self._sessions:
             return False
         self.mark_registry(sid)
-        if not self._note_extra(sid, **extras):
+        info, listed_only = self._sessions[sid], sid not in self._hooked
+        moved = listed_only and phase in self._ADOPT_PHASES and info["phase"] != phase
+        if moved:
+            info["phase"] = phase
+        if not self._note_extra(sid, **extras) and not moved:
             return False
-        self._updates.append({"sessionId": sid, **self._sessions[sid], **self._extras.get(sid, {})})
+        self._updates.append({"sessionId": sid, **info, **self._extras.get(sid, {}),
+                              **({"adopted": "1"} if listed_only else {})})
         return True
 
     def _session_update(self, sid: str, *, phase: str = "", title: str = "", project: str = "",
@@ -626,6 +661,7 @@ class ClaudeSessionTracker:
         info = self._sessions.pop(sid, None)
         self._extras.pop(sid, None)
         self._registry_missed.pop(sid, None)
+        self._hooked.discard(sid)
         if info is not None:
             self._updates.append({"sessionId": sid, **info, "phase": "gone"})
 
@@ -642,6 +678,8 @@ class ClaudeSessionTracker:
         sid = str(record.get("sessionId") or "")
         out: list[tuple[str, Any]] = []
         resolved = False
+        if sid:
+            self._hooked.add(sid)
 
         if event == "SessionMeta":
             paths_changed = self._note_extra(
@@ -666,9 +704,15 @@ class ClaudeSessionTracker:
                     out.append(("approval_request", self._approval(sid)))
                 self._session_update(sid, phase="waiting", born=True)
                 return out
-            if ntype != "idle_prompt" or sid not in self._busy:
+            if ntype != "idle_prompt":
                 return out
-            # 忙着的会话报「等输入已满 60 秒」：它其实早停了（被打断，没发 Stop）
+            # 「等输入已满 60 秒」：在忙的、停在确认上的其实早停了（按 Esc 打断，没有别的事件）
+            if sid in self._waiting:
+                self._waiting.discard(sid)
+                out.append(("approval_resolved", self._approval(sid)))
+                self._session_update(sid, phase="resting")
+            if sid not in self._busy:
+                return out
             state = "attention"
         else:
             explicit = str(record.get("state") or "")

@@ -193,7 +193,7 @@ class _Sprite:
 def _deliver_deletes(*objects) -> None:
     """逐对象定向派发 DeferredDelete（对象已销毁时静默跳过）。
 
-    仓库纪律（`tests/conftest.py:223-229`）：本仓**禁用**共享 QApplication 的全局
+    仓库纪律（`tests/conftest.py`）：本仓**禁用**共享 QApplication 的全局
     `processEvents()` 与进程级 `sendPostedEvents`——全局冲刷会把其他测试遗留的
     排队事件派发到已销毁对象上，是全量套件偶发 access violation 的既定机制。
     """

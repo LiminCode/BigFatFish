@@ -118,7 +118,6 @@ def test_the_crown_follows_the_model_read_from_the_transcript(shell):  # noqa: F
     assert shell.session_pets.remodel(key, "claude-fable-5-1") is True
     assert fish.caption_badge == "crown"
     assert shell.session_pets.describe(key)["model"] == "claude-fable-5-1"
-    assert shell.session_pets.seen_models() == ["claude-fable-5-1"], "菜单里列的具体型号也跟着换"
 
     assert shell.session_pets.remodel(key, "claude-fable-5-1") is False, "没变就不动"
     assert shell.session_pets.remodel(key, "") is False, "记录里读不到模型不算换"
