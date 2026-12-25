@@ -210,7 +210,7 @@ STORES: tuple[Store, ...] = (
     Store("distill_proposals", "mixed", "data", ("memory-distill/proposals.json",), "content", ("memory_distill_run",), _GAP),
     Store("chat_sessions", "personal", "data", ("sessions/*.json", "sessions/*", "sessions-*/*.json", "sessions-*/*"), "content",
           ("chat.session_store",), _GAP),
-    Store("todo_items", "personal", "data", ("todo_items.json", "todo_items-*.json"), "content", ("todo_reminder",), _GAP),
+    Store("todo_items", "personal", "data", ("todo_items.json", "todo_items-*.json", "todo_items*.json.corrupt-*"), "content", ("todo_reminder",), _GAP),
     Store("message_log", "personal", "data", ("message-log.json",), "content", ("message_log",), _GAP),
     Store("island_icons", "personal", "data", ("island-icons/*",), "content", ("island_icon", "image_shelf"), _GAP),
     Store("chat_backgrounds", "personal", "data", ("chat-backgrounds/*",), "content", ("chat_background", "image_shelf"), _GAP),

@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .i18n import t
 from .todo_reminder import new_todo_item, summarize_next
 
 
@@ -139,7 +140,7 @@ class TodoPanelDialog(QDialog):
         super().__init__(parent)
         self._app = app
         self._editing_id: str | None = None
-        self.setWindowTitle("待办提醒")
+        self.setWindowTitle(t("menu.action.todo_panel"))
         self.setObjectName("todoPanelDialog")
         self.setModal(False)
         self.resize(500, 520)
@@ -152,7 +153,7 @@ class TodoPanelDialog(QDialog):
 
         header = QVBoxLayout()
         header.setSpacing(2)
-        title = QLabel("待办提醒")
+        title = QLabel(t("menu.action.todo_panel"))
         title.setObjectName("pageTitle")
         header.addWidget(title)
         self._next_label = QLabel("")
@@ -178,15 +179,15 @@ class TodoPanelDialog(QDialog):
 
         self._title_edit = QLineEdit()
         self._title_edit.setObjectName("todoTitleEdit")
-        self._title_edit.setPlaceholderText("待办内容（必填）")
+        self._title_edit.setPlaceholderText(t("todo.ui.placeholder"))
         self._title_edit.textChanged.connect(self._sync_save_enabled)
-        form.addWidget(QLabel("内容"), 0, 0)
+        form.addWidget(QLabel(t("todo.ui.field_title")), 0, 0)
         form.addWidget(self._title_edit, 0, 1, 1, 4)
 
         self._kind_combo = QComboBox()
         self._kind_combo.setObjectName("todoKindSelect")
-        self._kind_combo.addItem("单次", "once")
-        self._kind_combo.addItem("每天", "daily")
+        self._kind_combo.addItem(t("todo.ui.once"), "once")
+        self._kind_combo.addItem(t("todo.ui.daily"), "daily")
         self._kind_combo.currentIndexChanged.connect(self._sync_date_visibility)
 
         self._time_edit = QTimeEdit()
@@ -200,15 +201,15 @@ class TodoPanelDialog(QDialog):
         self._date_edit.setCalendarPopup(True)
         self._date_edit.setDate(QDate.currentDate())
 
-        self._cancel_btn = QPushButton("取消")
+        self._cancel_btn = QPushButton(t("todo.ui.cancel"))
         self._cancel_btn.clicked.connect(self.close_editor)
-        self._save_btn = QPushButton("保存")
+        self._save_btn = QPushButton(t("todo.ui.save"))
         self._save_btn.setObjectName("todoSaveButton")
         self._save_btn.setProperty("accent", True)
         self._save_btn.setDefault(True)
         self._save_btn.clicked.connect(self.save_editor)
 
-        form.addWidget(QLabel("重复"), 1, 0)
+        form.addWidget(QLabel(t("todo.ui.field_repeat")), 1, 0)
         form.addWidget(self._kind_combo, 1, 1)
         form.addWidget(self._time_edit, 1, 2)
         form.addWidget(self._date_edit, 1, 3)
@@ -245,7 +246,7 @@ class TodoPanelDialog(QDialog):
         self._scroll.setWidget(self._rows_host)
         card_layout.addWidget(self._scroll, stretch=1)
 
-        self._empty_label = QLabel("还没有待办，点下方「新建待办」添加一条。")
+        self._empty_label = QLabel(t("todo.ui.empty"))
         self._empty_label.setObjectName("todoEmptyLabel")
         self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_label.setWordWrap(True)
@@ -256,13 +257,13 @@ class TodoPanelDialog(QDialog):
     def _build_footer(self) -> QHBoxLayout:
         footer = QHBoxLayout()
         footer.setSpacing(10)
-        self._add_btn = QPushButton("新建待办")
+        self._add_btn = QPushButton(t("todo.ui.add"))
         self._add_btn.setObjectName("todoAddButton")
         self._add_btn.setProperty("accent", True)
         self._add_btn.clicked.connect(self.begin_add)
         footer.addWidget(self._add_btn)
         footer.addStretch(1)
-        hint = QLabel("提醒开关与提前量在 肥鱼设置 → 自动化与联动")
+        hint = QLabel(t("todo.ui.where_settings", page=t("settings.domain.automation")))
         hint.setObjectName("todoHintLabel")
         hint.setWordWrap(True)
         footer.addWidget(hint, stretch=1)
@@ -273,23 +274,15 @@ class TodoPanelDialog(QDialog):
     def _items(self) -> list[dict]:
         return self._app.todo_service.items()
 
-    def _save_items(self, items: list[dict]) -> bool:
-        return bool(self._app.todo_service.set_items(items))
-
     def _persist_or_warn(self, items: list[dict]) -> bool:
         """落盘条目；失败给出可见提示并返回 False（同设置保存失败的契约）。
 
-        提示里带上条目文件路径：写不进去的原因九成在磁盘侧（目录被占、只读、
-        同名目录、空间不足），用户知道去哪看才修得动。
+        原因由服务给；写不进去时带着条目文件路径，用户知道去哪看才修得动。
         """
-        if self._save_items(items):
+        service = self._app.todo_service
+        if service.set_items(items):
             return True
-        QMessageBox.warning(
-            self,
-            "保存失败",
-            "待办未能写入磁盘，这次改动没有保存。\n\n条目文件："
-            + str(self._app.todo_service.store_path()),
-        )
+        QMessageBox.warning(self, t("todo.ui.save_failed"), service.save_error)
         return False
 
     def reload_items(self) -> None:
@@ -324,10 +317,10 @@ class TodoPanelDialog(QDialog):
         toggle = QCheckBox()
         toggle.setObjectName(f"todoEnable_{item['id']}")
         toggle.setChecked(bool(item["enabled"]))
-        toggle.setToolTip("启用/停用此待办")
+        toggle.setToolTip(t("todo.ui.toggle_tip"))
         # 无文本控件的可达名：屏幕阅读器朗读条目标题而非匿名 checkbox
         toggle.setAccessibleName(str(item["title"]))
-        toggle.setAccessibleDescription("启用或停用此待办")
+        toggle.setAccessibleDescription(t("todo.ui.toggle_tip"))
         toggle.toggled.connect(
             lambda checked, item_id=item["id"]: self._set_item_enabled(item_id, checked)
         )
@@ -347,11 +340,11 @@ class TodoPanelDialog(QDialog):
         text_col.addWidget(badge)
         layout.addLayout(text_col, stretch=1)
 
-        edit_btn = QPushButton("编辑")
+        edit_btn = QPushButton(t("todo.ui.edit"))
         edit_btn.setObjectName(f"todoEdit_{item['id']}")
         edit_btn.clicked.connect(lambda _=False, item_id=item["id"]: self.begin_edit(item_id))
         layout.addWidget(edit_btn)
-        delete_btn = QPushButton("删除")
+        delete_btn = QPushButton(t("todo.ui.delete"))
         delete_btn.setObjectName(f"todoDelete_{item['id']}")
         delete_btn.clicked.connect(lambda _=False, item_id=item["id"]: self.delete_item(item_id))
         layout.addWidget(delete_btn)
@@ -360,24 +353,28 @@ class TodoPanelDialog(QDialog):
     def _badge_text(self, item: dict) -> str:
         time_text = str(item.get("time") or "")
         if item.get("kind") == "daily":
-            return f"每天 {time_text}"
+            return t("todo.ui.daily_at", time=time_text)
         expired = str(item.get("date") or "") < date.today().isoformat()
         if expired:
-            return "已过期"
+            return t("todo.ui.expired")
         try:
             day = date.fromisoformat(str(item.get("date")))
         except ValueError:
             return time_text
-        return f"{day.month}月{day.day}日 {time_text}"
+        return t("todo.ui.dated_at", day=t("todo.ui.month_day", month=day.month, day=day.day), time=time_text)
 
     def _refresh_next_label(self, items: list[dict]) -> None:
         config = getattr(self._app, "config", None)
         enabled = bool(config.get("todo_reminder_enabled", True)) if config else True
         if not enabled:
-            self._next_label.setText("提醒已关闭：可在 肥鱼设置 → 自动化与联动 中开启")
+            self._next_label.setText(t("todo.ui.reminders_off", page=t("settings.domain.automation")))
             return
         summary = summarize_next(items, datetime.now())
-        self._next_label.setText(f"下一条：{summary}" if summary else "")
+        lines = [t("todo.ui.next", summary=summary)] if summary else []
+        aside = self._app.todo_service.set_aside()
+        if aside is not None:
+            lines.append(t("todo.ui.set_aside", path=aside))
+        self._next_label.setText("\n".join(lines))
 
     # ------------------------------------------------------------ 行为
 

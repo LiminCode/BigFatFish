@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -74,12 +75,12 @@ def new_todo_item(title, kind, time_text, date_text: str = "") -> dict:
 
 def clean_todo_items(value) -> list[dict]:
     """清洗待办条目列表：非清单/非字典/空标题丢弃，字段逐项钳制，
-    id 去重（冲突重生成），上限 TODO_ITEMS_LIMIT 条。"""
+    id 去重（冲突重生成）。条数不在这里截（截掉的就是用户刚加的那条），见 make_room。"""
     if not isinstance(value, list):
         return []
     items: list[dict] = []
     seen_ids: set[str] = set()
-    for raw in value[:TODO_ITEMS_LIMIT]:
+    for raw in value:
         if not isinstance(raw, dict):
             continue
         item = new_todo_item(raw.get("title"), raw.get("kind"),
@@ -96,6 +97,14 @@ def clean_todo_items(value) -> list[dict]:
             item[key] = slot if isinstance(slot, str) and slot else None
         items.append(item)
     return items
+
+
+def make_room(items: list[dict]) -> list[dict]:
+    """超过 TODO_ITEMS_LIMIT 条时，先扔提醒过、已归档的单次待办，旧的在前；没得扔就原样返回。"""
+    done = sorted((item for item in items if item["kind"] == "once" and not item["enabled"] and item["fired_due_slot"]),
+                  key=lambda item: (item["date"], item["time"]))
+    drop = {item["id"] for item in done[:max(0, len(items) - TODO_ITEMS_LIMIT)]}
+    return [item for item in items if item["id"] not in drop]
 
 
 def _fire_datetimes(item: dict, lead_minutes: int, now: datetime):
@@ -237,23 +246,46 @@ def todo_items_path(config_dir, instance_id: str = "") -> Path:
 
 
 class TodoStore:
-    """todo_items.json 的读写：读侧清洗容错，写侧原子替换（同 Config.save）。"""
+    """todo_items.json 的读写：读侧清洗容错，写侧原子替换（同 Config.save）。
+
+    内容坏了：改名成 ``<文件名>.corrupt-<毫秒>-<pid>`` 留着（``set_aside``），从空清单开始。
+    文件在、但读不到（被占用、没权限）：``unreadable``，这时不许写，免得一份空清单盖掉它。
+    """
 
     def __init__(self, path) -> None:
         self.path = Path(path)
+        self.unreadable = False
+        self.set_aside: Path | None = None
 
     def load(self) -> list[dict]:
+        self.unreadable = False
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            if isinstance(raw, dict) and isinstance(raw.get("items"), list):
+                return clean_todo_items(raw["items"])
+        except FileNotFoundError:
             return []
-        if not isinstance(raw, dict):
+        except ValueError:
+            pass
+        except OSError:
+            logger.exception("待办条目读不到：%s", self.path)
+            self.unreadable = True
             return []
-        return clean_todo_items(raw.get("items"))
+        aside = self.path.with_name(f"{self.path.name}.corrupt-{int(time.time() * 1000)}-{os.getpid()}")
+        try:
+            os.replace(self.path, aside)
+            self.set_aside = aside
+            logger.error("待办条目文件坏了，改名留着：%s", aside)
+        except OSError:
+            logger.exception("待办条目文件坏了，也改不了名：%s", self.path)
+            self.unreadable = True
+        return []
 
     def save(self, items) -> bool:
         """原子落盘；IO 失败记日志并清理临时文件（盖戳丢失仅可能在宽限窗
         内导致一次重复提醒，优于让异常从 QTimer slot 炸出）。"""
+        if self.unreadable:
+            return False
         payload = {"version": TODO_ITEMS_VERSION, "items": clean_todo_items(items)}
         tmp = self.path.with_name(f"{self.path.name}.{os.getpid()}.tmp")
         try:
@@ -298,6 +330,7 @@ class TodoReminderService:
             getattr(config, "instance_id", "") or "",
         ))
         self._items: list[dict] = []
+        self.save_error = ""                 # 上一次 set_items 没存上的原因，面板照着说
         self._prefs: dict = {"enabled": True, "lead_minutes": 0}
         self._notify_enabled = True
         self._timer = QTimer()
@@ -328,33 +361,49 @@ class TodoReminderService:
         self._notify_enabled = (
             bool(config.get("system_notifications_enabled", True)) if config else True
         )
-        self._items = self._store.load()
+        self._reload()
+
+    def _reload(self) -> None:
+        items = self._store.load()
+        if not self._store.unreadable:       # 读不到：手上有的继续用
+            self._items = items
 
     def items(self) -> list[dict]:
         """当前条目（面板打开时以服务内副本为准，保存路径仍走 store）。"""
         return list(self._items)
 
     def set_items(self, items: list[dict], *, save: bool = True) -> bool:
-        """面板保存入口：整体替换条目并立即落盘。返回是否成功落盘。
+        """面板保存入口：整体替换条目并立即落盘。返回是否成功落盘，没成的原因在 ``save_error``。
 
         **落盘成功才提交内存态**（失败返回 False，内存保持原样）：``_items`` 是
         提醒调度的真值源，留一份"没落盘却被当成已保存"的副本会出两层问题——提醒
         会为下次重读就消失的条目按时冒泡，且面板仍停在新建态（编辑器不关），用户
         再点一次保存就往内存里追加第二条。调用方（面板）据返回值保住草稿并提示。
         """
-        cleaned = clean_todo_items(items)
+        self.save_error = ""
+        cleaned = make_room(clean_todo_items(items))
+        if len(cleaned) > max(TODO_ITEMS_LIMIT, len(self._items)):
+            self.save_error = t("todo.ui.full", limit=TODO_ITEMS_LIMIT)
+            return False
+        if self._store.unreadable:
+            self._reload()                   # 这会儿也许读得到了；读到的是别的内容，这一次改动仍然不能盖上去
+            self.save_error = t("todo.ui.unreadable", path=self._store.path)
+            return False
         if save and not self._store.save(cleaned):
+            self.save_error = t("todo.ui.write_failed", path=self._store.path)
             return False
         self._items = cleaned
         return True
 
-    def store_path(self):
-        """条目文件路径（保存失败提示要告诉用户改哪里）。"""
-        return self._store.path
+    def set_aside(self) -> Path | None:
+        """这次运行里因为内容坏了而改名留下的条目文件。"""
+        return self._store.set_aside
 
     def _on_tick(self, now: datetime | None = None) -> None:
         if not self._prefs.get("enabled"):
             return
+        if self._store.unreadable:
+            self._reload()
         fires, new_items = advance_todo_state(
             self._items, self._prefs, now or datetime.now()
         )
