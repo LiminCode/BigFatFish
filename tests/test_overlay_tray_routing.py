@@ -311,12 +311,12 @@ def test_tray_aggregate_entries_and_quit(tmp_path):
 
 def test_tray_unavailable_keeps_shell_alive(tmp_path, monkeypatch):
     """托盘构造失败（无托盘环境）：壳照常建，刷新/收口全走空转不抛。"""
-    from pet import overlay_shell as overlay_shell_mod
+    from pet import overlay_tray
 
     def boom(*_args, **_kwargs):
         raise RuntimeError("no tray here")
 
-    monkeypatch.setattr(overlay_shell_mod, "QSystemTrayIcon", boom)
+    monkeypatch.setattr(overlay_tray, "QSystemTrayIcon", boom)
     shell, _ = _make_persistent_shell(tmp_path)
     try:
         assert shell.tray is None
@@ -335,13 +335,13 @@ def test_tray_survives_menu_build_failure(tmp_path, monkeypatch):
     ``self.tray = None``，而 ``start()`` 判 None 永不 show → 用户看到的是
     「托盘里完全没有肥鱼条目」，只留一行 log（正是用户报的现象）。
     """
-    from pet import overlay_shell as overlay_shell_mod
+    from pet import overlay_tray
 
     class _BoomMenu:
         def __init__(self, *_args, **_kwargs):
             raise RuntimeError("menu boom")
 
-    monkeypatch.setattr(overlay_shell_mod, "QMenu", _BoomMenu)
+    monkeypatch.setattr(overlay_tray, "QMenu", _BoomMenu)
     shell, _ = _make_persistent_shell(tmp_path)
     try:
         assert shell.tray is not None, "菜单异常不得连带丢弃托盘"

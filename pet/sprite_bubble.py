@@ -162,7 +162,7 @@ class SpriteBubbleFollower:
 
         切角色换 ``body_box`` 后 sprite 的 rect 可能没变，而扇出只在 old != new
         时通知（``overlay_window.tick_advance``）——位置监听不会触发，调用方
-        （``overlay_shell.switch_character``）须显式调本方法。与 ``follow_now``
+        （``overlay_fish.switch_character``）须显式调本方法。与 ``follow_now``
         的差别只在语义：本方法不属于拖拽关键帧，不碰待补发状态。隐态无操作。
         """
         if self._closed:
@@ -173,7 +173,7 @@ class SpriteBubbleFollower:
         """缩放变更后按**新** ``pet_scale`` 重排可见气泡；返回是否真的重排。
 
         可见气泡在缩放变更时重排。调用点在壳层/菜单侧
-        （``sprite_menu_facade`` 改大小、``overlay_shell.switch_character``
+        （``sprite_menu_facade`` 改大小、``overlay_fish.switch_character``
         换角色）：sprite 的 scale 变化只发脏区、不发位置通知，本层无从自行
         感知。气泡不可见/底层不支持 reflow/已关闭 = 无操作。
         """

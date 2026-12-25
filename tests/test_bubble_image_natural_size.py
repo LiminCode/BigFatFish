@@ -241,7 +241,7 @@ def folder_ready(folder):
 
 
 def test_the_decode_cache_is_sized_by_the_limit_and_the_screen_scale():
-    from pet.overlay_shell import self_talk_image_cache_edge_for_limit as edge
+    from pet.overlay_self_talk import self_talk_image_cache_edge_for_limit as edge
 
     assert edge(420, 1.0) == 462 and edge(420, 1.25) == 578 and edge(420, 2.0) == 924
     assert edge(800, 1.0) > edge(420, 1.0) > edge(160, 1.0)

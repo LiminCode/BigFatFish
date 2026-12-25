@@ -20,7 +20,7 @@
 | `pet/edge_tts_endpoint.py` | 合成端点握手被拒时换端点 |
 | `pet/minimax_tts.py`、`pet/tts_settings.py` | MiniMax 的 HTTP 客户端（`synthesize`）；配置键 `tts`：语音来源，和[长材料朗读](reading.md)的三项 |
 | `pet/speech_bubble_text.py`、`pet/speech_bubble.py` | 配图尺寸规则：`natural_image_size`、`image_display_edge` |
-| `pet/overlay_shell.py` | 自言自语宿主：配图目录复查、解码缓存（`self_talk_image_cache_edge_for_limit`） |
+| `pet/overlay_self_talk.py` | 自言自语宿主：配图目录复查、解码缓存（`self_talk_image_cache_edge_for_limit`） |
 
 ## 机制与不变量
 

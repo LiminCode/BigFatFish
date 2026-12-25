@@ -25,7 +25,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import QApplication
 
-import pet.overlay_shell as overlay_shell_mod
+from pet import overlay_self_talk
 import tests.test_overlay_self_talk as st
 import tests.test_overlay_window_capabilities as cap
 import tests.test_sprite_menu_facade as fac
@@ -166,7 +166,7 @@ def test_same_signature_refresh_skips_redecode(tmp_path, monkeypatch):
                 decodes.append(args[0] if args else None)
                 super().__init__(*args, **kwargs)
 
-        monkeypatch.setattr(overlay_shell_mod, "QImage", CountingImage)
+        monkeypatch.setattr(overlay_self_talk, "QImage", CountingImage)
 
         # 与配图无关的配置变更（气泡风格/开关）：签名不变
         config.set("self_talk_bubble_style", "soft")
