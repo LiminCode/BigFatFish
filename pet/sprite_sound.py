@@ -97,7 +97,6 @@ class SpriteSoundPlayer:
         # 音源按 (gate, pack, data_dir) 缓存候选列表：多 sprite 各自的音效包不同，
         # 单一槽位缓存会让每只宠的每次发声都重新解析一遍。上限很小（宠数量级）。
         self._path_cache: dict = {}
-        self._source: object = None  # 兼容旧字段：最近一次解析的 source
 
     # ---------------------------------------------------------------- 内部
     def _cfg_for(self, sprite):
@@ -183,7 +182,6 @@ class SpriteSoundPlayer:
         cached = self._path_cache.get(key)
         if cached is not None:
             return cached
-        self._source = key
         try:
             paths = list(click_sound.resolve_click_sound_candidates(pack, data_dir))
         except Exception:

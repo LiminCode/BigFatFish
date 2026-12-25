@@ -31,6 +31,7 @@ from PySide6.QtWidgets import QApplication
 from pet.overlay_window import OverlayWindow
 from pet.pet_sprite import INTERACTION_DRAG, INTERACTION_NORMAL, PetSprite
 from pet.sprite_behavior import BehaviorController
+from pet.tick_driver import TickDriver
 
 app = QApplication.instance() or QApplication([])
 
@@ -84,12 +85,12 @@ def _make_sprite(pos=QPointF(100, 100), scale=0.5):
 
 # ---------------------------------------------------------------- V-6
 def test_tick_interval_boundaries():
-    assert OverlayWindow._tick_interval_ms(170.0) == 6
-    assert OverlayWindow._tick_interval_ms(144.0) == 7
-    assert OverlayWindow._tick_interval_ms(90.0) == 11   # 旧边界错打成 16
-    assert OverlayWindow._tick_interval_ms(75.0) == 13
-    assert OverlayWindow._tick_interval_ms(60.0) == 16
-    assert OverlayWindow._tick_interval_ms(0.0) == 16
+    assert TickDriver.tick_interval_ms(170.0) == 6
+    assert TickDriver.tick_interval_ms(144.0) == 7
+    assert TickDriver.tick_interval_ms(90.0) == 11   # 旧边界错打成 16
+    assert TickDriver.tick_interval_ms(75.0) == 13
+    assert TickDriver.tick_interval_ms(60.0) == 16
+    assert TickDriver.tick_interval_ms(0.0) == 16
 
 
 def test_show_event_rereads_refresh_rate():

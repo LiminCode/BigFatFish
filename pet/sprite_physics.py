@@ -7,7 +7,7 @@ soft_clamp_speed，见 .scratch/single-overlay-window/spec.md「直接复用」
 ≤8ms 子步积分 + 四边反弹 + 地面摩擦，落地静止（is_at_rest）后停住并把
 interaction_state 切回 "normal"（行为控制器随后接管）。
 
-位置积分归属：本控制器在 overlay 的 before_sprites_advance 阶段运行，
+位置积分归属：本控制器在 ``TickDriver.tick_sim`` 里运行，
 直接写 sprite 的 pos/velocity；PetSprite.advance 对 "thrown" 状态不再
 积分（否则同一 tick 双重积分）。拖拽轨迹采样与松手抛掷判定在
 PetSprite 侧（on_press/on_move/on_release），本模块只管飞行段。

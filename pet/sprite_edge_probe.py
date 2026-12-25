@@ -300,13 +300,11 @@ class SpriteEdgeProbeWorld:
         self.cancel(sprite, "collision_throw")
         return True
 
-    def cancel(self, sprite: Any, reason: str = "", restore: bool = False) -> None:
+    def cancel(self, sprite: Any, reason: str = "") -> None:
         """取消会话（幂等）：清探头姿态（角度 0/曝光 1）→ 常规钳制把身体钳回屏内。
 
-        ``restore`` 没有作用：清姿态本身就是恢复。碰撞/抛掷取消会 arm
-        ``EDGE_REENTRY_SECONDS`` 重进倒计时（旧批 A 语义）。
+        碰撞/抛掷取消会 arm ``EDGE_REENTRY_SECONDS`` 重进倒计时。
         """
-        del restore  # 见 docstring：sprite 世界不需要窗口坐标恢复
         st = self._states.pop(sprite, None)
         if st is None or st.mode == OFF:
             return

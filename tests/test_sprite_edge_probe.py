@@ -621,7 +621,7 @@ def test_probe_pose_changes_report_dirty_region_through_overlay():
     overlay = RecordingOverlay()
     sprite = _sprite((0.0, 300.0))
     overlay.add_sprite(sprite)
-    overlay.before_sprites_advance = lambda dt: world.tick(overlay.sprites, dt)
+    overlay.tick_driver.add_extra_controller(world)
 
     overlay._on_tick(dt=1 / 60)
     for _ in range(200):

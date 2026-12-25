@@ -8,8 +8,7 @@
 只依赖 scale、rect 只依赖 ``(int(pos.x), int(pos.y), 逻辑 w, h)``。
 
 本文件锁三件事：
-1. **缓存真的命中**：pos/scale 未变时 ``rect()`` 返回同一对象、
-   ``_logical_size()`` 不再读 ``catalog.CANVAS_*``（改前红、改后绿）；
+1. **缓存真的命中**：pos/scale 未变时 ``rect()`` 返回同一对象；
 2. **作废不漏**：pos（含亚像素）或 scale 一变，值按未缓存的算式逐位更新；
 3. **共享对象不引入别名事故**：调用点拿到的 QRect 是「取值当时的快照」，
    移动后旧对象的值不变——脏矩形上报的 old/new 仍是两个不同的矩形
@@ -29,7 +28,6 @@ import pytest
 from PySide6.QtCore import QPointF, QRect
 from PySide6.QtWidgets import QApplication
 
-import pet.pet_sprite as pet_sprite_mod
 from pet import catalog
 from pet.pet_sprite import PetSprite
 
@@ -64,54 +62,13 @@ def _expected_rect(pos, scale: float) -> QRect:
     return QRect(int(pos[0]), int(pos[1]), w, h)
 
 
-class _CountingCatalog:
-    """``pet_sprite.catalog`` 的代理：只统计 CANVAS_W/CANVAS_H 读取次数。"""
-
-    def __init__(self, real) -> None:
-        self._real = real
-        self.reads: list[str] = []
-
-    def __getattr__(self, name):
-        if name in ("CANVAS_W", "CANVAS_H"):
-            self.reads.append(name)
-        return getattr(self._real, name)
-
-
 # ---------------------------------------------------------------- 缓存命中
-def test_logical_size_reads_canvas_constants_once(monkeypatch):
-    """逻辑尺寸只依赖 scale：重复调用不得再重算（catalog 读取零增长）。"""
-    counter = _CountingCatalog(catalog)
-    monkeypatch.setattr(pet_sprite_mod, "catalog", counter)
-    sprite = _sprite()
-    counter.reads.clear()          # 构造期（钳制域）自会读一次，不计入本断言
-
-    first = sprite._logical_size()
-    reads_after_first = list(counter.reads)
-    assert len(reads_after_first) <= 2      # 首次至多 W/H 两次
-    for _ in range(20):
-        assert sprite._logical_size() == first
-    assert counter.reads == reads_after_first, "重复调用仍在重算 / 重读常量"
-    assert first == _expected_size(_BS)
-
-
 def test_rect_reuses_same_object_when_inputs_unchanged():
     """pos/scale 未变时 rect() 直接返回缓存对象（不再每调新建 QRect）。"""
     sprite = _sprite()
     first = sprite.rect()
     assert sprite.rect() is first
     assert sprite.rect() is first
-
-
-def test_rect_cache_hit_does_not_recompute_logical_size(monkeypatch):
-    """rect() 连续调用：整条链路（含 _logical_size）读取零增长。"""
-    counter = _CountingCatalog(catalog)
-    monkeypatch.setattr(pet_sprite_mod, "catalog", counter)
-    sprite = _sprite()
-    counter.reads.clear()
-
-    for _ in range(10):
-        sprite.rect()
-    assert len(counter.reads) <= 2, f"缓存未命中：{len(counter.reads)} 次常量读取"
 
 
 # ---------------------------------------------------------------- 作废正确性
@@ -151,21 +108,6 @@ def test_logical_size_and_rect_invalidated_by_scale_change(scale):
     assert sprite.rect() == _expected_rect((200, 150), scale)
 
 
-def test_scale_change_invalidates_logical_size_memo(monkeypatch):
-    """scale 一变，逻辑尺寸缓存必须失效（不得把旧尺寸当命中）。"""
-    counter = _CountingCatalog(catalog)
-    monkeypatch.setattr(pet_sprite_mod, "catalog", counter)
-    sprite = _sprite(scale=1.0)
-    counter.reads.clear()
-    before = sprite._logical_size()
-    assert before == _expected_size(1.0)
-
-    sprite.scale = 0.5
-    assert sprite._logical_size() == _expected_size(0.5) != before
-    assert counter.reads, "scale 变化后仍吃旧缓存（常量一次都没重读）"
-    assert sprite.rect() == _expected_rect((100, 100), 0.5)
-
-
 # ---------------------------------------------------------------- 共享对象不产生别名事故
 def test_returned_rect_is_a_stable_snapshot():
     """移动后，先前拿到的 QRect 对象必须保持旧值（缓存不得原地改写）。"""
@@ -193,7 +135,7 @@ def test_move_dirty_report_keeps_old_and_new_distinct():
 
 
 def test_derived_geometry_matches_recomputation_after_moves_and_scales():
-    """center/body_rect/radius/paint_bounds 经 rect() 复用缓存后取值不变。"""
+    """center/body_rect/paint_bounds 经 rect() 复用缓存后取值不变。"""
     sprite = _sprite(pos=(100, 100), scale=1.0)
     for pos, scale in [((100, 100), 1.0), ((321.4, 77.6), 0.5),
                        ((0, 0), 1.25), ((-12.5, 40.25), 0.75)]:
@@ -204,5 +146,4 @@ def test_derived_geometry_matches_recomputation_after_moves_and_scales():
         assert sprite.center() == QPointF(r.x() + r.width() / 2,
                                           r.y() + r.height() / 2)
         assert sprite.body_rect() == r          # 无 body_box 声明 → 回退整矩形
-        assert sprite.radius() == 0.45 * min(r.width(), r.height())
         assert sprite.paint_bounds() == r       # 无探头角 → 原样返回

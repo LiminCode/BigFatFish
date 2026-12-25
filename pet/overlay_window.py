@@ -1,28 +1,21 @@
 # -*- coding: utf-8 -*-
-"""单合成窗 overlay（Phase 1a 骨架）：一个全屏透明窗口承载全部宠物 sprite。
+"""单合成窗 overlay：一个全屏透明窗口承载全部宠物 sprite。
 
 架构背景见 .scratch/single-overlay-window/spec.md：「每宠一个顶层窗口」在
 Windows 合成器上是结构性税负（move() 1.5-4.3ms/次 + DWM 多窗竞争）；单
 overlay 内合成后，宠物移动 = 改 sprite 坐标 + update(脏矩形)，完全不经过
 WM/DWM 的窗口移动路径。Phase 0 实测（同目录 probe_report）该路线 GO。
 
-本阶段（1b/2）：Windows 逐像素穿透已接通（复用 platform_win 的
-WS_EX_TRANSPARENT 轮询 + 联合命中，见 showEvent）；非 Windows 联合
-QRegion setMask 与多屏几何留待后续（spec 开放问题 Q1）。
-Phase 3a：右键菜单最小集（contextMenuEvent → sprite_menu.build_sprite_menu）；
-鼠标路由只让左键进拖拽 grab，右键只弹菜单。
-Phase 3b：sprite 位置监听（add_position_listener）——sprite 不产生 moveEvent，
-气泡/聊天窗等外围小窗的跟随源平移为 tick 后 rect 变化 fanout（spec「Phase 3
-设计」3b 节）。
-Phase 4 D2/HiDPI：DPR 由 overlay 统一按所在屏喂给**全部** sprite
-（add_sprite/showEvent/屏事件），屏幕 DPR 变化（显示缩放、跨屏、几何变化）
-即重喂并按新 DPR 重建。
-Phase 4 M-2：仿真推进（行为/碰撞/抛掷物理）与 tick 时钟、M-1 档位状态机整体
-移交给统一驱动器 ``tick_driver.TickDriver``（T2：驱动器独立持有控制器，调
-``world.tick(全部 overlays 的 sprites, dt)``）；overlay 只保留职责范围内的
-「advance → 脏矩形 → 位置监听 fanout → update」段（``tick_advance``）与
-绘制/命中/鼠标路由。``start``/``stop``/``_on_tick``/``_note_kinetic`` 等旧属性面
-保留为转发（deprecation shim，见各自 docstring）。
+- Windows 逐像素穿透：复用 platform_win 的 WS_EX_TRANSPARENT 轮询 + 联合命中，见
+  showEvent；其它平台没有逐像素穿透。
+- 鼠标路由只让左键进拖拽 grab；右键菜单由子类（ShellOverlayWindow）弹。
+- sprite 位置监听（add_position_listener）：sprite 不产生 moveEvent，气泡/聊天窗等
+  外围小窗的跟随源是 tick 后的 rect 变化 fanout。
+- DPR 由 overlay 统一按所在屏喂给**全部** sprite（add_sprite/showEvent/屏事件），屏幕
+  DPR 变化（显示缩放、跨屏、几何变化）即重喂并按新 DPR 重建。
+- 仿真推进（行为/碰撞/抛掷物理）、tick 时钟与档位在 ``tick_driver.TickDriver``；本窗
+  只有「advance → 脏矩形 → 位置监听 fanout → update」段（``tick_advance``）与绘制/
+  命中/鼠标路由。
 
 弹弓蓄力瞄准（sprite 世界移植，见 pet/sprite_slingshot.py）：
 拖拽中右键 = 进瞄准（``slingshot_enabled`` 热读），移动调拉拽矢量，
@@ -50,7 +43,6 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from . import catalog
 from . import overlay_peripherals
-from .sprite_menu import build_sprite_menu
 from .sprite_slingshot import SlingshotController
 from .tick_driver import TickDriver
 
@@ -115,6 +107,12 @@ class OverlayWindow(QWidget):
         self._input_controller = None
         # sprite 移除通知（V-9）：行为控制器状态表等外部簿记的注销挂点
         self._sprite_removed_listeners: list = []
+        # 壳 / ScreenRouter 注入的回调与控制器；None = 没接
+        self.behavior = None                # 过拖拽阈值时调它的 on_drag_started
+        self._through_changed = None        # (on)：用户手动穿透开关变了
+        self._drag_committed_cb = None      # (sprite)：真拖拽开始
+        self._drag_moved_cb = None          # (sprite, 全局光标)：真拖拽的每次移动
+        self._grab_finished_cb = None       # ()：一次按压收尾
         # D2/P1：Qt 信号驱动 DPR 变化（QWindow.screenChanged + 所在屏
         # logical/physicalDotsPerInchChanged；Qt 6.11 无 devicePixelRatioChanged），
         # 与 geometryChanged 一起重喂 sprite。showEvent 接线，closeEvent 摘线。
@@ -135,12 +133,6 @@ class OverlayWindow(QWidget):
         # 旧属性面（deprecation）：overlay._timer 即驱动器时钟，供旧调用点
         # （测试同步驱动/间隔断言）沿用；新代码请走 tick_driver。
         self._timer = self._driver.timer
-
-    @staticmethod
-    def _tick_interval_ms(refresh_rate: float) -> int:
-        """tick 间隔公式（V-6）：实现已随 M-2 迁到 TickDriver，本处保留旧入口
-        （旧调用点/测试的静态引用面），语义逐位相同。"""
-        return TickDriver.tick_interval_ms(refresh_rate)
 
     @property
     def screen(self) -> QScreen | None:
@@ -345,14 +337,19 @@ class OverlayWindow(QWidget):
                 return
             if old != new:
                 # 位移 = 运动信号（M-1）：物理/拖拽/行为位移同步升档
-                self._note_kinetic()
+                _on_sprite_kinetic()
             else:
                 # 纯帧通知：记录动画活性（"动画在播"判定的输入）
                 self._driver.note_frame()
             self.update(QRegion(old) | QRegion(new))
 
+        def _on_sprite_kinetic():
+            # 藏起来的 sprite 照样掷骰走动，但没有像素要上屏：不升档
+            if getattr(sprite, "visible", True):
+                self._note_kinetic()
+
         sprite._dirty_cb = _on_sprite_dirty
-        sprite._kinetic_cb = self._note_kinetic  # set_velocity 直报（M-1）
+        sprite._kinetic_cb = _on_sprite_kinetic  # set_velocity 直报（M-1）
         # V-11：DPR 由 overlay 统一按所在屏喂（此前靠调用方记得，demo 从没
         # 喂过）；取 QScreen 而非 widget 的 devicePixelRatioF——窗口未
         # realize 前后者不可信（offscreen/壳层构建期恒 1.0）
@@ -580,17 +577,6 @@ class OverlayWindow(QWidget):
                 pass
 
     # ---------------------------------------------------------------- 统一 tick
-    def before_sprites_advance(self, dt: float) -> None:
-        """行为层钩子（**deprecation**）：仅由"未挂控制器"的驱动器调用。
-
-        M-2 之前这是唯一的仿真段挂点（demo / Phase 2 装配把碰撞世界与物理
-        挂在这里）；M-2 之后产品路径的仿真段由 ``TickDriver.tick_sim`` 持有
-        三控制器完成（T2：驱动器独立，不挂在主 overlay 上），本钩子只在
-        "驱动器未挂控制器"的兼容分支被调用——避免"驱动器 + 钩子"双份仿真。
-        新装配请用 ``TickDriver.set_controllers(...)``；本方法保留一个发布
-        周期供旧装配迁移，随 4.4 退役刀删除。
-        """
-
     def tick_advance(self, dt: float) -> None:
         """推进+重绘段（M-2 拆分的下半段，驱动器每 tick 调用一次）。
 
@@ -641,7 +627,7 @@ class OverlayWindow(QWidget):
         for sprite in self.sprites:  # 列表序 = z-order：先画底层，尾部最上
             if not getattr(sprite, "visible", True):
                 continue  # M14：隐藏 sprite 跳过绘制（脏区域照旧被覆盖擦除）
-            if region.intersects(sprite.rect()):
+            if region.intersects(sprite.paint_bounds()):
                 sprite.paint(painter)
         self._paint_slingshot(painter)  # 瞄准 UI 层（橡皮带 + 轨迹预览，最上）
         painter.end()
@@ -665,9 +651,8 @@ class OverlayWindow(QWidget):
         """用户手动穿透开关的统一直写点（菜单/集成层）；shell 可挂
         _through_changed 回调收编为"用户穿透 + 自动穿透"的复合语义。"""
         self.mouse_through = bool(on)
-        cb = getattr(self, "_through_changed", None)
-        if callable(cb):
-            cb(self.mouse_through)
+        if self._through_changed is not None:
+            self._through_changed(self.mouse_through)
 
     def sprite_at(self, local_pos: QPoint | QPointF):
         """逐像素联合命中：z-order 顶层往下，绘制外接矩形粗筛 + alpha 细判。
@@ -684,11 +669,7 @@ class OverlayWindow(QWidget):
         for sprite in reversed(self.sprites):
             if not getattr(sprite, "visible", True):
                 continue  # M14：隐藏 sprite 不参与逐像素命中（穿透判据同源）
-            # 鸭式 sprite（测试假对象）没有 paint_bounds：回退 rect()（无旋转时
-            # 两者等值，见 pet_sprite.paint_bounds）
-            bounds = (sprite.paint_bounds() if hasattr(sprite, "paint_bounds")
-                      else sprite.rect())
-            if not bounds.contains(x, y):
+            if not sprite.paint_bounds().contains(x, y):
                 continue
             # 细判仍在帧绘制矩形原点坐标系：alpha_at 的逆旋转以帧绘制矩形
             # （与 paint_bounds 同心）为轴、命中图也按它采样，故换算原点不变。
@@ -704,22 +685,8 @@ class OverlayWindow(QWidget):
         return self.sprite_at(local) is None
 
     def contextMenuEvent(self, event) -> None:
-        """右键菜单（Phase 3a）：命中 sprite 弹最小集菜单；未命中忽略。"""
-        if self._context_menu_blocked():
-            # 弹弓消费的右键 / 瞄准会话中：不弹菜单（正常 Qt 路径已在
-            # event() 拦下，这里兜底直调路径）
-            event.ignore()
-            return
-        self._note_user_input()
-        self._note_kinetic()  # M-1：输入事件同步升档
-        target = self.sprite_at(event.pos())
-        if target is None:
-            event.ignore()  # 未命中：不弹菜单（Windows 穿透轮询会把右键让给下层）
-            return
-        # behavior 由集成层持有（demo/未来 AppShell 挂在 overlay 上），基类不拥有
-        menu = build_sprite_menu(self, target, behavior=getattr(self, "behavior", None))
-        menu.exec(event.globalPos())
-        event.accept()
+        """右键菜单由子类弹；基类忽略。"""
+        event.ignore()
 
     def mousePressEvent(self, event) -> None:
         self._note_user_input()
@@ -727,6 +694,7 @@ class OverlayWindow(QWidget):
         if event.button() != Qt.MouseButton.LeftButton:
             if (event.button() == Qt.MouseButton.RightButton
                     and (self._mouse_grab is not None or self.slingshot.aiming)
+                    and not self._press_click_only  # 锁定位 / 未按 SHIFT：也不许发射
                     and not self.mouse_through
                     and self._consume_right_press_for_slingshot(event)):
                 # V-13 调和（弹弓刀）：拖拽中点右键 = 进蓄力瞄准 / 取消瞄准
@@ -742,7 +710,7 @@ class OverlayWindow(QWidget):
                 # 未被弹弓消费的右键 = 正经的菜单手势：清掉上一次的抑制旗标，否则菜单会被误吞一次
                 self._context_menu_suppressed = False
             if self._mouse_grab is not None:
-                self._finish_grab(event.position())
+                self._finish_grab(self._event_pos(event))
             # 只有左键进拖拽 grab——右键语义是弹菜单（contextMenuEvent），
             # 若进 grab，松手会被当成一次"原地放下"的拖拽
             event.ignore()
@@ -805,12 +773,10 @@ class OverlayWindow(QWidget):
         begin = getattr(grab, "begin_drag", None)
         if callable(begin):
             begin()
-        behavior = getattr(self, "behavior", None)
-        if behavior is not None:
-            behavior.on_drag_started(grab)
-        cb = getattr(self, "_drag_committed_cb", None)
-        if callable(cb):
-            cb(grab)
+        if self.behavior is not None:
+            self.behavior.on_drag_started(grab)
+        if self._drag_committed_cb is not None:
+            self._drag_committed_cb(grab)
         # 拖拽第一帧立即同步跟随方：
         # 位置通知只在 tick 扇出里发，起步拍不做这一步气泡要等一次 tick + 可能
         # 一次 30Hz 补发（最坏 ≈50ms 拖尾）。
@@ -838,9 +804,8 @@ class OverlayWindow(QWidget):
         if self._drag_committed:
             # 跨屏交接挂点（壳注入）：光标到了别的屏上，先把 sprite 的活动边界换
             # 过去，下面的 on_move 才不会被原来那块屏的边界钳住
-            moved = getattr(self, "_drag_moved_cb", None)
-            if callable(moved):
-                moved(self._mouse_grab, event.globalPosition().toPoint())
+            if self._drag_moved_cb is not None:
+                self._drag_moved_cb(self._mouse_grab, event.globalPosition().toPoint())
         # grab 期间事件直达被按住的 sprite（光标移出/落到别的 sprite 上不换手）
         self._mouse_grab.on_move(self._event_pos(event))
         event.accept()
@@ -917,9 +882,8 @@ class OverlayWindow(QWidget):
         if grab is not None and committed:
             # 松手终位立即同步，不等 tick/30Hz 补发
             self._sync_follow_now(grab)
-        cb = getattr(self, "_grab_finished_cb", None)
-        if callable(cb):
-            cb()  # 4.1b：shell 冲刷光标恢复滞留等拖拽后状态
+        if self._grab_finished_cb is not None:
+            self._grab_finished_cb()  # shell 冲刷光标恢复滞留等拖拽后状态
 
     def _check_stale_press(self) -> None:
         """V-7 拖拽看门狗：release 事件丢失（alt-tab/弹窗抢 grab/屏拔除）
@@ -933,7 +897,9 @@ class OverlayWindow(QWidget):
             # 瞄准会话的按压源（左键）已消失且 release 没到：收会话回锚点
             # （不发射），grab 收尾已在 _cancel_slingshot 内完成。
             return
-        self._finish_grab(QPointF(self.mapFromGlobal(QCursor.pos())))
+        # 全局逻辑坐标减本窗原点：光标在别的缩放的屏上时 mapFromGlobal 会外推错（同
+        # _event_pos）
+        self._finish_grab(QPointF(QCursor.pos() - self.geometry().topLeft()))
 
     # ---------------------------------------------------------------- 弹弓会话（事件侧调和）
     def _consume_right_press_for_slingshot(self, event) -> bool:
@@ -944,7 +910,7 @@ class OverlayWindow(QWidget):
         会覆写它，若不清理，随后的左键松手会被壳层判成一次单击）。
         """
         if not self.slingshot.maybe_enter_on_right_press(
-                self._mouse_grab, event.position()):
+                self._mouse_grab, self._event_pos(event)):
             return False
         self._context_menu_suppressed = True
         self._invalidate_press_discriminator()

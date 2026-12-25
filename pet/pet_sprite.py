@@ -111,7 +111,6 @@ class PetSprite(QObject):
         self._probe_exposure = 1.0
         # 常驻标签（会话小鱼的「标题 · 状态」）：空串 = 不画，零成本。
         self.caption = ""
-        self.caption_below = False       # False = 身体框上方；True = 下方
         self.caption_tone = ""           # 胶囊配色（_CAPTION_TONES 的键）；不认识的用默认
         self.caption_badge = ""          # 胶囊左边的记号：""（没有）/ "crown"（金色桂冠）
         self.caption_host = ""           # 胶囊最左边的来源图标（host_icons 的种类：vscode / desktop / terminal / wsl / script）；空 = 没有
@@ -337,11 +336,6 @@ class PetSprite(QObject):
         return QRect(r.x() + body.x(), r.y() + body.y(),
                      body.width(), body.height())
 
-    def radius(self) -> float:
-        """碰撞圆半径（与 Phase 0 探针同一经验系数：0.45 * min(w, h)）。"""
-        r = self.rect()
-        return 0.45 * min(r.width(), r.height())
-
     # ---------------------------------------------------------------- DPR（D2）
     @property
     def dpr(self) -> float:
@@ -453,7 +447,7 @@ class PetSprite(QObject):
             return
         old_rect = self.paint_bounds()
         self.pos = new_pos
-        # V-3/V-4：位移直驱重绘——物理控制器（before_sprites_advance）与
+        # V-3/V-4：位移直驱重绘——仿真段的控制器与
         # 拖拽事件都在 advance 之外移动 sprite，旧位置必须即时上报清除，
         # 否则静态素材冻结、动画素材拖尾。overlay 的 update 天然合并
         # 同一事件轮次内的多次调用，tick 内多次 set_pos 不会放大 paint。
@@ -866,15 +860,15 @@ class PetSprite(QObject):
         """推进一 tick：仅在 "normal" 状态下按 velocity 积分位置。
 
         拖拽（"drag"）位置由 on_move 驱动；抛掷（"thrown"）位置由
-        sprite_physics.ThrowPhysicsController 在 before_sprites_advance
-        阶段做 ≤8ms 子步积分——两者都不能在此再积一次（否则双重积分）。
+        sprite_physics.ThrowPhysicsController 在仿真段做
+        ≤8ms 子步积分——两者都不能在此再积一次（否则双重积分）。
 
         返回 (旧矩形, 新矩形) 供 overlay 合并脏区域与位置监听 fanout；
         位置未动且帧未变（视觉无变化）返回 None——overlay 据此跳过
         update（按需刷新铁律，见 Phase 0 实测：整窗重绘 CPU +36%）。
 
         旧矩形取 _last_reported_rect（上次上报给 overlay 的绘制外接矩形）
-        而非本函数入口的 rect()：物理控制器（before_sprites_advance）与拖拽
+        而非本函数入口的 rect()：仿真段的控制器与拖拽
         事件都在 advance 之外移动 sprite，入口取 rect 会 old==new 漏报
         旧位置（V-3）。口径用 paint_bounds()（含探头旋转溢出），45° 姿态下
         旋转角的旧像素同样必须被清掉。
@@ -1069,10 +1063,7 @@ class PetSprite(QObject):
         height = min(rect.height(), text_height)
         x = body.center().x() - width // 2
         x = max(rect.left(), min(x, rect.right() - width + 1))
-        if self.caption_below:
-            y = min(body.bottom() + 2, rect.bottom() - height + 1)
-        else:
-            y = max(rect.top(), body.top() - height - 2)
+        y = max(rect.top(), body.top() - height - 2)
         return QRect(x, y, width, height), text
 
     _CAPTION_SEP = " · "

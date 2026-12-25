@@ -62,6 +62,9 @@ class Block:
     def rect(self):
         return QRect(int(self.pos.x()), int(self.pos.y()), *self._size)
 
+    def paint_bounds(self):
+        return self.rect()
+
     def alpha_at(self, local):
         inside = 0 <= local.x() < self._size[0] and 0 <= local.y() < self._size[1]
         return 255 if inside else 0

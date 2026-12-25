@@ -93,7 +93,7 @@ class OverlayViewport(QWidget):
         for sprite in host.sprites:  # 与宿主同一份 z-order
             if not getattr(sprite, "visible", True):
                 continue
-            if region.intersects(sprite.rect()):
+            if region.intersects(sprite.paint_bounds()):
                 sprite.paint(painter)
         host._paint_slingshot(painter)
         painter.end()

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""拖拽物理的纯函数核心：弹簧步进 / 松手初速估算 / 抛掷步进。
+"""拖拽物理的纯函数核心：松手初速估算 / 弹弓 / 抛掷步进。
 
 抽成纯函数是为了可单测（PR 路线 Phase 1）；调用方只负责喂状态和搬位置。
 所有参数集中在此并注释取值依据，不再散落硬编码。
@@ -8,8 +8,6 @@
 from __future__ import annotations
 
 import math
-
-# ---- 拖拽弹簧 ----
 
 # ---- 松手初速估算 ----
 TRAIL_KEEP_SEC = 0.15     # 拖拽途中只保留这么长的轨迹
@@ -49,28 +47,6 @@ def throw_speed_cap(strength: str) -> float:
 SLINGSHOT_MIN_DISTANCE = 24.0
 SLINGSHOT_MAX_DISTANCE = 160.0
 SLINGSHOT_BASE_SPEED = 900.0
-SLINGSHOT_MAX_DEFORMATION = 1.3
-
-
-def slingshot_deformation(pull_x: float, pull_y: float, progress: float,
-                          maximum: float = SLINGSHOT_MAX_DEFORMATION) -> tuple[float, float]:
-    """Return smooth x/y scale factors for an anisotropic slingshot stretch.
-
-    The stretch and compression axes are projected onto the widget axes, so
-    changing the pull angle never selects between discontinuous branches.
-    """
-    progress = max(0.0, min(1.0, float(progress)))
-    maximum = max(1.0, float(maximum))
-    distance = math.hypot(float(pull_x), float(pull_y))
-    if distance <= 1e-6 or progress <= 0.0:
-        return 1.0, 1.0
-    ux, uy = float(pull_x) / distance, float(pull_y) / distance
-    stretch = 1.0 + (maximum - 1.0) * progress
-    squeeze = 1.0 - (1.0 - 1.0 / maximum) * progress
-    return (
-        math.hypot(stretch * ux, squeeze * uy),
-        math.hypot(stretch * uy, squeeze * ux),
-    )
 
 # ---- 抛掷 ----
 GRAVITY = 1400.0          # px/s²

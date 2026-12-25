@@ -6,7 +6,7 @@
 - 升档同步立即、降档 800ms 滞回（连续静默才降）；
 - overlay 集成：静默后 QTimer 间隔/TimerType 随档切换；set_velocity 与
   位移经 sprite 回调同步唤醒回 T0；切档后首 tick 不吃历史流逝；
-- T3 心跳不跑仿真（仿真段钩子不被调用）。
+- T3 心跳不跑仿真（控制器不被调用）。
 
 注（M-2）：档位状态机随 tick 时钟迁到统一驱动器
 （``pet.tick_driver.TickDriver``），集成断言的挂点从 overlay 内部属性面
@@ -18,6 +18,7 @@ _on_tick/_sync_tier，不启动真实 QTimer、不固定 sleep。
 from __future__ import annotations
 
 import os
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -234,6 +235,7 @@ def test_occluded_heartbeat_skips_simulation(monkeypatch):
     _quiesce_to_tier(driver, clock, TIER_OCCLUDED)  # 遮挡经滞回期降档
 
     calls = []
-    overlay.before_sprites_advance = lambda dt: calls.append(dt)
+    driver.set_controllers(behavior=SimpleNamespace(
+        tick=lambda sprites, dt: calls.append(dt)))
     overlay._on_tick()
     assert calls == []  # T3 心跳不跑仿真

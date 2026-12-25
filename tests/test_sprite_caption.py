@@ -23,7 +23,7 @@ app = QApplication.instance() or QApplication([])
 _SOFT_FONT = {"win32": "Microsoft YaHei UI", "darwin": "PingFang SC"}
 
 
-def _sprite(caption: str = "", *, below: bool = False):
+def _sprite(caption: str = ""):
     clip = FakeClip()
     clip.image = QImage(catalog.CANVAS_W, catalog.CANVAS_H, QImage.Format.Format_ARGB32)
     clip.image.fill(0)                     # 全透明帧：画面里出现的任何像素都来自标签
@@ -32,7 +32,6 @@ def _sprite(caption: str = "", *, below: bool = False):
     sprite.library.character_id = catalog.DEFAULT_CHARACTER
     assert catalog.character_body_box(catalog.DEFAULT_CHARACTER) is not None
     assert sprite.bind_clip("idle") is True
-    sprite.caption_below = below
     sprite.caption = caption
     return sprite
 
@@ -64,17 +63,6 @@ def test_caption_is_painted_above_the_body_inside_the_canvas():
 
     assert rows, "有标签就得画出来"
     assert rows[0] >= 0 and rows[-1] < body_top, "默认贴在身体框上方，不盖住身体"
-
-
-def test_caption_can_sit_below_the_body():
-    sprite = _sprite("dsh-pet · 休息中", below=True)
-    rows = _inked_rows(_painted(sprite))
-    body_bottom = sprite.body_rect().bottom() - sprite.rect().top()
-
-    # 身体框下方的留白比标签矮（shenshen 在 0.5 倍时只有 15px）：宁可压住身体底边
-    # 几个像素，也不画出画布矩形——画出去的部分移动时会留残影。
-    assert rows and rows[0] > body_bottom - sprite.caption_rect().height() // 2
-    assert rows[-1] < sprite.rect().height()
 
 
 def test_long_caption_is_elided_to_the_canvas_width():
