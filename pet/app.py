@@ -638,7 +638,7 @@ class AppShell:
     def self_talk_voice_file(self, text: str) -> Path | None:
         """预缓存台词音频的查找路径；没有就返回 None。
 
-        命名约定与产出脚本（F:\\dsh\\tts\\build_self_talk_voice.py）一致：
+        命名约定（可以用外部脚本按它产出，见 ``self_talk_voice``）：
         ``<配置目录>/self_talk_voice/<md5(文本)[:16]>.wav``。刻意放配置目录而不是
         仓库 assets —— 它属于用户数据（换资源包/更新不该丢），与报时缓存
         voice_chime_cache 同级。

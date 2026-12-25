@@ -1,13 +1,12 @@
 # -*- coding: utf-8 -*-
 """MOVE 圈末：墙钟到点 ≠ 本圈末帧已交付（IDLE/ACTS 之外的第三个同源缺口）。
 
-实机口径（``.scratch/arch-ab/idlefix2-moveon-abba-20260926-1510/out/
-CORRECTION-rc-frame-cpu.md`` §3）：新侧 MOVE 记录到的源帧只到 239（三宠格有到
+实机：新侧 MOVE 记录到的源帧只到 239（三宠格有到
 238 的鱼），241 帧素材的回绕提前发生；旧侧同素材 0..240 全交付。241 帧 @24fps
 的名义圈长 10.0417s，播放器定时器取整成 42ms 节拍 ⇒ 末帧要 241×42ms = 10.122s
 才交付（实机「比 duration 晚 80-164ms」）。``STATE_MOVE`` 的收口**原为**纯墙钟
 （``elapsed >= st.duration`` → snap + 立刻切待机），不接末帧证据 ⇒ 到点那一 tick
-把最后 3 帧（238/239/240）一起换掉（复现证据见 ``.scratch/move-tail-repro-20260926/``）。
+把最后 3 帧（238/239/240）一起换掉。
 
 修复后（行为层一处闸门，``webm_clip`` 的 park 判据一字不动）：到点那一 tick 仍照旧
 snap + 速度归零，只推迟**状态切换**；有 ``finished`` 契约的 clip 等本绑定末圈的

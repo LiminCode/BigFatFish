@@ -1,19 +1,5 @@
 # -*- coding: utf-8 -*-
-"""B7a 气泡/显隐壳侧接线：改大小 reflow、换角色 refresh_anchor、逐只隐藏收气泡。
-
-旧语义：可见气泡在缩放变更时
-``bubble.reflow(新锚点, pet_scale=新scale)``（:1000-1004）；换角色换 ``body_box``
-后锚点跟着换；``hide()`` → ``_pause_activity`` → ``bubble.hide()``（:1160-1237）。
-overlay 壳此前三处都缺——``reflow`` 在 B6 进了跟随器却零调用方（改大小只写
-``sprite.scale``）、``switch_character`` 换库后不刷新锚点、``set_sprite_visible``
-只改 ``sprite.visible`` 不收气泡（隐藏后气泡最长浮到停留结束）。
-
-另：识屏发起者 ``_look_sprite`` 此前只在 ``look_at_screen`` 里赋值，构造期没有
-确定值（``_look_bubble`` 靠 ``getattr`` 兜底）——本批补构造期初始化。
-
-纪律：offscreen；真壳 + 真 ``SpriteBubbleFollower`` + 记录型气泡替身
-（同 ``tests/test_sprite_bubble.py`` 的 FakeBubble 口径），同步直调，不 sleep。
-"""
+"""B7a 气泡/显隐壳侧接线：改大小 reflow、换角色 refresh_anchor、逐只隐藏收气泡。"""
 from __future__ import annotations
 
 import os

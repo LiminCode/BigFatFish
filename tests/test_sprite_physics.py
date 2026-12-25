@@ -223,7 +223,7 @@ def test_advance_skips_integration_when_thrown():
 def test_flight_anim_speed_follows_velocity_and_landing_resets():
     """F4：飞行每 tick 按速度设 clip 速率；落地复位回用户速率。
 
-    不复位会让 duration()（除以 playback_speed，webm_clip.py:1387-1390）
+    不复位会让 duration()（除以 playback_speed，webm_clip.py）
     在下一次 _plan_move 里按加速后的时长量化位移。
     """
     controller = ThrowPhysicsController(BOUNDS)
@@ -406,13 +406,8 @@ def test_sprite_bounds_inset_by_body_box(monkeypatch):
 
 
 # ---------------------------------------------------------------- 落地首帧：预热 + 飞行期 pin
-# 旧架构口径：起飞 ``_warm_landing_idles`` 后台预热全部 idle 首帧并给 clip 打
-# ``_ffr_landing_pinned``（window.py:4356-4404，pin 只覆盖「起飞→落地」窗口——
-# 飞行期 8MB 首帧预算的逐出会把刚暖好的落地首帧挤掉，实测定案 105~399ms 落地
-# 冷解码卡顿）；落地（``_stop_physics``，:4289）与被拖拽打断
-# （``_enter_physics_mode('drag')``，:4318）调 ``_unpin_landing_idles`` 摘 pin。
-# sprite 世界没有等价物（sprite_physics 全文无 warm/pin 调用），落地回待机因此
-# 命中冷首帧（GUI 线程同步拉 ffmpeg ~100ms），飞行期 idle 首帧还会被预算逐出。
+# 起飞时后台预热全部 idle 首帧并钉住，落地或被拖拽打断时放开：不预热的话落地要在 GUI 线程同步解码首帧
+# （实测 105~399ms），不钉住的话飞行期 8MB 首帧预算会把刚暖好的挤掉。
 #
 # 落点在行为控制器的 THROWN 进入/退出边沿（位置积分仍归本控制器）：起飞 =
 # ``_enter_thrown``，落地/被拖拽打断 = 退出该状态的那一 tick。

@@ -2,7 +2,7 @@
 """岛被连撞时 bump 动效的有界性与收敛性（卡顿根因：半透明顶层窗 60fps 空转重绘）。
 
 实机现象：拖岛撞鱼/被鱼连撞时卡顿。碰撞数学已实测排除（岛+鱼 tick p50 0.228ms
-vs 鱼+鱼 0.163ms，证据 `.scratch/windows-parity-20260926-a/fix-20260928-I1/`），
+vs 鱼+鱼 0.163ms），
 反馈侧才是根因：岛是独立半透明顶层窗（``dynamic_island.py`` 的
 ``WA_TranslucentBackground``），每次 ``bump()`` 起 16ms 定时器做整窗重绘。
 

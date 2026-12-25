@@ -240,7 +240,7 @@ def test_flight_anim_speed_scales_user_playback_speed():
 
 
 def test_reset_playback_speed_restores_user_rate():
-    """落地必须复位：_clip_duration 除 playback_speed（webm_clip.py:1387-1390）。"""
+    """落地必须复位：_clip_duration 除 playback_speed（webm_clip.py）。"""
     clip = FakeClip()
     sprite = _make_sprite(clip)
     sprite.playback_speed = 1.2

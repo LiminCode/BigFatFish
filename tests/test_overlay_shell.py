@@ -281,8 +281,7 @@ def test_start_warms_sound_before_overlay_visible(tmp_path, monkeypatch):
     """overlay 首次可见前必须预热音效后端。
 
     缺这段接线时 overlay 拓扑一次都不预热，本进程第一次发声要付 winmm
-    ``waveOutOpen`` 冷启动（实测 159.6ms，落在 GUI 事件循环里：
-    .scratch/arch-ab/CTL-COLL-SOUND-NEW-10-REPORT.md）。参数来自真 Config 的 click_sound_pack + config.dir。
+    ``waveOutOpen`` 冷启动（实测 159.6ms，落在 GUI 事件循环里）。参数来自真 Config 的 click_sound_pack + config.dir。
     """
     pack = {"kind": "builtin", "id": "duck"}
     config = Config(tmp_path)

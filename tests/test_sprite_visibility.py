@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""per-sprite visible 回归（DS 审查 M14 / PHASE4_DESIGN.md:248-250 4.1b 验收项）。
+"""per-sprite visible 回归。
 
 设计：PetSprite 加 ``visible`` 字段（默认 True）；隐藏的 sprite 必须从**三处**
 排除——逐像素命中（``sprite_at``，穿透判据同源）、位置监听 fanout、绘制

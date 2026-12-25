@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """sprite 气泡跟随（4.1c）：真实 PetSpeechBubble 独立小窗跟随 sprite。
 
-自 demo（.scratch/single-overlay-window/run_overlay_demo.py Phase 3b）
-迁入 pet/ 的产品化版本：跟随源 = overlay.add_position_listener（sprite
+跟随源 = overlay.add_position_listener（sprite
 不产生 moveEvent）；锚点 = sprite 身体框换算全局（V-2 口径——整画布
 rect 会把气泡锚到透明边上沿）；30Hz 跟随节流 + 尾部补发（V-5：tick 级
 fanout 游走期每 tick 一次 SetWindowPos ≈1.5ms 的 WM 移动税不能再交）。
@@ -229,7 +228,7 @@ class SpriteBubbleFollower:
                    image_max_edge: int | None = None) -> bool:
         """播一张配图气泡（配图自言自语；``PetSpeechBubble.show_image`` 形参面）。
 
-        形参对齐 ``speech_bubble.py:960`` 的 ``show_image(path, anchor,
+        形参对齐 ``speech_bubble.py`` 的 ``show_image(path, anchor,
         duration_ms, *, pet_scale, image_scale)``：锚点由跟随器自算（气泡
         锚定 sprite 而非 window 的可见内容矩形），``pet_scale`` 取 sprite
         缩放，故调用方只关心图与显示时长/缩放。图片路径无效、气泡不可用

@@ -2501,7 +2501,7 @@ class WebMClip(QObject):
                 # None），此时 _thread 指向新线程/None，绝不能误清（不要双清）。
                 if self._thread is threading.current_thread():
                     self._thread = None
-            # A1 复审修订（REVIEW_batch12 P1-1/P1-2）：reader 线程**不清显示槽**
+            # reader 线程**不清显示槽**
             # ——clip 自己无法区分「park 后被放弃」与「park 但仍在显示」（hold
             # 路径），且跨线程写 _current_pixmap 违反「Qt 操作只在主线程」。
             # 清槽由窗口在 _switch 切走时按权威显示状态执行（GUI 线程）。

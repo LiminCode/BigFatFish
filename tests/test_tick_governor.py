@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """M-1 TickGovernor 闲置降档回归（QT_QPA_PLATFORM=offscreen 可跑）。
 
-覆盖（REVIEW_VERDICT.md M-1）：
+覆盖：
 - 档位语义：运动/近期活动 ⇒ T0；仅动画 ⇒ T1；全静 ⇒ T2；不可见 ⇒ T3；
 - 升档同步立即、降档 800ms 滞回（连续静默才降）；
 - overlay 集成：静默后 QTimer 间隔/TimerType 随档切换；set_velocity 与

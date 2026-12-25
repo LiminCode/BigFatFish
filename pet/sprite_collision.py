@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """进程内碰撞世界（单合成窗架构 Phase 2）：多 sprite 碰撞的每 tick 直调结算。
 
-架构背景见 .scratch/single-overlay-window/spec.md。``TickDriver.tick_sim`` 每 tick 在
+``TickDriver.tick_sim`` 每 tick 在
 行为控制器之后、抛掷物理之前调用 ``tick(sprites, dt)``；数学全部在 pet/collision.py
 （零 Qt 纯 Python）。
 

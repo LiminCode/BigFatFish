@@ -414,8 +414,7 @@ def test_drag_release_not_taken_over_when_thrown():
 def test_probe_session_degrades_acts_bucket_to_idle():
     """F7：探头会话期间 acts 桶降级 idle（只允许待机/转向）。
 
-    旧实现 window_optional_services.py:223-233 _effects_filter_switch：会话
-    期间非 idle/turn 的动画请求一律降级随机待机。
+    会话期间非 idle/turn 的动画请求一律降级随机待机。
     """
     lib = _library_with_acts()
     sprite = _make_sprite(lib)
@@ -545,8 +544,7 @@ def test_play_move_once_bind_failure_returns_false():
 def test_capture_marks_suspended_and_drops_move_plan_on_return():
     """F5：接管期间打 suspended；回到 normal 后移动态收口回待机，绝不 snap。
 
-    旧实现 window.py:4174-4177 _enter_physics_mode→_cancel_move：物理接管
-    即撤销自主移动计划，否则松手后 elapsed 继续累加、一到 duration 就
+    物理接管即撤销自主移动计划，否则松手后 elapsed 继续累加、一到 duration 就
     set_pos(旧目标) 瞬移。
     """
     lib = _make_library()

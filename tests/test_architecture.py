@@ -37,7 +37,7 @@ def test_pure_logic_modules_do_not_import_qt():
         assert "PySide6" not in src, f"{name} 引入了 Qt 依赖，破坏纯函数层定位"
 
 
-# 多进程多宠退役层（PHASE4_DESIGN.md §3 T6 清单，4.4a 停用 / 4.4b 删除）。
+# 多进程多宠退役层。
 # 4.4a 机器化守卫：**overlay 新路径**（单合成窗渲染面）必须零 import 这些
 # 模块——新架构的多宠碰撞/身份/生命周期全部在进程内 sprite 世界自足，
 # 一旦回潮就是"新路径又骑回多进程 IPC/文件锁"的架构倒退。

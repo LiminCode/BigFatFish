@@ -1086,7 +1086,7 @@ def test_switch_restart_same_clip_sets_first_frame(app, tmp_path):
 
 
 def test_parked_loop_reader_self_exit_keeps_display_frame(app, monkeypatch, tmp_path):
-    """A1 复审修订（REVIEW_batch12 P1-1）：park 后宽限期满 reader 自退**不得**
+    """park 后宽限期满 reader 自退**不得**
     清显示槽——clip 侧无法区分「放弃」与「仍在显示」（hold 路径），显示槽只由
     窗口 _switch 切走时按权威显示状态清（GUI 线程）。B1：reader 自退后
     _thread 必须清空。"""

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """IDLE 圈末：墙钟到点 ≠ 本圈播完（同 clip 重绑必须落在软停 + 续圈上）。
 
-实机口径（``.scratch/arch-ab/hsrearm-diag-20260926/REPORT.md``）：单宠 idle 每
+实机：单宠 idle 每
 10.044s 在 frame 237/241 触发一次重绑——行为 tick 的墙钟到点（``elapsed ≥
 duration``）先于圈末到达，此刻 ``_natural_end_pending=False``、
 ``_reader_parked=True``、``_boundary_marker_pending=True``，于是 ``bind_clip``
@@ -16,8 +16,7 @@ duration``）先于圈末到达，此刻 ``_natural_end_pending=False``、
 两者都由宽限兜底。等到的是真正的圈末，随之而来的同 clip 重绑就落在软停 +
 re-arm 上（``stop()`` 的两道判据都真），既不杀进程也不截尾巴帧。
 
-证据链（``_process_frame`` 与 ``_loop_boundary``，webm_clip.py:2626-2629 /
-2407-2488）：末帧交付即置 ``_natural_end_pending``，reader 在标记入队后置
+证据链（``webm_clip`` 的 ``_process_frame`` 与 ``_loop_boundary``）：末帧交付即置 ``_natural_end_pending``，reader 在标记入队后置
 ``_reader_parked`` 驻留等续圈（宽限 1.0s）——两者在「末帧已交付 + 一个帧间隔的
 finished 登记」那一刻都已成立，缺的只是把换绑推迟到那一刻。
 
@@ -143,9 +142,9 @@ class _Playback(QObject):
     def deliver(self, index):
         """播放器定时器交付源帧 index（消费侧，= webm_clip 的 _process_frame）。
 
-        末帧交付即「圈末自然结束」（webm_clip.py:2626-2629 置
+        末帧交付即「圈末自然结束」（webm_clip.py 置
         ``_natural_end_pending``）；同一刻 reader 视为已驻留圈边界
-        （webm_clip.py:2467-2488：reader 读帧走在消费侧之前——实机诊断在显示
+        （webm_clip.py：reader 读帧走在消费侧之前——实机诊断在显示
         frame 237/241 时 ``_reader_parked`` 已为 True、结束标记已在队列里）。
         """
         self.index = index

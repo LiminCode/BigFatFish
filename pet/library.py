@@ -1138,8 +1138,8 @@ class MovieLibrary(QObject):
     def release_idle_frames(self) -> int:
         """回收"已停播且 reader 已退出"的 clip 残留解码帧，返回释放字节数。
 
-        实测依据（.scratch/mem-probe/base-overlay-trace，tracemalloc 口径 B）：
-        稳态 50.1MB Python 堆集中在 ``pet/webm_clip.py:2545``（``next(it)`` 解出的
+        实测依据：
+        稳态 50.1MB Python 堆集中在 ``pet/webm_clip.py``（``next(it)`` 解出的
         RGBA 帧）共 57 块 —— 66 段素材被切走后各攥着一条 8 帧队列（8×0.879MB）。
 
         不变量与功能等价（为什么这一刀不换功能）：

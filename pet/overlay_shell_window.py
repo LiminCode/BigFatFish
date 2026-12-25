@@ -16,7 +16,7 @@ class ShellOverlayWindow(OverlayWindow):
 
     仿真段不再经本类（M-2：驱动器独立持有控制器，tick 顺序协议在
     tick_driver.TickDriver.tick_sim 固化）；overlay 只把 advance+paint 段
-    与鼠标路由做完。点击 vs 拖拽的阈值判定口径同 run_overlay_demo.py：按下位移小于
+    与鼠标路由做完。点击 vs 拖拽的阈值：按下位移小于
     DRAG_THRESHOLD*scale 视为单击。
     """
 

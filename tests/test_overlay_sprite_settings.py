@@ -153,11 +153,7 @@ def test_island_hit_below_300_still_squashes(tmp_path):
 
 # ---------------------------------------------------------------- B7a：碰撞物理 4 键
 def test_collision_physics_keys_reach_world(tmp_path):
-    """设置页「碰撞参数（高级）」4 键 → 世界求解参数（此前 overlay 零消费）。
-
-    旧架构每只宠各读自己 cfg 并逐次求解时使用（collision_client.py:140-145 /
-    :558-563）；新版此前只写 ``SpriteCollisionWorld()`` 默认值，改了什么都不会变。
-    """
+    """设置页「碰撞参数（高级）」4 键 → 世界求解参数。"""
     shell, config = _make_shell(tmp_path, {})
     try:
         world = shell.collision

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """V-3/V-4 脏矩形契约回归（QT_QPA_PLATFORM=offscreen 可跑）。
 
-背景（REVIEW_VERDICT.md V-3/V-4）：物理控制器在 tick 的
+背景：物理控制器在 tick 的
 仿真段、拖拽在鼠标事件里移动 sprite，而 advance() 的 old 取自自身入口——
 old==new → 旧位置永不上报脏矩形 → 静态素材冻结 / 24fps 素材拖尾；且
 重绘完全以 tick 为闸门，任何闲置降档都会把动画帧率打到 tick 频率。

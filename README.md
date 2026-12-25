@@ -41,7 +41,8 @@ To use Claude for the pet's own chat: right-click the fish → **Config panorama
 service in use → **Settings**. Set the API URL (under Advanced) to `https://api.anthropic.com`, the model to a
 Claude model such as `claude-sonnet-5`, then paste an API key and save.
 
-The interface follows **Settings → General → Language** (中文 / English).
+To change the interface language (中文 / English): **Config panorama** → **Big Fat Fish settings** →
+**Language, window and system**.
 
 ## Features
 
@@ -54,7 +55,7 @@ The interface follows **Settings → General → Language** (中文 / English).
 | Clear out old conversations | [Session board](#session-board-every-conversation-on-one-page) | Right-click → Session board |
 | See and change everything AI-related on the machine | [Config panorama](#config-panorama-everything-ai-related-on-one-map) | Right-click → Config panorama |
 | See usage and the conversations that need you at the top of the screen, and open the session board | [Dynamic island](#dynamic-island) | Top of the screen |
-| Get Windows notifications you can click through | [Notifications](#notifications) | Settings → Notifications |
+| Get Windows notifications you can click through | [Notifications](#notifications) | Config panorama → Notifications |
 | Catch up on work: tickets, PRs, Slack | [Work side](#work-side-briefing-slack-watch-notes) | Right-click → Daily Briefing / Slack Watch / Work notes |
 | Jot things down and remember them | [Personal side](#personal-side-briefing-quick-capture-review-memory) | Right-click → Personal Assistant |
 | Listen instead of read | [Reading aloud](#reading-aloud) | Config panorama → Speech; right-click → Long text to speech |
@@ -138,9 +139,11 @@ clones, Claude connectors, and the Antigravity and Gemini apps.
   plugins and MCP servers, where each feature writes, and its last 12 runs. Listed files open read-only, and the
   memory overview compares the memories on both sides.
 - **Needs attention:** a list of what is wrong, some items with a *Repair* button.
-- **It is the settings console** for the AI features: briefings, Slack watch, work notes, the personal assistant,
-  quick capture, vault sync, speech, memory distill, the Claude Code link, session fish, recent conversations
-  and session sounds. A setting is edited in exactly one place, and saving applies it without a restart.
+- **It is the settings console** for the AI features (model services, chat, briefings, Slack watch, work notes, the
+  personal assistant, quick capture, vault sync, speech, memory distill, the Claude Code link, session fish) and for a
+  growing part of the rest: notifications, the dynamic island, the spoken time, desktop layout, language and window.
+  What the fish itself does (animations, click feedback, menus) is still in the settings window. A setting is edited in
+  exactly one place, and saving applies it without a restart.
 - The page talks only to a server inside the fish that listens only on `127.0.0.1`; reading or changing data needs
   a token the fish hands to the page. It loads nothing from the internet, and secrets on the map show only their last
   4 characters.
@@ -181,7 +184,7 @@ A capsule at the top of the screen. Click it to expand the card.
   Click a stack to expand it, then click the message you want.
 - **Clicking jumps straight to the source:** Slack opens that message, and Chrome hands the click back to the page.
 - No pop-ups while you are in a full-screen app or Do Not Disturb is on.
-- Settings → **Notifications**. Pop-ups are off by default.
+- Pop-ups are off by default; turn them on in the config panorama under **Notifications**.
 
 <p align="center"><img src="docs/images/readme/toasts-en.png" alt="Notification pop-ups: a collapsed Slack stack, the same stack expanded, and a Chrome notification" width="100%"></p>
 

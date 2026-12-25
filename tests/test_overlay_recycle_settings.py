@@ -1,16 +1,8 @@
 # -*- coding: utf-8 -*-
-"""ffmpeg 圈边界回收阈值（``ffmpeg_recycle_minutes``）在新架构的接线回归（G5）。
+"""ffmpeg 圈边界回收阈值（``ffmpeg_recycle_minutes``）的接线：``0`` = 关闭回收，正值夹进 [2,120] 分钟。
 
-旧契约：`:2757-2759 _recycle_minutes_from`
-（``0`` = 关闭回收，正值 [2,120] 分钟）+ `:2790-2793 _push_recycle`
-（``hasattr(movie, 'set_recycle_minutes')`` 才推）。推送时机 = build（`:435`）、
-每次动画切换（`:1558`）、回退 idle（`:1661`）、不经 ``_switch`` 的重启（`:1818`）、
-refresh（`:3984-3985`，只推当前 clip）。
-
-新架构的等价接缝：``PetSprite.bind_clip``（会上屏的 clip 的唯一取用点，
-与 window 的 ``_switch`` 同位置）+ ``OverlayShell._sync_sprite_settings``
-（``_apply_window_capabilities`` → start/refresh/spawn 的 config→sprite 同步点，
-与 refresh 推送同位置）。``webm_clip.set_recycle_minutes`` 自己夹 [2,120]、
+推送时机：``PetSprite.bind_clip``（会上屏的 clip 的唯一取用点）+ ``OverlayShell._sync_sprite_settings``
+（``_apply_window_capabilities`` → start/refresh/spawn 的 config→sprite 同步点）。``webm_clip.set_recycle_minutes`` 自己夹 [2,120]、
 ``<=0`` 视为关闭，故这里**不再复制一份解析器**（config 加载期已归一）。
 
 本轮只推参数：不 start/spawn/restart、不加 timer/thread/I-O、不动圈末回收机制。

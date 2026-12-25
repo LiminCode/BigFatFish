@@ -212,7 +212,7 @@ class Runner:
     """确定性 tick 循环：先交付到期帧（播放器定时器）再 tick（overlay 定时器）。
 
     ``clock_scale`` = 真实钟/仿真钟的比值（默认 1.0 = 同步）。> 1 等价于
-    TickDriver 的 dt 被钳到上限（tick_driver.py:433，真实流逝 > 传入的 dt）：
+    TickDriver 的 dt 被钳到上限（tick_driver.py，真实流逝 > 传入的 dt）：
     clip 的帧按真实钟交付、状态机的 ``elapsed`` 按仿真钟累加，本文件用它把
     「dt 钳制」这一档做成确定性现场（见 ``test_acts_tail_under_tick_dt_clamp``）。
     """

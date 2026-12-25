@@ -89,7 +89,7 @@ def test_tray_icon_immediate_when_frame_already_ready(tmp_path):
 def test_tray_icon_fallback_is_pet_pawprint(tmp_path):
     """首帧未就绪时的兜底图标 = legacy 的宠物爪印（不是系统「电脑」图标）。
 
-    legacy ``app.py:3127`` 的 ``_tray_placeholder_icon`` 是
+    legacy ``app.py`` 的 ``_tray_placeholder_icon`` 是
     ``vector_menu_icon(QWidget(), "pet", 64)``；overlay 此前回退
     ``SP_ComputerIcon``——首帧未就绪期间用户在托盘里看到的是电脑图标，
     观感等同「托盘栏里没有肥鱼图标」。

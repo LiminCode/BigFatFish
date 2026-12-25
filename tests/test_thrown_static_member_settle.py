@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """thrown × 静态成员（灵动岛）碰撞回归：触岛泵能根修 + 落岛收尾。
 
-产品化自 ``.scratch/thrown-island-fuzz/repro.py``（18 角度 × 3 速度全向抛掷
-单 sprite）。修复前的实机故障链：
+18 角度 × 3 速度全向抛掷单 sprite。修复前的实机故障链：
 
 1. 碰撞真撞击 → sprite 进 ``thrown``；
 2. 静态成员（岛）参与的每一次触岛都按 ``STATIC_RESTITUTION=1.3`` 放大法向

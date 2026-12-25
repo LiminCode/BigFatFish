@@ -169,11 +169,7 @@ class SlotSettingsMixin:
         本方法此前一律推主设置（审计 C1 的核心缺口）。
         """
         cfg = self._config
-        # 碰撞物理 4 键（设置页「碰撞参数（高级）」）：旧架构每只宠各读自己
-        # 的 cfg 组策略并在逐次求解时使用（collision_client.py:140-145 /
-        # :558-563）；世界侧 solve_multi_body_collision 每次 tick 现读这组
-        # 属性（sprite_collision.py:291-293 / :429 / :455），故运行期赋值即生效。
-        # 世界只有一份（一次只有一个合成窗），故这 4 键按主配置**全局**生效。
+        # 碰撞物理 4 键（设置页「碰撞参数（高级）」）：世界只有一份，按主配置全局生效
         self._sync_collision_physics(cfg)
         self._invalidate_sprite_configs()  # 配置同步边界：per-slot 快照重读
         for sprite in list(getattr(self.overlay, "sprites", []) or []):
@@ -230,8 +226,7 @@ class SlotSettingsMixin:
             playback = max(0.25, min(3.0, float(cfg.get("playback_speed", 1.0) or 1.0)))
         except (TypeError, ValueError):
             playback = 1.0
-        # 已绑定的 clip 热改即生效：只推参数，不重绑/不重启播放（旧 refresh
-        # 的 `:3984-3985` 同款），缺该方法的 clip 跳过。
+        # 已绑定的 clip 热改即生效：只推参数，不重绑/不重启播放，缺该方法的 clip 跳过。
         if float(getattr(sprite, "playback_speed", 1.0)) != playback:
             sprite.playback_speed = playback
             setter = getattr(clip, "set_playback_speed", None)
@@ -255,14 +250,7 @@ class SlotSettingsMixin:
     def _sync_collision_physics(self, cfg=None) -> None:
         """config 的碰撞物理 4 键 → ``SpriteCollisionWorld`` 求解参数。
 
-        旧架构每个肥鱼进程逐窗读自己 cfg 的组策略并在逐次求解时使用
-        （``collision_client.py:140-145`` policy 四键 / ``:558-563`` 传入
-        ``solve_collision_impulse``）。overlay 世界在 __init__ 只用形参默认值
-        建了一次，此后无任何写入点——设置页四个滑块（含重启）完全无效。
-
-        世界侧每次 tick 现读这组属性（``sprite_collision.py:291-293`` 传
-        restitution/friction/impulse_cap、``:429``/``:455`` 传 mass_scale），
-        故这里赋值即运行期生效。夹取范围同 config 归一（config.py:668-671）。
+        世界每个 tick 现读这组属性，赋值即生效。夹取范围同 config 的归一化。
         """
         cfg = self._config if cfg is None else cfg
         world = getattr(self, "collision", None)
