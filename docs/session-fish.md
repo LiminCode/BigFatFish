@@ -18,7 +18,7 @@
 | `pet/host_icons.py` | 来源程序图标：外壳取真图标或手绘单色记号，带缓存与预热 |
 | `pet/pet_sprite.py` | 头顶标签胶囊的排版、省略、绘制与贴图缓存 |
 | `pet/sprite_rally.py` | `escort_spots` / `lineup_spots` 落点纯函数、`SpriteRallyWorld` 飞行段 |
-| `pet/overlay_shell.py` | 接线：生 / 退会话小鱼、`set_session_pet_caption`（标签唯一写入口）、`rally_pets` / `lineup_pets`、`_local_run_list` |
+| `pet/overlay_fish.py`、`pet/overlay_shell.py` | 接线：生 / 退会话小鱼、`set_session_pet_caption`（标签唯一写入口）、`rally_pets` / `lineup_pets`、`_local_run_list` |
 | `pet/claude_session_history.py`、`pet/session_history_service.py` | 「最近的对话」`claude-session-history.json`：冻结层的名册来源 |
 
 设置全部在 `agent_link.*`。开关 `session_pets` 在右键菜单「Agent 联动」里；其余在配置全景「会话小鱼」那组里改

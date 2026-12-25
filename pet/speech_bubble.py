@@ -135,7 +135,7 @@ SECTION_HINT_LABEL = "__pet_section_hint__"
 # 配图气泡的显示盒（逻辑像素，**未乘**用户「配图大小」系数）：标准气泡按它
 # 把配图等比适配进 QLabel，呼吸气泡的内容安全区也由它推算。overlay 壳的配图
 # 解码缓存按「本盒长边 × 配图大小 × 屏幕 DPR × 余量」定目标像素
-# （``overlay_shell.self_talk_image_cache_edge``）——两处共用同一份数字，
+# （``overlay_self_talk.self_talk_image_cache_edge_for_limit``）——两处共用同一份数字，
 # 免得缓存尺寸与显示尺寸各改一半（N2）。
 SELF_TALK_IMAGE_BOX_W = 220
 # 吐气水泡里能放配图的区域占画布的比例（实测值，见 _breath_size_for_content）

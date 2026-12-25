@@ -9,7 +9,7 @@
 |---|---|---|
 | 纯逻辑 | 不需要界面就能测的函数与数据：`collision.py`、`physics.py`、`sprite_collision.py`、`speech_bubble_text.py`、`voice_chime.py`、各功能的 `*_run.py` / 解析模块 | 不 import Qt；网络库、`edge_tts` 这类重依赖也不进这一层 |
 | 服务 | 调度、线程、IO、播放：`voice_chime_service.py`、`agent_link.py`、`todo_reminder.py`、各 `*_service.py` | Qt 惰性导入；不继承 `QObject` 的服务由 `AppShell` 持有引用，否则会被回收 |
-| 界面 | 窗口、设置、菜单、气泡、岛：`overlay_shell.py`、`modern_settings_dialog.py`、`context_menus/`、`island*.py` | 跨线程只经 queued 信号回 GUI 线程 |
+| 界面 | 窗口、设置、菜单、气泡、岛：`overlay_shell.py`（外壳；按主题分在 `overlay_fish / _bubbles / _self_talk / _slot_settings / _effects / _tray / _screen_events.py`，都是没有状态的 Mixin）、`modern_settings_dialog.py`、`context_menus/`、`island*.py` | 跨线程只经 queued 信号回 GUI 线程 |
 
 新功能按这三层各放一个模块（参照 `voice_chime.py` / `voice_chime_service.py`；设置不再写 Qt 页面，在
 `settings_table.py` 里声明一组，见[设置与右键菜单](settings-and-menu.md)的「设置变更门禁」），纯逻辑层先写先测。
