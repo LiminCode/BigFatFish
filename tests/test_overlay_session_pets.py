@@ -674,6 +674,57 @@ def test_a_frozen_conversation_that_comes_back_alive_thaws(shell, persistent):
     assert len(_session_pets(shell)) == 1 and _session_pets(shell)[0].caption.endswith("冻结"), "进程没了：回到冻结，不是消失"
 
 
+def test_closing_little_fish_leaves_the_places_empty_until_they_are_called_back(shell, persistent):
+    """2026-12-24 实机：点「退出子肥鱼」后，开着的对话的鱼没了，十个更早的旧对话的冻结鱼却占满了位置，也没有入口叫回来。"""
+    shell.session_pets = persistent
+    for i in range(shell.SESSION_PET_MAX + 3):
+        persistent.history_store.record("claude", f"old-{i}-1111-aaaa", seen=NOW - 3600 - i, cwd=r"C:\w\p", title=f"旧{i}")
+    persistent.on_session_update("claude", _adopted("open"))
+    persistent.reconcile()
+    before = sorted(s.caption for s in _session_pets(shell))
+    assert len(before) == shell.SESSION_PET_MAX and not shell.can_recall_pets
+
+    shell.clear_spawned_pets()
+    persistent.reconcile()
+    persistent.on_session_update("claude", _adopted("late"))        # 退出期间认领到的也先不出来
+    assert _session_pets(shell) == [] and shell.can_recall_pets
+
+    persistent.on_session_update("claude", _update("late", phase="gone"))
+    shell.recall_pets()
+    assert sorted(s.caption for s in _session_pets(shell)) == before, "退掉的是哪些，回来的就是哪些"
+    assert not shell.can_recall_pets
+
+
+def test_a_conversation_that_becomes_active_still_brings_its_own_fish_back(shell, persistent):
+    shell.session_pets = persistent
+    persistent.on_session_update("claude", _adopted("A"))
+    persistent.on_session_update("claude", _adopted("B"))
+    shell.clear_spawned_pets()
+    persistent.on_session_update("claude", _update("A", phase="working", project="p"))
+    assert [persistent.key_of(s)[1] for s in _session_pets(shell)] == ["A"]
+    assert shell.can_recall_pets, "B 还没回来"
+    shell.recall_pets()
+    assert sorted(persistent.key_of(s)[1] for s in _session_pets(shell)) == ["A", "B"]
+
+
+def test_a_fish_the_user_closed_one_by_one_is_not_called_back(shell, persistent):
+    shell.session_pets = persistent
+    persistent.on_session_update("claude", _adopted("A"))
+    persistent.on_session_update("claude", _adopted("B"))
+    shell.clear_spawned_pets()
+    persistent.dismiss_key(("claude", "A"))                          # 会话看板上标了完成
+    shell.recall_pets()
+    assert [persistent.key_of(s)[1] for s in _session_pets(shell)] == ["B"]
+
+
+def test_switching_session_fish_off_and_on_forgets_they_were_sent_away(shell, persistent):
+    persistent.on_session_update("claude", _adopted("A"))
+    persistent.send_away()
+    assert persistent.away
+    persistent.clear()
+    assert not persistent.away
+
+
 from pet import overlay_shell as _overlay_shell_module  # noqa: E402
 
 _REAL_RUN_LIST_NAMES = _overlay_shell_module._local_run_list_names     # conftest 每个测试里把它换成空清单

@@ -450,6 +450,11 @@ class SpriteMenuFacade:
         self._shell.clear_spawned_pets()
 
     @property
+    def on_recall_pets(self):
+        """「召回子肥鱼」：退过、还没叫回来时才有（返回 None = 不出现）。"""
+        return self._shell.recall_pets if getattr(self._shell, "can_recall_pets", False) else None
+
+    @property
     def on_rally_pets(self):
         """「护驾」：把所有小肥鱼叫到主肥鱼身边。只有主肥鱼的菜单有（返回 None =
         该入口不出现，见 registry 的 ``_callback_available``）。"""

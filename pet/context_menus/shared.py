@@ -503,17 +503,23 @@ def add_spawn_pet(menu: QMenu, pet):
 
 
 def add_clear_spawned_pets(menu: QMenu, pet, *, icons: bool = True):
-    """右键菜单快捷入口：退出所有小肥鱼（slot-N），设置与数据保留。"""
+    """右键菜单快捷入口：退出所有小肥鱼（手动生的 + 会话小鱼），设置与数据保留。
+
+    退过、还没叫回来时下面多一条「召回子肥鱼」：它是这一项的另一半，不单独进注册表（只在这时出现，没法编排）。"""
     callback = getattr(pet, "on_clear_spawned_pets", None)
     if callback is None:
         return None
-    return add_action(
+    action = add_action(
         menu,
         t("menu.shared.close_little_fish"),
         "clear" if icons else None,
         callback,
         close_on_trigger=True,
     )
+    recall = getattr(pet, "on_recall_pets", None)
+    if callable(recall):
+        add_action(menu, t("menu.shared.recall_little_fish"), "spawn" if icons else None, recall, close_on_trigger=True)
+    return action
 
 
 def add_rally_pets(menu: QMenu, pet, *, icons: bool = True):
