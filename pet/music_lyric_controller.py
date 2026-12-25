@@ -97,15 +97,12 @@ LEAD_MAX_SECONDS = 3.0
 class LyricTracker:
     """把播放位置换算成"当前该显示第几句"。
 
-    纯逻辑、无 Qt 依赖，便于单测。两种模式：
-
-    - ``update_position``：播放器给了真实进度，直接采用。
-    - ``update_clock``  ：播放器不给进度，用本地时钟从切歌时刻起累加。
+    纯逻辑、无 Qt 依赖，便于单测。播放器给了真实进度（``reported``）就直接采用；不给就用本地时钟从
+    ``load`` 的基准起累加。
     """
 
     def __init__(self) -> None:
         self._lines: list[music_lyric.LyricLine] = []
-        self._index: int = -1
         # 歌词提前量（秒）。实机实测歌词会比音频晚不到 1 秒；提前显示比滞后
         # 更可接受（滞后会被明显察觉），故统一往前偏一点。
         self.lead: float = LYRIC_LEAD_SECONDS
@@ -121,33 +118,22 @@ class LyricTracker:
     def has_lyrics(self) -> bool:
         return bool(self._lines)
 
-    @property
-    def index(self) -> int:
-        return self._index
-
     def reset(self) -> None:
         """清空全部状态（切歌或停止显示时调用）。"""
         self._lines = []
-        self._index = -1
         self._anchor_at = None
         self._anchor_pos = 0.0
         self._paused = False
         self._paused_pos = None
 
     def load(self, lines: list[music_lyric.LyricLine], *, now: float,
-             position: float | None) -> None:
-        """装载一首歌的歌词并建立位置基准（``position`` 为 ``None`` = 从现在起本地累加）。"""
+             position: float) -> None:
+        """装载一首歌的歌词并建立位置基准：此刻唱到 ``position`` 秒。"""
         self._lines = list(lines)
-        self._index = -1
         self._paused = False
         self._paused_pos = None
-        if position is None:
-            # 无真实进度：从现在开始本地累加（此刻视为 0）。
-            self._anchor_at = now
-            self._anchor_pos = 0.0
-        else:
-            self._anchor_at = now
-            self._anchor_pos = position
+        self._anchor_at = now
+        self._anchor_pos = position
 
     # ------------------------------------------------------------ 位置
 
@@ -200,33 +186,14 @@ class LyricTracker:
                 high = mid - 1
         return found
 
-    def advance(self, now: float, *, reported: float | None = None) -> int:
-        """更新并返回当前应显示的行号；与上次相同则返回 -1（无需重绘）。"""
-        pos = self.position(now, reported=reported)
-        index = self.line_at(pos)
-        if index < 0:
-            return -1
-        if index == self._index:
-            return -1
-        self._index = index
-        return index
-
     def text_at(self, index: int) -> str:
         if 0 <= index < len(self._lines):
             return self._lines[index].text
         return ""
 
     def line_now(self, now: float, *, reported: float | None = None) -> int:
-        """返回当前位置对应的行号，**并把 ``_index`` 同步成该值（含 -1）**。
-
-        与 :meth:`advance` 的区别：``advance`` 用 ``-1`` 同时表示"没有行可显示"
-        和"与上一拍相同"（供调用方去重），两者混在一起时，调用方在"拖回第一句
-        之前"这种情形下会分不清，只能沿用上一句，于是气泡继续显示错位的旧歌词。
-        这里给需要"当前到底是哪一句"的调用方一个不含糊的读数。
-        """
-        index = self.line_at(self.position(now, reported=reported))
-        self._index = index
-        return index
+        """当前位置对应的行号；还没到第一句（例如拖回了开头）是 -1。"""
+        return self.line_at(self.position(now, reported=reported))
 
 
 class MusicLyricController(QObject):
@@ -262,8 +229,6 @@ class MusicLyricController(QObject):
         # 本次播放已尝试过取词但失败的曲目——避免反复请求同一首无词的歌。
         self._no_lyric_keys: set[tuple[str, str]] = set()
         self._loading: set[tuple[str, str]] = set()
-        # 是否已经历过一次切歌边界。用于跳过"开启功能时正在播、且播放器不报
-        # 进度"的那首歌——那种情况无从推断进度，显示只会错位。
         # 检测到切歌的时刻。对不上报进度的播放器（网易云），这是唯一可信的
         # 「这首歌从第 0 秒开始」的锚点，必须用它而不是取词完成时刻。
         self._detected_at: float | None = None
@@ -278,14 +243,12 @@ class MusicLyricController(QObject):
         # 纯音乐模式：不显示歌词、只显示随机提示，且不唱歌。
         self._instrumental: bool = False
         self._hint: str = ""
-        # 上一句歌词。同一句持续期间用它重发，避免气泡闪烁。
-        self._last_lyric: str = ""
         # 让路截止时刻：别的弹窗占用期间歌词停发（见 LYRIC_YIELD_SECONDS）。
         self._lyric_yield_until: float = 0.0
         # 同一首歌内锁定气泡宽度，避免逐句改宽把气泡推来推去。
         self._width_locked: bool = False
+        # 我们最后写进气泡的 (正文, 副标题)：屏幕上的气泡和它一样就是我们自己的
         self._last_shown: tuple[str, str] | None = None
-        self._last_playing: bool | None = None
         # 取词对应的那次采样。取词是异步的，结果回来时要靠它换算进度，
         # 所以必须留在实例上（也要有类级默认，便于单测直接驱动回调）。
         self._pending_playback: Any = None
@@ -333,16 +296,6 @@ class MusicLyricController(QObject):
         value = max(LEAD_MIN_SECONDS, min(LEAD_MAX_SECONDS, value))
         self._tracker.lead = value
 
-    def pause(self) -> None:
-        """窗口隐藏：停掉 1s 轮询（显示时由窗口钩子按配置恢复）。
-
-        只停表、**不复位状态**：``_on_tick`` 本来就在不可见时短路，隐藏期间
-        进度基准同样不推进，所以"停表"与"继续空转"的观感完全一致，而复位会
-        顺带清掉纯音乐标志（``_reset`` 清它是给"关掉功能"用的，见那里的说明），
-        肥鱼恢复显示后就可能对着纯音乐唱起来。
-        """
-        self._timer.stop()
-
     def shutdown(self) -> None:
         """窗口关闭 / 会话结束：停表并复位（不可恢复的收口）。"""
         self._timer.stop()
@@ -357,9 +310,6 @@ class MusicLyricController(QObject):
         self._detected_at = None
         self._tracked_app_id = ""
         self._title_line = None
-        self._last_lyric = ""
-        self._last_shown = None
-        self._last_playing = None
         self._lyric_yield_until = 0.0
         self._instrumental = False
         self._hint = ""
@@ -380,15 +330,12 @@ class MusicLyricController(QObject):
             return True
         return False
 
-    # 哪些气泡是我们自己写进去的（用于识别"被别的弹窗抢占了"）。
-    _LYRIC_SUBTITLE_OBJECT = "pet-speech-subtitle"
-
     def _bubble_taken_by_other(self) -> bool:
         """气泡里现在显示的是不是**别人**的内容（点击台词 / 被动弹窗）。
 
         歌词每秒都会重发，若不识别这种情况就会把刚弹出的提示瞬间盖掉。
-        判据：气泡可见，且它的副标题不是我们写的歌名——我们的标题一定非空，
-        所以"副标题为空却可见"或"副标题不等于当前标题"都说明被抢占了。
+        判据：气泡可见，且正文和副标题不是我们最后写进去的那一对。不能拿**当前**的歌名去比：
+        切歌、认出纯音乐时歌名先换，屏幕上那条旧的仍是我们自己的，不该让路。
         """
         bubble = getattr(self.win, "_speech_bubble", None)
         if bubble is None:
@@ -401,14 +348,7 @@ class MusicLyricController(QObject):
             body = getattr(bubble, "_raw_text", "")
         except Exception:
             return False
-        # 无歌词时标题走**正文**、subtitle 为空（见 split_bubble_text），
-        # 所以不能只比 subtitle——那会把我们自己写的气泡误判成"被别人抢占"，
-        # 于是每拍续期 5 秒，歌词/标题被自己吞掉。
-        if body and body == (self._title_line or ""):
-            return False
-        if body and body == getattr(self, "_last_lyric", ""):
-            return False
-        return current != (self._title_line or "")
+        return (body, current) != self._last_shown
 
     def _yield_active(self) -> bool:
         """别的气泡正在占用：让路并续期，返回 True 表示本次不要显示歌词。
@@ -421,7 +361,7 @@ class MusicLyricController(QObject):
             return True
         return now < self._lyric_yield_until
 
-    def _show(self, lyric: str, *, title: str = "", force: bool = False) -> None:
+    def _show(self, lyric: str, *, title: str | None = "") -> None:
         """把「常驻标题 + 当前歌词」送进气泡。
 
         标题走气泡的 ``subtitle``（放在最上方、与正文同字号），歌词走正文。
@@ -443,13 +383,9 @@ class MusicLyricController(QObject):
         subtitle, text = split_bubble_text(title, lyric)
         if not text and not subtitle:
             return
-        if not force and (text, subtitle) == self._last_shown:
-            return
         shower = getattr(self.win, "show_bubble", None)
         if not callable(shower):
             return
-
-        self._last_lyric = lyric
 
         try:
             hold = getattr(self.win, "hold_bubble", None)
@@ -475,8 +411,12 @@ class MusicLyricController(QObject):
         """
         if not getattr(self.win, "isVisible", lambda: False)():
             return
-        if self._sampling or self._sample_thread is None:
-            return  # 上一拍还没回来 / 线程未起：跳过，避免堆积
+        if self._sample_thread is None:
+            return
+        if not self._sample_thread.is_alive():
+            self._start_sample_thread()     # 关掉马上又打开时，旧线程可能正好看到停止信号退出了
+        if self._sampling:
+            return  # 上一拍还没回来：跳过，避免堆积
         self._sampling = True
         self._sample_wake.set()
 
@@ -533,6 +473,7 @@ class MusicLyricController(QObject):
         # 线程已退出（或从未起过）：复位标志后重建，否则新线程一进循环就退出。
         # （clear 是幂等的，上面的复用分支已清过也不要紧。）
         self._sample_stop.clear()
+        self._sampling = False              # 旧线程欠着的那一拍不会再来了
         thread = threading.Thread(
             target=self._sample_loop, name="music-lyric-sample", daemon=True,
         )
@@ -546,9 +487,8 @@ class MusicLyricController(QObject):
             return
         if playback is None:
             # 播放器没了（退出/会话消失）：整体复位，下次从头来过。
-            if self._last_playing:
+            if self._current_key is not None:
                 self._reset()
-            self._last_playing = False
             return
 
         track = playback.track
@@ -560,11 +500,9 @@ class MusicLyricController(QObject):
         if not track.playing:
             # 暂停：只冻结进度，**不要** reset——否则恢复播放时同一首歌会被
             # 当成"新歌"重新走一遍跳过逻辑，后半首就再也接不上了。
-            self._last_playing = False
             if key == self._current_key and self._tracker.has_lyrics:
                 self._tracker.set_paused(True, now=now)
             return
-        self._last_playing = True
 
         if key != self._current_key:
             self._start_track(key, track.title, track.artist, playback, now)
@@ -574,14 +512,14 @@ class MusicLyricController(QObject):
         # 唱歌已由 _instrumental_playing 标志拦下，这里不必反复去停。
         if self._instrumental:
             if not self._bubble_blocked():
-                self._show(self._hint, title=self._title_line, force=True)
+                self._show(self._hint, title=self._title_line)
             return
 
         # 同一首歌：跟着进度走。标题常驻，歌词换行。
         if not self._tracker.has_lyrics:
             # 还在取词：只显示常驻标题，别留空白。
             if self._title_line and not self._bubble_blocked():
-                self._show("", title=self._title_line, force=True)
+                self._show("", title=self._title_line)
             return
         self._tracker.set_paused(False, now=now)
         if self._bubble_blocked():
@@ -590,18 +528,15 @@ class MusicLyricController(QObject):
             return
         index = self._tracker.line_now(now, reported=playback.position)
         # index < 0 = 当前位置早于第一句歌词（例如向后拖回开头）。此时必须让
-        # 歌词位空出来、只留歌名——沿用 self._last_lyric 会把上一句留在屏幕上，
-        # 这是"拖回去歌词还对不上"的根因。
-        lyric = self._tracker.text_at(index) if index >= 0 else ""
-        self._last_lyric = lyric
+        # 歌词位空出来、只留歌名，不能把上一句留在屏幕上。
+        lyric = self._tracker.text_at(index)
         # 每拍都重送：一是续期（防气泡先于句子超时消失），二是标题必须一直在。
-        self._show(lyric, title=self._title_line, force=True)
+        self._show(lyric, title=self._title_line)
 
     def _start_track(self, key, title, artist, playback, now: float) -> None:
         """切歌：先亮歌名，再决定是否后台取词。"""
         self._current_key = key
         self._tracker.reset()
-        self._last_shown = None
         # 记下发现切歌的时刻——这是"这首歌从第 0 秒开始"的锚点。
         # 每首歌都重新记，避免用上一首的旧值把基准带到新歌上。
         self._detected_at = now
@@ -640,18 +575,17 @@ class MusicLyricController(QObject):
         # 复位——否则无标题曲目沿用上一首的列宽，锁高棘轮也整会话不复位
         # （实审 P2-3）。
         self._width_locked = False
-        if not title:
-            return
+        # 没有歌名也要把上一首的清掉，否则会接着写上一首的名字。
         self._track_title = title
-        self._title_line = NOW_SINGING_TEMPLATE.format(title=title)
+        self._title_line = NOW_SINGING_TEMPLATE.format(title=title) if title else None
         self._instrumental = False
         self._hint = ""
         self._set_instrumental_flag(False)
-        if self._bubble_blocked():
+        if not title or self._bubble_blocked():
             return
-        self._show("", title=self._title_line, force=True)
+        self._show("", title=self._title_line)
 
-    def _enter_instrumental_mode(self, lyrics) -> None:
+    def _enter_instrumental_mode(self) -> None:
         """纯音乐：换标题为「正在听」、显示随机提示，并**不唱**。
 
         曲目没有歌词可唱，所以清掉唱歌状态（由 music_sing 的开关决定是否
@@ -660,14 +594,12 @@ class MusicLyricController(QObject):
         self._instrumental = True
         self._hint = pick_instrumental_hint()
         self._tracker.reset()
-        self._last_lyric = ""
-        title = getattr(self, "_track_title", "") or ""
-        if title:
-            self._title_line = NOW_LISTENING_TEMPLATE.format(title=title)
+        if self._track_title:
+            self._title_line = NOW_LISTENING_TEMPLATE.format(title=self._track_title)
         self._set_instrumental_flag(True)
         if self._bubble_blocked():
             return
-        self._show(self._hint, title=self._title_line, force=True)
+        self._show(self._hint, title=self._title_line)
 
     def _set_instrumental_flag(self, on: bool) -> None:
         """告诉窗口"当前是不是纯音乐"，由它决定要不要唱歌。
@@ -720,10 +652,10 @@ class MusicLyricController(QObject):
             # 用户要的是"歌名长期显示"，查不到也不该让气泡空掉或消失。
             self._no_lyric_keys.add(key)
             if self._title_line and not self._bubble_blocked():
-                self._show("", title=self._title_line, force=True)
+                self._show("", title=self._title_line)
             return
         if lyrics.instrumental:
-            self._enter_instrumental_mode(lyrics)
+            self._enter_instrumental_mode()
             return
 
         now = time.monotonic()
@@ -743,6 +675,4 @@ class MusicLyricController(QObject):
         if self._bubble_blocked():
             return
         # 立即用「标题 + 当前歌词」刷新，不必等下一拍。
-        index = self._tracker.advance(now)
-        self._last_lyric = self._tracker.text_at(index) if index >= 0 else ""
-        self._show(self._last_lyric, title=self._title_line, force=True)
+        self._show(self._tracker.text_at(self._tracker.line_now(now)), title=self._title_line)

@@ -314,12 +314,24 @@ def _http_get_json(url: str, *, referer: str | None = None) -> dict | list | Non
 
 
 def _name_matches(candidate: str, wanted: str) -> bool:
-    """歌手名匹配：大小写不敏感，允许子串（"周杰伦" 命中 "周杰伦/Jay Chou"）。"""
+    """歌手名 / 歌名匹配：大小写不敏感，允许子串（"周杰伦" 命中 "周杰伦/Jay Chou"）。"""
     a = re.sub(r"\s+", "", str(candidate or "").lower())
     b = re.sub(r"\s+", "", str(wanted or "").lower())
     if not a or not b:
         return False
     return a in b or b in a
+
+
+def _pick_song(songs: list, title: str, artist: str, *, name_key: str, singers_key: str) -> dict:
+    """搜索结果里取哪一首：歌手对得上的里面先要歌名也对得上的，没有再取第一首；歌手都不对返回空。"""
+    same_artist = [
+        song for song in songs
+        if _name_matches("/".join(str(s.get("name") or "") for s in (song.get(singers_key) or [])), artist)
+    ]
+    for song in same_artist:
+        if _name_matches(song.get(name_key), title):
+            return song
+    return same_artist[0] if same_artist else {}
 
 
 def _as_lyrics(lines: list[LyricLine]) -> Lyrics | None:
@@ -379,14 +391,7 @@ def _fetch_from_qq(title: str, artist: str) -> Lyrics | None:
     if not isinstance(search, dict):
         return None
     songs = ((search.get("data") or {}).get("song") or {}).get("list") or []
-    songmid = None
-    for song in songs:
-        singers = "/".join(
-            str(s.get("name") or "") for s in (song.get("singer") or [])
-        )
-        if _name_matches(singers, artist):
-            songmid = song.get("songmid")
-            break
+    songmid = _pick_song(songs, title, artist, name_key="songname", singers_key="singer").get("songmid")
     if not songmid:
         return None
     payload = _http_get_json(
@@ -411,7 +416,7 @@ def _fetch_from_lrclib(title: str, artist: str) -> Lyrics | None:
         if payload.get("instrumental"):
             return Lyrics(instrumental=True)
         return None
-    return Lyrics(lines=tuple(parse_lrc(str(synced))))
+    return _as_lyrics(parse_lrc(str(synced)))
 
 
 def _fetch_from_netease(title: str, artist: str) -> Lyrics | None:
@@ -425,14 +430,7 @@ def _fetch_from_netease(title: str, artist: str) -> Lyrics | None:
     if not isinstance(search, dict):
         return None
     songs = ((search.get("result") or {}).get("songs")) or []
-    song_id = None
-    for song in songs:
-        singers = "/".join(
-            str(a.get("name") or "") for a in (song.get("artists") or [])
-        )
-        if _name_matches(singers, artist):
-            song_id = song.get("id")
-            break
+    song_id = _pick_song(songs, title, artist, name_key="name", singers_key="artists").get("id")
     if not song_id:
         return None
     payload = _http_get_json(
@@ -520,13 +518,12 @@ def fetch_lyrics(
                     log.debug("歌词源 %s 异常", name, exc_info=True)
                     continue
                 if lines is not None:
-                    # 注意：空歌词但带 instrumental 标记也是有效结果，
-                    # 不能用真值判断（Lyrics.__bool__ 只看 lines）。
                     found[name] = lines
             submitted = still
 
-            # 优势窗口内只要靠前的源成功就别再等；窗口过后任何结果都收。
-            if found and time.monotonic() >= grace_until:
+            # 还没回来的都排在已有结果后面就别再等；窗口过后任何结果都收。
+            if found and (time.monotonic() >= grace_until or min(rank[name] for name in found)
+                          < min((rank[name] for name, _ in submitted), default=len(rank))):
                 break
 
         best = _best_found(found, rank)

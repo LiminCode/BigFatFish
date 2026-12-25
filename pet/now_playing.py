@@ -76,8 +76,6 @@ class Track:
 
     title: str
     artist: str
-    album: str = ""
-    duration: float = 0.0
     playing: bool = False
 
     def key(self) -> tuple[str, str]:
@@ -113,15 +111,6 @@ def _import_winrt():
     except Exception:
         return None
     return _Manager
-
-
-def _session_status(session) -> int | None:
-    """读会话的播放状态；读不到返回 ``None``（不抛，视作未知）。"""
-    try:
-        # PlaybackStatus.PLAYING == 4
-        return int(session.get_playback_info().playback_status)
-    except Exception:
-        return None
 
 
 def _session_app_id(session) -> str:
@@ -339,8 +328,6 @@ async def _read_async(
     track = Track(
         title=title,
         artist=artist,
-        album=str(getattr(props, "album_title", "") or "").strip(),
-        duration=end_time if has_timeline else 0.0,
         playing=is_playing,
     )
     return Playback(
@@ -363,7 +350,8 @@ def _extrapolate(
 
         位置 ≈ position + (现在 - last_updated_time)
 
-    只在正在播放时外推（暂停时位置本就该冻结），并夹到 [0, 总时长] 内。
+    只在正在播放时外推（暂停时位置本就该冻结），夹到总时长 ``end`` 为止。隔了多久不设限：有的播放器只在
+    播放、暂停、拖动时报一次，超过几秒就不推的话歌词会停在原地。
     """
     if not is_playing:
         return position
@@ -373,13 +361,9 @@ def _extrapolate(
         if stamp is None or getattr(stamp, "year", 0) < 2000:
             return position
         delta = _utc_now().timestamp() - stamp.timestamp()
-        # 只接受合理的前向偏移：负值或过大值说明时钟/字段异常，宁可不修。
-        if not (0.0 < delta < 5.0):
+        if delta <= 0.0:        # 时间戳在将来：时钟或字段异常，宁可不修
             return position
-        corrected = position + delta
-        if end > 0:
-            corrected = min(corrected, end)
-        return max(0.0, corrected)
+        return max(0.0, min(position + delta, end))
     except Exception:
         return position
 
@@ -409,7 +393,9 @@ def get_now_playing(
     if sys.platform != "win32":
         return None
     try:
-        return asyncio.run(_read_async(tracked_app_id, allow_browser=allow_browser))
+        # 必须有时限：WinRT 请求偶尔永不返回，会把采样线程钉死，歌词直到重启都不再更新
+        return asyncio.run(asyncio.wait_for(
+            _read_async(tracked_app_id, allow_browser=allow_browser), SESSION_PROBE_TIMEOUT_SECONDS))
     except Exception:
         return None
 
