@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -85,6 +87,16 @@ def test_survey_stops_at_the_file_cap_and_says_so(tmp_path):
         _write(tmp_path, f"sessions/{i}.json")
     out = storage_probe.survey("data", tmp_path, max_files=10)
     assert out["truncated"] and out["files"] == 10
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="directory junctions are a Windows thing")
+def test_survey_does_not_walk_through_a_directory_junction(tmp_path):
+    _write(tmp_path, "sessions/a.json")
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(tmp_path / "sessions" / "loop"), str(tmp_path)], capture_output=True)
+    if made.returncode != 0:
+        pytest.skip("cannot create a junction here")
+    out = storage_probe.survey("data", tmp_path)
+    assert out["files"] == 1 and out["unknown"] == []
 
 
 def test_survey_of_a_missing_directory_is_empty_not_an_error(tmp_path):

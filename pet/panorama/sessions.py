@@ -38,7 +38,7 @@ from ..client_chats import CLIENTS
 from ..gemini_sessions import SWITCH as GEMINI_SWITCH
 from ..i18n import t
 from .actions import ActionError
-from .render import report_window_title
+from .render import own_window
 
 log = logging.getLogger(__name__)
 
@@ -150,11 +150,6 @@ def clients_on(agent_cfg) -> frozenset:
     return frozenset(switch for switch in (sb.ANTIGRAVITY, GEMINI_SWITCH) if isinstance(agent_cfg, dict) and agent_cfg.get(switch))
 
 
-def window_title() -> str:
-    """看板窗口的标题（页面拿到数据后设的那句）：肥鱼按它找到应用窗口、换图标。"""
-    return report_window_title(t("sessions.title"))
-
-
 # ───────────────────────── 上下文（界面线程） ─────────────────────────
 
 def live_sessions(pets) -> dict:
@@ -259,11 +254,8 @@ def provider(scanner: BoardScanner, context: Callable[[], dict], on_gui: Callabl
 
     build.off_gui = True            # type: ignore[attr-defined]
     build.page = PAGE               # type: ignore[attr-defined]
-    build.window = "app"            # type: ignore[attr-defined]   # 长时间挂着当看板：独立的应用窗口，不要标签栏、地址栏
-    # 应用窗口的图标：浏览器给的是 16 px 放大的、糊的，肥鱼按窗口标题找到它、换上这张现画的（window_icon.py）
-    build.icon = ICON               # type: ignore[attr-defined]
-    build.window_title = window_title   # type: ignore[attr-defined]
-    return build
+    # 长时间挂着当看板：独立的应用窗口。图标肥鱼来换：浏览器给的是 16 px 放大的、糊的（window_icon.py）
+    return own_window(build, ICON, lambda: t("sessions.title"))
 
 
 def settle_decisions(decisions_of: Callable[[], sb.BoardDecisions | None]) -> Callable[[list, list, list], None]:

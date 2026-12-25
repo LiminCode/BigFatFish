@@ -14,8 +14,6 @@ from ..chat.models import SecretStore
 from ..config import Config
 from . import probes, render, sources
 
-OUT_SUBDIR = "panorama"
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m pet.panorama")
@@ -32,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         facts = probes.gather(config.data, with_mcp=not args.no_mcp, **common)
     graph = sources.build(facts)
-    page = render.write(graph, config.dir / OUT_SUBDIR)
+    page = render.write(graph, config.dir / render.OUT_SUBDIR)
     print(f"{page}  ({len(graph['nodes'])} nodes, {len(graph['edges'])} edges, {len(graph['quests'])} quests, timing {facts['timing']})")
     if not args.no_open:
         webbrowser.open(page.as_uri())

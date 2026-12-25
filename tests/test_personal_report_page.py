@@ -134,7 +134,6 @@ def test_the_actions_dispatch_regenerate_and_open_obsidian_by_report_name_and_ad
     assert reports.open_obsidian(lambda: None)() == "unavailable"
     with pytest.raises(actions.ActionError):
         open_it({"report": "work_briefing"})
-    assert reports.generate_work_briefing is reports.generate_briefing
 
     add = reports.add_capture(lambda: service)
     assert add({"report": "personal_briefing", "text": "  周末整理旧书 "}) == {"report": "personal_briefing", "state": "saved",

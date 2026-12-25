@@ -13,7 +13,6 @@
 """
 from __future__ import annotations
 
-import datetime as dt
 from pathlib import Path
 
 from .. import config_backup
@@ -24,13 +23,6 @@ from . import store_walk
 
 UNKNOWN_LIMIT = store_walk.WALK_UNKNOWN_LIMIT       # 不认得的文件最多报这么多个名字（总数照实报）
 MAX_FILES = store_walk.WALK_MAX_FILES               # 一个目录最多数这么多个文件
-
-
-def _stamp(seconds: float) -> str:
-    try:
-        return dt.datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M") if seconds else ""
-    except (OSError, OverflowError, ValueError):
-        return ""
 
 
 def _empty(root: Path) -> dict:
@@ -45,7 +37,7 @@ def _count(tally: dict, store_id: str, size: int, mtime: float) -> None:
 
 
 def _finish(out: dict, tally: dict, unknown: list[str]) -> dict:
-    out["stores"] = {store_id: {**row, "mtime": _stamp(row["mtime"])} for store_id, row in sorted(tally.items())}
+    out["stores"] = {store_id: {**row, "mtime": store_walk.walk_stamp(row["mtime"])} for store_id, row in sorted(tally.items())}
     unknown.sort()
     out["unknown"], out["unknown_count"] = unknown[:UNKNOWN_LIMIT], len(unknown)
     return out
@@ -82,7 +74,7 @@ def backup_state(cfg: dict, config_dir: str | Path, kb_repo: str = "") -> dict:
     state = config_backup.load_state(config_dir)
     failed = bool(state.error) and state.attempted_at >= state.backed_up_at
     return {"auto": settings["auto"], "repo": config_backup.target_repo(settings, kb_repo), "path": settings["path"],
-            "backed_up_at": _stamp(state.backed_up_at), "error": state.error if failed else "", "paused": bool(state.rebuilt_at)}
+            "backed_up_at": store_walk.walk_stamp(state.backed_up_at), "error": state.error if failed else "", "paused": bool(state.rebuilt_at)}
 
 
 def reading(cfg: dict) -> dict:
