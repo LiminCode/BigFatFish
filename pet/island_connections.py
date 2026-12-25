@@ -135,8 +135,10 @@ class ConnectionsPanel(QObject):
         if self.is_open():
             self.window.hide()
             return
+        from .window_theme import theme_preference
+
         window = self._ensure_window()
-        window.apply_theme(self._theme())
+        window.apply_theme(theme_preference(self.config))
         self.refresh()                          # 先标「正在检查」再画，免得一开就闪「还没检查」
         window.adjustSize()
         window.setGeometry(place_above(anchor, window.sizeHint(), available))
@@ -159,10 +161,6 @@ class ConnectionsPanel(QObject):
         if self.window is not None:
             self.window.hide()
         self.panorama_requested.emit()
-
-    def _theme(self) -> str:
-        appearance = self.config.get("context_menu_appearance") if self.config is not None else None
-        return str((appearance or {}).get("theme") or "system") if isinstance(appearance, dict) else "system"
 
     # ---------------------------------------------------------------- 数据
     def rows(self) -> list[ServiceRow]:

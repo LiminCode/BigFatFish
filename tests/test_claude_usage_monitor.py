@@ -12,11 +12,13 @@ import threading
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
-from pet import claude_usage
+from pet import claude_usage, claude_usage_monitor
 from pet.claude_usage import AccountUsage, UsageTotals
 from pet.claude_usage_monitor import ClaudeUsageMonitor
 
 app = QApplication.instance() or QApplication([])
+
+_REAL_MEASURE = claude_usage_monitor._default_measure      # conftest 每条用例里都换成替身，这里留住真的
 
 
 class _Measure:
@@ -141,3 +143,29 @@ def test_a_bare_totals_result_still_reads_as_the_single_local_account():
     monitor = _monitor(_Measure(UsageTotals(output=10)))
     monitor.set_active(True)
     assert monitor.seen == [("10", UsageTotals(output=10).detail)]
+
+
+def test_switching_off_and_on_never_runs_two_measurements_at_once(monkeypatch):
+    """关了又开时上一轮可能还在读 WSL：共用的那套表不是线程安全的，第二轮要等它读完。"""
+    started, release = threading.Semaphore(0), threading.Event()
+    running, peak = [], []
+
+    class _Accounts:
+        def refresh(self):
+            running.append(1)
+            peak.append(len(running))
+            started.release()
+            release.wait(10)
+            running.pop()
+            return []
+
+    monkeypatch.setattr(claude_usage_monitor, "_meter", _Accounts())
+    workers = [threading.Thread(target=_REAL_MEASURE, daemon=True) for _ in range(2)]
+    for worker in workers:
+        worker.start()
+    assert started.acquire(timeout=10)
+    assert not started.acquire(timeout=0.2), "第一轮还没完，第二轮不许开始"
+    release.set()
+    for worker in workers:
+        worker.join(10)
+    assert peak == [1, 1]

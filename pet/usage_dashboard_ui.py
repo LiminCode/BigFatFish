@@ -27,7 +27,7 @@ from .i18n import t
 from .settings_theme_qss import METRO_TOKENS
 from .settings_widgets import TiltButton
 from .usage_dashboard import Bar, Tile
-from .window_theme import resolve_dark  # noqa: F401 - 岛的连接面板也从这里导（口径同简报窗口时代）
+from .window_theme import resolve_dark
 
 TILE_W, TILE_H = 236, 200
 TILE_GAP = 8
@@ -267,87 +267,55 @@ class MetricTile(QWidget):
             painter.drawRect(QRectF(x, y1, width, max(3.0, y2 - y1)))
 
 
-class UsageDashboardWindow(QWidget):
-    """仪表盘窗口：页头 + 2×2 磁贴 + 一行口径说明。"""
+class TileWindow(QWidget):
+    """悬在岛上方的磁贴窗口的外壳（近 7 天仪表盘、「模型连接」面板共用）。
 
-    refresh_requested = Signal()
+    底色透明，磁贴直接浮在桌面上，阴影由这里画在 ``self.tiles`` 每一张底下。无边框置顶的工具窗：点别处
+    （窗口失去激活）、按 Esc 或点右上角 × 收起。
+    """
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, *, name: str, close_name: str, app: str, title: str, parent: QWidget | None = None) -> None:
         super().__init__(parent, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.WindowStaysOnTopHint)
-        self.setObjectName("usageDashboard")
-        self.setWindowTitle(t("dashboard.title"))
-        # 底色透明：磁贴直接浮在桌面上，阴影由 paintEvent 画在每张磁贴底下
+        self.setObjectName(name)
+        self.setWindowTitle(title)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setProperty("coversIsland", True)      # 开着时岛不重申置顶（见 DynamicIsland.reassert_topmost）
-        self.app_label = _HaloLabel(t("dashboard.app"), self, px=12, weight=QFont.Weight.DemiBold, spacing=1.0)
-        self.app_label.setObjectName("dashboardApp")
-        self.title_label = _HaloLabel(t("dashboard.title"), self, px=28, weight=QFont.Weight.Light)
-        self.title_label.setObjectName("dashboardTitle")
-        self.status_label = _HaloLabel("", self, px=11)
-        self.status_label.setObjectName("dashboardStatus")
+        self.app_label = _HaloLabel(app, self, px=12, weight=QFont.Weight.DemiBold, spacing=1.0)
+        self.title_label = _HaloLabel(title, self, px=28, weight=QFont.Weight.Light)
         self.close_btn = TiltButton("×", self)
-        self.close_btn.setObjectName("dashboardClose")
+        self.close_btn.setObjectName(close_name)
         self.close_btn.setAccessibleName(t("dashboard.close"))
         self.close_btn.setToolTip(t("dashboard.close"))
         self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_btn.clicked.connect(self.hide)
-        self.tiles = [MetricTile(self) for _ in range(4)]
-        self.footer_label = _HaloLabel("", self, px=11)
-        self.footer_label.setObjectName("dashboardFooter")
-        self.footer_label.setWordWrap(True)
-        self.footer_label.setFixedWidth(2 * TILE_W + TILE_GAP)
+        self.tiles: list[QWidget] = []
 
-        head = QHBoxLayout()
-        head.setContentsMargins(0, 0, 0, 0)
+        self.head = QHBoxLayout()                    # 应用名 + 页头在左，关闭按钮在右上
+        self.head.setContentsMargins(0, 0, 0, 0)
         names = QVBoxLayout()
         names.setSpacing(0)
         names.addWidget(self.app_label)
         names.addWidget(self.title_label)
-        head.addLayout(names)
-        head.addStretch(1)
-        head.addWidget(self.status_label, 0, Qt.AlignmentFlag.AlignBottom)
-        head.addWidget(self.close_btn, 0, Qt.AlignmentFlag.AlignTop)
-        grid = QGridLayout()
-        grid.setSpacing(TILE_GAP)
-        for index, tile in enumerate(self.tiles):
-            grid.addWidget(tile, index // 2, index % 2)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 14)
-        layout.setSpacing(10)
-        layout.addLayout(head)
-        layout.addLayout(grid)
-        layout.addWidget(self.footer_label)
+        self.head.addLayout(names)
+        self.head.addStretch(1)
+        self.head.addWidget(self.close_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self.column = QVBoxLayout(self)
+        self.column.setContentsMargins(16, 12, 16, 14)
+        self.column.setSpacing(10)
+        self.column.addLayout(self.head)
 
-        self._timer = QTimer(self)
-        self._timer.setInterval(_REFRESH_MS)
-        self._timer.timeout.connect(self.refresh_requested)
-        self.colors = METRO_TOKENS["light"]
-        self.apply_theme("system")
-
-    def apply_theme(self, theme: str) -> None:
-        self.colors = colors = METRO_TOKENS["dark" if resolve_dark(theme) else "light"]
-        # 先清空再设：窗口还没显示过时，第二次 setStyleSheet 的底色不生效（Qt 6 实测，
-        # 普通 QWidget 也一样），构造时已经按 system 设过一次
-        self.setStyleSheet("")
-        for label, key in ((self.app_label, "muted"), (self.title_label, "title"),
-                           (self.status_label, "muted"), (self.footer_label, "muted")):
-            label.set_ink(QColor(colors[key]))
-        self.setStyleSheet(f"""
-            QWidget#usageDashboard {{ background: transparent; }}
-            QPushButton#dashboardClose {{
+    def _close_qss(self, colors: dict) -> str:
+        close = f"QPushButton#{self.close_btn.objectName()}"
+        return f"""
+            QWidget#{self.objectName()} {{ background: transparent; }}
+            {close} {{
                 background: transparent; color: {colors['text']}; border: 2px solid transparent; border-radius: 0;
                 font-size: 16px; min-width: 28px; min-height: 26px; padding: 0 4px;
             }}
-            QPushButton#dashboardClose:hover {{ border-color: {colors['outline']}; }}
-            QPushButton#dashboardClose:focus {{ border-color: {colors['accent']}; }}
-        """)
-
-    def set_content(self, tiles: list[Tile], footer: str, *, loading: bool = False) -> None:
-        for widget, tile in zip(self.tiles, tiles):
-            widget.set_tile(tile)
-        self.footer_label.setText(footer)
-        self.status_label.setText(t("dashboard.loading") if loading else "")
+            {close}:hover {{ border-color: {colors['outline']}; }}
+            {close}:focus {{ border-color: {colors['accent']}; }}
+        """
 
     def paintEvent(self, event) -> None:  # noqa: N802
         """透明底上只画每张磁贴底下的阴影（磁贴自己画自己）。"""
@@ -363,12 +331,7 @@ class UsageDashboardWindow(QWidget):
                 painter.drawRect(geometry.adjusted(-spread, -spread + dy, spread, spread + dy))
 
     # ------------------------------------------------------------ 收起
-    def showEvent(self, event) -> None:  # noqa: N802
-        self._timer.start()
-        super().showEvent(event)
-
     def hideEvent(self, event) -> None:  # noqa: N802
-        self._timer.stop()
         QToolTip.hideText()
         super().hideEvent(event)
 
@@ -383,3 +346,56 @@ class UsageDashboardWindow(QWidget):
             self.hide()
             return
         super().keyPressEvent(event)
+
+
+class UsageDashboardWindow(TileWindow):
+    """仪表盘窗口：页头 + 2×2 磁贴 + 一行口径说明。"""
+
+    refresh_requested = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(name="usageDashboard", close_name="dashboardClose", app=t("dashboard.app"),
+                         title=t("dashboard.title"), parent=parent)
+        self.status_label = _HaloLabel("", self, px=11)
+        self.tiles = [MetricTile(self) for _ in range(4)]
+        self.footer_label = _HaloLabel("", self, px=11)
+        self.footer_label.setWordWrap(True)
+        self.footer_label.setFixedWidth(2 * TILE_W + TILE_GAP)
+
+        self.head.insertWidget(self.head.indexOf(self.close_btn), self.status_label, 0, Qt.AlignmentFlag.AlignBottom)
+        grid = QGridLayout()
+        grid.setSpacing(TILE_GAP)
+        for index, tile in enumerate(self.tiles):
+            grid.addWidget(tile, index // 2, index % 2)
+        self.column.addLayout(grid)
+        self.column.addWidget(self.footer_label)
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(_REFRESH_MS)
+        self._timer.timeout.connect(self.refresh_requested)
+        self.colors = METRO_TOKENS["light"]
+        self.apply_theme("system")
+
+    def apply_theme(self, theme: str) -> None:
+        self.colors = colors = METRO_TOKENS["dark" if resolve_dark(theme) else "light"]
+        # 先清空再设：窗口还没显示过时，第二次 setStyleSheet 的底色不生效（Qt 6 实测，
+        # 普通 QWidget 也一样），构造时已经按 system 设过一次
+        self.setStyleSheet("")
+        for label, key in ((self.app_label, "muted"), (self.title_label, "title"),
+                           (self.status_label, "muted"), (self.footer_label, "muted")):
+            label.set_ink(QColor(colors[key]))
+        self.setStyleSheet(self._close_qss(colors))
+
+    def set_content(self, tiles: list[Tile], footer: str, *, loading: bool = False) -> None:
+        for widget, tile in zip(self.tiles, tiles):
+            widget.set_tile(tile)
+        self.footer_label.setText(footer)
+        self.status_label.setText(t("dashboard.loading") if loading else "")
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        self._timer.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._timer.stop()
+        super().hideEvent(event)

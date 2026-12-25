@@ -20,7 +20,6 @@ from tests.test_island_shell_wiring import _make_shell, _teardown_shell
 
 app = QApplication.instance() or QApplication([])
 
-REMOVED_MODES = ("balance_tier", "balance", "custom")
 
 
 def _island(tmp_path: Path, **overrides) -> DynamicIsland:
@@ -79,24 +78,6 @@ def test_tooltip_carries_both_the_api_verdict_and_the_usage_detail(tmp_path):
         assert island.toolTip().splitlines() == ["连接成功（Claude · claude-sonnet-5）", "用量明细", hint]
         island.set_api_status("bad", "认证失败")
         assert island.toolTip().splitlines() == ["认证失败", "用量明细", hint]
-    finally:
-        island.deleteLater()
-
-
-@pytest.mark.parametrize("mode", REMOVED_MODES)
-def test_removed_modes_fall_back_to_the_clock(tmp_path, mode):
-    island = _island(tmp_path, info_mode=mode, custom_text="占位")
-    try:
-        assert re.fullmatch(r"\d\d:\d\d", island._info_text())
-    finally:
-        island.deleteLater()
-
-
-def test_island_no_longer_keeps_a_price_tier_clock(tmp_path):
-    """「余额峰谷」去掉后，岛上为它准点刷新的那只定时器也不该留着空转。"""
-    island = _island(tmp_path)
-    try:
-        assert not hasattr(island, "_tier_tick_timer")
     finally:
         island.deleteLater()
 

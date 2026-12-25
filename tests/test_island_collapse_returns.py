@@ -140,3 +140,19 @@ def test_position_applied_from_settings_while_expanded_wins(tmp_path: Path) -> N
         assert rect.topLeft() == QPoint(300, 200), rect.getRect()
     finally:
         island.close()
+
+
+def test_reopening_during_the_closing_slide_still_remembers_the_capsule(tmp_path: Path) -> None:
+    """收起的 180 ms 里窗口还是整张卡片那么高；这时再点开，记住的位置得是胶囊的，不是卡片顶。"""
+    island = _island(tmp_path)
+    try:
+        capsule = island.geometry()
+        _expand_settled(island)
+        island.collapse_card()                 # 动画还没走完
+        assert island.geometry() != capsule, "前提：窗口还没缩回胶囊"
+        island.expand_card()
+        assert island._debug_state()["card_above"] is True, "展开方向也按胶囊算"
+        island._finish_animations()
+        assert _collapse_settled(island) == capsule
+    finally:
+        island.close()

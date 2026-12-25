@@ -137,8 +137,7 @@ def test_own_popup_menu_does_not_pull_the_island_above_it(tmp_path, monkeypatch)
         assert calls == [island], "菜单收起后，真正的 topmost 窗（聊天窗 / 设置窗）照旧重申"
         cover.hide()
     finally:
-        menu.close()
-        island.hide()
+        island.hide()                 # 菜单挂在岛下面，跟着一起删
         island.deleteLater()
 
 

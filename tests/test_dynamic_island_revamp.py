@@ -749,25 +749,69 @@ def test_config_icon_normalization(tmp_path):
     assert cfg.get("dynamic_island")["icon"] == "🐳"
 
 
-def test_click_hidden_pet_expands_card_in_every_build(tmp_path):
-    """肥鱼隐藏时单击一律展开卡片（卡片的「显示肥鱼」是恢复入口）。
-
-    纯肥鱼版死锁回归的现行形态：此前有聊天能力的构建隐藏时单击改弹对话气泡，
-    无聊天能力的构建要靠 ``set_chat_available(False)`` 回退到卡片，否则岛无任何
-    反应、肥鱼永远回不来。2026-10-11 起不再分构建——那条路由整个去掉了，
-    岛也不需要知道本构建有没有聊天能力。
-    """
+# ------------------------------------------------------------ 隐藏再显示、拖拽中的心跳、铃铛开的卡片
+def test_card_closes_by_itself_again_after_hide_and_show(tmp_path):
     _qapp()
-    island = _island(tmp_path, hidden_chat=True)
-    try:
-        island.show()
-        island.set_pet_visible(False)
-        card_hits = []
-        island.card_expanded.connect(lambda: card_hits.append(1))
-        _click(island)
-        island._finish_animations()
-        assert card_hits == [1]
-        assert not hasattr(island, "set_chat_available")
-    finally:
-        island.hide()
-        island.deleteLater()
+    island = _island(tmp_path)
+    island.show()
+    island.set_messages([], visible=False)
+    island.expand_card()
+    assert island._card_collapse_timer.isActive()
+    island.hide()
+    island.show()
+    assert island.mode == "expanded" and island._card_collapse_timer.isActive()
+    island.hide()
+    island.deleteLater()
+
+
+def test_heartbeat_does_not_pull_the_island_back_during_a_drag(tmp_path):
+    _qapp()
+    island = _island(tmp_path)
+    island.show()
+    start = island.geometry().center()
+    island.mousePressEvent(_mouse(QEvent.Type.MouseButtonPress, island, start))
+    outside = QPoint(_avail().left() - 10, start.y())          # 光标到了屏外，胶囊大半跟着出去
+    island.mouseMoveEvent(_mouse(QEvent.Type.MouseMove, island, outside))
+    dragged = island.pos()
+    assert dragged.x() < _avail().left()
+    island._refresh()                                          # 30 s 心跳 / 会话事件 / 用量数字
+    assert island.pos() == dragged, "还拖着：位置归光标"
+    island.mouseReleaseEvent(_mouse(QEvent.Type.MouseButtonRelease, island, outside, buttons=Qt.MouseButton.NoButton))
+    island._finish_animations()
+    assert island.x() >= _avail().left(), "松手才夹回屏内"
+    island.hide()
+    island.deleteLater()
+
+
+def test_one_drop_writes_the_config_once(tmp_path):
+    _qapp()
+    island = _island(tmp_path)
+    island.show()
+    saves = []
+    island.config.save = lambda *a, **k: saves.append(dict(island.config.get("dynamic_island")))
+    _drag_to(island, QPoint(500, 400))
+    assert len(saves) == 1
+    assert (saves[0]["x"], saves[0]["y"], saves[0]["dock_edge"]) == (island.x(), island.y(), "none")
+    island.hide()
+    island.deleteLater()
+
+
+def test_capsule_click_closes_a_card_even_when_a_click_means_show_or_hide_the_fish(tmp_path):
+    """单击设成「显示 / 隐藏肥鱼」时卡片仍可由铃铛打开：开着时点胶囊是收起它，不是藏鱼。"""
+    _qapp()
+    island = _island(tmp_path, click_action="toggle_pet", show_icon=False, show_status=False)
+    island.show()
+    clicks = []
+    island.clicked.connect(lambda: clicks.append(1))
+    island.set_message_count(1)
+    island._on_bell_clicked()
+    island._finish_animations()
+    assert island.mode == "expanded"
+    at = island.geometry().topLeft() + QPoint(_CAPSULE_INSET + 14, _CAPSULE_HEIGHT // 2)
+    island.mousePressEvent(_mouse(QEvent.Type.MouseButtonPress, island, at))
+    island.mouseReleaseEvent(_mouse(QEvent.Type.MouseButtonRelease, island, at, buttons=Qt.MouseButton.NoButton))
+    assert island.mode == "normal" and clicks == []
+    _click(island)
+    assert clicks == [1], "收起之后单击照旧是显示 / 隐藏肥鱼"
+    island.hide()
+    island.deleteLater()

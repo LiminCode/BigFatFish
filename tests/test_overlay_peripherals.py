@@ -239,10 +239,10 @@ def test_island_hit_above_threshold_bumps_and_defers_sound_to_world_listener():
     sound = StubSound()
     bridge = IslandWindowBridge(island, world, overlay, sound=sound)
     try:
-        bridge.on_collision(_island_event(100.0))
+        bridge._core.on_collision(_island_event(100.0))
         assert island.bump_calls == [(0.25, 0.6, 0.8)]  # min(3, 100/400)；b=岛 → +n
         # a=岛：方向取反（岛被顶的方向 = 从对方指向岛）
-        bridge.on_collision(_island_event(900.0, a=collision_mod.ISLAND_MEMBER_ID, b="sprite-9"))
+        bridge._core.on_collision(_island_event(900.0, a=collision_mod.ISLAND_MEMBER_ID, b="sprite-9"))
         assert island.bump_calls[-1] == (2.25, -0.6, -0.8)
         # 音效不再由桥派发：同一个 SpriteSoundPlayer 已注册在世界监听侧
         # （overlay_shell._build），桥内再调一次 = 每个岛击事件两遍 on_collision
@@ -260,8 +260,8 @@ def test_island_hit_below_threshold_no_feedback():
     sound = StubSound()
     bridge = IslandWindowBridge(island, world, overlay, sound=sound)
     try:
-        bridge.on_collision(_island_event(30.0))
-        bridge.on_collision(_island_event(500.0, a="x", b="y"))  # pair 不含岛
+        bridge._core.on_collision(_island_event(30.0))
+        bridge._core.on_collision(_island_event(500.0, a="x", b="y"))  # pair 不含岛
         assert island.bump_calls == []
         assert sound.events == []
     finally:
@@ -284,7 +284,7 @@ def test_real_dynamic_island_registers_in_collision_world(tmp_path):
         assert member == (g.x() - origin.x(), g.y() - origin.y(), g.width(), g.height())
         assert g.width() > 0 and g.height() > 0
         # 真实岛的 bump 方法存在且调用不炸（event_effects 默认开）
-        bridge.on_collision(_island_event(200.0))
+        bridge._core.on_collision(_island_event(200.0))
     finally:
         bridge.close()
         island.close()

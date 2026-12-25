@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""通知中心的轮询服务：读到的合并进来、算未读、用户动作、配置开关。
+"""通知中心的轮询服务：读到的合并进来、报「刚到的」、点了跳转、配置开关。
 
-读 / 跳 / 移除都用假函数，线程用同步的「立刻跑」替掉——测的是状态机，不是线程。
+读 / 跳都用假函数，线程用同步的「立刻跑」替掉——测的是状态机，不是线程。
 """
 from __future__ import annotations
 
@@ -31,23 +31,19 @@ class FakeCenter:
         self.items: list[nc.Notice] = []
         self.logo_requests: list[set] = []
         self.known_sizes: list[int] = []
+        self.logo = b"PNG"
         self.activated: list[int] = []
-        self.removed: list[int] = []
         self.result = "activated"
 
     def read(self, fragments, *, want_logos=(), known=()):
         want = set(want_logos)
         self.logo_requests.append(want)
         self.known_sizes.append(len(tuple(known)))
-        return list(self.items), {app_id: b"PNG" for app_id in want}
+        return list(self.items), {app_id: self.logo for app_id in want}
 
     def activate(self, notice):
         self.activated.append(notice.uid)
         return self.result
-
-    def remove(self, uid):
-        self.removed.append(uid)
-        return True
 
 
 @pytest.fixture
@@ -55,11 +51,10 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(nc, "available", lambda: True)
     config = Config(tmp_path)
     center = FakeCenter()
-    service = NotificationService(config, read=center.read, activate=center.activate, remove=center.remove,
+    service = NotificationService(config, read=center.read, activate=center.activate,
                                   spawn=lambda target: target())
     events = []
-    service.changed.connect(lambda notices: events.append(("changed", [n.uid for n in notices])))
-    service.unread_changed.connect(lambda n: events.append(("unread", n)))
+    service.arrived.connect(lambda notices: events.append(("arrived", [n.uid for n in notices])))
     service.activation_done.connect(lambda notice, result: events.append(("done", notice.uid, result)))
     service.apply_settings()          # 打开时立刻读了一轮（空）
     events.clear()
@@ -68,12 +63,12 @@ def world(tmp_path, monkeypatch):
     service.stop()
 
 
-def test_poll_merges_counts_unread_and_fetches_logos_once(world):
+def test_poll_merges_and_fetches_logos_once(world):
     config, center, service, events = world
     center.items = [_notice(1, 10), _notice(2, 20)]
     assert service.poll()
-    assert service.unread_count == 2 and [n.uid for n in service.notices] == [2, 1]
-    assert events == [("changed", [2, 1]), ("unread", 2)]
+    assert [n.uid for n in service.notices] == [2, 1]
+    assert events == [("arrived", [1, 2])]
     assert service.logos == {"91750D7E.Slack_x!Slack": b"PNG"}
     assert center.logo_requests == [set(), {"91750D7E.Slack_x!Slack"}], "第一遍不要图标，缺哪个应用的再补一遍"
     events.clear()
@@ -82,24 +77,15 @@ def test_poll_merges_counts_unread_and_fetches_logos_once(world):
     center.items = [_notice(2, 20), _notice(3, 30)]
     service.poll()
     assert [(n.uid, n.in_center) for n in service.notices] == [(3, True), (2, True), (1, False)]
-    assert service.unread_count == 3
     assert center.known_sizes[-1] == 2, "上一轮的结果传给读取函数复用"
 
 
-def test_mark_seen_activate_dismiss_and_clear(world):
+def test_an_app_without_a_logo_is_asked_for_only_once(world):
     config, center, service, events = world
-    center.items = [_notice(1, 10), _notice(2, 20)]
-    service.poll()
-    service.mark_all_seen()
-    assert service.unread_count == 0 and events[-1] == ("unread", 0)
-    assert service.activate(2) and center.activated == [2] and events[-1] == ("done", 2, "activated")
-    assert not service.activate(99)
-    assert service.dismiss(2) and center.removed == [2] and [n.uid for n in service.notices] == [1]
-    center.items = [_notice(1, 10), _notice(2, 20)]
-    service.poll()
-    assert [n.uid for n in service.notices] == [1], "移除过的再读到也不回来"
-    service.clear()
-    assert service.notices == [] and center.removed == [2, 1]
+    center.logo, center.items = b"", [_notice(1, 10)]
+    for _ in range(3):
+        service.poll()
+    assert center.logo_requests == [set(), {"91750D7E.Slack_x!Slack"}, set(), set()], "没有图标也算问过了，不每轮读两遍"
 
 
 def test_activate_takes_the_notice_itself_so_a_forgotten_one_still_jumps(world, caplog):
@@ -109,7 +95,9 @@ def test_activate_takes_the_notice_itself_so_a_forgotten_one_still_jumps(world, 
     config.set(nc.CONFIG_KEY, {**nc.normalize(None), "keep": 5})
     center.items = [_notice(uid, created=uid) for uid in range(1, 11)]
     service.poll()
-    assert [n.uid for n in service.notices] == [10, 9, 8, 7, 6], "名单只留最新 5 条"
+    center.items = [_notice(uid, created=uid) for uid in range(8, 11)]        # 用户在 Windows 那边划掉了前 7 条
+    service.poll()
+    assert [n.uid for n in service.notices] == [10, 9, 8, 7, 6], "一共留 5 条：划掉的只留得下最新两条"
     forgotten = _notice(3, created=3)
     assert service.notice(3) is None
     assert service.activate(forgotten) is True
@@ -119,7 +107,7 @@ def test_activate_takes_the_notice_itself_so_a_forgotten_one_still_jumps(world, 
     assert any("uid=3" in record.getMessage() for record in caplog.records), "静默丢弃过一次，现在要留痕"
 
 
-def test_disabling_in_config_stops_polling_and_empties_the_island(world):
+def test_disabling_in_config_stops_polling_and_forgets_the_notices(world):
     config, center, service, events = world
     center.items = [_notice(1, 10)]
     service.poll()
@@ -127,7 +115,7 @@ def test_disabling_in_config_stops_polling_and_empties_the_island(world):
     config.set("notifications", {"enabled": False})
     service.apply_settings()
     assert not service.enabled and not service._timer.isActive()
-    assert events[-2:] == [("changed", []), ("unread", 0)]
+    assert service.notices == []
     assert not service.poll(), "关着时 poll 什么也不做"
     config.set("notifications", {"enabled": True, "poll_seconds": 7})
     service.apply_settings()
@@ -159,6 +147,44 @@ def test_read_failures_do_not_poison_the_service(tmp_path, monkeypatch):
     assert service.poll(), "下一轮照常发起"
 
 
+def test_one_failed_read_of_the_real_reader_changes_nothing(tmp_path, monkeypatch):
+    """真的 ``read_toasts`` 出错：这一轮作废——名单不动、也不算「第一轮」（否则下一轮把积压全弹出来）。"""
+    results = [OSError("winrt hiccup"), ([_notice(1), _notice(2)], {}), OSError("again"), ([_notice(1), _notice(2)], {})]
+
+    async def read(fragments, want_logos, known):
+        if want_logos:
+            return results_now[0]
+        results_now[:] = [results.pop(0)]
+        if isinstance(results_now[0], Exception):
+            raise results_now[0]
+        return results_now[0]
+
+    results_now: list = []
+    monkeypatch.setattr(nc, "_import_winrt", lambda: ("listener", "status", "kinds"))
+    monkeypatch.setattr(nc, "_read_async", read)
+    monkeypatch.setattr(nc, "with_launch", lambda notices: notices)
+    service = NotificationService(Config(tmp_path), spawn=lambda target: target())
+    arrived = []
+    service.arrived.connect(arrived.append)
+    service.apply_settings()                     # 第一轮就失败
+    service.poll()
+    assert [n.uid for n in service.notices] == [2, 1] and arrived == [], "第一次读成的那轮才是积压"
+    service.poll()                               # 又失败一次
+    assert [n.in_center for n in service.notices] == [True, True], "没读到不等于通知中心里没有了"
+    service.stop()
+
+
+def test_the_first_read_after_start_waits_one_interval(tmp_path, monkeypatch):
+    monkeypatch.setattr(nc, "available", lambda: True)
+    center = FakeCenter()
+    service = NotificationService(Config(tmp_path), read=center.read, spawn=lambda target: target())
+    service.start()
+    assert center.logo_requests == [] and service._timer.isActive(), "启动时不抢时间：第一次等定时器到点"
+    service._timer.timeout.emit()
+    assert center.logo_requests == [set()]
+    service.stop()
+
+
 def test_unavailable_platform_means_never_enabled(tmp_path, monkeypatch):
     monkeypatch.setattr(nc, "available", lambda: False)
     service = NotificationService(Config(tmp_path), read=lambda *a, **k: ([], {}), spawn=lambda target: target())
@@ -171,11 +197,11 @@ def test_arrived_reports_new_notices_oldest_first_but_not_the_startup_backlog(tm
     center = FakeCenter()
     center.items = [_notice(1, 10), _notice(2, 20)]          # 启动前就在通知中心里的
     service = NotificationService(Config(tmp_path), read=center.read, activate=center.activate,
-                                  remove=center.remove, spawn=lambda target: target())
+                                  spawn=lambda target: target())
     arrived = []
     service.arrived.connect(lambda notices: arrived.append([n.uid for n in notices]))
     service.apply_settings()
-    assert arrived == [] and service.unread_count == 2, "积压的照样进岛，但不弹"
+    assert arrived == [] and len(service.notices) == 2, "积压的记下来，但不弹"
     center.items = [_notice(1, 10), _notice(2, 20), _notice(4, 40), _notice(3, 30)]
     service.poll()
     assert arrived == [[3, 4]], "旧的先弹，最新的最后弹（落在最靠角的位置）"

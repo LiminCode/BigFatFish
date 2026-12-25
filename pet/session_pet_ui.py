@@ -44,7 +44,7 @@ from . import ui_fonts
 from .i18n import t
 from .note_meta_bar import meta_icon, short_count
 from .off_ui import OffUi
-from .notification_toast import wrap_lines
+from .text_wrap import wrap_lines
 from .settings_widgets import TiltButton
 from .context_menus.icons import vector_widget_icon
 
@@ -228,9 +228,10 @@ class _Lines(QLabel):
     def set_full_text(self, text: str, width: int) -> None:
         self.full_text = str(text or "")
         width = max(20, width)
-        lines = wrap_lines(self.full_text, self.font(), width, self.max_lines)
+        flat = " ".join(self.full_text.split())          # 原文的换行不单独占行
+        lines = wrap_lines(flat, self.font(), width, self.max_lines)
         self.setText("\n".join(lines))
-        cut = len(wrap_lines(self.full_text, self.font(), width, self.max_lines + 1)) > self.max_lines
+        cut = len(wrap_lines(flat, self.font(), width, self.max_lines + 1)) > self.max_lines
         self.setToolTip(self.full_text if cut else "")
 
 

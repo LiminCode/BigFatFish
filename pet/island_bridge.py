@@ -1,12 +1,8 @@
 # -*- coding: utf-8 -*-
-"""灵动岛 ↔ 进程内碰撞世界桥（4.3 前段 / M-4 装配合一）。
+"""灵动岛 ↔ 进程内碰撞世界桥：岛是一堵鱼会撞上的墙。
 
-自 ``.scratch/single-overlay-window/run_overlay_demo.py`` 的
-``IslandCollisionBridge``（Phase 3c）迁入 pet/ 的产品化版本：demo 改为 import
-本模块，装配不再有第二份实现（M-4：消除 demo / overlay_shell 平行宇宙）。
-
-职责（与 demo 版逐点等价）
-------------------------
+职责
+----
 1. **注册**：把岛几何作为碰撞世界静态成员 ``collision.ISLAND_MEMBER_ID``
    登记（``SpriteCollisionWorld.add_static_member``）。坐标 = 岛全局几何 -
    overlay 全局原点（碰撞世界是 overlay 局部坐标，M-3「每屏逻辑坐标」口径）。
@@ -20,10 +16,9 @@
    因此只保留调用点兼容）。另有可选 ``kinetic`` 回调：岛在动时同步唤醒 tick 档位
    （M-1，见 ``_notify_kinetic``），与可选 ``drag_state`` 回调：岛侧拖拽状态翻转时
    转达给壳（overlay 穿透轮询降档，与拖鱼同款，见 ``_notify_drag_state``）。
-   进程内直连，旧架构「远端墙无信号」死结天然消失。
 
-产品化增强（demo 版没有）
-----------------------
+要守住的几点
+------------
 - **stadium 胶囊圆链**：静态成员碰撞体走 ``sprite_collision.capsule_circles``
   的体育场等效圆链（4bfa6f3 / D9 口径）；只给矩形会回退成内切三圆，
   宽扁岛（如 400×80）胶囊中段存在可穿入空档；
@@ -48,12 +43,8 @@ Qt 耦合面（写清）
   QObject（``_build_island_event_filter``，模块 import 期不触碰 Qt）。
 - 岛若不用 QWidget（自绘 / 远端几何），直接接核心桥：``attach(world)`` +
   ``update_geometry(...)``，Qt 侧零依赖。
-- **单槽回调警告**：``island.on_geometry_changed`` 是单槽（旧路径
-  ``app.py`` 用它接 ``IslandCollisionBody.submit``）——由本桥
-  占用，旧果冻墙路径不得与同一个岛同时挂（覆盖时有 WARNING 日志）。
+- ``island.on_geometry_changed`` 是单槽，由本桥占用（覆盖别人的回调时有 WARNING 日志）；
   ``on_pet_visibility_changed`` 是另一个槽，本桥不碰。
-
-壳层接线（本刀不碰壳层文件）：见交付报告「主人接线清单」。
 """
 from __future__ import annotations
 
@@ -683,10 +674,6 @@ class IslandWindowBridge:
         self._core.reset_motion()
         self.sync_geometry()
 
-    def update_geometry(self, left, top, width, height) -> bool:
-        """直接喂局部几何（岛非 QWidget / 几何来自别处时用）。"""
-        return self._core.update_geometry(left, top, width, height)
-
     def sync_geometry(self) -> None:
         """按岛当前可见性/几何刷新注册（无参回调与事件过滤共用入口）。"""
         try:
@@ -699,7 +686,3 @@ class IslandWindowBridge:
             self._core.update_geometry(left, top, width, height)
         except Exception:
             logger.debug("island_bridge: 岛几何同步失败", exc_info=True)
-
-    def on_collision(self, event) -> None:
-        """碰撞事件入口（转发核心桥；world 直接挂本对象也可）。"""
-        self._core.on_collision(event)

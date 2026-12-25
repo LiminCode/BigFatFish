@@ -13,7 +13,8 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QPointF, Qt
+import shiboken6
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 
@@ -164,11 +165,16 @@ def test_click_and_menu_report_keys(panel):
     assert [a.text() for a in actions] == ["切到这个对话", "移除", "清空"]
     actions[1].trigger()
     assert panel.events[-1] == ("dismiss", 101)
+    menu.deleteLater()
+    panel.popup_row_menu(101, panel.mapToGlobal(panel.rect().center()))
+    opened = panel._menu
+    opened.close()
+    QCoreApplication.sendPostedEvents(opened, QEvent.Type.DeferredDelete)
+    assert not shiboken6.isValid(opened), "关掉的右键菜单不留着"
     panel.header.click()
     assert panel.events[-1] == ("toggled", False) and panel.header_text == "消息记录 (2) · 展开"
     panel.show_status("正在切到这个对话…")
     assert panel.header.text().startswith("正在切到")
-    menu.deleteLater()
 
 
 def test_english_header_and_menu(panel):
@@ -269,10 +275,80 @@ def test_recorded_bubbles_reach_the_island_with_the_chat_title_and_source(tmp_pa
         assert rows[2]["subtitle"] == "Slack · 2 条需要你看" and rows[2]["kind"] == "alert"
         assert shell.island.message_tooltip() == "消息记录 · 5 条新的"
         assert (Path(shell.config.dir) / LOG_FILE).exists(), "落盘了"
-        shell._on_island_messages_opened()
-        assert shell.island.message_tooltip() == "消息记录" and all(not r["unread"] for r in shell.island._message_panel._rows)
+        shell.island._on_bell_clicked()
+        assert shell.island.message_tooltip() == "消息记录" and shell._message_log().unread_count == 0
     finally:
         _close(shell)
+
+
+def _unread_and_ago(shell) -> list[tuple[bool, str]]:
+    return [(row["unread"], row["ago"]) for row in shell.island._message_panel._rows]
+
+
+@pytest.mark.parametrize("opened_by", ["capsule", "bell"])
+def test_opening_the_card_later_refreshes_ages_and_counts_as_seen(tmp_path, monkeypatch, opened_by):
+    """消息到了两小时后才点开：写「2 小时前」；角标马上清掉，没看过的竖条留到这次看完（下次打开才没有）。"""
+    shell = _shell(tmp_path)
+    clock = SimpleNamespace(now=1_700_000_000.0)
+    monkeypatch.setattr("pet.app.time.time", lambda: clock.now)
+    shell._message_log()._clock = lambda: clock.now
+    island = shell.island
+
+    def open_card():
+        (island._on_bell_clicked if opened_by == "bell" else island.expand_card)()
+        island._finish_animations()
+
+    try:
+        shell._record_message("第一条")
+        assert _unread_and_ago(shell) == [(True, "刚刚")] and island.message_tooltip() == "消息记录 · 1 条新的"
+        clock.now += 7200
+        open_card()
+        assert _unread_and_ago(shell) == [(True, "2 小时前")], "竖条还在，时间是现在算的"
+        assert island.message_tooltip() == "消息记录" and shell._message_log().unread_count == 0
+        island.collapse_card(animate=False)
+        open_card()
+        assert _unread_and_ago(shell) == [(False, "2 小时前")]
+    finally:
+        _close(shell)
+
+
+def test_opening_the_card_with_the_box_folded_does_not_count_as_seen(tmp_path):
+    shell = _shell(tmp_path)
+    log, island = shell._message_log(), shell.island
+    try:
+        shell._on_island_message_toggled(False)
+        shell._record_message("第一条")
+        island.expand_card()
+        assert not island._message_panel.is_open() and log.unread_count == 1, "框折着：没看到"
+        saves = []
+        monkey_save = log.save
+        log.save = lambda: saves.append(log.ui_open) or monkey_save()
+        island._message_panel.header.click()                       # 展开消息框
+        assert log.unread_count == 0 and island._message_panel._rows[0]["unread"] is True
+        assert saves == [True], "看过与折叠状态一次写盘"
+    finally:
+        _close(shell)
+
+
+def test_session_events_do_not_refill_the_message_rows(tmp_path):
+    """胶囊 / 卡片标题的更新（每个会话事件都来）不重排 50 行消息；换语言、换颜色才重填。"""
+    island = _island(tmp_path)
+    try:
+        island.set_messages(_rows(5))
+        filled = []
+        for row in island._message_panel.row_widgets():
+            row.set_data = lambda *args, _fill=row.set_data, **kwargs: filled.append(1) or _fill(*args, **kwargs)
+        island.set_card_text("一个对话在干活", "详情")
+        island.set_session_counts([("working", "1 工作中")])
+        island.set_message_count(2)
+        island.set_pet_visible(False)
+        assert filled == []
+        i18n.set_language("en")
+        island.refresh_from_config()
+        assert len(filled) == 5 and island._message_panel.header_text.startswith("Messages (5)")
+    finally:
+        island.deleteLater()
+        app.processEvents()
 
 
 def test_hidden_fish_feedback_bubble_is_recorded_once_even_after_the_alert(tmp_path, monkeypatch):

@@ -1502,10 +1502,10 @@ class AppShell:
             self.island.toggle_pet_requested.connect(self._toggle_pet_from_island)
             self.island.open_chat_requested.connect(self._open_chat_from_island)
             self.island.open_settings_requested.connect(self._open_settings_from_island)
-            # 卡片展开 → 刷新 Claude Code 会话汇总
+            # 卡片展开 → 刷新 Claude Code 会话汇总与消息记录
             # （不冒泡、不播动画，只更新岛卡片）
-            self.island.card_expanded.connect(self._show_island_claude_sessions)
-            # 胶囊最右边的「工作简报」按钮（有没有这个按钮由 _push_island_briefing_state 定）
+            self.island.card_expanded.connect(self._on_island_card_expanded)
+            # 连接图标右边的「工作简报」按钮（有没有这个按钮由 _push_island_briefing_state 定）
             self.island.briefing_requested.connect(self._open_work_briefing_from_island)
             # 「个人助理」小人形（有没有由 _push_island_personal_state 定）
             self.island.personal_requested.connect(self._open_personal_from_island)
@@ -1596,19 +1596,16 @@ class AppShell:
         return bool(island_cfg.get("hidden_chat", True))
 
     def _island_chat_available(self) -> bool:
-        """岛对话气泡可用：聊天功能在 + 岛存在 + hidden_chat 开。"""
+        """岛对话气泡可用：聊天功能在 + 岛显示着 + hidden_chat 开。"""
         if not getattr(self, "enable_chat", True):
             return False
         island = getattr(self, "island", None)
-        if island is None or not shiboken6.isValid(island):
+        if island is None or not shiboken6.isValid(island) or not island.isVisible():   # 设置里关掉岛只是藏起来
             return False
         return self._island_hidden_chat_enabled()
 
-    def _show_island_chat(self, *, activate: bool = True,
-                          reply_text: str | None = None) -> None:
-        """弹出锚定灵动岛的对话气泡（activate=False 为不抢焦点的预览弹出）。"""
-        if not self._island_chat_available():
-            return
+    def _island_bubble(self):
+        """锚定灵动岛的对话气泡（第一次用时建）；用户在里面发了话，完整聊天窗跟着重读。"""
         from .island_chat import IslandChatBubble
 
         if getattr(self, "island_chat", None) is None:
@@ -1617,9 +1614,16 @@ class AppShell:
         bubble = self.island_chat
         bubble.open_chat_callback = self._open_full_chat_from_island_chat
         bubble.chat_sync_callback = self._sync_chat_windows_from_island_chat
+        return bubble
+
+    def _show_island_chat(self, reply_text: str) -> None:
+        """回复到了：在岛旁弹出预览（不抢焦点，超时自动收回）。"""
+        if not self._island_chat_available():
+            return
+        bubble = self._island_bubble()
         bubble.settings = self.config.chat_settings()
         bubble.refresh_session()
-        bubble.show_for_island(self.island, activate=activate, reply_text=reply_text)
+        bubble.show_for_island(self.island, activate=False, reply_text=reply_text)
 
     def _open_full_chat_from_island_chat(self) -> None:
         inst = getattr(self, "instance", None)
@@ -1651,17 +1655,7 @@ class AppShell:
         self._record_message(text, subtitle, "bubble", origin)
         if self._aggregate_pet_visible() or not self._island_chat_available():
             return False
-        island = getattr(self, "island", None)
-        if island is None or not shiboken6.isValid(island):
-            return False
-        from .island_chat import IslandChatBubble
-
-        if getattr(self, "island_chat", None) is None:
-            self.island_chat = IslandChatBubble(self.config)
-            self.island_chat.show_pet_requested.connect(self._show_pets_from_island_chat)
-        bubble = self.island_chat
-        bubble.open_chat_callback = self._open_full_chat_from_island_chat
-        bubble.show_feedback(island, text, subtitle=subtitle, duration_ms=duration_ms)
+        self._island_bubble().show_feedback(self.island, text, subtitle=subtitle, duration_ms=duration_ms)
         return True
 
     def _show_pets_from_island_chat(self) -> None:
@@ -1695,7 +1689,7 @@ class AppShell:
             chat_window = getattr(self.instance, "chat_window", None)
             if chat_window is not None and shiboken6.isValid(chat_window) and chat_window.isVisible():
                 return
-            self._show_island_chat(activate=False, reply_text=text)
+            self._show_island_chat(text)
 
     def _aggregate_pet_visible(self) -> bool:
         """肥鱼（合成窗）现在是否可见；灵动岛按它同步 set_pet_visible。"""
@@ -1727,6 +1721,15 @@ class AppShell:
 
         headline, detail = claude_hooks.summarize_sessions(registry.sessions())
         island.set_card_text(headline, detail)
+
+    def _on_island_card_expanded(self) -> None:
+        """卡片点开了：会话汇总与消息行按现在重算（「多久以前」会变）；消息框开着就算看过。"""
+        self._show_island_claude_sessions()
+        self._messages_new_this_time = frozenset()
+        self._push_island_messages()
+        log = self._message_log()
+        if log is not None and log.ui_open:
+            self._on_island_messages_opened()
 
     def _on_claude_sessions_changed(self) -> None:
         self._push_island_session_counts()
@@ -2320,7 +2323,7 @@ class AppShell:
         stack.apply_settings({**settings, "theme": theme, "stack": full["stack"]})
 
     def _on_notifications_arrived(self, notices) -> None:
-        """刚到的通知弹出来（旧到新）。全屏游戏 / 演示时、开着勿扰时不弹（照样进岛里的列表）。"""
+        """刚到的通知弹出来（旧到新）。全屏游戏 / 演示时、开着勿扰时不弹。"""
         stack = getattr(self, "_notification_toasts", None)
         service = getattr(self, "_notifications", None)
         if stack is None or service is None:
@@ -2340,7 +2343,7 @@ class AppShell:
     def _on_notification_toast_activated(self, notice) -> None:
         service = getattr(self, "_notifications", None)
         if service is not None:
-            service.activate(notice)        # 带本体：卡片可以比服务的名单活得久（名单只留最近 keep 条）
+            service.activate(notice)        # 带本体：卡片可以比服务的名单活得久
 
     def _on_notification_activation_done(self, notice, result: str) -> None:
         """自家弹窗点了之后跳转的结果：只记日志（岛上的「通知」框已换成消息记录，没有地方给提示）。"""
@@ -2372,6 +2375,8 @@ class AppShell:
 
     #: 会话小鱼的两个通道：来自它们的气泡按会话归档，别的通道记成大肥鱼自己的消息
     MESSAGE_SESSION_AGENTS = ("claude", "claude_wsl")
+    #: 这次打开卡片时才看到的那几条（uid）：角标当场清掉，它们左边的竖条留到下次打开
+    _messages_new_this_time: frozenset = frozenset()
     #: 岛上最多铺多少条（记录文件留 200 条）：200 行卡片首次建控件实测 226 ms，50 行只要四分之一
     MESSAGE_ROWS_ON_ISLAND = 50
 
@@ -2422,15 +2427,18 @@ class AppShell:
         now = time.time()
         island.set_messages([
             {"key": m.uid, "title": m.title, "text": m.text, "subtitle": m.subtitle, "ago": ago_text(now - m.at),
-             "unread": log.is_unread(m), "host": m.host, "where": m.where, "path": m.path,
+             "unread": log.is_unread(m) or m.uid in self._messages_new_this_time, "host": m.host, "where": m.where, "path": m.path,
              "session": m.key is not None, "kind": m.kind}
             for m in log.messages()[:self.MESSAGE_ROWS_ON_ISLAND]], is_open=log.ui_open)
         island.set_message_count(log.unread_count)
 
-    def _on_island_messages_opened(self) -> None:
+    def _on_island_messages_opened(self) -> bool:
+        """消息框打开了：现有的都算看过。返回有没有变化（有变化的已经写过盘）。"""
         log = self._message_log()
-        if log is not None:
-            log.mark_all_seen()
+        if log is None:
+            return False
+        self._messages_new_this_time |= {m.uid for m in log.messages() if log.is_unread(m)}
+        return log.mark_all_seen()
 
     def _on_island_message_activated(self, uid) -> None:
         """点了一条：来自某个会话的，还开着就切到它的窗口，关掉了按来源恢复；大肥鱼自己的消息没有去处。"""
@@ -2468,9 +2476,8 @@ class AppShell:
         if log is None:
             return
         log.ui_open = bool(is_open)
-        if is_open:
-            log.mark_all_seen()
-        log.save()
+        if not (is_open and self._on_island_messages_opened()):
+            log.save()
 
     def _drop_old_knowledge_copy(self) -> None:
         """聊天以前读的是下载来的知识库副本，现在直接读克隆（ADR 0032）：旧副本还在就在后台删掉。"""

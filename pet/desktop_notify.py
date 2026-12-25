@@ -11,6 +11,8 @@ from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from .text_wrap import wrap_lines
+
 
 class DesktopNotification(QWidget):
     """右下角常驻/限时通知气泡。"""
@@ -20,6 +22,7 @@ class DesktopNotification(QWidget):
     _HEIGHT = 68
     _MARGIN = 16
     _GAP = 10
+    _PAD_X = 16
 
     def __init__(self, title: str, message: str, *, on_click=None, duration_ms: int = 5000, parent=None):
         super().__init__(parent)
@@ -36,8 +39,7 @@ class DesktopNotification(QWidget):
         self.setWindowFlags(flags)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        if hasattr(Qt.WidgetAttribute, "WA_MacAlwaysShowToolWindow"):
-            self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
 
         self._closed = False
         self._timer = QTimer(self)
@@ -57,6 +59,10 @@ class DesktopNotification(QWidget):
                 self.close()
 
     # ------------------------------------------------------------ 尺寸与绘制
+    def message_lines(self) -> list[str]:
+        """正文折成最多两行，再放不下就省略。"""
+        return wrap_lines(self._message, self.font(), self.width() - 2 * self._PAD_X, 2)
+
     def _resize_for_text(self) -> None:
         fm = self.fontMetrics()
         title_w = fm.horizontalAdvance(self._title) if self._title else 0
@@ -83,24 +89,24 @@ class DesktopNotification(QWidget):
         painter.setPen(QPen(QColor(255, 255, 255, 26), 1))
         painter.drawRoundedRect(rect, 13, 13)
 
-        x = 16.0
+        x = float(self._PAD_X)
         y = 12.0
         painter.setPen(fg)
         if self._title:
             fm = self.fontMetrics()
             painter.drawText(
-                QRectF(x, y, self.width() - 32, fm.height()),
+                QRectF(x, y, self.width() - 2 * self._PAD_X, fm.height()),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                self._title,
+                fm.elidedText(self._title, Qt.TextElideMode.ElideRight, self.width() - 2 * self._PAD_X),
             )
             y += fm.height() + 2
         if self._message:
             fm = self.fontMetrics()
             painter.setPen(secondary)
             painter.drawText(
-                QRectF(x, y, self.width() - 32, fm.height() * 2),
+                QRectF(x, y, self.width() - 2 * self._PAD_X, fm.height() * 2),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                self._message,
+                "\n".join(self.message_lines()),
             )
         painter.end()
 

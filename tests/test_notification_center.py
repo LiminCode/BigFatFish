@@ -125,9 +125,8 @@ def test_split_body_separates_sender_from_message():
     assert nc.split_body("[Grafana:9]  (firing) heap high") == ("", "[Grafana:9]  (firing) heap high"), "冒号后没空格不算发送人"
     assert nc.split_body("x" * 60 + ": y") == ("", "x" * 60 + ": y"), "太长的不像名字"
     assert nc.split_body("  \n ") == ("", "")
-    notice = _notice(1, body="Ann: line one\nline two")
-    assert (notice.sender, notice.message) == ("Ann", "line one\nline two")
-    assert notice.kind == "slack" and _notice(2, app="Mail", app_id="x").kind == "other"
+    assert nc.split_body("Ann: line one\nline two") == ("Ann", "line one\nline two")
+    assert _notice(1).kind == "slack" and _notice(2, app="Mail", app_id="x").kind == "other"
 
 
 def test_merge_keeps_vanished_items_marked_and_reports_new_ones():
@@ -141,16 +140,21 @@ def test_merge_keeps_vanished_items_marked_and_reports_new_ones():
     assert again == merged and new_again == []
 
 
-def test_merge_honours_hidden_and_keep():
+def test_merge_keep_trims_only_what_left_the_center():
     known = [_notice(i, i) for i in range(5)]
-    merged, new = nc.merge(known, [_notice(9, 9), _notice(2, 2)], keep=3, hidden={9, 4})
-    assert [n.uid for n in merged] == [3, 2, 1], "9 被用户移除过不再出现；4 也移除过；只留 3 条"
-    assert new == []
+    merged, new = nc.merge(known, [_notice(9, 9), _notice(2, 2)], keep=3)
+    assert [n.uid for n in merged] == [9, 4, 2] and new == [9], "一共 3 条：离开通知中心的只留得下最新一条"
     merged, new = nc.merge([], [_notice(7, 7, in_center=False)], keep=1)
     assert merged[0].in_center is True and new == [7], "这次读到的一定还在通知中心里"
 
 
-# ---------------------------------------------------------------- 跳
+def test_more_waiting_notices_than_keep_are_not_new_every_round():
+    fresh = [_notice(i, i) for i in range(60)]
+    known, new = nc.merge([], fresh, keep=50)
+    assert len(new) == 60
+    known, new = nc.merge(known, fresh, keep=50)
+    assert new == [] and len(known) == 60, "还在通知中心里的都记着，不然每轮都当新的重读一遍"
+
 
 def test_slack_team_id_reads_the_first_workspace(tmp_path):
     state = tmp_path / "root-state.json"

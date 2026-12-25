@@ -11,7 +11,7 @@
   表面轻压 + 短暂呼吸，静止时完全无定时器开销；
 - ``bump()`` 供碰撞系统调用：被撞时表面压扁回弹（史莱姆果冻形变只作用于
   胶囊外形，文字图标保持锐利）+ 按撞击方向轻微踢动；
-- 外观：黑/白/玻璃质感自绘 + 背景不透明度 + 主题色（五级）。
+- 外观：黑/白/玻璃质感/Metro 磁贴自绘 + 背景不透明度 + 主题色（五级）。
 """
 from __future__ import annotations
 
@@ -24,8 +24,8 @@ from PySide6.QtCore import (
     QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal,
 )
 from PySide6.QtGui import (
-    QColor, QFont, QFontMetrics, QGuiApplication, QLinearGradient, QPainter, QPainterPath,
-    QPen, QPixmap, QRegion, QTextLayout, QTextOption,
+    QColor, QGuiApplication, QLinearGradient, QPainter, QPainterPath,
+    QPen, QPixmap, QRegion,
 )
 from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget,
@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 
 from . import catalog, island_glyphs
 from .i18n import t
+from .text_wrap import wrap_lines
 
 logger = logging.getLogger(__name__)
 
@@ -260,39 +261,6 @@ def strip_rect_for(rect: QRect, edge: str, available: QRect) -> QRect:
     return QRect(rect)
 
 
-def wrap_elided(text: str, font: QFont, width: int, max_lines: int) -> list[str]:
-    """把文本按宽度折成至多 ``max_lines`` 行，每一行都不超过 ``width``；
-    还放不下的部分在最后一行用省略号收尾。
-
-    QLabel 自带的换行只在词边界断（一长串英文 / 路径照样溢出），也不会省略，
-    所以逐行排版后把结果交给它原样显示。
-    """
-    width = max(1, int(width))
-    option = QTextOption()
-    option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-    segments: list[str] = []
-    for paragraph in str(text or "").split("\n"):
-        layout = QTextLayout(paragraph, font)
-        layout.setTextOption(option)
-        layout.beginLayout()
-        while True:
-            line = layout.createLine()
-            if not line.isValid():
-                break
-            line.setLineWidth(width)
-            segment = paragraph[line.textStart():line.textStart() + line.textLength()]
-            if segment.strip():
-                segments.append(segment)
-        layout.endLayout()
-        if segments:
-            segments[-1] += " "      # 段落之间：省略时接成一行要留个空
-    max_lines = max(1, int(max_lines))
-    if len(segments) > max_lines:
-        tail = "".join(segments[max_lines - 1:]).strip()
-        segments[max_lines - 1:] = [QFontMetrics(font).elidedText(tail, Qt.TextElideMode.ElideRight, width)]
-    return [segment.strip() for segment in segments]
-
-
 def _clamp_into(rect: QRect, bounds: QRect) -> QRect:
     """把矩形整块挪进 bounds（比 bounds 大时贴 bounds 的左上）。"""
     x = max(bounds.left(), min(rect.x(), bounds.right() - rect.width() + 1))
@@ -343,7 +311,7 @@ class DynamicIsland(QWidget):
     open_chat_requested = Signal()
     open_settings_requested = Signal()
     card_expanded = Signal()  # 卡片展开（AppShell 借此刷新会话汇总）
-    briefing_requested = Signal()  # 点了胶囊最右边的「工作简报」按钮
+    briefing_requested = Signal()  # 点了「工作简报」按钮（连接图标右边）
     personal_requested = Signal()  # 点了「个人助理」按钮（简报图标右边的小人形）
     usage_dashboard_requested = Signal()  # 点了信息槽里的「今日用量」数字（近 7 天仪表盘）
     connections_requested = Signal()  # 点了连接图标：列出全部模型服务和各自的连接状态
@@ -369,8 +337,7 @@ class DynamicIsland(QWidget):
         self.setWindowFlags(flags)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        if hasattr(Qt.WidgetAttribute, "WA_MacAlwaysShowToolWindow"):
-            self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
 
         self._drag_offset: QPoint | None = None
         self._dragging = False
@@ -390,6 +357,7 @@ class DynamicIsland(QWidget):
         self._usage_segments: tuple[tuple[str, str, str], ...] = ()   # 分账号：(账号键, 短名, 数字)
         self._glyph_pixmaps: dict[tuple, QPixmap] = {}
         self._session_counts: list[tuple[str, str]] = []
+        self._default_name = ("", "")     # (角色 id, manifest 里的名字)，见 _character_name
         self._last_message = ""
         # 几何变化回调（果冻墙碰撞体挂这里跟踪拖拽/停靠滑动）：AppShell 注入。
         self.on_geometry_changed = None
@@ -475,13 +443,10 @@ class DynamicIsland(QWidget):
 
         # 置顶保活接线（见 reassert_topmost）：本进程窗口被激活 = 某个 topmost
         # 窗（聊天窗/设置窗/岛气泡/托盘菜单 popup）刚插到岛上面，这是零轮询里
-        # 最精确的时机信号；Qt < 6.5 无 focusWindowChanged 时由
-        # applicationStateChanged(Active) 覆盖"本进程回到前台"那一半。
+        # 最精确的时机信号；applicationStateChanged(Active) 管"本进程回到前台"那一半。
         app = QApplication.instance()
         if app is not None:
-            focus_changed = getattr(app, "focusWindowChanged", None)
-            if focus_changed is not None:
-                focus_changed.connect(self._on_own_window_focused)
+            app.focusWindowChanged.connect(self._on_own_window_focused)
             app.applicationStateChanged.connect(self._on_application_state_changed)
 
         self._apply_position()
@@ -540,9 +505,9 @@ class DynamicIsland(QWidget):
         （Qt 也只在 flags 变化时写一次 ``WS_EX_TOPMOST``，``show()`` 对已可见的
         窗口是 no-op，所以"设置里保存一次"并不会把它顶回去）。
 
-        触发点全部事件驱动或复用既有通道，不新增定时器/线程：
-        ``showEvent``、本进程窗口被激活（前台/焦点信号）、单击岛、
-        既有信息刷新心跳（``_refresh``：30s 心跳 + 配置刷新各一次）。
+        触发点：``showEvent``、本进程窗口被激活（前台/焦点信号）、单击岛、信息刷新心跳
+        （``_refresh``：30s 心跳 + 配置刷新各一次），以及每 2 s 的看门狗（``_watch_topmost``，
+        真被别的窗盖住才来）。
         隐藏态直接返回 False——可见与否由用户决定，隐藏即静默。
         """
         if not self.isVisible():
@@ -572,7 +537,7 @@ class DynamicIsland(QWidget):
         if window is None:
             return
         if window.type() == Qt.WindowType.Popup:
-            # 本进程弹出的菜单（岛上「最近的对话」/「消息记录」的右键菜单）：它本来就在岛上面
+            # 本进程弹出的菜单（岛上「消息记录」的右键菜单）：它本来就在岛上面
             # （Qt 给 Popup 加 WS_EX_TOPMOST），这时重申只会把岛插回菜单之上、把菜单挡住
             # （2026-10-20 用户截图 + 实机探针）。它不是「别的 topmost 窗盖住了岛」。
             return
@@ -895,8 +860,8 @@ class DynamicIsland(QWidget):
         return None
 
     def _card_is_above(self) -> bool:
-        """胶囊此刻画在窗口底部吗：卡片开在上方，且卡片还开着或收起动画还没走完。"""
-        return self._card_above and (self._mode == "expanded" or self._geo_to is not None)
+        """胶囊此刻画在窗口底部吗：卡片开在上方，且卡片还开着或收起动画（揭示式）还没走完。"""
+        return self._card_above and (self._mode == "expanded" or self._geo_reveal)
 
     def _capsule_top(self) -> int:
         """胶囊那 44px 在窗口里的纵向起点：卡片在上方时是窗口底部，否则 0。"""
@@ -1146,7 +1111,8 @@ class DynamicIsland(QWidget):
             self.update()
             return
         self._update_size()
-        self._clamp_to_screen()
+        if not self._dragging:               # 拖着时位置归光标，松手自会夹回
+            self._clamp_to_screen()
         self.update()
 
     # ------------------------------------------------------------ 卡片
@@ -1164,7 +1130,7 @@ class DynamicIsland(QWidget):
         self._card_detail_label = QLabel(self._card_box)
         self._card_message_label = QLabel(self._card_box)
         # 三行文字都是外来内容（会话标题 / AI 回复）：按纯文本原样显示
-        # （带尖括号不当富文本），折行由 wrap_elided 排好（见 _sync_card_labels）
+        # （带尖括号不当富文本），折行由 wrap_lines 排好（见 _sync_card_labels）
         for label in (self._card_headline_label, self._card_detail_label,
                       self._card_message_label):
             label.setTextFormat(Qt.TextFormat.PlainText)
@@ -1197,8 +1163,6 @@ class DynamicIsland(QWidget):
         self._sync_card_labels()
 
     def _sync_card_labels(self) -> None:
-        if not hasattr(self, "_card_box"):
-            return
         _bg, primary, secondary = self._style_palette()
         primary_hex = primary.name() if isinstance(primary, QColor) else "#e5eaf5"
         menu_appearance = dict(self.config.get("context_menu_appearance") or {})   # 字号 / 密度跟右键菜单
@@ -1231,16 +1195,18 @@ class DynamicIsland(QWidget):
             btn.setStyleSheet(button_style)
         # 标题行 / 详情行：放不下就折行（卡片随之长高，见 _card_height），绝不让文字
         # 从卡片右边溢出；折到上限还放不下才省略，全文挂在悬停提示上
+        # 行宽只在卡片开着时跟着胶囊变：会话计数一变胶囊就宽窄几像素，收着时为它重排 50 行消息是白做
+        # （expand_card 一进展开态就会叫到这里）
         self._message_panel.set_look(primary=primary_hex, secondary=secondary_hex, accent=accent_hex, menu_appearance=menu_appearance,
-                                    width=self._card_width() - 2 * _CARD_MARGIN_X)
-        self._message_panel.retranslate()      # 语言可能刚换过；没换时只是重填一遍文字
+                                    width=self._card_width() - 2 * _CARD_MARGIN_X if self._mode == "expanded" else None)
+        self._message_panel.retranslate()      # 语言可能刚换过；没换时什么都不做
         text_width = self._card_width() - 2 * _CARD_MARGIN_X - 2
         for label, text, max_lines in (
                 (self._card_headline_label, self._card_headline, _CARD_HEADLINE_LINES),
                 (self._card_detail_label, self._card_detail, _CARD_DETAIL_LINES),
                 (self._card_message_label, self._last_message or t("island.ui.no_recent_messages"), _CARD_MESSAGE_LINES)):
             label.ensurePolished()      # 字号来自样式表：排版前要先落到 font() 上
-            lines = wrap_elided(text, label.font(), text_width, max_lines)
+            lines = wrap_lines(text, label.font(), text_width, max_lines)
             label.setText("\n".join(lines))
             if label is not self._card_message_label:   # 最近消息在聊天窗里看全文，不挂提示
                 label.setToolTip(text if lines and lines[-1].endswith("…") else "")
@@ -1272,6 +1238,8 @@ class DynamicIsland(QWidget):
         if self._mode == "expanded":
             self.collapse_card()
             return
+        if self._mode == "normal" and self._geo_to is not None:
+            self._finish_animations()       # 还在收起：窗口仍是整张卡片那么高，先落回胶囊再记位置
         self._dock_back_timer.stop()
         # 记住胶囊现在的位置：卡片比屏幕剩余高度高时 _clamp_rect 会把整块窗口顶到屏幕
         # 顶边（实机卡片高 1182、屏高 1280，几乎在哪展开都会被顶走），收起要回到这里，
@@ -1563,11 +1531,9 @@ class DynamicIsland(QWidget):
         alias = self.config.character_alias(character_id)
         if alias:
             return alias
-        cached = getattr(self, "_default_name_cache", None)
-        if cached is None or cached[0] != character_id:
-            cached = (character_id, catalog.character_display_name(character_id))
-            self._default_name_cache = cached
-        return cached[1]
+        if self._default_name[0] != character_id:
+            self._default_name = (character_id, catalog.character_display_name(character_id))
+        return self._default_name[1]
 
     def _icon_spec(self) -> str:
         """图标配置原值（auto / img:<路径> / 文字或 emoji）。"""
@@ -1733,7 +1699,7 @@ class DynamicIsland(QWidget):
         重排——面板每改一次预算都要重填全部行，预算不变时这里只是一次 sizeHint + 整数算术。
         """
         screen = self._current_screen()
-        if screen is None or not hasattr(self, "_card_box"):
+        if screen is None:
             return
         panel = self._message_panel
         if panel.isHidden() or not panel.is_open() or panel.visible_rows() <= 0:
@@ -1828,7 +1794,7 @@ class DynamicIsland(QWidget):
             # 收成细条贴在任务栏上沿
             logger.info("灵动岛存储的停靠边 %s 被任务栏/系统面板占住，复位为不停靠",
                         stale_edge)
-            self._save_dock_edge("none")
+            self._save_fields(dock_edge="none")
             if self._mode == "docked":
                 self._mode = "normal"
                 self._hover_peek = False
@@ -1875,19 +1841,10 @@ class DynamicIsland(QWidget):
             # 位置校正也要通知碰撞体重提交，否则碰撞体留在旧位置
             self._emit_geometry_changed()
 
-    def _save_position(self) -> None:
-        island = dict(self._cfg)
-        island["x"] = self.x()
-        island["y"] = self.y()
-        self._cfg = island
-        self.config.set("dynamic_island", island)
-        self.config.save()
-
-    def _save_dock_edge(self, edge: str) -> None:
-        island = dict(self._cfg)
-        island["dock_edge"] = edge if edge in _DOCK_EDGES else "none"
-        self._cfg = island
-        self.config.set("dynamic_island", island)
+    def _save_fields(self, **fields) -> None:
+        """把停靠边 / 位置写回配置（一次写盘）。"""
+        self._cfg = {**self._cfg, **fields}
+        self.config.set("dynamic_island", dict(self._cfg))
         self.config.save()
 
     # ------------------------------------------------------------ 绘制
@@ -2186,18 +2143,15 @@ class DynamicIsland(QWidget):
             self._personal_state,
             self._message_count,
             self._page_buttons,
-            self.font().toString(), dpr, self.width(),
+            self.font().toString(), dpr, self.width(), self._icon_pixmap_token,
         )
         if self._content_pixmap is not None and self._content_cache_key == key:
             return self._content_pixmap
         # 内容层的命中路径不问 provider（否则拖拽期间每帧取图），只有重建时才问。
-        # auto 模式 provider 返回 None 时也不写进 key，于是"没头像"的内容层照样
+        # auto 模式 provider 返回 None 时换代计数不变，于是"没头像"的内容层照样
         # 命中缓存，等下次真正重建（时间/配置变化）时再重试取图。
         icon_pm = self._icon_pixmap_scaled(_ICON_PIXMAP_PX) if icon else None
-        if icon_pm is not None:
-            key = key + (self._icon_pixmap_token,)
-            if self._content_pixmap is not None and self._content_cache_key == key:
-                return self._content_pixmap
+        key = key[:-1] + (self._icon_pixmap_token,)     # 刚取到头像时换代计数会变，按新的记
         pm = QPixmap(max(1, round(self.width() * dpr)),
                      max(1, round(_CAPSULE_HEIGHT * dpr)))
         pm.setDevicePixelRatio(dpr)
@@ -2484,6 +2438,7 @@ class DynamicIsland(QWidget):
         self._finish_animations()
         self._info_timer.start()
         self._topmost_watch.start()
+        self._sync_collapse_timer()          # 隐藏时停掉的自动收起，卡片还开着就接着计
         self._refresh()
         # 原生窗口此刻已就绪；再延迟一拍重申一次 topmost——show 期间 Qt 还在
         # 收尾窗口排序，它可能覆盖同步那次
@@ -2593,12 +2548,12 @@ class DynamicIsland(QWidget):
                 self.usage_dashboard_requested.emit()
             elif self._link_hit(event.position()):
                 self.connections_requested.emit()
-            elif self._click_action() == "toggle_pet":
+            elif self._click_action() == "toggle_pet" and self._mode != "expanded":
                 self.clicked.emit()
             else:
                 # 肥鱼隐藏时也照常展开卡片（Claude Code 会话、消息记录都在这里），
-                # 恢复肥鱼的入口是卡片上的「显示肥鱼」。此前隐藏时单击改弹岛对话
-                # 气泡，卡片就点不开了（2026-10-11 按用户要求去掉这条路由）。
+                # 恢复肥鱼的入口是卡片上的「显示肥鱼」。卡片开着时点胶囊 = 收起，
+                # 单击设成「显示 / 隐藏肥鱼」时也一样（卡片可以由铃铛打开）。
                 self.expand_card()
         else:
             # 先夹回屏幕再判定停靠：拖出屏外的落点按夹后位置算距离。夹的是整块物理屏
@@ -2624,8 +2579,7 @@ class DynamicIsland(QWidget):
                     abs(rect.left() - available.left()),
                     abs(available.right() - rect.right()),
                     _DOCK_THRESHOLD, "/".join(sorted(edges)) or "-", edge)
-            self._save_dock_edge(edge)
-            self._save_position()
+            self._save_fields(dock_edge=edge, x=self.x(), y=self.y())
             if edge != "none":
                 self._mode = "docked"
                 self._hover_peek = False

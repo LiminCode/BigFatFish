@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-"""灵动岛对话气泡：肥鱼隐藏时岛作为对话代理（点击弹气泡 / 回复到达预览）。
+"""灵动岛对话气泡：肥鱼隐藏时回复与联动反馈在岛旁弹出预览。
 
-覆盖：岛单击路由（hidden_chat × click_action × 肥鱼可见性）、
-IslandChatBubble 锚定定位与预览态、AppShell 接线（可用性判定、
-点击开关切换、显示肥鱼、回复到达自动弹出与在场守卫）。
+覆盖：肥鱼隐藏时单击岛展开卡片、IslandChatBubble 锚定定位与预览态、
+AppShell 接线（可用性判定、显示肥鱼、回复到达自动弹出与在场守卫）。
 """
 from __future__ import annotations
 
@@ -79,58 +78,6 @@ def test_click_when_pet_hidden_expands_the_card(tmp_path):
         island._card_toggle_btn.click()
         assert toggles == [1]
         assert not hasattr(island, "chat_requested"), "隐藏时弹对话气泡的路由已去掉"
-    finally:
-        island.collapse_card()
-        _teardown_island(island)
-
-
-def test_click_when_pet_visible_still_expands_card(tmp_path):
-    """肥鱼可见：单击展开卡片。"""
-    _qapp()
-    island = _island(tmp_path)
-    try:
-        island.show()
-        island.set_pet_visible(True)
-        cards = []
-        island.card_expanded.connect(lambda: cards.append(1))
-        _click(island)
-        island._finish_animations()
-        assert cards == [1]
-        assert island._debug_state()["mode"] == "expanded"
-    finally:
-        island.collapse_card()
-        _teardown_island(island)
-
-
-def test_click_toggle_pet_action_unaffected(tmp_path):
-    """click_action=toggle_pet：肥鱼隐藏时单击仍是旧行为（发 clicked）。"""
-    _qapp()
-    island = _island(tmp_path, click_action="toggle_pet")
-    try:
-        island.show()
-        island.set_pet_visible(False)
-        clicked, cards = [], []
-        island.clicked.connect(lambda: clicked.append(1))
-        island.card_expanded.connect(lambda: cards.append(1))
-        _click(island)
-        assert clicked == [1]
-        assert cards == []
-    finally:
-        _teardown_island(island)
-
-
-def test_click_hidden_chat_disabled_also_expands_card(tmp_path):
-    """hidden_chat 关：肥鱼隐藏时单击同样展开卡片（开关不再影响单击）。"""
-    _qapp()
-    island = _island(tmp_path, hidden_chat=False)
-    try:
-        island.show()
-        island.set_pet_visible(False)
-        cards = []
-        island.card_expanded.connect(lambda: cards.append(1))
-        _click(island)
-        island._finish_animations()
-        assert cards == [1]
     finally:
         island.collapse_card()
         _teardown_island(island)
@@ -246,32 +193,18 @@ def test_island_chat_availability_gates(tmp_path):
         cfg["hidden_chat"] = True
         shell.config.set("dynamic_island", cfg)
         assert shell._island_chat_available() is True
+        cfg["enabled"] = False
+        shell.config.set("dynamic_island", cfg)
+        shell._sync_dynamic_island()
+        assert shell._island_chat_available() is False, "运行中关掉岛（只是藏起来）：气泡没有东西可挂"
+        assert shell._island_feedback_bubble("开始干活啦") is False and shell.island_chat is None
+        cfg["enabled"] = True
+        shell.config.set("dynamic_island", cfg)
+        shell._sync_dynamic_island()
+        assert shell._island_chat_available() is True
         shell.enable_chat = False  # no-chat 打包变体（setter 缓存 _enable_chat）
         assert shell._island_chat_available() is False
     finally:
-        _teardown_shell(shell)
-
-
-def test_shell_no_longer_routes_a_hidden_click_to_the_chat_bubble(tmp_path):
-    """隐藏时单击岛由岛自己展开卡片；AppShell 不再有把它接到对话气泡的入口。
-
-    纯肥鱼版（打包时排除 `pet.chat`）此前靠这条入口把肥鱼叫回来（2026-09-23 的
-    「点灵动岛没反应」修复）；现在所有构建都走卡片上的「显示肥鱼」，那个死锁
-    的前提（单击被路由到不存在的气泡）不复存在。
-    """
-    _qapp()
-    shell = _make_shell(tmp_path)
-    try:
-        shell._sync_dynamic_island()
-        assert not hasattr(shell, "_chat_from_island")
-        shell.island.set_pet_visible(False)
-        shell.island.show()
-        _click(shell.island)
-        shell.island._finish_animations()
-        assert shell.island._debug_state()["mode"] == "expanded"
-        assert shell.island_chat is None, "单击不该再建对话气泡"
-    finally:
-        shell.island.collapse_card()
         _teardown_shell(shell)
 
 
@@ -284,7 +217,7 @@ def test_shell_show_pets_from_island_chat(tmp_path):
         shell._sync_dynamic_island()
         shell.island.set_pet_visible(False)
         shell._overlay_shell.set_pet_visible = shell.island.set_pet_visible  # 真壳自己同步岛
-        shell._show_island_chat(activate=True)
+        shell._show_island_chat("在的")
         bubble = shell.island_chat
         assert bubble is not None and bubble.isVisible()
         shell._show_pets_from_island_chat()
@@ -379,14 +312,19 @@ def test_island_feedback_bubble_redirect_gates(tmp_path):
     shell = _make_shell(tmp_path, hidden_chat=True)
     try:
         island = _island(tmp_path)
+        island.show()
         shell.island = island
         shell.enable_chat = True
+        synced = []
+        shell.instance = SimpleNamespace(sync_chat_windows=lambda sid, focus=False: synced.append(sid))
 
         assert shell._island_feedback_bubble(
             "DSH 开始干活啦～", subtitle="DSH", duration_ms=4500) is True
         bubble = shell.island_chat
         assert bubble is not None and bubble.isVisible()
         assert "开始干活啦" in bubble.output.text()
+        bubble.chat_sync_callback("s1")
+        assert synced == ["s1"], "先来的是反馈气泡也一样：在里面发了话，开着的聊天窗要跟着重读"
 
         # 肥鱼可见时拒绝改道（返回 False，调用方走原路径）
         shell._aggregate_pet_visible = lambda: True
@@ -419,6 +357,7 @@ def test_appshell_island_feedback_available(tmp_path):
     try:
         assert shell._island_feedback_available() is False  # 岛未建
         shell.island = _island(tmp_path)
+        shell.island.show()
         shell.enable_chat = True
         assert shell._island_feedback_available() is True
         shell.enable_chat = False

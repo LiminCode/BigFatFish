@@ -23,14 +23,16 @@ from . import claude_usage
 log = logging.getLogger(__name__)
 
 _meter: claude_usage.UsageAccounts | None = None
+_meter_lock = threading.Lock()          # 关了又开时上一轮可能还没读完：表不是线程安全的，后一轮排队
 
 
 def _default_measure() -> list[claude_usage.AccountUsage]:
-    """两个账号（本机 + WSL）各一份；只在 worker 线程里调（monitor 保证在途只有一次）。"""
+    """两个账号（本机 + WSL）各一份；只在 worker 线程里调。"""
     global _meter
-    if _meter is None:
-        _meter = claude_usage.UsageAccounts()
-    return _meter.refresh()
+    with _meter_lock:
+        if _meter is None:
+            _meter = claude_usage.UsageAccounts()
+        return _meter.refresh()
 
 
 def _spawn_thread(target: Callable[[], None]) -> None:
