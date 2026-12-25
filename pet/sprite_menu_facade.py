@@ -410,8 +410,7 @@ class SpriteMenuFacade:
 
         子宠走逐只显隐（``set_sprite_visible``，托盘逐只菜单「显示这只」可恢复，
         且其它宠不受影响）。主宠保持整窗语义（``set_pet_visible``）：主宠即宿主
-        合成窗，逐只隐藏主宠会留下空的可交互窗，且没有子宠时托盘不挂逐只子菜单
-        （``_refresh_tray_menu`` 的 ``if self._spawned:``），主宠无处恢复。
+        合成窗，逐只隐藏主宠会留下空的可交互窗。
         """
         sprite = self.sprite
         if sprite is None or sprite is self._shell.sprite:

@@ -136,6 +136,7 @@ def test_the_tray_menu_speaks_english(tmp_path):
                          "Fish Settings", "Click-through", "Start at sign-in", "Quit"):
             assert expected in labels, labels
         assert not [label for label in labels if CJK.search(label)]
+        shell_.spawn_pet()
         assert dict(shell_._pet_entries())[shell_.sprite] == "Main fish"
     finally:
         shell_._teardown_settings_command_watch()

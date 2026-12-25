@@ -2923,6 +2923,7 @@ class OverlayShell(QObject):
         - 多宠时逐只子菜单「主肥鱼 / 小肥鱼 [slot-N]」= legacy 每窗子菜单，
           含「回到右下角」「显示这只」（per-sprite visible，M14）「退出这只」；
           顶层「显示 / 隐藏」仍是整窗语义（overlay 单窗，全显全隐）；
+          会话小鱼不列（2026-12-24，见 ``_pet_entries``）；
         - 「肥鱼设置」按主身份路由（D13）、「退出」= app.quit；
         - 「鼠标穿透」「开机自启」= legacy 托盘后段两项（穿透只有托盘/设置页能取消；
           自启勾选态按系统登录项实况，弹出前同步）。
@@ -2940,9 +2941,10 @@ class OverlayShell(QObject):
         menu.addAction(t("menu.tray.spawn"), self.spawn_pet)
         menu.addAction(t("menu.tray.close_little_fish"), self.clear_spawned_pets)
         visible_actions: list = []
-        if self._spawned:
+        entries = self._pet_entries()
+        if entries:
             menu.addSeparator()
-            for sprite, label in self._pet_entries():
+            for sprite, label in entries:
                 sub = menu.addMenu(label)
                 sub.addAction(t("menu.tray.back_to_corner"),
                               lambda s=sprite: self._go_default_corner(s))
@@ -3035,13 +3037,19 @@ class OverlayShell(QObject):
                 continue  # 菜单已销毁（wrapper 失效）：跳过
 
     def _pet_entries(self) -> list:
-        """托盘逐只条目：(sprite, 标签)。主宠在前 = 活跃清单列表头口径。"""
+        """托盘逐只条目：(sprite, 标签)。主宠在前 = 活跃清单列表头口径。
+
+        会话小鱼不进托盘：开着的对话一多，菜单被它们占满（2026-12-24）；看对话用会话看板，
+        退某一只用它自己的右键菜单。没有手动生的小肥鱼时连主宠也不列（顶层两项就是它的），
+        除非它被单独藏起来了——「显示这只」是唯一的恢复入口。
+        """
+        manual = [s for s in self._spawned if s not in self._session_pets]
+        if not manual and self._sprite_visible(self.sprite):
+            return []
         entries = [(self.sprite, t("menu.tray.main_fish"))]
-        for sprite in self._spawned:
+        for sprite in manual:
             slot = self._spawned_slots.get(sprite)
             label = t("menu.tray.little_fish_slot", slot=slot) if slot is not None else t("menu.tray.little_fish")
-            if sprite in self._session_pets:
-                label = t("menu.tray.session_fish_named", caption=sprite.caption) if sprite.caption else t("menu.tray.session_fish")
             entries.append((sprite, label))
         return entries
 
@@ -3757,14 +3765,12 @@ class OverlayShell(QObject):
         self._session_pets.add(sprite)
         self._sync_sprite_settings()
         self._ensure_sprite_bubble(sprite)
-        self._refresh_tray_menu()
         return sprite
 
     def remove_session_pet(self, sprite) -> None:
         if sprite not in self._session_pets:
             return
         self._remove_spawned_sprite(sprite)
-        self._refresh_tray_menu()
 
     def set_session_pet_caption(self, sprite, text: str, *, tone: str = "", badge: str = "", host: str = "") -> None:
         if (sprite.caption == text and sprite.caption_tone == tone and sprite.caption_badge == badge
