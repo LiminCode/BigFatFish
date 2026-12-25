@@ -13,8 +13,8 @@ import pytest
 from PySide6.QtCore import QPoint, QPointF, QRect
 from PySide6.QtWidgets import QApplication
 
-import pet.overlay_shell as shell_mod
 import tests.test_overlay_window_capabilities as cap
+from pet import autostart as autostart_mod, overlay_spawn_state
 from tests.test_overlay_spawn import _make_persistent_shell
 
 app = QApplication.instance() or QApplication([])
@@ -197,7 +197,7 @@ def test_a_cancelled_shutdown_brings_the_fish_back(make_shell):
 
 # ---------------------------------------------------------------- 托盘
 def test_opening_the_tray_menu_changes_nothing(make_shell, monkeypatch):
-    monkeypatch.setattr(shell_mod.autostart_mod, "is_enabled", lambda: True)
+    monkeypatch.setattr(autostart_mod, "is_enabled", lambda: True)
     shell = make_shell()
     writes: list = []
     shell._instance._set_autostart = lambda on, win=None: writes.append(on)
@@ -205,7 +205,7 @@ def test_opening_the_tray_menu_changes_nothing(make_shell, monkeypatch):
     autostart = next(a for a in shell._tray_menu.actions() if a.text() == "开机自启")
     through = next(a for a in shell._tray_menu.actions() if a.text() == "鼠标穿透")
 
-    monkeypatch.setattr(shell_mod.autostart_mod, "is_enabled", lambda: False)     # 在别处关掉了
+    monkeypatch.setattr(autostart_mod, "is_enabled", lambda: False)     # 在别处关掉了
     shell._tray_menu.aboutToShow.emit()
     assert not autostart.isChecked()
 
@@ -213,7 +213,7 @@ def test_opening_the_tray_menu_changes_nothing(make_shell, monkeypatch):
         raise OSError("注册表被占用")
 
     autostart.setChecked(True)
-    monkeypatch.setattr(shell_mod.autostart_mod, "is_enabled", busy)
+    monkeypatch.setattr(autostart_mod, "is_enabled", busy)
     shell._config.set("mouse_through", True)
     shell._tray_menu.aboutToShow.emit()
     assert autostart.isChecked(), "读不到就别动"
@@ -259,8 +259,8 @@ def test_spawning_does_not_reread_the_other_fishs_files(make_shell, monkeypatch)
     for _ in range(3):
         shell.spawn_pet()
     touched: list = []
-    real = shell_mod.overlay_spawn_state.read_slot_config
-    monkeypatch.setattr(shell_mod.overlay_spawn_state, "read_slot_config",
+    real = overlay_spawn_state.read_slot_config
+    monkeypatch.setattr(overlay_spawn_state, "read_slot_config",
                         lambda directory, slot: (touched.append(slot), real(directory, slot))[1])
     shell.spawn_pet()
     newest = shell._spawned_slots[shell._spawned[-1]]

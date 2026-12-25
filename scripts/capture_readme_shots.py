@@ -205,7 +205,7 @@ def next_bubble(lang: str, out: Path) -> list[Path]:
 
 
 def avatar_pixmap() -> QPixmap:
-    from pet.overlay_shell import _crop_icon_pixmap
+    from pet.overlay_tray import _crop_icon_pixmap
 
     return _crop_icon_pixmap(QPixmap.fromImage(character_frame("shenshen", "idle")), 64)
 
