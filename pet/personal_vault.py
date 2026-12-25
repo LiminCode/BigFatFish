@@ -5,7 +5,7 @@
 ``git.exe``（不经 WSL——那边登录的是公司账号），推送用肥鱼钥匙串里的 GitHub Token（和知识库同步 / GitHub
 连接器共用的那一个），Token 只经环境变量交给 git，不进命令行。
 
-随手记不经 AI：``capture_inbox`` 写进 ``0-Inbox/`` 一条一个文件，然后 ``sync_path`` add / commit / pull --rebase / push。
+随手记不经 AI：``capture_inbox`` 写进 ``0-Inbox/`` 一条一个文件，然后 ``sync_path`` 提交、拉取、推送。
 提交说明只有日期时间，不带正文；本模块也不记录正文到日志。
 
 ``config.py`` 在导入时就要用 ``normalize``，所以这里不能导入 ``pet.chat``（钥匙串 Token 的读取是惰性导入）。
@@ -14,15 +14,19 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Callable
 from urllib.parse import quote
 
+from . import bounded_process
 from . import work_briefing as wb
 from . import work_notes as wn
+from .i18n import t
 
 CONFIG_KEY = "personal"
 #: 钥匙串里 GitHub Token 的条目名：同步、随手记推送、配置备份和聊天连接器共用这一个
@@ -45,7 +49,11 @@ TIME_CHOICES = ("07:00", "07:30", "08:00", "08:30", "09:00", "09:30", "10:00", "
 
 _AUTH_FAILED_MARKS = ("403", "401", "authentication failed", "could not read username", "permission denied",
                       "invalid username or token", "terminal prompts disabled")
-_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+#: ``.git`` 下面的这些东西在，说明克隆正处在某个操作的半截
+_HALFWAY = (("rebase-merge", "in_progress"), ("rebase-apply", "in_progress"), ("MERGE_HEAD", "in_progress"),
+            ("CHERRY_PICK_HEAD", "in_progress"), ("REVERT_HEAD", "in_progress"), ("index.lock", "locked"))
+#: 个人知识库的克隆上一次只跑一条 git：随手记、整理、复习、个人简报的拉取、定时同步、会话记忆的镜像共用这一把
+VAULT_LOCK = threading.Lock()
 
 GitRunner = Callable[..., "tuple[int, str]"]
 
@@ -170,11 +178,30 @@ def run_git(repo_dir: str | Path, args: list[str], *, timeout: float = GIT_TIMEO
         return 127, ""
     full_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}
     try:
-        proc = subprocess.run([exe, "-C", str(repo_dir), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              env=full_env, creationflags=_NO_WINDOW, timeout=timeout)
-    except (OSError, subprocess.SubprocessError) as exc:
+        code, out = bounded_process.run([exe, "-C", str(repo_dir), *args], env=full_env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 1, t("vault.git.timeout", seconds=int(timeout))
+    except OSError as exc:
         return 1, f"{type(exc).__name__}: {exc}"
-    return proc.returncode, proc.stdout.decode("utf-8", "replace")
+    return code, out.decode("utf-8", "replace")
+
+
+def head(repo_dir: str | Path) -> str:
+    """当前提交号的前 12 位；问不出来是空串。"""
+    code, out = run_git(repo_dir, ["rev-parse", "HEAD"])
+    return out.strip()[:12] if code == 0 else ""
+
+
+def halfway(repo_dir: str | Path) -> str:
+    """克隆是不是正处在某个操作的半截：``in_progress``（用户的 rebase / merge 还没做完）、``locked``（别的 git 正在动它）、
+    空串。只看文件，不起进程。"""
+    git_dir = Path(repo_dir) / ".git"
+    return next((reason for name, reason in _HALFWAY if (git_dir / name).exists()), "")
+
+
+def _halfway_reason(repo_dir: str | Path) -> str:
+    state = halfway(repo_dir)
+    return t(f"vault.git.{state}") if state else ""
 
 
 def token_env(token: str) -> dict:
@@ -238,12 +265,51 @@ def _remote(repo_dir, args: list[str], *, run: GitRunner, token: str, scopes=des
     return run(repo_dir, args, timeout=FIRST_PUSH_TIMEOUT_S)
 
 
-def pull(repo_dir: str | Path, *, run: GitRunner = run_git, token: str = "") -> tuple[bool, str]:
-    """拉远端（Obsidian / 网页端可能写过）；本地未提交的改动先藏起来再放回。"""
-    code, out = _remote(repo_dir, ["pull", "-q", "--rebase", "--autostash"], run=run, token=token)
-    if code != 0:
+def rebase_upstream(repo_dir: str | Path, *options: str, run: GitRunner = run_git) -> tuple[bool, int, str]:
+    """把本地提交接到远端的新提交后面，返回 (成了?, 几个文件冲突, 报错)。没成就撤回到动手之前；只撤自己起的这次 rebase，
+    所以调用前先看 ``halfway``。"""
+    code, out = run(repo_dir, ["rebase", "-q", *options, "@{upstream}"])
+    if code == 0:
+        return True, 0, ""
+    conflicts = [line for line in run(repo_dir, ["diff", "--name-only", "--diff-filter=U"])[1].splitlines() if line.strip()]
+    if halfway(repo_dir) == "in_progress":
         run(repo_dir, ["rebase", "--abort"])
-    return code == 0, "" if code == 0 else out.strip()[-300:]
+    return False, len(conflicts), out.strip()[-300:]
+
+
+def _snapshot(repo_dir: str | Path, run: GitRunner) -> str:
+    """已跟踪文件里没提交的改动，做成一个悬空提交（``git stash create``：不动工作区，也不进 stash 列表）；没有改动是空串。"""
+    code, out = run(repo_dir, ["stash", "create"])
+    match = re.search(r"^[0-9a-f]{40,64}$", out, re.MULTILINE) if code == 0 else None
+    return match.group(0) if match else ""
+
+
+def pull(repo_dir: str | Path, *, run: GitRunner = run_git, token: str = "") -> tuple[bool, str]:
+    """拉远端（Obsidian / 网页端可能写过）：fetch，落后才 rebase。返回 (成了?, 为什么没成)。
+
+    三种情况什么都不动、只报原因：用户自己的 rebase / merge 还没做完；没提交的改动和远端的新改动撞在同一处（先在对象库里
+    试合一次，``git merge-tree``，不碰工作区）；本地提交和远端冲突（撤回自己起的那次 rebase）。别的没提交的改动先藏起来、
+    接上之后放回。"""
+    blocked = _halfway_reason(repo_dir)
+    if blocked:
+        return False, blocked
+    code, out = _remote(repo_dir, ["fetch", "-q"], run=run, token=token)
+    if code != 0:
+        return False, out.strip()[-300:]
+    if upstream_state(repo_dir, run=run)["behind"] == 0:
+        return True, ""
+    blocked = _halfway_reason(repo_dir)             # fetch 那几秒里用户可能自己动了手
+    if blocked:
+        return False, blocked
+    edits = _snapshot(repo_dir, run)
+    if edits and run(repo_dir, ["merge-tree", "--write-tree", "@{upstream}", edits])[0] == 1:
+        return False, t("vault.git.collides")
+    ok, conflicts, reason = rebase_upstream(repo_dir, "--autostash", run=run)
+    if not ok:
+        return False, t("vault.git.conflict", n=conflicts) if conflicts else reason
+    if edits and run(repo_dir, ["ls-files", "-u"])[1].strip():      # 试合之后又被改了：藏起来的那份没能放回
+        return False, t("vault.git.stash_kept")
+    return True, ""
 
 
 def fetch(repo_dir: str | Path, *, run: GitRunner = run_git, token: str = "", timeout: float = FETCH_TIMEOUT_S) -> tuple[bool, str]:
@@ -274,10 +340,14 @@ def upstream_state(repo_dir: str | Path, *, run: GitRunner = run_git) -> dict:
 
 def sync_path(repo_dir: str | Path, rel_path: str | list[str], message: str, *, run: GitRunner = run_git,
               token: str = "", removed: list[str] | tuple = ()) -> tuple[bool, str]:
-    """仓库里的一个或几个文件：add → 有变化才 commit → pull --rebase → push（随手记、随手记的整理、会话记忆镜像共用）。
+    """仓库里的一个或几个文件：add → 有变化才 commit → 拉取 → push（随手记、随手记的整理、复习、会话记忆镜像共用）。
+    只提交这几个文件：用户自己暂存着的别的东西留在暂存区。用户的 rebase / merge 还没做完时什么都不动，返回原因。
 
     ``removed``：这次删掉的文件（随手记整理完，收件箱那条和它的图）。用 ``rm --cached --ignore-unmatch`` 记下删除：
     git 从没见过的路径（还没提交过就被整理掉的）不算错。"""
+    blocked = _halfway_reason(repo_dir)
+    if blocked:
+        return False, blocked
     paths = [rel_path] if isinstance(rel_path, str) else list(rel_path)
     if paths:
         code, out = run(repo_dir, ["add", "--", *paths])
@@ -287,13 +357,15 @@ def sync_path(repo_dir: str | Path, rel_path: str | list[str], message: str, *, 
         code, out = run(repo_dir, ["rm", "--cached", "-q", "--ignore-unmatch", "--", *removed])
         if code != 0:
             return False, out.strip()[-300:]
-    code, out = run(repo_dir, ["diff", "--cached", "--quiet"])
-    if code == 1:
-        code, out = run(repo_dir, ["commit", "-q", "-m", message])
+    if paths or removed:
+        code, out = run(repo_dir, ["diff", "--cached", "--name-only", "--no-renames", "-z", "--", *paths, *removed])
         if code != 0:
             return False, out.strip()[-300:]
-    elif code != 0:
-        return False, out.strip()[-300:]
+        changed = [name for name in out.split("\0") if name]
+        if changed:
+            code, out = run(repo_dir, ["commit", "-q", "-m", message, "--", *changed])
+            if code != 0:
+                return False, out.strip()[-300:]
     ok, reason = pull(repo_dir, run=run, token=token)
     if not ok:
         return False, reason

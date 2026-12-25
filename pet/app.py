@@ -2109,11 +2109,11 @@ class AppShell:
             logging.exception("个人助理接线失败")
             return
         self._start_capture_organizer(service)
-        self._start_review(service)
+        self._start_review()
 
-    def _start_review(self, personal_service) -> None:
+    def _start_review(self) -> None:
         """随手记的复习（可选服务，2026-11-26，ADR 0021）：复习页（/report/review）打分改笔记的 review 一行，一轮一起推送。
-        和随手记推送、整理任务共用个人助理那把 git 锁。打了分 / 推完：复习页和个人简报页（「复习 N 条」那个按钮）重画。"""
+        打了分 / 推完：复习页和个人简报页（「复习 N 条」那个按钮）重画。"""
         if getattr(self, "_review", None) is not None:
             return
         try:
@@ -2122,7 +2122,7 @@ class AppShell:
 
             from .review_ui import ReviewController
 
-            review = self._review = ReviewService(self.config, lock=personal_service.git_lock, parent=self.app)
+            review = self._review = ReviewService(self.config, parent=self.app)
             review.changed.connect(lambda: (self._publish_report("review"), self._publish_report("personal_briefing")))
             # 每天定点一批、白天随机一条：提醒挂在岛上，「开始复习」「看看」开复习页；复习页开着时不弹
             self._review_ui = ReviewController(self._overlay_shell, review, open_report=lambda: self._open_report("review"),
@@ -2134,14 +2134,14 @@ class AppShell:
 
     def _start_capture_organizer(self, personal_service) -> None:
         """随手记的整理任务（可选服务，2026-11-25，ADR 0021）：记下后等几分钟、启动后、每小时兜底，个人 key 照知识库里的规矩
-        把 0-Inbox 整理成笔记。和随手记推送共用个人助理那把 git 锁。跑完：全景重探（磁贴的历史条）、个人简报页重画、冒一句气泡。"""
+        把 0-Inbox 整理成笔记。跑完：全景重探（磁贴的历史条）、个人简报页重画、冒一句气泡。"""
         if getattr(self, "_capture_organizer", None) is not None:
             return
         try:
             from . import capture_organize
             from .capture_service import CaptureOrganizer
 
-            organizer = self._capture_organizer = CaptureOrganizer(self.config, lock=personal_service.git_lock, parent=self.app)
+            organizer = self._capture_organizer = CaptureOrganizer(self.config, parent=self.app)
             personal_service.capture_saved.connect(organizer.note_capture)
             organizer.finished.connect(self._on_captures_organized)
             organizer.start()
@@ -2602,8 +2602,7 @@ class AppShell:
             logging.exception("运行记录：%s 没接上", job)
 
     def _vault_sync(self):
-        """知识库同步器（``vault_sync.VaultSync``，第一次要用时才建）。整个进程一个：同一个克隆上的同步和核对靠它身上那把锁
-        排队。现在只有配置全景的「现在同步」会叫它；定时同步以后也用这一个。"""
+        """知识库同步器（``vault_sync.VaultSync``，第一次要用时才建）：配置全景的「现在同步」和定时同步用的是同一个。"""
         syncer = getattr(self, "_vault_syncer", None)
         if syncer is None:
             from . import vault_sync

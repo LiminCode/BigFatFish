@@ -213,12 +213,13 @@ def test_an_unapproved_run_will_not_commit_a_deletion(world):
     assert not (world.cloud / "Notes" / "a.md").exists()
 
 
-def test_an_unapproved_run_will_not_commit_a_pile_of_files(world):
+@pytest.mark.parametrize("folder", ["Notes", "A new folder"])
+def test_an_unapproved_run_will_not_commit_a_pile_of_files(world, folder):
     for index in range(vs.REVIEW_ABOVE_FILES + 1):
-        _write(world.mine, f"Notes/bulk-{index}.md", "x\n")
+        _write(world.mine, f"{folder}/bulk-{index}.md", "x\n")
     out = world.run(approved=False)
     assert (out.state, out.reason, out.files) == ("review", "many_files", vs.REVIEW_ABOVE_FILES + 1)
-    for path in (world.mine / "Notes").glob("bulk-*.md"):                  # 改动少的时候，没人点头也照常提交
+    for path in (world.mine / folder).glob("bulk-*.md"):                  # 改动少的时候，没人点头也照常提交
         path.unlink()
     _write(world.mine, "Notes/one.md", "x\n")
     assert world.run(approved=False).state == "synced"

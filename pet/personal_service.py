@@ -86,7 +86,7 @@ class PersonalService(QObject):
         self._busy = False
         self._busy_model = ""
         self._busy_effort = ""
-        self._git_lock = threading.Lock()
+        self._git_lock = pv.VAULT_LOCK
         self._sync_state = "idle"        # idle / pushing / pushed / failed
         self._sync_error = ""
         self._pushed_at = ""
@@ -132,11 +132,6 @@ class PersonalService(QObject):
     @property
     def sync_error(self) -> str:
         return self._sync_error
-
-    @property
-    def git_lock(self) -> threading.Lock:
-        """这个克隆上的 git 一次只跑一条：随手记的推送和整理任务（``CaptureOrganizer``）共用。"""
-        return self._git_lock
 
     @property
     def last_capture(self) -> str:

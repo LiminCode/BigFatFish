@@ -539,7 +539,8 @@ class MemoryDistillService(QObject):
 
         def work() -> None:
             try:
-                ok, reason = sink.sync_vault(repo_dir, now, run_git=git, token=token() if callable(token) else str(token or ""))
+                with pv.VAULT_LOCK:
+                    ok, reason = sink.sync_vault(repo_dir, now, run_git=git, token=token() if callable(token) else str(token or ""))
             except Exception as exc:  # noqa: BLE001
                 ok, reason = False, f"{type(exc).__name__}: {exc}"
             try:

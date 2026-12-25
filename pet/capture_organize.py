@@ -450,14 +450,9 @@ class Result:
     commit: str = ""                      # 推上去的提交号前 12 位（时间轴拿它对账）
 
 
-def _head(repo_dir: str | Path) -> str:
-    code, out = pv.run_git(repo_dir, ["rev-parse", "HEAD"])
-    return out.strip()[:12] if code == 0 else ""
-
-
 def run(repo_dir: str | Path, settings: dict, provider, *, lock, token: Callable[[], str], now: dt.datetime,
         complete: Callable | None = None, pull: Callable = pv.pull, sync: Callable = pv.sync_path,
-        head: Callable[[str | Path], str] = _head, clock: Callable[[], float] = time.monotonic, exclude=()) -> Result:
+        head: Callable[[str | Path], str] = pv.head, clock: Callable[[], float] = time.monotonic, exclude=()) -> Result:
     """阻塞地跑一次（每条几十秒）。任何失败折进 ``Result``，不抛。``lock``：和随手记推送共用的那把 git 锁；
     ``exclude``：这次不碰的收件（以前整理不了、之后没改过的，见 ``unchanged_held``）。"""
     from .chat import anthropic_provider as ap

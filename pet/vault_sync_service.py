@@ -86,7 +86,9 @@ class VaultSyncService(QObject):
 
     def tick(self) -> bool:
         """（界面线程）看一眼该不该跑；返回是否真的发起了一次运行。"""
+        now = self._clock()
         if self._busy:
+            self._last_tick = now                   # 一次运行可以跑好几分钟：那段时间不是睡着了
             return False
         try:
             settings = vs.normalize(self._config.get(vs.CONFIG_KEY))
@@ -94,7 +96,6 @@ class VaultSyncService(QObject):
         except Exception:  # noqa: BLE001 - 配置读坏了也不能让定时器带病
             log.exception("知识库定时同步：读取配置失败")
             return False
-        now = self._clock()
         if not self._started and self._last_run is None:
             self._last_run = self._read_last_run()
         facts = {"now": now, "last_run": self._last_run, "last_tick": self._last_tick, "started": self._started, "attempted": self._attempted}
@@ -147,6 +148,11 @@ class VaultSyncService(QObject):
         if outcome is None:
             return
         self._runs += 1
-        self._last_run, self._attempted = self._clock(), seen
+        self._last_run = self._clock()
+        if outcome.state == "busy" or (outcome.state == "failed" and trigger in ("wake", "startup")):
+            # 克隆正被别人用着，或者刚醒来网络还没通：别等满一个周期，过几分钟再来一次（那次还不成就按周期走）
+            self._last_run -= max(0, vs.normalize(self._config.get(vs.CONFIG_KEY))["interval_minutes"] * 60 - vs.RETRY_SOON_S)
+        if outcome.state != "busy":
+            self._attempted = seen
         log.info("知识库定时同步：%s → %s%s", trigger, outcome.state, f"（{outcome.error[-120:]}）" if outcome.error else "")
         self.finished.emit(outcome, trigger)

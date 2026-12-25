@@ -85,7 +85,7 @@ def repo_info(path: str | Path, run_git: GitRunner = personal_vault.run_git, *, 
     counts = git("rev-list", "--left-right", "--count", "@{upstream}...HEAD").split()      # 「落后 领先」，一次问完
     if len(counts) == 2 and all(count.isdigit() for count in counts):
         info["behind"], info["unpushed"] = int(counts[0]), int(counts[1])
-    code, out = run_git(folder, ["status", "--porcelain=v1", "-z"], timeout=GIT_TIMEOUT_S)
+    code, out = run_git(folder, vault_sync.STATUS, timeout=GIT_TIMEOUT_S)
     if code == 0:                                       # 和同步器用同一个读法：它要提交的就是这里数出来的这些
         changes = vault_sync.read_status(out)
         info["dirty"], info["changes"], info["deletions"] = changes.files > 0, changes.files, changes.deletions

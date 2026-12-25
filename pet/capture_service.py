@@ -9,7 +9,7 @@
 - **配置全景上点「现在整理」**：开关关着也照样跑（是用户点的）。
 
 开关只管上面三种自动的。跑起来在 daemon 线程里（几十秒一条），结果经排队信号回界面线程；``stop()`` 之后晚到的结果作废。
-git 和随手记推送共用个人助理那把锁（``PersonalService.git_lock``）：同一个克隆上一次只有一条 git。
+git 和随手记推送、定时同步共用一把锁（``personal_vault.VAULT_LOCK``）：同一个克隆上一次只有一条 git。
 信号 ``started(手动?)`` / ``finished(Result, 手动?)`` 和别的定时服务同一个样子，运行记录直接接在上面（``run_recording``）。
 """
 from __future__ import annotations
@@ -50,7 +50,7 @@ class CaptureOrganizer(QObject):
         self._organize = organize or co.run
         self._spawn = spawn or _spawn_thread
         self._now = now or dt.datetime.now
-        self._lock = lock or threading.Lock()
+        self._lock = lock or pv.VAULT_LOCK
         self._token = token or pv.github_token
         self._provider = provider or (lambda: resolve_chat_provider(config))
         self._generation = 0

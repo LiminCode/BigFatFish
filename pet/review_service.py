@@ -4,7 +4,7 @@
 - **打分**在界面线程上：只改那条笔记的 ``review`` 一行（几毫秒）。拿 git 锁最多等 2 秒——正在推送时改文件会和 rebase 打架，
   等不到就回 ``busy``，页面让用户再点一次。
 - **推送**一轮一个提交（``Review: N notes``）：这一轮打完了就推；没打完就在最后一次打分 2 分钟后推；启动时有上次没推的也推。
-  在 daemon 线程里跑，和随手记推送、整理任务共用个人助理那把锁。还没推的几条记在本机（``capture-review.json``），关掉肥鱼也不丢。
+  在 daemon 线程里跑，和随手记推送、整理任务、定时同步共用一把锁（``personal_vault.VAULT_LOCK``）。还没推的几条记在本机（``capture-review.json``），关掉肥鱼也不丢。
 - 信号：``changed()`` 页面该重画了；``started(手动?)`` / ``finished(ReviewPush, 手动?)`` 是一次推送，运行记录接在上面。
 """
 from __future__ import annotations
@@ -36,11 +36,6 @@ def _session_active() -> bool:
     return session_active(ReviewService.ACTIVE_IDLE_S)
 
 
-def _head(repo_dir) -> str:
-    code, out = pv.run_git(repo_dir, ["rev-parse", "HEAD"])
-    return out.strip()[:12] if code == 0 else ""
-
-
 @dataclass
 class ReviewPush:
     ok: bool = False
@@ -68,12 +63,12 @@ class ReviewService(QObject):
                  active: Callable[[], bool] | None = None, rng=None, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._config = config
-        self._lock = lock or threading.Lock()
+        self._lock = lock or pv.VAULT_LOCK
         self._token = token or pv.github_token
         self._now = now or dt.datetime.now
         self._spawn = spawn or _spawn_thread
         self._sync = sync or pv.sync_path
-        self._head = head or _head
+        self._head = head or pv.head
         self._active = active or _session_active
         self._rng = rng or random.Random()
         self._check_timer = QTimer(self)
