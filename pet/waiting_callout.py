@@ -18,8 +18,12 @@
 - **下一个**：``sync()`` 里看到某个会话从「休息 / 等你回复」变成「工作中」（= 人刚给它发了指令），而别的会话
   还在等，就把等得最久、还没提过的那个交给 ``nudge``（壳：冒一个能点的气泡，那句话备好了就同时念出来）。
   每次等待只提一次；批准一次工具调用不算发指令。
+- **措辞跟着事实走**：等了不到 ``JUST_NOW`` 秒的说「刚刚完成」，不论是哪条路念出来的；更久的，「下一个」说
+  「下一个：某某，之前就完成了」，念一句说「之前就完成了，还在等」。2026-12-25 之前两条路念同一句「某某，等你回复」，
+  回完一个马上听到它，会以为那个是刚完成的。起点不知道的（认领进来时就停着等批准）按「之前」说，不编时长。
 - **预先合成**：一次等待开始时就把它那句话交给 ``prepare``（语音通道合成进缓存、不出声）。现合成一句要一秒多，
-  「下一个」要的是立即出声；备好之后念一句那条路也是即时的。
+  「下一个」要的是立即出声；备好之后念一句那条路也是即时的。跨过 ``JUST_NOW`` 之前 ``PREPARE_LEAD`` 秒，
+  再备「下一个」要念的那句（只在它还可能被念时：合成可能要付费）。
 
 念的是对话名（标题，没有就用项目文件夹名），不是回答内容。对话名会经语音通道发给合成服务，所以两个功能都默认关。
 """
@@ -28,7 +32,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 from PySide6.QtCore import QObject, QTimer
@@ -43,6 +47,10 @@ NAME_MAX = 40
 GRACE = 3.0
 #: 到点了但这会儿不该念（人在 agent 窗口前、勿扰）：隔这么久再看一眼（两次系统调用，几十微秒）
 RECHECK = 2.0
+#: 停下来不到这么久才能说「刚刚」；气泡和语音共用这一条线
+JUST_NOW = 60.0
+#: 跨过那条线之前这么久，把「之前就完成了」那句先备好（合成一句一两秒，通道忙还要再问几回）
+PREPARE_LEAD = 10.0
 #: 语音通道忙、没接预先合成：隔这么久再问
 PREPARE_RETRY = 2.0
 #: 语音通道一直不接（没装合成依赖之类）时，一次等待最多问这么多回就不再问
@@ -88,11 +96,14 @@ def display_name(row: dict) -> str:
     return str(row.get("title") or row.get("project") or "").strip()[:NAME_MAX] or t("session.callout.unnamed")
 
 
-def waited_text(name: str, waited: float) -> str:
-    """「下一个」气泡上的那句话：下一个是谁、等了多久。按对话记录恢复出来的等待可以是几天前的，所以分钟之上还有小时和天。"""
+def waited_text(name: str, waited: float | None, phase: str = "review") -> str:
+    """「下一个」气泡上的那句话：下一个是谁、等了多久。按对话记录恢复出来的等待可以是几天前的，所以分钟之上还有小时和天。
+    ``waited`` 为 None = 不知道从什么时候等起：不报时长，和念的那句一样。"""
+    if waited is None:
+        return _next_sentence(name, phase)
     seconds = max(0.0, float(waited))
-    if seconds < 60:
-        return t("session.next.just_now", name=name)
+    if seconds < JUST_NOW:
+        return t("session.next.just_stopped" if phase == "waiting" else "session.next.just_now", name=name)
     if seconds < 2 * 3600:
         return t("session.next.waited", name=name, n=int(seconds // 60))
     if seconds < 2 * 86400:
@@ -100,15 +111,31 @@ def waited_text(name: str, waited: float) -> str:
     return t("session.next.waited_days", name=name, n=int(seconds // 86400))
 
 
+def _next_sentence(name: str, phase: str) -> str:
+    """「下一个」念的那句：它早就停下来了，一直在等。"""
+    return t("session.next.waiting" if phase == "waiting" else "session.next.review", name=name)
+
+
 @dataclass
 class _Wait:
     phase: str
     since: float
+    known: bool = True          # since 是真的停下来的时刻；False = 只是第一次看见它的时刻，之前等了多久不知道
     said: bool = False          # 念过了（念一句，或者「下一个」出了声）
     quiet: bool = False         # 不用念的：按对话记录恢复出来的（不是刚答完）、用户去看过的。照样是「下一个」的候选
     nudged: bool = False        # 作为「下一个」提过了
-    prepared: str = ""          # 已经交给语音通道备好的那句话
+    prepared: set[str] = field(default_factory=set)     # 已经交给语音通道备好的那几句话
+    asked: str = ""             # 最近一次请语音通道备的那句，和为它问过几回
     prepare_tries: int = 0
+
+    def waited(self, now: float) -> float | None:
+        """等了多少秒；起点不知道 → None。"""
+        return max(0.0, now - self.since) if self.known else None
+
+    def just_now(self, now: float) -> bool:
+        """能不能说「刚刚」。"""
+        waited = self.waited(now)
+        return waited is not None and waited < JUST_NOW
 
 
 def _no() -> bool:
@@ -125,7 +152,7 @@ class WaitingCallout(QObject):
                  speak: Callable[[str], bool], away: Callable[[float], bool],
                  muted: Callable[[], bool] = _no, clock: Callable[[], float] = time.time,
                  prepare: Callable[[str], bool] | None = None,
-                 nudge: Callable[[dict, float, str], bool] | None = None,
+                 nudge: Callable[[dict, float | None, str], bool] | None = None,
                  nudge_enabled: Callable[[], bool] = _no,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -176,13 +203,14 @@ class WaitingCallout(QObject):
             quiet = bool(row.get("quiet"))
             if key not in self._waits:
                 # 安静的等待从清单给的时刻算起（恢复出来的：最后那条记录的时刻），别的从第一次看见算起
-                since = now
+                # 起点不知道的两种：安静的却没给时刻；认领进来时就已经停着等批准的
+                since, known = now, not (key in adopted and key not in self._phases)
                 if quiet:
                     try:
-                        since = float(row.get("since") or now)
-                    except (TypeError, ValueError):
-                        since = now
-                self._waits[key] = _Wait(str(row["phase"]), since, quiet=quiet)
+                        since, known = float(row["since"]), True
+                    except (KeyError, TypeError, ValueError):
+                        since, known = now, False
+                self._waits[key] = _Wait(str(row["phase"]), since, known=known, quiet=quiet)
             elif quiet:
                 self._waits[key].quiet = True       # 等到一半用户去看了一眼
         self._rows, self._phases, self._primed = rows, phases, True
@@ -208,7 +236,7 @@ class WaitingCallout(QObject):
             self._held = True
             self._arm()
             return
-        text = self._sentence(due)
+        text = self._sentence(due, now)
         for key in due:
             self._waits[key].said = True        # 先记下再发声：通道坏了也只试这一次，不每次检查都撞一回
         try:
@@ -228,15 +256,18 @@ class WaitingCallout(QObject):
 
     def _next_delay(self) -> float | None:
         """下一次检查在几秒之后；None = 没有要念、要备的。"""
-        delays = []
+        delays, now = [], self._clock()
         if self._settings()[0]:
-            now = self._clock()
             for wait in self._waits.values():
                 if self._pending(wait):
                     left = wait.since + GRACE - now
                     delays.append(left if left > 0 else (RECHECK if self._held else 0.0))
-        if self._needs_prepare():
-            delays.append(PREPARE_RETRY)
+        if self._preparing():
+            if self._unprepared(now):
+                delays.append(PREPARE_RETRY)
+            # 还算「刚刚」的：过了那条线，「下一个」念的是另一句，提前一点醒来备它
+            delays += [left for wait in self._waits.values() if wait.known and self._next_may_speak(wait)
+                       and (left := wait.since + JUST_NOW - PREPARE_LEAD - now) > 0]
         return min(delays) if delays else None
 
     def _arm(self) -> None:
@@ -249,24 +280,34 @@ class WaitingCallout(QObject):
     def _preparing(self) -> bool:
         return self._prepare is not None and (bool(self._settings()[0]) or bool(self._nudge_enabled()))
 
-    def _unprepared(self) -> list[tuple[tuple[str, str], _Wait, str]]:
-        """还没备好的句子，先备要念的（刚答完的，几秒后就要用），再按等得久的在前（「下一个」先提它）。"""
+    def _next_may_speak(self, wait: _Wait) -> bool:
+        """「下一个」还可能念这次等待：没提过，也没念过。"""
+        return bool(self._nudge_enabled()) and not wait.nudged and not wait.said
+
+    def _sentence_to_prepare(self, key: tuple[str, str], wait: _Wait, now: float) -> str:
+        """这次等待接下来可能要立即念的那句；不会再念就是空串——合成可能要付费，用不上的不备。"""
+        if wait.just_now(now + PREPARE_LEAD):
+            due = self._next_may_speak(wait) or (bool(self._settings()[0]) and self._pending(wait))
+            return self._sentence([key], now) if due else ""
+        return self._next_up(key, wait) if self._next_may_speak(wait) else ""
+
+    def _unprepared(self, now: float) -> list[tuple[_Wait, str]]:
+        """还没备好的句子，先备刚停下来的（几秒后就要用），再按等得久的在前（「下一个」先提它）。"""
         out = []
         for key, wait in self._waits.items():
-            sentence = self._sentence([key])
-            if wait.prepared != sentence and wait.prepare_tries < PREPARE_TRIES:
-                out.append((key, wait, sentence))
-        out.sort(key=lambda item: (not self._pending(item[1]), item[1].since))
+            sentence = self._sentence_to_prepare(key, wait, now)
+            if sentence and sentence not in wait.prepared and (wait.asked != sentence or wait.prepare_tries < PREPARE_TRIES):
+                out.append((wait, sentence))
+        out.sort(key=lambda item: (not (self._pending(item[0]) and item[0].just_now(now)), item[0].since))
         return out
-
-    def _needs_prepare(self) -> bool:
-        return self._preparing() and bool(self._unprepared())
 
     def _prepare_pending(self) -> None:
         """把还没备好的句子交给语音通道（一次只合成一句：通道忙时它不接，下一次检查再问）。"""
         if not self._preparing():
             return
-        for _key, wait, sentence in self._unprepared():
+        for wait, sentence in self._unprepared(self._clock()):
+            if wait.asked != sentence:
+                wait.asked, wait.prepare_tries = sentence, 0
             wait.prepare_tries += 1
             try:
                 accepted = bool(self._prepare(sentence))
@@ -275,7 +316,7 @@ class WaitingCallout(QObject):
                 accepted = False
             if not accepted:
                 break               # 通道在忙：后面的也接不了，下一次检查再从这里问起
-            wait.prepared, wait.prepare_tries = sentence, 0
+            wait.prepared.add(sentence)
 
     def _nudge_next(self, now: float) -> None:
         """人刚给某个对话发了指令：别的对话里等得最久、还没提过的那个，推到他面前。"""
@@ -287,10 +328,10 @@ class WaitingCallout(QObject):
         since, key = waiting[0]
         wait = self._waits[key]
         wait.nudged = True
-        # 已经念过的不再念第二遍：只出气泡
-        sentence = "" if wait.said else self._sentence([key])
+        # 已经念过的不再念第二遍：只出气泡。它自己也是刚停下来的（你回这个时那个恰好完成），就照实说「刚刚完成」
+        sentence = "" if wait.said else self._sentence([key], now) if wait.just_now(now) else self._next_up(key, wait)
         try:
-            spoken = bool(self._nudge(self._rows[key], max(0.0, now - since), sentence))
+            spoken = bool(self._nudge(self._rows[key], wait.waited(now), sentence))
         except Exception:
             log.exception("会话等你：提示下一个出错")
             spoken = False
@@ -298,10 +339,14 @@ class WaitingCallout(QObject):
             wait.said = True
         log.info("会话等你：提示下一个 session=%s 等了 %d 秒%s", key[1][:8], now - since, "，已念" if spoken else "")
 
-    def _sentence(self, due: list[tuple[str, str]]) -> str:
+    def _next_up(self, key: tuple[str, str], wait: _Wait) -> str:
+        return _next_sentence(display_name(self._rows.get(key, {})), wait.phase)
+
+    def _sentence(self, due: list[tuple[str, str]], now: float) -> str:
+        """「等你时念一句」念的那句。几个合成一句时，全都是刚停下来的才说「刚刚」。"""
+        just_now = all(self._waits[key].just_now(now) for key in due)
         if len(due) > 1:
-            return t("session.callout.many", n=len(due))
-        name = display_name(self._rows.get(due[0], {}))
-        if self._waits[due[0]].phase == "waiting":
-            return t("session.callout.waiting", name=name)
-        return t("session.callout.review", name=name)
+            return t("session.callout.many_just_now" if just_now else "session.callout.many", n=len(due))
+        kind = "waiting" if self._waits[due[0]].phase == "waiting" else "review"
+        return t(f"session.callout.{kind}" if just_now else f"session.callout.{kind}_earlier",
+                 name=display_name(self._rows.get(due[0], {})))

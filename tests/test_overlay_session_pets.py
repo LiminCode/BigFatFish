@@ -279,7 +279,7 @@ def test_restored_conversations_are_not_called_out_but_are_next_up_candidates(sh
     assert spoken == []
 
     controller.on_session_update("claude", _update("C", project="c"))          # 用户给 C 发了指令
-    assert nudged == [("B", 9600.0 - 3000.0, "乙，等你回复")], "下一个：等得最久的（按记录的时刻），照样出声"
+    assert nudged == [("B", 9600.0 - 3000.0, "下一个：乙，之前就完成了，等你回复")], "下一个：等得最久的（按记录的时刻），照样出声"
     controller.on_session_update("claude", _update("C", phase="resting", project="c"))
     controller.on_session_update("claude", _update("C", phase="working", project="c"))
     assert [item[0] for item in nudged] == ["B", "A"], "每次等待只提一次，接着轮到下一个"
@@ -301,13 +301,13 @@ def test_a_finished_turn_is_called_out_when_nobody_comes_back(shell, controller)
     assert callout.is_armed()
     now[0] += 30
     callout.check()
-    assert spoken == ["Fix login loop，等你回复"], "标签上的「(WSL)」后缀不念"
+    assert spoken == ["Fix login loop，刚刚完成，等你回复"], "标签上的「(WSL)」后缀不念"
 
     controller.on_session_update("claude_wsl", _update(phase="working", title="Fix login loop", project="api"))
     controller.on_session_update("claude_wsl", _update(phase="waiting", title="Fix login loop", project="api"))
     now[0] += 30
     callout.check()
-    assert spoken[-1] == "Fix login loop，等你批准"
+    assert spoken[-1] == "Fix login loop，刚刚停下，等你批准"
 
     controller.on_session_update("claude_wsl", _update(phase="resting", title="Fix login loop", project="api"))
     assert callout.is_armed()
