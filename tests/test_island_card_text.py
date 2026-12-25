@@ -13,7 +13,8 @@ from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import QApplication
 
 from pet.config import Config
-from pet.dynamic_island import _CAPSULE_HEIGHT, DynamicIsland, wrap_elided
+from pet.dynamic_island import _CAPSULE_HEIGHT, DynamicIsland
+from pet.text_wrap import wrap_lines
 
 app = QApplication.instance() or QApplication([])
 
@@ -34,15 +35,15 @@ def _squash(text: str) -> str:
 # ---------------------------------------------------------------- 折行
 
 def test_short_text_stays_on_one_line():
-    assert wrap_elided("余额 ¥12.34", _font(), 300, 3) == ["余额 ¥12.34"]
-    assert wrap_elided("", _font(), 300, 3) == []
+    assert wrap_lines("余额 ¥12.34", _font(), 300, 3) == ["余额 ¥12.34"]
+    assert wrap_lines("", _font(), 300, 3) == []
 
 
 def test_long_text_wraps_and_every_line_fits():
     font = _font()
     metrics = QFontMetrics(font)
     width = metrics.horizontalAdvance(_LONG_DETAIL) // 2     # 各平台字体宽度不同：按实测宽度取一半
-    lines = wrap_elided(_LONG_DETAIL, font, width, 8)
+    lines = wrap_lines(_LONG_DETAIL, font, width, 8)
 
     assert 1 < len(lines) <= 8
     assert all(metrics.horizontalAdvance(line) <= width for line in lines)
@@ -53,7 +54,7 @@ def test_an_unbroken_run_is_broken_anywhere():
     """QLabel 自带换行只在词边界断：一长串路径 / 英文照样溢出。"""
     font = _font()
     metrics = QFontMetrics(font)
-    lines = wrap_elided("C:/Users/limin/Github/" + "x" * 120, font, 200, 4)
+    lines = wrap_lines("C:/Users/limin/Github/" + "x" * 120, font, 200, 4)
     assert len(lines) > 1
     assert all(metrics.horizontalAdvance(line) <= 200 for line in lines)
 
@@ -61,14 +62,14 @@ def test_an_unbroken_run_is_broken_anywhere():
 def test_overflow_is_elided_on_the_last_line():
     font = _font()
     metrics = QFontMetrics(font)
-    lines = wrap_elided("很长的会话标题 " * 40, font, 200, 2)
+    lines = wrap_lines("很长的会话标题 " * 40, font, 200, 2)
     assert len(lines) == 2
     assert lines[-1].endswith("…") and not lines[0].endswith("…")
     assert all(metrics.horizontalAdvance(line) <= 200 for line in lines)
 
 
 def test_explicit_newlines_are_kept():
-    assert wrap_elided("第一行\n第二行", _font(), 300, 3) == ["第一行", "第二行"]
+    assert wrap_lines("第一行\n第二行", _font(), 300, 3) == ["第一行", "第二行"]
 
 
 # ---------------------------------------------------------------- 卡片

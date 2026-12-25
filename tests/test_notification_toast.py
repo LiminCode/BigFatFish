@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import os
 import time
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QPoint, QRect, Qt
+import shiboken6
+from PySide6.QtCore import QObject, QPoint, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -37,12 +39,10 @@ def _slack(uid: int, channel: str = "C1", title: str = "#general", **over) -> nc
 
 
 # ---------------------------------------------------------------- 配置
-def test_normalize_fills_defaults_and_clamps():
+def test_normalize_adds_the_theme_to_the_toast_settings():
+    """摆放那几项的规则在 ``test_notification_center`` 里测；这里只多一个明暗。"""
     assert nt.normalize(None) == nt.DEFAULTS
-    out = nt.normalize({"corner": "nowhere", "screen": "  ", "seconds": 99999, "max_visible": 0, "theme": "x"})
-    assert out == {**nt.DEFAULTS, "seconds": nt.SECONDS_RANGE[1], "max_visible": nt.MAX_VISIBLE_RANGE[0]}
-    kept = nt.normalize({"corner": "bottom_left", "screen": r"\\.\DISPLAY2", "seconds": "8", "theme": "dark"})
-    assert (kept["corner"], kept["screen"], kept["seconds"], kept["theme"]) == ("bottom_left", r"\\.\DISPLAY2", 8, "dark")
+    assert nt.normalize({"theme": "x"})["theme"] == "system" and nt.normalize({"theme": "dark"})["theme"] == "dark"
 
 
 # ---------------------------------------------------------------- 摆放（纯函数）
@@ -82,16 +82,6 @@ def test_resolve_screen_by_name_cursor_or_primary():
     assert nt.resolve_screen("primary", [a, b, c], primary=a) is a
     assert nt.resolve_screen("cursor", [a, b, c], primary=a, cursor=c) is c
     assert nt.resolve_screen("cursor", [a, b, c], primary=a, cursor=None) is a
-
-
-def test_wrap_lines_elides_the_last_line():
-    from PySide6.QtGui import QFont
-    font = QFont()
-    font.setPixelSize(13)
-    lines = nt.wrap_lines("word " * 200, font, 200, 2)
-    assert len(lines) == 2 and lines[-1].endswith("…")
-    assert nt.wrap_lines("short", font, 200, 2) == ["short"]
-    assert nt.wrap_lines("", font, 200, 2) == []
 
 
 # ---------------------------------------------------------------- 叠放（Qt）
@@ -196,47 +186,52 @@ def test_more_than_max_visible_waits_and_shows_when_one_leaves(stack):
     assert stack.queued_count() == 0
 
 
+def _left(card) -> list[str]:
+    """这张卡是怎么走的（``expired`` / ``activated`` / ``closed`` / ``swiped``）。"""
+    reasons: list[str] = []
+    card.leaving_started.connect(reasons.append)
+    return reasons
+
+
 def test_expiry_dismisses_and_hover_pauses(stack):
-    dismissed = []
-    stack.dismissed.connect(lambda notice, reason: dismissed.append((notice.uid, reason)))
     stack.push(_notice(1))
     card = stack.visible_cards()[0]
+    left = _left(card)
     card.set_hovered(True)
     assert not card.timer_active(), "鼠标停着就不倒计时"
     card.set_hovered(False)
     assert card.timer_active()
     card.expire_now()
     app.processEvents()
-    assert dismissed == [(1, "expired")]
+    assert left == ["expired"]
     assert stack.visible_cards() == []
 
 
 def test_click_activates_and_close_box_only_closes(stack):
-    activated, dismissed = [], []
+    activated = []
     stack.activated.connect(lambda notice: activated.append(notice.uid))
-    stack.dismissed.connect(lambda notice, reason: dismissed.append((notice.uid, reason)))
     stack.push(_notice(1))
     stack.push(_notice(2))
     first, second = stack.visible_cards()
+    first_left, second_left = _left(first), _left(second)
     QTest.mouseClick(first, Qt.MouseButton.LeftButton, pos=first.rect().center())
     app.processEvents()
-    assert activated == [2] and dismissed == [(2, "activated")]
+    assert activated == [2] and first_left == ["activated"]
     QTest.mouseClick(second, Qt.MouseButton.LeftButton, pos=second.close_rect().center())
     app.processEvents()
-    assert activated == [2] and dismissed[-1] == (1, "closed")
+    assert activated == [2] and second_left == ["closed"]
 
 
 def test_swipe_toward_the_edge_dismisses(stack):
-    dismissed = []
-    stack.dismissed.connect(lambda notice, reason: dismissed.append(reason))
     stack.push(_notice(1))
     card = stack.visible_cards()[0]
+    left = _left(card)
     y = card.height() // 2
     QTest.mousePress(card, Qt.MouseButton.LeftButton, pos=QPoint(20, y))
     QTest.mouseMove(card, QPoint(20 + nt.CARD_WIDTH // 2, y))
     QTest.mouseRelease(card, Qt.MouseButton.LeftButton, pos=QPoint(20 + nt.CARD_WIDTH // 2, y))
     app.processEvents()
-    assert dismissed == ["swiped"]
+    assert left == ["swiped"]
 
 
 def test_changing_corner_moves_visible_cards(stack):
@@ -244,6 +239,38 @@ def test_changing_corner_moves_visible_cards(stack):
     stack.apply_settings({"corner": "bottom_left"})
     card = stack.visible_cards()[0]
     assert card.pos() == nt.stack_positions(_area(stack), "bottom_left", nt.CARD_WIDTH, [card.height()])[0]
+
+
+class _Monitor(_Screen):
+    def __init__(self, name, area):
+        super().__init__(name)
+        self._area = area
+
+    def availableGeometry(self):
+        return QRect(self._area)
+
+
+def test_cards_move_to_the_primary_screen_when_theirs_is_unplugged(stack, monkeypatch):
+    main, side = _Monitor("main", QRect(0, 0, 1920, 1040)), _Monitor("side", QRect(1920, 0, 1280, 720))
+    screens = [main, side]
+    monkeypatch.setattr(nt, "QGuiApplication", SimpleNamespace(
+        screens=lambda: list(screens), primaryScreen=lambda: main, screenAt=lambda pos: None))
+    stack.apply_settings({"screen": "side", "max_visible": 1, "seconds": 0})
+    stack.push(_notice(1))
+    stack.push(_notice(2))
+    assert side.availableGeometry().contains(stack.visible_cards()[0].pos())
+    screens.remove(side)
+    app.screenRemoved.emit(app.primaryScreen())
+    assert main.availableGeometry().contains(stack.visible_cards()[0].pos()), "在场的卡片挪到主屏"
+
+
+def test_a_screen_object_qt_already_deleted_is_not_used_again(stack):
+    """屏没了而信号还没到（或没有信号）：记着的那块不能再用，否则之后每一条都弹不出来。"""
+    stack.push(_notice(1))
+    stack._screen = QObject()
+    shiboken6.delete(stack._screen)
+    assert stack.push(_notice(2))
+    assert len(stack.visible_cards()) == 2
 
 
 def test_same_uid_is_not_shown_twice(stack):
@@ -320,15 +347,15 @@ def _click(card, pos):
 
 
 def test_clicking_a_stack_expands_it_instead_of_jumping(stack):
-    activated, dismissed = [], []
+    activated = []
     stack.activated.connect(lambda notice: activated.append(notice.uid))
-    stack.dismissed.connect(lambda notice, reason: dismissed.append(reason))
     for uid in (1, 2, 3, 4, 5):
         stack.push(_slack(uid))
     card = stack.visible_cards()[0]
+    left = _left(card)
     collapsed_h = card.height()
     _click(card, card.row_rect(1).center())
-    assert activated == [] and dismissed == [], "点一摞：展开，不跳、不收"
+    assert activated == [] and left == [], "点一摞：展开，不跳、不收"
     assert card.expanded and card.height() > collapsed_h
     assert card.row_count() == 5, "展开后每条一行"
     assert not card.timer_active(), "展开着就一直留着"
@@ -410,18 +437,6 @@ _LONG_ZH = "阿青: 周六的野餐改到湖边凉亭了，原来的草地积水
 
 def _squash(text: str) -> str:
     return "".join(str(text).split())
-
-
-def test_wrap_full_keeps_every_character_and_breaks_long_tokens():
-    font = nt._font(13)
-    text = "see https://example.invalid/" + "a" * 200 + " then come back"
-    lines = nt.wrap_full(text, font, 200)
-    assert _squash("".join(lines)) == _squash(text), "全文都在，没有省略"
-    assert len(lines) > 3 and not any("…" in line for line in lines)
-    from PySide6.QtGui import QFontMetrics
-    assert all(QFontMetrics(font).horizontalAdvance(line) <= 200 for line in lines), "没有空格的长串也要折开"
-    assert nt.wrap_full("one\ntwo", font, 200) == ["one", "two"], "原文的换行保留"
-    assert nt.wrap_full("", font, 200) == []
 
 
 def test_expanded_stack_shows_every_message_in_full_in_its_own_block(stack):

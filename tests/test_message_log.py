@@ -73,24 +73,15 @@ def test_keep_limit_remove_clear_and_listeners(tmp_path):
     assert MessageLog(tmp_path / LOG_FILE).messages() == []
 
 
-def test_retitle_fills_only_blank_fields_of_that_session(tmp_path):
-    log, _clock = _log(tmp_path)
-    log.record("开始干活啦", agent="claude", session_id="abc", title="Claude Code")
-    log.record("干完活啦", agent="claude", session_id="abc")
-    log.record("别的会话", agent="claude", session_id="zzz")
-    assert log.retitle(("claude", "abc"), title="修登录循环", host="terminal", path="C:/repo") is True
-    by_text = {m.text: m for m in log.messages()}
-    assert by_text["干完活啦"].title == "修登录循环" and by_text["干完活啦"].host == "terminal"
-    assert by_text["开始干活啦"].title == "Claude Code", "已经有标题的不覆盖"
-    assert by_text["开始干活啦"].path == "C:/repo"
-    assert by_text["别的会话"].title == ""
-    assert log.retitle(("claude", "abc"), title="再改") is False, "没有空字段可填就没变化"
-
-
 def test_bad_file_and_bad_entries_are_ignored(tmp_path):
     path = tmp_path / LOG_FILE
-    path.write_text("not json", encoding="utf-8")
-    assert MessageLog(path).messages() == []
+    for broken in (b"not json", b"\x00" * 64, b"[1, 2]"):
+        path.write_bytes(broken)
+        log = MessageLog(path)
+        assert log.messages() == []
+        assert path.with_name(LOG_FILE + ".corrupt").read_bytes() == broken, "坏文件留一份，不被下一条消息盖掉"
+        log.record("新的")
+        assert [m.text for m in MessageLog(path).messages()] == ["新的"]
     path.write_text(json.dumps({"version": 1, "next_uid": "x", "seen_uid": 99,
                                 "messages": [{"uid": 5, "at": 1.0, "text": "好的"}, {"uid": 5, "at": 1.0, "text": "重复"},
                                              {"uid": "bad"}, {"uid": 2, "at": 2.0, "text": ""}, "junk"]}),

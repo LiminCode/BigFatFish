@@ -24,8 +24,8 @@ from PySide6.QtCore import (
     QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal,
 )
 from PySide6.QtGui import (
-    QColor, QFont, QFontMetrics, QGuiApplication, QLinearGradient, QPainter, QPainterPath,
-    QPen, QPixmap, QRegion, QTextLayout, QTextOption,
+    QColor, QGuiApplication, QLinearGradient, QPainter, QPainterPath,
+    QPen, QPixmap, QRegion,
 )
 from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QPushButton, QToolTip, QVBoxLayout, QWidget,
@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 
 from . import catalog, island_glyphs
 from .i18n import t
+from .text_wrap import wrap_lines
 
 logger = logging.getLogger(__name__)
 
@@ -258,39 +259,6 @@ def strip_rect_for(rect: QRect, edge: str, available: QRect) -> QRect:
                                      available.bottom() - length + 1))
         return QRect(x, y, _STRIP_THICKNESS, length)
     return QRect(rect)
-
-
-def wrap_elided(text: str, font: QFont, width: int, max_lines: int) -> list[str]:
-    """把文本按宽度折成至多 ``max_lines`` 行，每一行都不超过 ``width``；
-    还放不下的部分在最后一行用省略号收尾。
-
-    QLabel 自带的换行只在词边界断（一长串英文 / 路径照样溢出），也不会省略，
-    所以逐行排版后把结果交给它原样显示。
-    """
-    width = max(1, int(width))
-    option = QTextOption()
-    option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-    segments: list[str] = []
-    for paragraph in str(text or "").split("\n"):
-        layout = QTextLayout(paragraph, font)
-        layout.setTextOption(option)
-        layout.beginLayout()
-        while True:
-            line = layout.createLine()
-            if not line.isValid():
-                break
-            line.setLineWidth(width)
-            segment = paragraph[line.textStart():line.textStart() + line.textLength()]
-            if segment.strip():
-                segments.append(segment)
-        layout.endLayout()
-        if segments:
-            segments[-1] += " "      # 段落之间：省略时接成一行要留个空
-    max_lines = max(1, int(max_lines))
-    if len(segments) > max_lines:
-        tail = "".join(segments[max_lines - 1:]).strip()
-        segments[max_lines - 1:] = [QFontMetrics(font).elidedText(tail, Qt.TextElideMode.ElideRight, width)]
-    return [segment.strip() for segment in segments]
 
 
 def _clamp_into(rect: QRect, bounds: QRect) -> QRect:
@@ -1162,7 +1130,7 @@ class DynamicIsland(QWidget):
         self._card_detail_label = QLabel(self._card_box)
         self._card_message_label = QLabel(self._card_box)
         # 三行文字都是外来内容（会话标题 / AI 回复）：按纯文本原样显示
-        # （带尖括号不当富文本），折行由 wrap_elided 排好（见 _sync_card_labels）
+        # （带尖括号不当富文本），折行由 wrap_lines 排好（见 _sync_card_labels）
         for label in (self._card_headline_label, self._card_detail_label,
                       self._card_message_label):
             label.setTextFormat(Qt.TextFormat.PlainText)
@@ -1238,7 +1206,7 @@ class DynamicIsland(QWidget):
                 (self._card_detail_label, self._card_detail, _CARD_DETAIL_LINES),
                 (self._card_message_label, self._last_message or t("island.ui.no_recent_messages"), _CARD_MESSAGE_LINES)):
             label.ensurePolished()      # 字号来自样式表：排版前要先落到 font() 上
-            lines = wrap_elided(text, label.font(), text_width, max_lines)
+            lines = wrap_lines(text, label.font(), text_width, max_lines)
             label.setText("\n".join(lines))
             if label is not self._card_message_label:   # 最近消息在聊天窗里看全文，不挂提示
                 label.setToolTip(text if lines and lines[-1].endswith("…") else "")

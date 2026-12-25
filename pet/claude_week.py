@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
 
-from .claude_usage import (_FIELDS, LOCAL_ACCOUNT, WSL_ACCOUNT, _number, account_label, transcript_files,
+from .claude_usage import (_FIELDS, LOCAL_ACCOUNT, WSL_ACCOUNT, TranscriptTail, _number, account_label,
                            wsl_projects_roots)
 
 DAYS = 7
@@ -90,30 +90,26 @@ def is_user_prompt(record: dict) -> bool:
     return not text.lstrip().startswith(_NOT_PROMPTS)
 
 
-class WeekMeter:
+class WeekMeter(TranscriptTail):
     """最近 ``DAYS`` 天（含今天）每天的用量与消息数。不是线程安全的：同一时刻只让一个线程调。"""
 
     def __init__(self, home: Path | None = None, *, roots: Iterable[Path] | None = None,
                  clock: Callable[[], float] = time.time,
                  today: Callable[[float], dt.date] = lambda now: dt.datetime.fromtimestamp(now).date()) -> None:
-        self.roots = [Path(root) for root in roots] if roots is not None else [
-            (home or Path.home()) / ".claude" / "projects"]
+        super().__init__(home, roots)
         self._clock = clock
         self._today = today
         self._replies: dict[tuple, tuple[dt.date, tuple[int, int, int, int]]] = {}
         self._prompts: dict[str, dt.date] = {}
-        self._files: dict[str, tuple[int, bytes]] = {}
-        self.bytes_read = 0
-        self.reachable = False
 
     def refresh(self) -> list[DayUsage]:
         """读入新追加的记录；返回从 6 天前到今天、每天一项（没数据的天全是 0）。"""
         today = self._today(self._clock())
         first = today - dt.timedelta(days=DAYS - 1)
         floor = dt.datetime.combine(first, dt.time()).timestamp()
-        files, self.reachable = transcript_files(self.roots, floor)
-        for path in files:
-            self._read_new(path, first)
+        for line in self._new_lines(floor):
+            if _USAGE_MARK in line or _USER_MARK in line:   # 先粗筛：跳过绝大多数行的 JSON 解析
+                self._count(line, first)
         for key in [key for key, (day, _values) in self._replies.items() if day < first]:
             del self._replies[key]
         for key in [key for key, day in self._prompts.items() if day < first]:
@@ -128,28 +124,6 @@ class WeekMeter:
             if day in counts:
                 counts[day] += 1
         return [DayUsage(day, *sums[day], prompts=counts[day]) for day in days]
-
-    def _read_new(self, path: Path, first: dt.date) -> None:
-        offset, carry = self._files.get(str(path), (0, b""))
-        try:
-            with open(path, "rb") as handle:
-                handle.seek(0, 2)
-                size = handle.tell()
-                if size < offset:                          # 文件变短了（被重写）：从头读
-                    offset, carry = 0, b""
-                if size == offset:
-                    return
-                handle.seek(offset)
-                data = handle.read(size - offset)
-        except OSError:
-            return
-        self.bytes_read += len(data)
-        data = carry + data
-        complete, _newline, rest = data.rpartition(b"\n")   # 最后一行可能只写了一半：留到下次
-        self._files[str(path)] = (offset + len(data) - len(carry), rest)
-        for line in complete.split(b"\n"):
-            if _USAGE_MARK in line or _USER_MARK in line:   # 先粗筛：跳过绝大多数行的 JSON 解析
-                self._count(line, first)
 
     def _count(self, line: bytes, first: dt.date) -> None:
         try:

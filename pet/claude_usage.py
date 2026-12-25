@@ -46,7 +46,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Iterator
 
 _USAGE_MARK = b'"usage"'
 #: usage 里的字段 → 本模块的名字
@@ -156,40 +156,26 @@ def transcript_files(roots: Iterable[Path], since: float) -> tuple[list[Path], b
 
 # ---------------------------------------------------------------- 一只表
 
-class UsageMeter:
-    """今天的用量（增量统计，见模块说明）。不是线程安全的：同一时刻只让一个线程调。
+class TranscriptTail:
+    """几个 ``projects`` 目录下的会话记录，只读新追加的整行；今日与近 7 天两只表共用。
 
-    ``roots``：要统计的 ``projects`` 目录（可以好几个）；不给就是本机 ``home/.claude/projects``。
-    ``reachable``：上一次 ``refresh`` 时至少有一个根能枚举。
+    ``roots``：不给就是本机 ``home/.claude/projects``。``reachable``：上一次枚举时至少有一个根能读。
     """
 
-    def __init__(self, home: Path | None = None, *, roots: Iterable[Path] | None = None,
-                 clock: Callable[[], float] = time.time,
-                 day_start: Callable[[float], float] = local_midnight) -> None:
+    def __init__(self, home: Path | None, roots: Iterable[Path] | None) -> None:
         self.roots = [Path(root) for root in roots] if roots is not None else [
             (home or Path.home()) / ".claude" / "projects"]
-        self._clock = clock
-        self._day_start = day_start
-        self._day: float | None = None
-        self._messages: dict[tuple, tuple[int, int, int, int]] = {}
         self._files: dict[str, tuple[int, bytes]] = {}     # 路径 → (读到哪了, 没写完的那半行)
         self.bytes_read = 0
         self.reachable = False
 
-    def refresh(self) -> UsageTotals:
-        """读入新追加的记录，返回今天到现在的合计。"""
-        day = self._day_start(self._clock())
-        if day != self._day:                               # 过了零点：从头算
-            self._day = day
-            self._messages.clear()
-            self._files.clear()
-        files, self.reachable = transcript_files(self.roots, day)
+    def _new_lines(self, since: float) -> Iterator[bytes]:
+        """``since`` 之后动过的文件里，上次读过之后新写完的行。"""
+        files, self.reachable = transcript_files(self.roots, since)
         for path in files:
-            self._read_new(path, day)
-        sums = [sum(values[index] for values in self._messages.values()) for index in range(4)]
-        return UsageTotals(*sums, messages=len(self._messages))
+            yield from self._new_lines_of(path)
 
-    def _read_new(self, path: Path, day: float) -> None:
+    def _new_lines_of(self, path: Path) -> list[bytes]:
         offset, carry = self._files.get(str(path), (0, b""))
         try:
             with open(path, "rb") as handle:
@@ -198,18 +184,41 @@ class UsageMeter:
                 if size < offset:                          # 文件变短了（被重写）：从头读
                     offset, carry = 0, b""
                 if size == offset:
-                    return
+                    return []
                 handle.seek(offset)
                 data = handle.read(size - offset)
         except OSError:
-            return
+            return []
         self.bytes_read += len(data)
-        data = carry + data
-        complete, _newline, rest = data.rpartition(b"\n")   # 最后一行可能只写了一半：留到下次
-        self._files[str(path)] = (offset + len(data) - len(carry), rest)
-        for line in complete.split(b"\n"):
+        complete, _newline, rest = (carry + data).rpartition(b"\n")   # 最后一行可能只写了一半：留到下次
+        self._files[str(path)] = (offset + len(data), rest)
+        return complete.split(b"\n")
+
+
+class UsageMeter(TranscriptTail):
+    """今天的用量（增量统计，见模块说明）。不是线程安全的：同一时刻只让一个线程调。"""
+
+    def __init__(self, home: Path | None = None, *, roots: Iterable[Path] | None = None,
+                 clock: Callable[[], float] = time.time,
+                 day_start: Callable[[float], float] = local_midnight) -> None:
+        super().__init__(home, roots)
+        self._clock = clock
+        self._day_start = day_start
+        self._day: float | None = None
+        self._messages: dict[tuple, tuple[int, int, int, int]] = {}
+
+    def refresh(self) -> UsageTotals:
+        """读入新追加的记录，返回今天到现在的合计。"""
+        day = self._day_start(self._clock())
+        if day != self._day:                               # 过了零点：从头算
+            self._day = day
+            self._messages.clear()
+            self._files.clear()
+        for line in self._new_lines(day):
             if _USAGE_MARK in line:                        # 先粗筛：绝大多数行不带 usage
                 self._count(line, day)
+        sums = [sum(values[index] for values in self._messages.values()) for index in range(4)]
+        return UsageTotals(*sums, messages=len(self._messages))
 
     def _count(self, line: bytes, day: float) -> None:
         try:

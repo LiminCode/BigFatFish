@@ -2,12 +2,10 @@
 """通知中心的轮询与状态（Qt 侧；读、合并、跳转本身见 ``notification_center.py``）。
 
 隔 ``poll_seconds`` 秒在 daemon 线程里读一次通知中心，结果经信号排队回到本对象所在的 GUI
-线程，在那里合并、算「哪些是新的」，再发 ``changed`` / ``unread_changed``。跳转也在工作线程里
+线程，在那里合并、算「哪些是刚到的」，发 ``arrived``（给自家弹窗用）。跳转也在工作线程里
 跑（有深链接就直接打开；没有才打开通知中心、UIA 找、激活，最多等两秒），结果走 ``activation_done``。
 
-「新的」= 出现之后用户还没打开过通知卡片；打开卡片（``mark_all_seen``）就全部算看过。
-「刚到的」（``arrived``，给自家弹窗用）= 这一轮新出现的；开始读之后的第一轮是积压，只进岛、不弹。
-用户在卡片里「移除」的记在 ``_hidden`` 里，之后再读到也不出现。折叠状态只记在内存里。
+「刚到的」= 这一轮新出现的；开始读之后读成的第一轮是积压，不弹。读取出错的那一轮作废：名单不动，也不算第一轮。
 """
 
 from __future__ import annotations
@@ -29,35 +27,25 @@ def _spawn_thread(target: Callable[[], None]) -> None:
 
 
 class NotificationService(QObject):
-    """``changed(list[Notice])``（新到旧）/ ``unread_changed(int)`` / ``activation_done(Notice, str)`` /
-    ``arrived(list[Notice])``（这一轮刚到的，旧到新）。"""
+    """``arrived(list[Notice])``（这一轮刚到的，旧到新）/ ``activation_done(Notice, str)``。"""
 
-    changed = Signal(object)
     arrived = Signal(object)
-    unread_changed = Signal(int)
     activation_done = Signal(object, str)
     _done = Signal(int, object, object)          # worker → GUI：(轮次, notices, logos)
     _activated = Signal(object, str)             # worker → GUI
 
-    STARTUP_DELAY_MS = 6_000
-
     def __init__(self, config, *, read: Callable | None = None, activate: Callable | None = None,
-                 remove: Callable | None = None, spawn: Callable | None = None,
-                 parent: QObject | None = None) -> None:
+                 spawn: Callable | None = None, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._config = config
         self._read = read or nc.read_toasts
         self._activate = activate or nc.activate
-        self._remove = remove or nc.remove_from_center
         self._spawn = spawn or _spawn_thread
         self._generation = 0
         self._busy = False
         self._notices: list[nc.Notice] = []
-        self._unread: set[int] = set()
-        self._hidden: set[int] = set()
-        self._logos: dict[str, bytes] = {}
+        self._logos: dict[str, bytes] = {}        # 空字节 = 问过了、这个应用没有图标
         self._baselined = False                   # 第一轮读完之前，读到的都算积压（不发 arrived）
-        self.ui_open = True                       # 卡片里的折叠框开着（只记在内存里）
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.poll)
         self._done.connect(self._on_done)
@@ -86,10 +74,6 @@ class NotificationService(QObject):
     def logos(self) -> dict[str, bytes]:
         return dict(self._logos)
 
-    @property
-    def unread_count(self) -> int:
-        return len(self._unread)
-
     def notice(self, uid) -> nc.Notice | None:
         for item in self._notices:
             if item.uid == uid:
@@ -98,25 +82,20 @@ class NotificationService(QObject):
 
     # ---------------------------------------------------------------- 起停
     def start(self) -> None:
-        """按配置开始轮询；第一次延后几秒，不和启动抢时间。"""
-        self.apply_settings(first_poll_delay_ms=self.STARTUP_DELAY_MS)
+        """按配置开始轮询；第一次等满一个间隔再读，不和启动抢时间。"""
+        self.apply_settings(read_now=False)
 
-    def apply_settings(self, *, first_poll_delay_ms: int = 0) -> None:
-        """配置变了（开关 / 间隔 / 应用名）：重排定时器；关掉时停表、清空、通知岛。"""
+    def apply_settings(self, *, read_now: bool = True) -> None:
+        """配置变了（开关 / 间隔 / 应用名）：重排定时器；关掉时停表、清空名单。"""
         settings = self.settings()
         if not settings["enabled"] or not nc.available():
             self.stop()
-            if self._notices or self._unread:
-                self._notices, self._unread = [], set()
-                self.changed.emit([])
-                self.unread_changed.emit(0)
+            self._notices = []
             return
         interval = int(settings["poll_seconds"]) * 1000
         if not self._timer.isActive() or self._timer.interval() != interval:
             self._timer.start(interval)
-            if first_poll_delay_ms > 0:
-                QTimer.singleShot(first_poll_delay_ms, self.poll)
-            else:
+            if read_now:
                 self.poll()
 
     def stop(self) -> None:
@@ -162,31 +141,15 @@ class NotificationService(QObject):
         if generation != self._generation:
             return  # 已停止 / 配置重排后的旧结果
         self._busy = False
-        if logos:
-            self._logos.update({k: v for k, v in dict(logos).items() if v})
+        self._logos.update(logos)
         if notices is None:
             return
-        merged, new_uids = nc.merge(self._notices, notices, keep=self.settings()["keep"], hidden=self._hidden)
-        if merged == self._notices and not new_uids:
-            self._baselined = True
-            return
-        self._notices = merged
-        if new_uids:
-            self._unread.update(new_uids)
-        self.changed.emit(self.notices)
-        if new_uids:
-            self.unread_changed.emit(self.unread_count)
+        self._notices, new_uids = nc.merge(self._notices, notices, keep=self.settings()["keep"])
         backlog, self._baselined = not self._baselined, True
-        fresh = sorted((n for n in merged if n.uid in set(new_uids)), key=lambda n: (n.created, n.uid))
-        if fresh and not backlog:
-            self.arrived.emit(fresh)
+        if new_uids and not backlog:
+            self.arrived.emit([n for n in reversed(self._notices) if n.uid in set(new_uids)])
 
     # ---------------------------------------------------------------- 用户动作
-    def mark_all_seen(self) -> None:
-        if self._unread:
-            self._unread.clear()
-            self.unread_changed.emit(0)
-
     def activate(self, target) -> bool:
         """跳到这条对应的消息（工作线程里跑；结果走 ``activation_done``）。
 
@@ -199,8 +162,6 @@ class NotificationService(QObject):
             log.info("通知跳转：名单里已经没有这条（uid=%s），不跳", target)
             return False
         activate = self._activate
-        self._unread.discard(notice.uid)
-        self.unread_changed.emit(self.unread_count)
 
         def run() -> None:
             try:
@@ -215,22 +176,3 @@ class NotificationService(QObject):
 
         self._spawn(run)
         return True
-
-    def dismiss(self, uid) -> bool:
-        """从卡片里移除（也从 Windows 通知中心里拿掉）。"""
-        notice = self.notice(uid)
-        if notice is None:
-            return False
-        self._hidden.add(notice.uid)
-        self._notices = [n for n in self._notices if n.uid != notice.uid]
-        self._unread.discard(notice.uid)
-        if notice.in_center:
-            remove = self._remove
-            self._spawn(lambda: remove(notice.uid))
-        self.changed.emit(self.notices)
-        self.unread_changed.emit(self.unread_count)
-        return True
-
-    def clear(self) -> None:
-        for notice in list(self._notices):
-            self.dismiss(notice.uid)

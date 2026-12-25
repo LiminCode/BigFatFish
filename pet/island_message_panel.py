@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QMenu, QPushButton, Q
 
 from .host_icons import FALLBACK_GLYPHS, host_icon
 from .i18n import current_language, t
+from .text_wrap import wrap_lines
 
 ROW_HEIGHT = 58          # 56 的卡片 + 2 的缝
 _ROW_GAP = 2
@@ -65,28 +66,6 @@ def tile_colors(primary: str) -> tuple[str, str]:
     if QColor(primary).lightness() >= 128:
         return "rgba(255, 255, 255, 18)", "rgba(255, 255, 255, 34)"
     return "rgba(0, 0, 0, 14)", "rgba(0, 0, 0, 26)"
-
-
-def body_lines(text: str, font, width: int, max_lines: int = _BODY_LINES) -> list[str]:
-    """正文按宽度折成最多 ``max_lines`` 行（按字折，CJK 没空格也行）；放不下的末尾省略。"""
-    metrics = QFontMetrics(font)
-    text = " ".join(str(text or "").split())
-    lines: list[str] = []
-    while text and len(lines) < max_lines:
-        if len(lines) == max_lines - 1 or metrics.horizontalAdvance(text) <= width:
-            lines.append(metrics.elidedText(text, Qt.TextElideMode.ElideRight, width))
-            break
-        cut = len(text)
-        while cut > 1 and metrics.horizontalAdvance(text[:cut]) > width:
-            cut -= max(1, cut // 8)
-        while cut < len(text) and metrics.horizontalAdvance(text[:cut + 1]) <= width:
-            cut += 1
-        space = text.rfind(" ", max(1, cut - 16), cut)
-        if space > 0:
-            cut = space
-        lines.append(text[:cut].rstrip())
-        text = text[cut:].lstrip()
-    return lines
 
 
 def row_body(row: dict) -> str:
@@ -156,7 +135,7 @@ class _MessageRow(QFrame):
             title, Qt.TextElideMode.ElideRight, max(20, inner - ago_width - 8)))
         self.title.setStyleSheet(f"color: {primary};")
         body = row_body(row)
-        self.body.setText("\n".join(body_lines(body, self.body.font(), inner)))
+        self.body.setText("\n".join(wrap_lines(body, self.body.font(), inner, _BODY_LINES)))
         where, path = str(row.get("where") or ""), str(row.get("path") or "")
         origin = " · ".join(part for part in (where, path) if part)
         self.setToolTip("\n".join(part for part in (title, origin, body) if part))

@@ -26,7 +26,7 @@
   回来，屏幕上就缺一块。每次重排、以及在场期间每隔 ``_TOPMOST_EVERY_MS`` 一次看门狗，把在场的卡按老→新重新
   插回 topmost 带最上（``platform_win._set_windows_topmost``，灵动岛同一招）；有真全屏应用时不插。
 
-纯函数 ``stack_positions`` / ``resolve_screen`` / ``normalize`` / ``wrap_full`` / ``message_blocks`` 不碰窗口，测试直接用。
+纯函数 ``stack_positions`` / ``resolve_screen`` / ``normalize`` / ``message_blocks`` 不碰窗口，测试直接用。
 """
 
 from __future__ import annotations
@@ -35,12 +35,12 @@ import datetime as dt
 import logging
 import sys
 
+import shiboken6
 from PySide6.QtCore import (
     Property, QEasingCurve, QObject, QPoint, QPointF, QPropertyAnimation, QRect, QRectF, Qt, QTimer, Signal,
 )
 from PySide6.QtGui import (
-    QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QPainter, QPen, QPixmap, QTextLayout, QTextOption,
-    QTransform,
+    QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QPainter, QPen, QPixmap, QTransform,
 )
 from PySide6.QtWidgets import QWidget
 
@@ -48,6 +48,7 @@ from . import notification_center as nc
 from .i18n import t
 from .settings_theme_qss import METRO_TOKENS
 from .settings_widgets import _system_dark, tilt_transform
+from .text_wrap import wrap_lines
 
 SCREEN_PRIMARY = nc.TOAST_SCREEN_PRIMARY
 SCREEN_CURSOR = nc.TOAST_SCREEN_CURSOR
@@ -165,50 +166,9 @@ def screen_choices(current: str) -> tuple[tuple[str, str], ...]:
     return tuple(out.items())
 
 
-def wrap_lines(text: str, font: QFont, width: int, max_lines: int) -> list[str]:
-    """把一段字按 ``width`` 折行，最多 ``max_lines`` 行，超出的在最后一行末尾省略。"""
-    text = " ".join(str(text or "").split())
-    if not text or max_lines <= 0:
-        return []
-    layout = QTextLayout(text, font)
-    layout.beginLayout()
-    starts: list[int] = []
-    end = 0
-    while len(starts) < max_lines:
-        line = layout.createLine()
-        if not line.isValid():
-            break
-        line.setLineWidth(width)
-        starts.append(line.textStart())
-        end = line.textStart() + line.textLength()
-    layout.endLayout()
-    lines = [text[a:b].strip() for a, b in zip(starts, starts[1:] + [end])]
-    if end < len(text):
-        lines[-1] = QFontMetrics(font).elidedText(text[starts[-1]:], Qt.TextElideMode.ElideRight, width)
-    return lines
-
-
-def wrap_full(text: str, font: QFont, width: int, first_width: int | None = None) -> list[str]:
-    """把一段字按 ``width`` 折行，**全文**都留着（不限行数、不省略）。原文的换行保留成分段，段内空白压成
-    一个空格；没有空格的长串（网址）在任意字符处折开。``first_width``：第一行另给的宽度（右边要让出时间）。"""
-    option = QTextOption()
-    option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-    lines: list[str] = []
-    for paragraph in str(text or "").splitlines():
-        paragraph = " ".join(paragraph.split())
-        if not paragraph:
-            continue
-        layout = QTextLayout(paragraph, font)
-        layout.setTextOption(option)
-        layout.beginLayout()
-        while True:
-            line = layout.createLine()
-            if not line.isValid():
-                break
-            line.setLineWidth(first_width if first_width is not None and not lines else width)
-            lines.append(paragraph[line.textStart():line.textStart() + line.textLength()].strip())
-        layout.endLayout()
-    return lines
+def _short_body(notice) -> list[str]:
+    """单条卡片的正文：接成一段，折成最多 ``_BODY_LINES`` 行，放不下的省略。"""
+    return wrap_lines(" ".join(str(getattr(notice, "body", "") or "").split()), _font(13), _TEXT_WIDTH, _BODY_LINES)
 
 
 class MessageBlock:
@@ -246,10 +206,10 @@ def message_blocks(notices) -> list[MessageBlock]:
         created = getattr(notice, "created", 0)
         when = dt.datetime.fromtimestamp(created).strftime("%H:%M") if created else ""
         if sender:
-            lines = wrap_full(message, plain, _MSG_TEXT_W)
+            lines = wrap_lines(message, plain, _MSG_TEXT_W)
             text_h = _MSG_HEAD_H + len(lines) * _ROW_H
         else:
-            lines = wrap_full(message, plain, _MSG_TEXT_W,
+            lines = wrap_lines(message, plain, _MSG_TEXT_W,
                               first_width=_MSG_TEXT_W - small.horizontalAdvance(when) - 8)
             text_h = max(_MSG_HEAD_H, len(lines) * _ROW_H)
         height = _MSG_PAD_Y + text_h + _MSG_PAD_Y
@@ -275,8 +235,7 @@ def card_height(notices, expanded: bool = False, max_height: int | None = None) 
     if len(notices) > 1 and expanded:
         return _expanded_height(message_blocks(notices), max_height)
     if len(notices) <= 1:
-        body = len(wrap_lines(getattr(notices[0], "body", "") if notices else "", _font(13), _TEXT_WIDTH,
-                              _BODY_LINES))
+        body = len(_short_body(notices[0])) if notices else 0
         return max(_PAD + _TILE + _PAD, _PAD + 16 + 4 + 22 + body * _ROW_H + _PAD)
     rows = min(_GROUP_ROWS, len(notices)) + (1 if len(notices) > _GROUP_ROWS else 0)
     return _PAD + 16 + 4 + 22 + rows * _ROW_H + _PAD + _layers(len(notices)) * _LAYER
@@ -682,7 +641,7 @@ class ToastCard(QWidget):
         else:
             p.setFont(_font(13))
             p.setPen(QColor(tok["text"]))
-            for index, line in enumerate(wrap_lines(self.notice.body, _font(13), _TEXT_WIDTH, _BODY_LINES)):
+            for index, line in enumerate(_short_body(self.notice)):
                 p.drawText(QRectF(_TEXT_LEFT, _PAD + 42 + index * _ROW_H, _TEXT_WIDTH, _ROW_H),
                            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, line)
         p.end()
@@ -844,12 +803,10 @@ class ToastCard(QWidget):
 class ToastStack(QObject):
     """管一摞卡片：摆位、排队、补位、换角换屏。
 
-    ``activated(notice)`` 用户点了某条（调用方负责跳回原应用）；``dismissed(notice, reason)``
-    一张走了（一组的话是最新那条）：``activated`` / ``closed`` / ``swiped`` / ``expired`` / ``cleared``。
+    ``activated(notice)``：用户点了某条（调用方负责跳回原应用）。
     """
 
     activated = Signal(object)
-    dismissed = Signal(object, str)
 
     def __init__(self, *, animate: bool = True, parent: QObject | None = None, topmost=None) -> None:
         super().__init__(parent)
@@ -858,6 +815,9 @@ class ToastStack(QObject):
         self._watch = QTimer(self)
         self._watch.setInterval(_TOPMOST_EVERY_MS)
         self._watch.timeout.connect(self._assert_topmost)
+        app = QGuiApplication.instance()
+        if app is not None:
+            app.screenRemoved.connect(self._on_screen_removed)
         self._settings = normalize(None)
         self._entries: list[_Entry] = []            # 在场的 + 排队的，最新的在前
         self._seen: set = set()
@@ -877,8 +837,14 @@ class ToastStack(QObject):
                 entry.card.set_corner(self._settings["corner"])
         self._reflow()
 
+    def _on_screen_removed(self, _screen) -> None:
+        """拔屏 / 屏幕断电：卡片所在的那块没了，按设置重新挑一块（拔掉的退回主屏），在场的挪过去。"""
+        if self._screen is not None and self._screen not in QGuiApplication.screens():
+            self._screen = None
+            self._reflow()
+
     def target_screen(self):
-        if self._screen is None:
+        if self._screen is None or not shiboken6.isValid(self._screen):      # 记着的那块可能已经被 Qt 删了
             choice = self._settings["screen"]
             cursor = QGuiApplication.screenAt(QCursor.pos()) if choice == SCREEN_CURSOR else None
             self._screen = resolve_screen(choice, QGuiApplication.screens(),
@@ -937,7 +903,7 @@ class ToastStack(QObject):
         card = ToastCard(entry.notices, logo=entry.logo, corner=s["corner"], theme=s["theme"],
                          seconds=s["seconds"], animate=self._animate, max_height=self._height_limit())
         card.clicked.connect(lambda notice, c=card: self._on_clicked(c, notice))
-        card.leaving_started.connect(lambda reason, c=card: self._on_leaving(c, reason))
+        card.leaving_started.connect(lambda _reason, c=card: self._on_leaving(c))
         card.resized.connect(self._reflow)
         card.finished.connect(card.deleteLater)
         return card
@@ -994,9 +960,8 @@ class ToastStack(QObject):
             return
         card.dismiss("activated")
 
-    def _on_leaving(self, card: ToastCard, reason: str) -> None:
+    def _on_leaving(self, card: ToastCard) -> None:
         self._entries = [e for e in self._entries if e.card is not card]
-        self.dismissed.emit(card.notice, reason)
         if not self._clearing:
             self._reflow()
 
