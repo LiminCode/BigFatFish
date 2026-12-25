@@ -96,7 +96,7 @@ THROWN 时后台预热全部 idle 首帧并打飞行期 `_ffr_landing_pinned`，
 同一飞行窗口内重复进入只提交一次（`warm_landing_submitted`）；③ 飞行边沿
 （`_sync_flight_edge`）——istate 进出 THROWN 的那一 tick 各回调一次可选的
 `on_flight_changed(sprite, flying)`（默认 None = 现状），消费方据此在飞行期
-禁气泡：行为层只报边沿，气泡语义归壳（`overlay_shell._bubble_blocked`）。
+禁气泡：行为层只报边沿，气泡语义归壳（`overlay_bubbles._bubble_blocked`）。
 """
 
 from __future__ import annotations
