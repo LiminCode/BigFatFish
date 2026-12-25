@@ -402,7 +402,7 @@ def test_idle_finished_evidence_completes_tail_without_last_frame():
     runner.run_to_idle_expiry(st, clip.duration(), clip, lib)
     assert feed.delivered(clip) < clip.frames - 1     # 前提：末帧已丢，帧号证据失效
     t_open = runner.t
-    assert st.idle_tail_grace is not None             # 窗口已开（到点不换绑）
+    assert st.tail_grace is not None             # 窗口已开（到点不换绑）
 
     runner.run_until(lambda: clip.start_count >= 2, limit=400)
     assert runner.t - t_open <= 2 * INTERVAL_24 + 3 * TICK_S   # 不等满 0.5s 宽限
@@ -433,12 +433,12 @@ def test_idle_last_frame_never_rebinds_before_finished_registers():
     runner.run_until(lambda: runner.t - t_final >= 2 * INTERVAL_24 + 2 * TICK_S,
                      limit=200)
     assert clip.start_count == 1, "末帧到了就抢先换绑（finished 还没登记）"
-    assert st.idle_clip_finished is False
+    assert st.clip_finished is False
     assert clip.hard_stops == 0 and c.state_of(sprite) == STATE_IDLE
 
     # finished 登记后：下一个 tick 才切（显示机会 + 真圈末）
     clip.reach_loop_end()
-    assert st.idle_clip_finished is True
+    assert st.clip_finished is True
     before = runner.ticks
     runner.run_until(lambda: clip.start_count >= 2, limit=50)
     assert runner.ticks - before <= 2
@@ -457,7 +457,7 @@ def test_idle_last_frame_without_finished_exits_on_bounded_grace():
 
     runner.run_to_idle_expiry(st, clip.duration(), clip, lib)
     t_open = runner.t                                 # 窗口开：宽限从这里起算
-    assert st.idle_tail_grace is not None
+    assert st.tail_grace is not None
     runner.run_until(lambda: feed.delivered(clip) >= clip.frames - 1)
     assert clip.start_count == 1                      # 末帧到了仍不换绑
     assert c.state_of(sprite) == STATE_IDLE
@@ -591,7 +591,7 @@ def test_acts_tail_still_gated_with_idle_tail_in_place():
     st = c._states[sprite]
     assert c.state_of(sprite) == STATE_ACTS
     # 换绑即作废 IDLE 末帧证据（代次守卫）：新一圈 ACTS 不受旧 clip 观测影响
-    assert st.idle_tail_grace is None and st.idle_clip_finished is False
+    assert st.tail_grace is None and st.clip_finished is False
 
     runner.run_until(lambda: st.elapsed >= st.duration or st.state != STATE_ACTS)
     assert c.state_of(sprite) == STATE_ACTS           # 到点仍不换绑
@@ -613,16 +613,16 @@ def test_idle_tail_interrupted_by_click_never_rolls_late():
     lib, sprite, c, clip, feed, runner = _idle_scene(frames=241)
     st = c._states[sprite]
     runner.run_to_idle_expiry(st, clip.duration(), clip, lib)
-    assert st.idle_tail_grace is not None             # 等待窗口已开
+    assert st.tail_grace is not None             # 等待窗口已开
 
     assert c.on_sprite_clicked(sprite) is True
     assert c.state_of(sprite) == STATE_CLICK          # 即时打断
-    assert st.idle_tail_grace is None                 # 窗口随换绑作废
-    assert st.idle_clip_finished is False
+    assert st.tail_grace is None                 # 窗口随换绑作废
+    assert st.clip_finished is False
     assert lib.clip("click1").start_count == 1
 
     clip.reach_loop_end()                             # 旧 clip 的圈末信号（已断开）
-    assert st.idle_clip_finished is False             # 旧 finished 绝不落进新绑定
+    assert st.clip_finished is False             # 旧 finished 绝不落进新绑定
     assert c.state_of(sprite) == STATE_CLICK          # 也不提前收口
 
     runner.run_until(lambda: c.state_of(sprite) != STATE_CLICK, limit=400)
@@ -638,14 +638,14 @@ def test_idle_tail_interrupted_by_drag_never_rolls():
     lib, sprite, c, clip, feed, runner = _idle_scene(frames=241)
     st = c._states[sprite]
     runner.run_to_idle_expiry(st, clip.duration(), clip, lib)
-    assert st.idle_tail_grace is not None
+    assert st.tail_grace is not None
 
     sprite.on_press(QPointF(10, 10))                  # overlay 接线点：按下
     sprite.begin_drag()                               # 过阈值升级（真拖拽序列）
     c.on_drag_started(sprite)
     assert c.state_of(sprite) == STATE_DRAG           # 即时打断
-    assert st.idle_tail_grace is None
-    assert st.idle_clip_finished is False
+    assert st.tail_grace is None
+    assert st.clip_finished is False
 
     for _ in range(40):                               # 越过原宽限窗口
         runner.step()
@@ -739,12 +739,12 @@ def test_real_webmclip_idle_loop_end_parks_and_rearms_without_new_process(
         assert len(spawns) == 1, "末帧到了就抢先换绑（finished 还没登记）"
         assert clip._retired == []
         assert clip._reader_parked is True, "reader 不应已被换绑唤醒"
-        assert st.idle_clip_finished is False
+        assert st.clip_finished is False
         assert sprite._clip_name == "idle1"
 
         # 结束标记被消费 → finished 登记（此刻 park 的两道判据都已就位）
         assert _consume_until(clip, lambda: len(finished) == 1), f"srcs={srcs}"
-        assert st.idle_clip_finished is True
+        assert st.clip_finished is True
         assert clip._natural_end_pending is True and clip._reader_parked is True
         assert clip._running is False                 # 圈末标记路径已停表
 

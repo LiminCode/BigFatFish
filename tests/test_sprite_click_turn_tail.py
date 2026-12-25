@@ -2,8 +2,8 @@
 """CLICK / TURN 圈末收口：墙钟到点 ≠ 本圈播完（IDLE/ACTS/MOVE 之外的第四、五处同源缺口）。
 
 sprite 世界给 ACTS/IDLE/MOVE 各自补了圈末闸门
-（``sprite_behavior.py`` 的 ``_acts_tail_done`` / ``_idle_tail_done`` /
-``_move_tail_done``），但 STATE_CLICK 与 STATE_TURN 仍是纯墙钟到点即切：
+（``sprite_behavior.py`` 的 ``_tail_done`` / ``_tail_done`` /
+``_tail_done``），但 STATE_CLICK 与 STATE_TURN 仍是纯墙钟到点即切：
 
 1. 墙钟比实际交付早 80-164ms / 2-4 帧（模块自述 ``sprite_behavior.py:131-148``
    的实机口径）⇒ 点击反应、转向动画的收尾 2-4 帧被截（"没播完就弹回待机 /
