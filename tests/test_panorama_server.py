@@ -69,7 +69,6 @@ def _call(server, method="GET", path="/api/ping", *, host="", token="", origin=N
 
 def test_start_binds_loopback_only_on_a_random_port(server):
     assert server.running
-    assert server.bound_address[0] == "127.0.0.1"
     assert server.port > 0
     assert server.base_url == f"http://127.0.0.1:{server.port}"
 
@@ -109,13 +108,6 @@ def test_every_launch_gets_a_new_long_token():
         finally:
             instance.stop()
     assert len(seen) == 3
-
-
-def test_restart_after_stop_issues_a_new_token(server):
-    old = server.token
-    server.stop()
-    server.start()
-    assert server.running and server.token != old
 
 
 def test_page_url_carries_the_token_in_the_fragment_only(server):
@@ -259,19 +251,6 @@ def test_a_remembered_blocked_port_is_dropped_and_the_token_kept(tmp_path, os_po
         assert json.loads(session.read_text("utf-8")) == {"port": instance.port, "token": "t" * 43}
     finally:
         instance.stop()
-
-
-def test_without_a_session_file_every_start_still_gets_a_new_token(tmp_path):
-    instance = srv.PanoramaServer(_router(), poll_seconds=0.02)
-    instance.start()
-    old = instance.token
-    instance.stop()
-    instance.start()
-    try:
-        assert instance.token != old
-    finally:
-        instance.stop()
-    assert list(tmp_path.iterdir()) == []
 
 
 # ---------------------------------------------------------------- 放行

@@ -84,7 +84,7 @@ class _Desk:
         config = SimpleNamespace(data=samples.all_on_config(), path=tmp_path / "config.json", dir=tmp_path)
         self.service = PanoramaService(
             config, health=lambda: ("ok", ""), secret_get=lambda ref: "", windows=_facts, wsl=samples.wsl_home,
-            write=lambda facts, out_dir: out_dir / render.PAGE_NAME, open_page=self.tabs.append, open_app=open_app,
+            write=lambda graph, out_dir: out_dir / render.PAGE_NAME, open_page=self.tabs.append, open_app=open_app,
             find_windows=lambda title: list(self.windows.get(title, [])), focus_window=focus, clock=lambda: self.now,
             spawn=spawn or (lambda run: run()), server=server or _Server(), icon_keeper=lambda *a: _Keeper(),
             reports=reports or {"board": _board()})
@@ -311,6 +311,6 @@ def test_replacing_only_the_browser_never_touches_real_windows(tmp_path, monkeyp
     monkeypatch.setattr(app_window, "find_windows", lambda title: pytest.fail("不该去找真的窗口"))
     config = SimpleNamespace(data=samples.all_on_config(), path=tmp_path / "config.json", dir=tmp_path)
     opened = []
-    service = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda facts, out_dir: out_dir / "p.html",
+    service = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda graph, out_dir: out_dir / "p.html",
                               open_page=opened.append, spawn=lambda run: None, server=_Server(), reports={"board": _board()})
     assert service.open_report("board") is True and opened == [BOARD_URL]

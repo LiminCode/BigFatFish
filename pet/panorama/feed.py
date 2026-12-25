@@ -43,7 +43,7 @@ class Feed:
     def publish(self, build: Callable[[int], bytes]) -> int:
         """发布新的一份。``build(编号)`` 返回要发布的字节串——编号要写进数据里，所以先定编号再构造。
 
-        构造在锁外面做（它要序列化整张图）。同一时刻只有一个发布者（采集服务有「忙」标志），所以编号不会撞。
+        构造在锁外面做（它要序列化整张图）。同一个发布台同一时刻只能有一个发布者，由调用方排队（``service`` 里那几把锁），编号才不会撞。
         """
         revision = self._revision + 1
         payload = build(revision)

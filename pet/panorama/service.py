@@ -16,6 +16,9 @@
 两段都在一条 daemon 线程里；结果经信号排队回 GUI 线程（``ConfigBackupSync`` 同一个模式）。
 配置在 GUI 线程上拷贝一份再交给线程，线程不碰活的 ``Config``。本机服务有自己的线程，只从发布台
 （``feed.Feed``）取数据、等数据；每次发布是整份替换，不原地改。
+
+**晚到的旧事实不盖新的。** 一轮采集、只重探一侧、设置改动后的重画会撞在一起，而探一次要几秒：发布在一把锁里排队，
+体检结论和功能设置永远用界面线程上最近一次读到的，重探只换自己那一侧；一轮途中要的重探记下来，这一轮结束再做。
 """
 from __future__ import annotations
 
@@ -37,7 +40,6 @@ from .feed import Feed
 from .settings_api import Busy
 
 log = logging.getLogger(__name__)
-OUT_SUBDIR = "panorama"
 #: 图标照看者表里全景图自己那一页的键（报告名都不是空串）
 MAIN_PAGE = ""
 #: 刚开出去的窗要过一会儿才出现在桌面上：这几秒里再点一次当成同一次，不另开
@@ -141,9 +143,10 @@ class PanoramaService(QObject):
         self._secret_set = secret_set or _secret_set        # 页面上存密钥（只进不出，ADR 0034）
         self._secret_delete = secret_delete or _secret_delete      # 删模型服务时连它的 Key 一起
         self._refreshes = {"win": 0, "wsl": 0}              # 每一侧重探的编号：先起的后回来，不许盖掉新的
+        self._refresh_after: set[str] = set()               # 一轮采集途中要重探的那几侧：等这一轮结束再探
         self._windows = windows or probes.windows_side
         self._wsl = wsl or probes.wsl_side
-        self._write = write or (lambda facts, out_dir: render.write(sources.build(facts), out_dir))
+        self._write = write or render.write                 # (图, 目录) → 快照路径
         self._open_page = open_page or _open_in_browser
         # 应用窗口：全景图自己那一页（_open_main）和 provider 标了 window = "app" 的报告（open_report）用它开。
         # 只换了 open_page 的调用方（测试、旧接线）没有应用窗口可开——不然会在那台机器上真起一个 Chrome。
@@ -161,6 +164,7 @@ class PanoramaService(QObject):
         self._server_started = False
         self._theme = "dark"                    # 肥鱼的明暗：只在界面线程上读（要问系统调色板），发布时带给页面
         self._feed = Feed()                     # 发布台：采集线程往上放，本机服务的请求线程来取、来等
+        self._publishing = threading.RLock()    # 采集线程和界面线程都会发布：从「拿最近那份事实」到「交给发布台」一次一个
         self._generation = 0
         self._busy = False
         self._last_wsl: dict | None = None      # 上一轮 WSL 的结果：下一次打开先拿它垫着
@@ -173,10 +177,10 @@ class PanoramaService(QObject):
         self._report_feeds = {name: Feed() for name in self._reports}   # 每份报告自己的发布台（页面挂在上面等更新）
         # 每份报告用哪种外壳 / 哪套界面文字：provider 函数的 page 属性（report = 简报那张页，notes = 笔记页）
         self._report_pages = {name: str(getattr(provider, "page", "") or "report") for name, provider in self._reports.items()}
-        self._off_gui_publish = threading.Lock()            # off_gui 的报告在请求线程上发布：排队，一次一个
+        self._report_locks = {name: threading.Lock() for name in self._reports}   # off_gui 的报告在请求线程上做：同一份排队，不同的互不等
         self._api_health: dict | None = None                       # 体检器此刻的结论：每次发布都用它，见 health_changed
+        self._features: dict | None = None                         # 界面线程上最近一次读到的功能设置：每次发布都用它
         self._last_published: tuple[dict, Path] | None = None       # 上一次发布用的事实和快照目录：设置改了之后拿它重画
-        self._settings_dirty = False            # 设置在一轮采集途中被改过：那一轮回来时要按新设置再发布一次
         self._focus = ""                        # 这次打开要直接翻到的那一组设置（只用一次）
         self._show_page = True                  # 这一轮第一段发布后开不开浏览器（安静的一轮不开）
         self._stage.connect(self._on_stage)
@@ -192,7 +196,7 @@ class PanoramaService(QObject):
 
     @property
     def page_path(self) -> Path:
-        return Path(self._config.dir) / OUT_SUBDIR / render.PAGE_NAME
+        return Path(self._config.dir) / render.OUT_SUBDIR / render.PAGE_NAME
 
     @property
     def session_path(self) -> Path:
@@ -226,6 +230,7 @@ class PanoramaService(QObject):
         self._stopped = True
         self._generation += 1
         self._busy = False
+        self._refresh_after.clear()
         for keeper in self._icon_keepers.values():
             keeper.release()                    # 肥鱼画的图标随进程没了：先把浏览器自己的还回去
         self._feed.close()
@@ -263,6 +268,7 @@ class PanoramaService(QObject):
             cfg_path, out_dir = Path(self._config.path), self.page_path.parent
             health = tuple(self._health())
             self._note_health(health)
+            self._features = features.read_all(cfg)
             self._theme = reports.theme(self._config)
         except Exception:  # noqa: BLE001 - 配置读坏了也不能让菜单项抛异常
             log.exception("配置全景：读取配置失败")
@@ -325,15 +331,19 @@ class PanoramaService(QObject):
         return True
 
     def _publish(self, facts: dict, out_dir: Path) -> str:
-        """（worker 线程）写离线快照，再把同一份事实交给本机服务。返回快照路径。
+        """（任何线程）写离线快照，再把同一张图交给本机服务。返回快照路径。
 
         先写文件后发布：页面看到新的 ``revision`` 时，快照也已经是新的了。发布会叫醒页面挂着的「等新数据」请求。
         """
-        facts = {**facts, "api_health": self._api_health or facts.get("api_health")}     # 采集途中体检可能已经改口了
-        path = str(self._write(facts, out_dir))
-        self._feed.publish(lambda revision: render.payload(sources.build(facts), revision=revision, theme=self._theme,
-                                                             goto=self._goto.get(MAIN_PAGE)))
-        self._last_published = (dict(facts), Path(out_dir))
+        with self._publishing:
+            facts = {**facts, "api_health": self._api_health or facts.get("api_health")}     # 采集途中体检可能已经改口了
+            if self._features is not None:                                                   # 设置也可能已经改过了
+                facts["features"] = self._features
+            graph = sources.build(facts)
+            path = str(self._write(graph, out_dir))
+            self._feed.publish(lambda revision: render.payload(graph, revision=revision, theme=self._theme,
+                                                               goto=self._goto.get(MAIN_PAGE)))
+            self._last_published = (facts, Path(out_dir))
         return path
 
     # ------------------------------------------------------------ 设置：读、改、审计（本机服务的请求线程来调）
@@ -431,16 +441,21 @@ class PanoramaService(QObject):
         """（界面线程）只重探一侧、不开浏览器，再发布一次。装完 hooks 之后用：那条断线要变回来，而 hooks 在不在是探针
         读文件得来的，``_republish`` 只重读功能、不重探。返回是否发起了。
 
-        一轮完整采集正在路上就不另起（它回来时自带新状态）；还没发布过也不起（没有页面在看）。``win`` 一侧重探完
-        接上上一次的 WSL 结果和它的耗时；``wsl`` 一侧只换那一半。
+        一轮完整采集正在路上：先记下，等它结束再探（它可能已经读过旧状态了）。还没发布过就不起（没有页面在看）。
+        探的这几秒里别处可能又发布过：发布时拿最近那份事实，只换自己这一侧。
         """
-        if side not in ("win", "wsl") or self._busy or self._last_published is None:
+        if side not in ("win", "wsl"):
             return False
-        facts, out_dir = self._last_published
+        if self._busy:
+            self._refresh_after.add(side)
+            return True
+        if self._last_published is None:
+            return False
         try:
             cfg = copy.deepcopy(self._config.data)
             cfg_path, health = Path(self._config.path), tuple(self._health())
             self._note_health(health)
+            self._features = features.read_all(cfg)
             self._theme = reports.theme(self._config)
         except Exception:  # noqa: BLE001
             log.exception("配置全景：读取配置失败")
@@ -453,14 +468,20 @@ class PanoramaService(QObject):
             try:
                 if side == "win":
                     fresh = self._windows(cfg, cfg_path=cfg_path, secret_get=self._secret_get, api_health=health)
-                    fresh["wsl"] = facts.get("wsl", {"pending": True})
-                    if "wsl_s" in facts.get("timing", {}):
-                        fresh.setdefault("timing", {})["wsl_s"] = facts["timing"]["wsl_s"]
                 else:
-                    fresh = {**facts, "wsl": self._wsl()}
-                if generation != self._generation or turn != self._refreshes[side]:     # 期间开了新的一轮、又重探了一次：那份更新
-                    return
-                self._publish(fresh, out_dir)
+                    wsl = self._wsl()
+                with self._publishing:
+                    if generation != self._generation or turn != self._refreshes[side]:     # 期间开了新的一轮、又重探了一次：那份更新
+                        return
+                    latest, out_dir = self._last_published
+                    if side == "win":
+                        fresh["wsl"] = latest.get("wsl", {"pending": True})
+                        if "wsl_s" in latest.get("timing", {}):
+                            fresh.setdefault("timing", {})["wsl_s"] = latest["timing"]["wsl_s"]
+                    else:
+                        fresh = {**latest, "wsl": wsl}
+                        self._last_wsl = wsl                # 下一次打开先拿它垫着
+                    self._publish(fresh, out_dir)
                 log.info("配置全景：重探了 %s 一侧，页面已更新", side)
             except Exception:  # noqa: BLE001 - 重探失败：页面留着上一份
                 log.exception("配置全景：重探 %s 一侧失败", side)
@@ -488,7 +509,6 @@ class PanoramaService(QObject):
                 self._apply()
             except Exception:  # noqa: BLE001 - 设置已经存好了；应用链出错不该让页面以为没存上
                 log.exception("配置全景：应用设置改动时出错")
-        self._settings_dirty = self._busy           # 有一轮采集正在路上：它是拿旧设置开的头，回来时要再盖一次
         self._republish()
         if side:                                    # 磁贴上写的是探针读来的（末 4 位、克隆在不在）：只重画功能不会变
             self.refresh(side)
@@ -515,15 +535,16 @@ class PanoramaService(QObject):
         self._api_health = {"state": health[0], "detail": health[1]}
 
     def _republish(self) -> None:
-        """（界面线程）设置变了：拿上一次发布用的事实，把「功能」那一段按现在的配置重读，再发布一次。不重新探测。"""
-        last = self._last_published
-        if last is None:
+        """（界面线程）设置变了：把「功能」那一段按现在的配置重读，拿上一次发布用的事实再发布一次。不重新探测。
+        有一轮正在路上、还没发布过：只重读，那一轮发布时用的就是新的。"""
+        if self._last_published is None and not self._busy:
             return
-        facts, out_dir = last
         try:
             self._theme = reports.theme(self._config)
-            fresh = {**facts, "features": features.read_all(copy.deepcopy(self._config.data))}
-            self._publish(fresh, out_dir)
+            self._features = features.read_all(copy.deepcopy(self._config.data))
+            with self._publishing:
+                if self._last_published is not None:
+                    self._publish(*self._last_published)
         except Exception:  # noqa: BLE001 - 重画失败不影响已经存好的设置
             log.exception("配置全景：设置改动后重新发布失败")
 
@@ -553,9 +574,9 @@ class PanoramaService(QObject):
 
     def _publish_off_gui(self, name: str) -> None:
         """（不在界面线程）重做一份 ``off_gui`` 报告并发布。provider 要起进程（时间轴页读 git），所以不许在界面线程上调它；
-        它自己在需要时经 ``on_gui`` 回去读配置。发布台假定同一时刻只有一个发布者，所以这里排队。"""
+        它自己在需要时经 ``on_gui`` 回去读配置。同一份报告排队，一次做一份：先读的不会后发布；别的报告不用等它。"""
         feed, provider = self._report_feeds[name], self._reports[name]
-        with self._off_gui_publish:
+        with self._report_locks[name]:
             data = provider()
             feed.publish(lambda revision: render.report_payload(data, revision=revision, page=self.report_page(name),
                                                                          goto=self._goto.get(name)))
@@ -749,10 +770,6 @@ class PanoramaService(QObject):
     def _on_stage(self, generation: int, stage: str, text: str) -> None:
         if generation != self._generation:
             return
-        if self._settings_dirty and stage in ("page", "done"):
-            self._republish()                   # 这一轮是拿旧设置开的头：它刚发布的那份按现在的设置再盖一次
-        if stage != "page":
-            self._settings_dirty = False
         if stage == "page":
             if not self._show_page:
                 log.info("配置全景：安静的一轮，Windows 一侧已发布（不开浏览器）")
@@ -768,3 +785,7 @@ class PanoramaService(QObject):
         else:
             log.info("配置全景：WSL 一侧探完，页面已更新（WSL 用了 %s 秒）", self._last_wsl_seconds)
         self.finished.emit(stage == "done", text)
+        for side in ("win", "wsl"):             # 这一轮途中有人要过重探：现在补上
+            if side in self._refresh_after:
+                self._refresh_after.discard(side)
+                self.refresh(side)

@@ -223,16 +223,13 @@ def _bind_free(handler: type[BaseHTTPRequestHandler]) -> _Httpd:
 class PanoramaServer:
     """``start()`` 起服务并返回根网址；``stop()`` 停。两者都可重复调用，线程安全。
 
-    ``on_stop`` 在服务停下后调用一次，**在服务线程或调用 stop 的线程上**，里面不要碰 Qt 对象——需要的话发信号。
     ``session``：会话文件的路径（见模块说明）；不给就每次启动随机端口、新令牌。
     """
 
-    def __init__(self, router: Router, *, poll_seconds: float = POLL_SECONDS, session: Path | None = None,
-                 on_stop: Callable[[], None] | None = None) -> None:
+    def __init__(self, router: Router, *, poll_seconds: float = POLL_SECONDS, session: Path | None = None) -> None:
         self._router = router
         self._poll = float(poll_seconds)
         self._session = Path(session) if session is not None else None
-        self._on_stop = on_stop
         self._lock = threading.Lock()
         self._httpd: _Httpd | None = None
         self._thread: threading.Thread | None = None
@@ -249,10 +246,6 @@ class PanoramaServer:
     @property
     def port(self) -> int:
         return self._httpd.server_address[1] if self._httpd else 0
-
-    @property
-    def bound_address(self) -> tuple[str, int]:
-        return tuple(self._httpd.server_address[:2]) if self._httpd else ("", 0)
 
     @property
     def token(self) -> str:
@@ -329,11 +322,6 @@ class PanoramaServer:
             with self._lock:
                 if self._httpd is httpd:
                     self._httpd, self._thread, self._token = None, None, ""
-            if self._on_stop is not None:
-                try:
-                    self._on_stop()
-                except Exception:  # noqa: BLE001 - 回调坏了不能让服务线程带着异常退出
-                    log.exception("配置全景服务：on_stop 回调出错")
 
     # ------------------------------------------------------------ 守门与分发
 

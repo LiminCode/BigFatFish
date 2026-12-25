@@ -286,7 +286,7 @@ def test_the_action_is_unavailable_without_the_service():
 def stack(setup):
     """真的 PanoramaService（主线程）+ 真的本机服务：音频接口整条路。"""
     service, config, library, _calls = setup
-    panorama = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda facts, out_dir: out_dir / "p.html",
+    panorama = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda graph, out_dir: out_dir / "p.html",
                                open_page=lambda target: None, spawn=lambda run: None,
                                audio=service.audio_path, actions={reading_page.ACTION: reading_page.action(lambda: service)},
                                reports={reading_page.REPORT: reading_page.provider(lambda: service, config,
@@ -361,7 +361,7 @@ def test_a_file_that_vanished_or_is_too_large_is_refused_cleanly(stack, monkeypa
 
 def test_without_an_audio_source_the_route_does_not_exist(setup):
     _service, config, _library, _calls = setup
-    bare = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda facts, out_dir: out_dir / "p.html",
+    bare = PanoramaService(config, windows=lambda *a, **k: {}, wsl=dict, write=lambda graph, out_dir: out_dir / "p.html",
                            open_page=lambda target: None, spawn=lambda run: None)
     server = srv.PanoramaServer(routes.build_router(bare._feed, settings=bare), poll_seconds=0.02)
     server.start()

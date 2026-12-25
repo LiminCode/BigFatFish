@@ -23,7 +23,7 @@ from ..theme_tokens import tokens_css
 from .sources import L
 
 PAGE_DIR = Path(__file__).with_name("page")
-PAGE_NAME = "panorama.html"
+OUT_SUBDIR, PAGE_NAME = "panorama", "panorama.html"     # 离线快照：数据目录下的这个文件夹、这个文件
 DATA_NAME = "PANORAMA_DATA"                     # 快照里嵌数据的那个变量名（boot.js 认它）
 STYLE_LINK = ('<link rel="stylesheet" href="/tokens.css">\n<link rel="stylesheet" href="/app.css">\n'
               '<link rel="stylesheet" href="/activity.css">')
@@ -50,7 +50,7 @@ REVIEW_SCRIPT_TAG = '<script type="module" src="/review.js"></script>'
 #: 会话看板（``/report/sessions``，见 ``sessions.py``）：所有对话一张表、在页面上清点，同一条数据路、自己的外壳和模块。
 SESSIONS_SHELL = "sessions.html"
 SESSIONS_STYLES = ("tokens.css", "sessions.css")
-SESSIONS_MODULES = ("util.js", "client.js", "motion.js", "sessions.js")     # motion.js：动效闸门，和配置全景共用
+SESSIONS_MODULES = ("util.js", "client.js", "motion.js", "theme.js", "sessions.js")     # 动效闸门、明暗钮：和配置全景共用
 SESSIONS_SCRIPT_TAG = '<script type="module" src="/sessions.js"></script>'
 #: 朗读页（``/report/reading``，见 ``reading_page.py``）：收件箱、朗读库、占用；播放器（``player.js``）和复习页共用。
 READING_SHELL = "reading.html"
@@ -65,7 +65,7 @@ PAGE_SHELLS = {"report": (REPORT_SHELL, REPORT_SCRIPT_TAG), "notes": (NOTES_SHEL
 #: 本机服务把它们一个个发出去，浏览器按 import 自己装配；离线快照没法这样（``file://`` 页面加载不了模块），
 #: 所以 ``bundle()`` 按这个顺序把它们拼成一段普通脚本。加模块就在这里登记。
 MODULES = ("util.js", "layout.js", "roads.js", "draw.js", "viewer.js", "memory.js", "form.js", "settings.js", "repair.js",
-           "timeline.js", "motion.js", "theme.js", "zoom.js", "interact.js", "app.js", "client.js", "boot.js")
+           "client.js", "timeline.js", "motion.js", "theme.js", "zoom.js", "interact.js", "app.js", "boot.js")
 #: 本机服务发的静态文件：名字 → 内容类型。**都不含用户数据**，所以不要令牌。
 ASSETS = {**{name: "text/css; charset=utf-8"
              for name in STYLES + REPORT_STYLES + NOTES_STYLES + REVIEW_STYLES + SESSIONS_STYLES + READING_STYLES},
@@ -287,9 +287,9 @@ def shell() -> str:
 def render(graph: dict) -> str:
     """图 → 自带一切的整页 HTML（离线快照）。
 
-    数据里的 ``</`` 转义掉：嵌进 ``<script>`` 的数据里出现 ``</script>`` 会把脚本截断。
+    数据里的 ``<`` 全部转义掉：嵌进 ``<script>`` 的数据里出现 ``</script>`` 会把脚本截断，``<!-- <script`` 会让它关不上。
     """
-    data = json.dumps(page_data(graph), ensure_ascii=False).replace("</", "<\\/")
+    data = json.dumps(page_data(graph), ensure_ascii=False).replace("<", "\\u003c")
     script = f"<script>\nconst {DATA_NAME} = {data};\n{bundle()}</script>"
     styles = "".join(_text(name) for name in STYLES)
     page = shell().replace(ICON_LINK % MAIN_ICON + "\n", "")        # 快照是一个文件：那张图标在它那儿不存在
@@ -301,7 +301,7 @@ def write(graph: dict, out_dir: str | Path) -> Path:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     target = out_dir / PAGE_NAME
-    temp = target.with_suffix(".html.tmp")
+    temp = target.with_suffix(f".{os.getpid()}.tmp")        # 带进程号：命令行入口可能和肥鱼同时在写
     temp.write_text(render(graph), encoding="utf-8")
     os.replace(temp, target)
     return target

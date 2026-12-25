@@ -73,9 +73,8 @@ class _Harness:
             self.log.append("wsl")
             return self.wsl_result
 
-        def write(facts, out_dir):
+        def write(graph, out_dir):
             self.log.append("write")
-            self.pages.append(json.loads(json.dumps(facts, default=str)))
             return out_dir / render.PAGE_NAME
 
         self.service = PanoramaService(
@@ -83,6 +82,14 @@ class _Harness:
             wsl=wsl or default_wsl, write=write, open_page=self._opened,
             spawn=spawn or (lambda run: run()), server=self.server)
         self.service.finished.connect(lambda ok, text: self.finished.append((ok, text)))
+        publish = self.service._publish
+
+        def publish_and_keep(facts, out_dir):                            # pages：每次发布用的那份事实
+            path = publish(facts, out_dir)
+            self.pages.append(json.loads(json.dumps(self.service._last_published[0], default=str)))
+            return path
+
+        self.service._publish = publish_and_keep
 
     def _opened(self, target):
         self.log.append("open")
@@ -177,9 +184,8 @@ def test_worker_sees_a_copy_of_the_config_not_the_live_one(tmp_path):
 def test_real_pages_land_on_disk_and_the_last_one_is_no_longer_pending(tmp_path):
     written = []
 
-    def keep(facts, out_dir):
-        from pet.panorama import sources
-        path = render.write(sources.build(facts), out_dir)
+    def keep(graph, out_dir):
+        path = render.write(graph, out_dir)
         written.append(path.read_text(encoding="utf-8"))
         return path
 
@@ -387,13 +393,105 @@ def test_refresh_reprobes_one_side_publishes_again_and_opens_no_browser(tmp_path
     assert h.service.refresh("mars") is False
 
 
-def test_refresh_does_nothing_before_the_first_round_or_while_one_is_running(tmp_path):
-    h = _Harness(tmp_path, spawn=lambda run: h.pending_runs.append(run))
+def test_a_reprobe_asked_for_during_a_round_runs_when_the_round_ends(tmp_path):
+    """这一轮可能已经读过旧状态了（装 hooks 之前）：等它回来再探一次，不许吞掉。"""
+    probed = []
+
+    def windows(cfg, **kwargs):
+        probed.append("win")
+        return _windows_facts(cfg, **kwargs)
+
+    h = _Harness(tmp_path, spawn=lambda run: h.pending_runs.append(run), windows=windows)
     assert h.service.refresh("win") is False, "还没发布过：没有页面在看"
     h.service.open()
-    assert h.service.refresh("win") is False, "一轮正在路上：它回来时自带新状态"
+    assert h.service.refresh("win") is True and h.service.refresh("win") is True
+    assert len(h.pending_runs) == 1, "一轮正在路上：先不另起"
     h.pending_runs.pop()()
-    assert h.service.refresh("win") is True
+    assert probed == ["win"] and len(h.pending_runs) == 1, "这一轮结束：补一次，要了两回也只补一次"
+    h.pending_runs.pop()()
+    assert probed == ["win", "win"] and h.pending_runs == []
+
+
+def test_a_reprobe_asked_for_during_a_round_that_fails_still_runs(tmp_path):
+    h = _Harness(tmp_path, spawn=lambda run: h.pending_runs.append(run))
+    h.service.open()
+    h.pending_runs.pop()()
+    h.service.open()
+    h.service.refresh("wsl")
+    h.service._windows = lambda *a, **k: 1 / 0
+    h.pending_runs.pop()()
+    assert h.finished[-1][0] is False and len(h.pending_runs) == 1
+    h.log.clear()
+    h.pending_runs.pop()()
+    assert h.log == ["wsl", "write"]
+
+
+def test_a_setting_changed_during_a_reprobe_stays_changed_on_the_page(tmp_path):
+    h = _Harness(tmp_path)
+    h.service.open()
+    assert h.pages[-1]["features"]["briefing"]["enabled"] is True
+
+    def switched_off(result):
+        def probe(*args, **kwargs):
+            h.config.data["work_briefing"]["enabled"] = not h.config.data["work_briefing"]["enabled"]
+            h.service._after_change("")
+            return result(*args, **kwargs)
+        return probe
+
+    h.service._wsl = switched_off(samples.wsl_home)
+    h.service.refresh("wsl")
+    assert h.config.data["work_briefing"]["enabled"] is False and h.pages[-1]["features"]["briefing"]["enabled"] is False
+    h.service._windows = switched_off(_windows_facts)                     # 拿的是改之前那份配置
+    h.service.refresh("win")
+    assert h.config.data["work_briefing"]["enabled"] is True and h.pages[-1]["features"]["briefing"]["enabled"] is True
+
+
+def test_two_sides_reprobed_at_once_do_not_undo_each_other(tmp_path):
+    h = _Harness(tmp_path)
+    h.service.open()
+
+    def windows(cfg, **kwargs):                                           # 本机还没探完，WSL 那一侧先探完发布了
+        facts = _windows_facts(cfg, **kwargs)
+        h.wsl_result = samples.wsl_home(hooks={})
+        h.service.refresh("wsl")
+        return facts
+
+    h.service._windows = windows
+    h.service.refresh("win")
+    assert h.pages[-1]["wsl"]["hooks"] == {}
+
+
+def test_a_reprobed_wsl_side_is_what_the_next_round_starts_from(tmp_path):
+    h = _Harness(tmp_path)
+    h.service.open()
+    h.wsl_result = samples.wsl_home(hooks={})
+    h.service.refresh("wsl")
+    h.pages.clear()
+    h.service.open()
+    assert h.pages[0]["refreshing"] is True and h.pages[0]["wsl"]["hooks"] == {}
+
+
+def test_publishing_from_two_threads_gives_every_publish_its_own_revision(tmp_path):
+    """采集线程和界面线程会撞在一起发布：编号不许重，快照文件不许互相踩。"""
+    service = PanoramaService(_config(tmp_path), health=lambda: ("ok", ""), secret_get=lambda ref: "", windows=_windows_facts,
+                              wsl=samples.wsl_home, open_page=lambda target: None, spawn=lambda run: run(), server=_FakeServer())
+    service.open()
+    first, rounds, errors = service._feed.revision, 15, []
+
+    def publish():
+        try:
+            for _ in range(rounds):
+                service._publish(*service._last_published)
+        except Exception as exc:  # noqa: BLE001 - 断言里要看到它
+            errors.append(exc)
+
+    threads = [threading.Thread(target=publish) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert errors == [] and service._feed.revision == first + rounds * len(threads)
+    assert service.page_path.is_file() and not list(service.page_path.parent.glob("*.tmp"))
 
 
 # ───────────────────────── 要联网的动作不占界面线程（「现在核对」要 fetch）─────────────────────────
@@ -425,15 +523,15 @@ def test_an_action_that_asks_to_stay_off_the_gui_thread_runs_on_the_request_thre
 
 # ───────────────────────── 要起进程的报告不在界面线程上做（时间轴页读 git）─────────────────────────
 
-def _off_gui_report(tmp_path, built):
+def _off_gui_report(tmp_path, built, **more):
     def provider():
         built.append(threading.current_thread())
         return {"id": "slow", "title": f"build {len(built)}", "theme": "dark"}
 
     provider.off_gui = True
     service = PanoramaService(_config(tmp_path), health=lambda: ("ok", ""), secret_get=lambda ref: "", windows=_windows_facts,
-                              wsl=samples.wsl_home, write=lambda facts, out_dir: out_dir / render.PAGE_NAME,
-                              open_page=lambda target: None, spawn=lambda run: run(), server=_FakeServer([]), reports={"slow": provider})
+                              wsl=samples.wsl_home, write=lambda graph, out_dir: out_dir / render.PAGE_NAME,
+                              open_page=lambda target: None, spawn=lambda run: run(), server=_FakeServer([]), reports={"slow": provider, **more})
     service.GUI_TIMEOUT = 0.2
     return service
 
@@ -470,6 +568,28 @@ def test_refreshing_an_off_gui_report_republishes_only_once_someone_has_opened_i
     assert service.refresh_report("slow") is True and len(built) == 2
     assert json.loads(service.report("slow", first, 0))["revision"] == first + 1, "挂着等更新的页面立刻拿到新的一份"
     assert service.refresh_report("nope") is False
+
+
+def test_a_slow_off_gui_report_does_not_hold_up_another_one(tmp_path):
+    """会话看板要扫 WSL，几秒；这期间时间轴、朗读页照样打得开。"""
+    scanning, finish, box = threading.Event(), threading.Event(), {}
+
+    def slow():
+        scanning.set()
+        assert finish.wait(60)
+        return {"title": "slow"}
+
+    slow.off_gui = True
+    service = _off_gui_report(tmp_path, [], board=slow)
+    board = threading.Thread(target=lambda: service.report("board", None, 0), daemon=True)
+    board.start()
+    assert scanning.wait(15)
+    other = threading.Thread(target=lambda: box.update(json.loads(service.report("slow", None, 0))["report"]), daemon=True)
+    other.start()
+    other.join(15)
+    finish.set()
+    board.join(15)
+    assert box["title"] == "build 1" and service._report_feeds["board"].latest() is not None
 
 
 # ---------------------------------------------------------------- 重启之后旧标签页接得上（会话文件 + 安静的一轮）

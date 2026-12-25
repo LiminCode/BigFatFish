@@ -91,7 +91,7 @@ class _Harness:
         kwargs = {"open_page": self.opened.append, "open_app": open_app, "icon_keeper": make, **extra}
         self.service = PanoramaService(
             config, health=lambda: ("ok", "fine"), secret_get=lambda ref: "", windows=_windows_facts,
-            wsl=wsl or samples.wsl_home, write=lambda facts, out_dir: out_dir / render.PAGE_NAME,
+            wsl=wsl or samples.wsl_home, write=lambda graph, out_dir: out_dir / render.PAGE_NAME,
             spawn=lambda run: run(), server=_FakeServer() if server == "fake" else server, reports=reports or {},
             **kwargs)
 
@@ -148,7 +148,7 @@ def test_replacing_only_the_browser_never_launches_a_real_app_window(tmp_path, m
     opened = []
     config = SimpleNamespace(data=samples.all_on_config(), path=tmp_path / "config.json", dir=tmp_path)
     service = PanoramaService(config, health=lambda: ("ok", "fine"), secret_get=lambda ref: "", windows=_windows_facts,
-                              wsl=samples.wsl_home, write=lambda facts, out_dir: out_dir / render.PAGE_NAME,
+                              wsl=samples.wsl_home, write=lambda graph, out_dir: out_dir / render.PAGE_NAME,
                               open_page=opened.append, spawn=lambda run: run(), server=_FakeServer())
     assert service.open() is True
     assert opened == [MAIN_URL]
