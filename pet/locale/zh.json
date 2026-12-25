@@ -2527,6 +2527,7 @@
   "reading.error.missing": "这个文件或者朗读目录找不到了，刷新页面看看。",
   "reading.error.too_large": "文件超过 {limit} MB，不念：拆成几个小一点的文件。",
   "reading.error.empty": "里面没有能念的字。",
+  "reading.error.needs_confirm": "文件变长了，比点「朗读」时的估价贵：没有开始念，也没有花钱。看一眼新的估价，再点一次。",
   "reading.error.balance": "MiniMax 余额不足，充值之后再点一次",
   "reading.error.bad_key": "MiniMax 不认这把密钥：密钥是哪个平台申请的，设置里的「MiniMax 平台」就选哪个（国际站和国内站不通用）",
   "reading.error.rate_limit": "MiniMax 限流了（每分钟 60 次），等一会儿再点",
