@@ -40,7 +40,8 @@ class FishMixin:
         cy = bounds.top() + ry * bounds.height()
         off_x = body.x() - sprite.rect().x()
         off_y = body.y() - sprite.rect().y()
-        return QPointF(cx - bw / 2 - off_x, cy - bh / 2 - off_y)
+        # 去掉浮点尾巴：763.9999… 画的时候会截成 763，存一次、恢复一次就挪了一个像素
+        return QPointF(round(cx - bw / 2 - off_x, 3), round(cy - bh / 2 - off_y, 3))
 
     def _sprite_geometry(self, sprite, bounds: QRect) -> dict | None:
         """sprite 当前几何 → rx/ry/facing/scale（save_position 的共用算式）。
@@ -569,9 +570,11 @@ class FishMixin:
         self.save_spawned_positions()
         self._slot_signature_cache = self._slot_config_signatures()     # 自己写的，不算外部变更
 
-    def _autosave_little_fish(self) -> None:
-        """每半分钟记一次小肥鱼的位置（没挪过的不写盘）：走开的、被撞开的、列队飞过去的都不经过拖拽，
+    def _autosave_positions(self) -> None:
+        """每半分钟记一次所有肥鱼的位置（没挪过的不写盘）：走开的、被撞开的、列队飞过去的都不经过拖拽，
         而进程常被直接结束，等不到退出时那一次。"""
+        if self._settled(self.sprite):
+            self.save_position()
         self._refresh_slot_settings_if_changed()        # 先应用别处刚改的设置：下面刷新签名会把它当成自己写的
         self.save_spawned_positions(settled_only=True)
         self._slot_signature_cache = self._slot_config_signatures()

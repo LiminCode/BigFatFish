@@ -156,9 +156,9 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
         self._position_timer.setSingleShot(True)
         self._position_timer.setInterval(2000)
         self._position_timer.timeout.connect(self._save_positions_after_drag)
-        self._autosave_timer = QTimer(self)     # 小肥鱼自己走开、被撞开的位置（start 时开始走）
+        self._autosave_timer = QTimer(self)     # 肥鱼自己走开、被撞开的位置（start 时开始走）
         self._autosave_timer.setInterval(30_000)
-        self._autosave_timer.timeout.connect(self._autosave_little_fish)
+        self._autosave_timer.timeout.connect(self._autosave_positions)
         self._bounds = QRect()
         # 4.2b 子肥鱼登记：sprite 顺序 = spawn 顺序 = 活跃宠清单顺序
         self._spawned: list = []
