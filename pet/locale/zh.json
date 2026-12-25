@@ -2261,7 +2261,7 @@
   "vault_sync.bubble.review": "知识库里有改动等你点头（有删除、改动较多，或你设了提交前问我）：去配置全景点「现在同步」",
   "vault_sync.bubble.blocked": "知识库的克隆正处在半截状态，我没有动它：去配置全景看看",
   "vault_sync.bubble.failed": "知识库这次没同步上，下个钟点我再试；一直不行就看看日志",
-  "vault.git.in_progress": "知识库的克隆里有一次没做完的 rebase 或合并。先在那里做完它，这次我什么都没动",
+  "vault.git.in_progress": "这个仓库的克隆里有一次没做完的 rebase 或合并。先在那里做完它，这次我什么都没动",
   "vault.git.locked": "另一个 git 正在动这个克隆，稍后再试",
   "vault.git.collides": "你还没提交的改动和远端的新改动撞在同一处。我什么都没动：先把你的改动提交，再同步",
   "vault.git.conflict": "本地的提交和远端有冲突（{n} 个文件）。我撤回了，两边都没丢：在克隆里 git pull --rebase 解决后再推",

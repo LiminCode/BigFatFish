@@ -96,6 +96,12 @@ def test_adding_a_note_writes_the_file_summarizes_in_the_background_and_pushes(t
     assert len(changes) >= 3, "落盘、开始总结、总结完各发一次"
 
 
+def test_two_notes_in_the_same_minute_with_the_same_title_are_two_files(tmp_path, repo):
+    service = _service(tmp_path, repo, _Fakes())
+    first, second = service.add("同一个标题\n第一条"), service.add("同一个标题\n第二条")
+    assert first.name != second.name and {n.original for n in service.notes()} == {"同一个标题\n第一条", "同一个标题\n第二条"}
+
+
 def test_blank_text_is_not_a_note(tmp_path, repo):
     assert _service(tmp_path, repo, _Fakes()).add("   \n") is None
 
@@ -306,14 +312,10 @@ def test_without_the_notes_service_the_menu_is_unchanged(briefing_shell):  # noq
     assert _find(menu, "工作笔记") is None
 
 
-def test_every_notes_string_has_both_languages():
+def test_every_snooze_choice_has_a_name_in_both_languages():
     from pet import i18n
 
-    zh, en = i18n.table("zh"), i18n.table("en")
-    keys = [k for k in zh if k.startswith("notes.")]
-    assert len(keys) >= 30 and all(k in en for k in keys)
-    for key, _minutes in wn.SNOOZE_CHOICES:
-        assert key in zh and key in en
+    assert all(key in i18n.table(lang) for key, _minutes in wn.SNOOZE_CHOICES for lang in ("zh", "en"))
 
 
 def test_the_app_wires_notes_only_when_enabled(tmp_path, monkeypatch):

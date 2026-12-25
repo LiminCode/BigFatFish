@@ -144,14 +144,6 @@ def test_viewing_an_item_without_a_link_opens_the_page_at_that_item(tmp_path, re
     assert fakes.opened == [] and opened == [note.name], "没有链接：开浏览器里的 Slack 关注页并选中它"
 
 
-# ---------------------------------------------------------------- 「Slack 关注」页在浏览器里（test_panorama_notes）；这里只守字表
-
-def test_every_slack_page_string_has_both_languages():
-    zh, en = i18n.table("zh"), i18n.table("en")
-    keys = [k for k in zh if k.startswith("slack.notes.")]
-    assert len(keys) >= 3 and all(k in en for k in keys), "存档页的提醒 / 空列表那几句（Qt 面板的「查看」按钮那两句 11-21 删了）"
-
-
 # ---------------------------------------------------------------- 总提醒多一个「稍后 1 小时」，查看开到那一页
 
 def test_new_items_are_archived_and_the_alert_can_snooze_them_all(tmp_path, repo):

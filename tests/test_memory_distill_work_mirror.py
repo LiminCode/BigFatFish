@@ -54,11 +54,10 @@ class _WslGit(_Wsl):
 
 def test_sync_command_can_be_limited_to_other_paths():
     default = wn.sync_command(r"C:\Users\me\WorkSpace\AI-Base-Memory", "note: x")
-    assert "git add -A -- 'note' 'slack' '.obsidian'" in default, "工作笔记那条不变"
+    assert "for p in 'note' 'slack' '.obsidian'; do" in default
     only = wn.sync_command(r"C:\Users\me\WorkSpace\AI-Base-Memory", "claude memory: x", paths=("memory",))
-    assert only == ("cd '/mnt/c/Users/me/WorkSpace/AI-Base-Memory' && git add -A -- 'memory'"
-                    " && (git diff --cached --quiet || git commit -q -m 'claude memory: x')"
-                    " && git pull -q --rebase && git push -q")
+    assert only.startswith("cd '/mnt/c/Users/me/WorkSpace/AI-Base-Memory' && ")
+    assert "for p in 'memory'; do" in only and "'claude memory: x'" in only and "'note'" not in only
 
 
 # ---------------------------------------------------------------- 落盘时写镜像
@@ -116,7 +115,7 @@ def test_accepting_mirrors_to_the_work_vault_and_pushes_through_wsl_only(tmp_pat
     service.synced.connect(lambda ok, reason: synced.append((ok, reason)))
     service.review(first.id, run.STATUS_ACCEPTED)
     assert "- **文档按模板写**" in (work_vault / NOTE).read_text(encoding="utf-8")
-    assert len(runner.git) == 1 and "git add -A -- 'memory'" in runner.git[0], "只提交 memory/，不带别人没提交的改动"
+    assert len(runner.git) == 1 and "for p in 'memory'; do" in runner.git[0], "只提交 memory/，不带别人没提交的改动"
     assert f"claude memory: {NOW:%Y-%m-%d %H:%M}" in runner.git[0] and "git push -q" in runner.git[0]
     assert "文档按模板写" not in runner.git[0], "提交说明里不写条目内容"
     assert synced == [(True, "")] and service.stats()["vault_work"]["state"] == "pushed"

@@ -121,9 +121,10 @@ class WorkNotesService(QObject):
         """记一条：立刻落盘，然后后台总结。空的不记。"""
         if not str(text or "").strip():
             return None
-        note = wn.new_note(text, self._now())
+        folder, note = self.notes_dir(), wn.new_note(text, self._now())
+        note = note.replace(name=wn.unique_name(folder, note.name))
         try:
-            wn.save(self.notes_dir(), note)
+            wn.save(folder, note)
         except OSError as exc:
             self._last_error = t("notes.sync.write_failed", error=exc.strerror or exc)
             log.warning("工作笔记：写文件失败", exc_info=True)

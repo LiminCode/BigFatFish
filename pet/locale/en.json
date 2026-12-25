@@ -2269,7 +2269,7 @@
   "vault_sync.bubble.review": "The vault has changes waiting for your nod (a deletion, many files, or you asked to be asked): press Sync now on the config panorama",
   "vault_sync.bubble.blocked": "The vault clone is in the middle of something, so I left it alone: have a look on the config panorama",
   "vault_sync.bubble.failed": "The vault did not sync this time; I will try again next round. If it keeps failing, check the log",
-  "vault.git.in_progress": "The vault clone has an unfinished rebase or merge. Finish it first; I left everything as it was",
+  "vault.git.in_progress": "This clone has an unfinished rebase or merge. Finish it first; I left everything as it was",
   "vault.git.locked": "Another git is using this clone; try again later",
   "vault.git.collides": "Your uncommitted edits touch the same lines as new changes on the remote. I left everything as it was: commit your edits, then sync",
   "vault.git.conflict": "Local commits conflict with the remote ({n} files). I backed out and nothing was lost: run git pull --rebase in the clone, resolve it, then push",
