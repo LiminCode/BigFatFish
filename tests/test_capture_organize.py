@@ -49,7 +49,8 @@ New habits ride on old ones.
 
 
 class _Result:
-    def __init__(self, text, *, model="claude-sonnet-5-5", tokens_in=1200, tokens_out=300, rounds=2):
+    def __init__(self, text, *, model="claude-sonnet-5-5", tokens_in=1200, tokens_out=300, rounds=2, stop_reason="end_turn"):
+        self.stop_reason = stop_reason
         self.text, self.model, self.input_tokens, self.output_tokens, self.rounds = text, model, tokens_in, tokens_out, rounds
 
 
@@ -180,8 +181,8 @@ def test_apply_writes_notes_moves_images_and_removes_the_inbox_files(tmp_path):
     paths = _capture(root)
     item = co.pending(root)[0]
     shaped = co.shape(NOTE, item, root, today=NOW.date())
-    written, removed = co.apply(root, [shaped])
-    assert written == [shaped.note, shaped.moves[0][1]]
+    done, removed, error = co.apply(root, [shaped])
+    assert done == [shaped] and error == ""
     assert removed == [paths[0], paths[1]]
     assert (root / shaped.note).read_text(encoding="utf-8") == shaped.content
     assert (root / shaped.moves[0][1]).read_bytes() == PNG
@@ -306,6 +307,50 @@ def test_held_captures_are_not_retried_until_the_file_changes(tmp_path):
     (root / held).unlink()
     co.remember_held(config_dir, root, [], NOW)
     assert co.load_held(config_dir) == {}, "收件箱里没有了的就忘掉"
+
+
+def test_a_capture_edited_while_the_model_was_thinking_is_left_for_the_next_run(tmp_path):
+    root = _vault(tmp_path)
+    edited, other = _capture(root, images=()), _capture(root, "second", images=(), when=dt.datetime(2026, 11, 24, 23, 0))
+    replies = iter([NOTE, "SKIP: unreadable"])
+
+    def complete(*_a, **_k):
+        for path in (edited[0], other[0]):
+            with open(root / path, "a", encoding="utf-8") as handle:
+                handle.write("\none more line\n")
+        return _Result(next(replies))
+
+    git = _Git()
+    result = _run(root, git, complete)
+    assert result.ok and result.organized == 0 and result.held == [] and result.left == 2
+    assert "one more line" in (root / edited[0]).read_text(encoding="utf-8") and [call[0] for call in git.calls] == ["pull"]
+
+
+def test_an_answer_that_was_cut_off_is_held_instead_of_replacing_the_capture(tmp_path):
+    root = _vault(tmp_path)
+    paths = _capture(root)
+    result = _run(root, _Git(), lambda *a, **k: _Result(NOTE, stop_reason="max_tokens"))
+    assert result.organized == 0 and result.held[0][0] == paths[0] and "截断" in result.held[0][1]
+    assert (root / paths[0]).exists() and list((root / co.NOTES_DIR).glob("2026-*.md")) == []
+
+
+def test_one_capture_that_cannot_be_written_does_not_hold_back_the_others(tmp_path):
+    """两条用同一张图，第三条的图写不进去：前两条照样落盘、提交；第三条原样留在收件箱，半截的东西撤掉。"""
+    root = _vault(tmp_path)
+    first = _capture(root)
+    second = _capture(root, "same picture", images=(), when=dt.datetime(2026, 11, 24, 10, 0))
+    third = _capture(root, "third", when=dt.datetime(2026, 11, 24, 11, 0))
+    with open(root / second[0], "a", encoding="utf-8") as handle:
+        handle.write(f"\n![[assets/{Path(first[1]).name}]]\n")
+    (root / co.NOTES_DIR / "assets" / "2026-11-24 T3-1.png").mkdir(parents=True)
+    titles = iter(["T1", "T2", "T3"])
+    git = _Git()
+    result = _run(root, git, lambda *a, **k: _Result(NOTE.replace("Habit stacking", next(titles))))
+    assert result.state == "failed" and result.error and result.organized == 2 and result.left == 1
+    op, written, removed, message = git.calls[-1]
+    assert op == "sync" and message.startswith("Notes: 2 captures") and set(removed) == {first[0], first[1], second[0]}
+    assert all((root / path).is_file() for path in written) and len(written) == 4
+    assert (root / third[0]).exists() and (root / third[1]).exists() and not (root / co.NOTES_DIR / "2026-11-24 T3.md").exists()
 
 
 def test_a_run_takes_at_most_max_per_run_and_counts_the_rest(tmp_path):

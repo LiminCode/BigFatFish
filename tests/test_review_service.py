@@ -98,6 +98,7 @@ def test_a_failed_push_keeps_the_pending_notes_for_next_time(setup):
     service.grade(a, "remember")
     assert _wait(lambda: service.sync_state == "failed")
     assert service.pending() == [a] and "fetch first" in service.sync_error
+    assert service._flush_timer.isActive() and service._flush_timer.interval() == ReviewService.RETRY_DELAY_MS, "过一阵自己再试"
     restarted = ReviewService(config, spawn=lambda job: job(), now=lambda: NOW, token=lambda: "", sync=_Sync(), head=lambda _r: "x")
     assert restarted.pending() == [a], "重启后还记得没推的那条"
     assert restarted.flush() == "started" and _wait(lambda: restarted.pending() == [])
@@ -110,12 +111,25 @@ def test_grading_refuses_unknown_answers_missing_notes_and_waits_for_a_busy_lock
     a = _note(repo, "a")
     lock = threading.Lock()
     service = ReviewService(config, lock=lock, spawn=lambda job: job(), now=lambda: NOW, sync=_Sync())
-    service.LOCK_WAIT_S = 0.05
     assert service.grade(a, "maybe") == {"state": "failed"}
     assert service.grade("9-Learning/Notes/missing.md", "remember") == {"state": "missing"}
     with lock:
         assert service.grade(a, "remember") == {"state": "busy"}
     assert "interval: 1, count: 0" in (repo / a).read_text(encoding="utf-8"), "等不到锁：一个字没改"
+    service.stop()
+
+
+def test_a_card_graded_while_pushing_is_pushed_afterwards(setup):
+    repo, config, _sync, _service, _pushes = setup
+    jobs = []
+    service = ReviewService(config, spawn=jobs.append, now=lambda: NOW, sync=_Sync(), head=lambda _r: "x")
+    a, b = _note(repo, "a"), _note(repo, "b")
+    service.grade(a, "remember")
+    assert service.flush() == "started"
+    service.grade(b, "remember")                        # 最后一张：想推，但上一次还没推完
+    jobs[0]()
+    assert _wait(lambda: service.sync_state == "pushed")
+    assert service.pending() == [b] and service._flush_timer.isActive()
     service.stop()
 
 

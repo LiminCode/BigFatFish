@@ -171,6 +171,25 @@ def test_a_failed_push_keeps_the_file_and_says_why(tmp_path, clone):
     assert service.sync_state == "failed" and "token scopes: repo" in service.sync_error
 
 
+def test_a_failed_push_is_tried_again_by_itself_with_everything_that_is_waiting(tmp_path, clone):
+    fakes = _Fakes(sync_ok=False)
+    service = _service(tmp_path, clone, fakes)
+    synced = []
+    service.synced.connect(lambda ok, _error: synced.append(ok))
+    first = service.add_capture("x")
+    assert service._retry.isActive() and service._retry.interval() == PersonalService.RETRY_DELAY_MS
+    second = service.add_capture("y")
+    assert fakes.syncs[-1][1] == [first, second], "上次没推上去的一起带上"
+    service._retry.timeout.emit()
+    assert fakes.syncs[-1][1] == [first, second] and synced == [False, False], "自己重试又没成：不再冒气泡"
+    (clone / first).unlink()                             # 这会儿已经整理走了
+    fakes.sync_ok = True
+    service._retry.timeout.emit()
+    assert fakes.syncs[-1][1] == [second] and synced == [False, False, True] and not service._retry.isActive()
+    service.add_capture("z")
+    assert len(fakes.syncs[-1][1]) == 1
+
+
 def test_without_a_clone_nothing_is_written(tmp_path):
     service = _service(tmp_path, tmp_path / "missing", _Fakes())
     assert service.add_capture("x") is None
@@ -188,9 +207,11 @@ def test_a_finished_briefing_is_an_alert_whose_view_opens_the_browser_page(tmp_p
     app.processEvents()
     (text, kwargs), = host.alerts
     assert text == "先补周五的扫描。" and kwargs["alert_id"] == ALERT_ID and kwargs["alert_type"] == "personal_briefing"
-    assert [label for label, _cb in kwargs["buttons"]] == ["查看", "知道了"] and states == ["unread"]
+    assert [label for label, _cb in kwargs["buttons"]] == ["查看", "知道了"] and controller.island_state == "unread"
+    controller.open_window()
+    assert opened == [1] and controller.island_state == "idle" and states == ["unread", "idle"] and host.bubbles == []
     dict(kwargs["buttons"])["查看"]()
-    assert host.resolved == [ALERT_ID] and opened == [1] and states == ["unread", "idle"]
+    assert opened == [1, 1] and host.resolved == [ALERT_ID], "提醒上的「查看」走同一条路"
 
 
 def test_island_state_is_hidden_until_enabled_or_generated(tmp_path, clone):

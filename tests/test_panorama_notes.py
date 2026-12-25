@@ -110,6 +110,12 @@ DONE = wn.Note(name="n-done", created="2026-11-19T12:00:00", title="做完的", 
 
 # ───────────────────────── provider ─────────────────────────
 
+def test_a_time_with_a_zone_is_shown_in_local_time():
+    note = DUE.replace(remind_at="2026-11-20T09:00:00Z")
+    local = dt.datetime(2026, 11, 20, 9, tzinfo=dt.timezone.utc).astimezone()
+    assert notes.note_dict(note, busy=False, now=NOW)["remind_text"] == f"{local:%m-%d %H:%M}"
+
+
 def test_notes_are_ordered_due_first_then_newest_then_done_and_each_is_translated_for_the_page():
     service = _Service([OLD, DONE, FRESH, LATER, DUE], busy={"n-fresh"})
     data = notes.work_notes(lambda: service, _config(), now=lambda: NOW)()

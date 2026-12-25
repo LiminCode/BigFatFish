@@ -243,14 +243,14 @@ def test_vault_note_is_regenerated_from_entries_and_synced(tmp_path):
 
     def git(repo_dir, args, **_kw):
         calls.append(args)
-        return (1, "") if args[:3] == ["diff", "--cached", "--quiet"] else (0, "")
+        return (0, args[-1] + "\0") if args[0] == "diff" else (0, "")
 
     ok, reason = sink.sync_vault(vault, NOW, run_git=git, token="tok")
     assert ok and reason == ""
     assert calls[0] == ["add", "--", "User/Claude Memory.md"] and calls[2][:3] == ["commit", "-q", "-m"]
-    assert calls[2][3] == "claude memory: 2026-10-31 21:40" and calls[-1] == ["push", "-q"]
+    assert calls[2][3:] == ["claude memory: 2026-10-31 21:40", "--", "User/Claude Memory.md"] and calls[-1] == ["push", "-q"]
     assert pv.sync_path(vault, ["0-Inbox/a.md"], "capture: x", run=git, token="") == (True, ""), "随手记还走同一条路"
-    assert calls[-5] == ["add", "--", "0-Inbox/a.md"]
+    assert ["add", "--", "0-Inbox/a.md"] in calls
 
 
 # ---------------------------------------------------------------- 一条提案落到所有地方

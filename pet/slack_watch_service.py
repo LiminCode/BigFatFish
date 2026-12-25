@@ -16,6 +16,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
 from . import slack_watch as sw
+from .i18n import t
 
 log = logging.getLogger(__name__)
 
@@ -107,7 +108,7 @@ class SlackWatchService(QObject):
             try:
                 result = generate(now, since, model, **extra)
             except Exception as exc:  # noqa: BLE001
-                result = sw.WatchResult(error=f"检查时出错：{type(exc).__name__}",
+                result = sw.WatchResult(error=t("slack.error.crashed", name=type(exc).__name__),
                                         checked_at=now.isoformat(timespec="seconds"))
             try:
                 self._done.emit(generation, result, manual)
@@ -126,11 +127,7 @@ class SlackWatchService(QObject):
         if generation != self._generation:
             return
         self._busy = False
-        fresh: list[dict] = []
-        try:
-            _state, fresh = sw.record(self._config.dir, result, self._now())
-        except OSError:
-            log.exception("Slack 关注：写状态文件失败")
+        _state, fresh = sw.record(self._config.dir, result, self._now())
         log.info("Slack 关注%s：用时 %.0f 秒，%d 轮，%d 条，新 %d 条%s", "完成" if result.ok else "失败",
                  result.seconds, result.turns, len(result.items), len(fresh),
                  f"，被拒的工具 {len(result.denied)} 个" if result.denied else "")

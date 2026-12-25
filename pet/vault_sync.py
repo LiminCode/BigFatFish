@@ -9,7 +9,7 @@
    没动；结果是 ``conflict``，等用户自己处理。永远不用 ``-X ours`` / ``-X theirs``。
 3. **没人点头时不提交大动作**（守卫）：有删除、或者一次改了超过 ``REVIEW_ABOVE_FILES`` 个文件，而调用方没带 ``approved``——
    结果是 ``review``，不提交。用户在页面上点「现在同步」并确认，就是点头。
-4. **一次只跑一个**：一把锁。「现在核对」和它共用这把锁（``VaultSync.lock``）。
+4. **一次只跑一个**：和「现在核对」、随手记、整理、复习、个人简报、会话记忆镜像共用一把锁（``personal_vault.VAULT_LOCK``）。
 
 一次同步的顺序：预检 → 看工作区 → 有正文改动就先提交（本地操作，断网也做得成：停笔的内容先存下来）→ fetch →
 落后就 rebase → 领先就推送。推送输给了别人（远端在这一瞬间又多了提交）就再来一轮，最多 ``MAX_ROUNDS`` 轮。
@@ -30,7 +30,6 @@ import contextlib
 import datetime as dt
 import fnmatch
 import hashlib
-import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -38,6 +37,8 @@ from typing import Callable
 from . import personal_vault as pv
 
 JOB = "vault_sync"
+#: 看工作区用的命令。新文件夹里的每个文件都要列出来：不带 ``-uall`` 时整个文件夹只算一个，守卫数不对，也看不出里面还在改
+STATUS = ["status", "--porcelain=v1", "-z", "--untracked-files=all"]
 #: 设备状态：这些路径的改动不单独触发同步（fnmatch，``*`` 可以跨目录）
 NOISE = (".obsidian/*",)
 #: 没人点头时，一次改动超过这么多个文件就不自动提交
@@ -46,9 +47,6 @@ MAX_ROUNDS = 2
 #: 一次推送最多在运行记录里记这么多个提交号
 PUSHED_IDS = 50
 _UNMERGED = ("DD", "AU", "UD", "UA", "DU", "AA", "UU")
-#: ``.git`` 下面的这些东西在，说明克隆正处在某个操作的半截
-_HALFWAY = (("rebase-merge", "in_progress"), ("rebase-apply", "in_progress"), ("MERGE_HEAD", "in_progress"),
-            ("CHERRY_PICK_HEAD", "in_progress"), ("REVERT_HEAD", "in_progress"), ("index.lock", "locked"))
 _REJECTED = ("rejected", "fetch first", "non-fast-forward")
 #: 结果 → 运行记录里的 result；``synced`` / ``noop`` 之外的都在这里
 _RESULTS = {"synced": "ok", "noop": "noop", "failed": "failed", "conflict": "needs_you", "blocked": "needs_you", "review": "needs_you"}
@@ -62,6 +60,8 @@ DEFAULT_INTERVAL_MIN, INTERVAL_RANGE = 60, (15, 720)
 DEFAULT_IDLE_MIN, IDLE_RANGE = 5, (0, 120)          # 0 = 停笔后不同步，只靠每隔一阵的那一次
 #: 两次检查之间隔了这么久，就当电脑中间睡过（服务每分钟检查一次）
 WAKE_GAP_S = 300.0
+#: 这次没轮到（克隆正被别人用着）、或者刚醒来 / 刚启动就没连上：隔这么久再试一次，不等满一个周期
+RETRY_SOON_S = 300.0
 PROBE_FILES = 500                                   # 找「最近一次改动」时最多看这么多个文件的修改时间
 
 
@@ -160,7 +160,7 @@ def _stat_time(path: Path) -> float | None:
 def probe(repo_dir: str | Path, *, run: pv.GitRunner = pv.run_git) -> Probe:
     """看一眼工作区（一条本地 ``git status``，再看改动文件的修改时间）。阻塞几十毫秒，放后台线程里调。"""
     folder = Path(repo_dir)
-    code, raw = run(folder, ["status", "--porcelain=v1", "-z"])
+    code, raw = run(folder, STATUS)
     if code != 0:
         return Probe(Changes(), None, "")
     newest = None
@@ -189,7 +189,7 @@ def decide(settings: dict, *, now: float, last_run: float | None, last_tick: flo
     """
     if not settings["enabled"]:
         return ""
-    overdue = last_run is None or now - last_run >= settings["interval_minutes"] * 60
+    overdue = last_run is None or not 0 <= now - last_run < settings["interval_minutes"] * 60      # 时钟被往回拨过也算到期
     if last_tick is not None and now - last_tick > WAKE_GAP_S:
         return "wake"
     if not started:
@@ -252,12 +252,12 @@ class _NoRecord:
 
 class VaultSync:
     """``journal``：``run_journal.Journal``（不给就不记）；``token``：碰远端时用的 GitHub Token；``run``：git 的执行器。
-    整个进程建一个：锁在它身上。"""
+    ``lock``：不给就用整个进程共用的那把。"""
 
     def __init__(self, *, journal=None, token: Callable[[], str] = pv.github_token, run: pv.GitRunner = pv.run_git,
-                 now: Callable[[], dt.datetime] = dt.datetime.now) -> None:
+                 now: Callable[[], dt.datetime] = dt.datetime.now, lock=None) -> None:
         self._journal, self._token, self._run, self._now = journal, token, run, now
-        self.lock = threading.Lock()
+        self.lock = lock or pv.VAULT_LOCK
 
     def run_scheduled(self, repo_dir: str | Path, settings: dict, trigger: str, *, repo: str = "personal") -> Outcome:
         """定时那条路的一次运行，做到哪一步看设置里的模式：``watch`` 只问远端；``ask`` 不替用户提交（有改动就停下等）；
@@ -312,10 +312,6 @@ class VaultSync:
     def _remote(self, folder: Path, *args: str) -> tuple[int, str]:
         return pv._remote(folder, list(args), run=self._run, token=self._token())
 
-    def _halfway(self, folder: Path) -> str:
-        git_dir = folder / ".git"
-        return next((reason for name, reason in _HALFWAY if (git_dir / name).exists()), "")
-
     def _sync(self, folder: Path, record, effect: dict, approved: bool, may_commit: bool) -> Outcome:
         counts = {"files": 0, "deletions": 0}
 
@@ -346,13 +342,13 @@ class VaultSync:
             effect["committed"].append(self._git(folder, "rev-parse", "HEAD")[1].strip()[:12])
             return None
 
-        halfway = self._halfway(folder)
+        halfway = pv.halfway(folder)
         if halfway:
             return done("blocked", reason=halfway)
         effect["before"] = pv.upstream_state(folder, run=self._run)["head"]
         if not effect["before"]:
             return done("blocked", reason="no_upstream")
-        code, raw = self._git(folder, "status", "--porcelain=v1", "-z")
+        code, raw = self._git(folder, *STATUS)
         if code != 0:
             return done("failed", error=raw.strip()[-300:])
         changes = read_status(raw)
@@ -377,14 +373,13 @@ class VaultSync:
                     if stopped:
                         return stopped
                     dirty = False
+                halfway = pv.halfway(folder)                # fetch 那几秒里用户可能自己动了手
+                if halfway:
+                    return done("blocked", reason=halfway)
                 with record.step("rebase"):
-                    code, out = self._git(folder, "rebase", "-q", "@{upstream}")
-                if code != 0:
-                    conflicts = [line for line in self._git(folder, "diff", "--name-only", "--diff-filter=U")[1].splitlines() if line.strip()]
-                    self._git(folder, "rebase", "--abort")
-                    if conflicts:
-                        return done("conflict", conflicts=len(conflicts))
-                    return done("failed", error=out.strip()[-300:])
+                    ok, conflicts, reason = pv.rebase_upstream(folder, run=self._run)
+                if not ok:
+                    return done("conflict", conflicts=conflicts) if conflicts else done("failed", error=reason)
                 effect["pulled"] += behind
                 ahead = pv.upstream_state(folder, run=self._run)["ahead"] or 0
             if not ahead:

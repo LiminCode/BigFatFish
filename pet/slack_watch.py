@@ -19,14 +19,15 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import os
 import sys
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable
 
 from . import claude_hooks
+from . import state_file
 from . import work_briefing as wb
+from .i18n import t
 
 CONFIG_KEY = "slack_watch"
 STATE_FILE = "slack-watch.json"
@@ -41,7 +42,6 @@ BACKOFF_S = 60 * 60
 MAX_TURNS = 30
 CLAUDE_TIMEOUT_S = 300.0
 MAX_ITEMS = 8
-ALERT_FALLBACK = "Slack 上有 {n} 条需要你看的"
 
 _PROMPT = """你是我的 Slack 值班助手。现在是 {now}（本地时间）。请检查 Slack 从 {since} 到现在这段时间里，有没有需要我关注的消息。
 
@@ -127,11 +127,10 @@ def is_due(settings: dict, state: dict, now: dt.datetime, *, active: bool) -> bo
     """开着、人在、距上次尝试够了一个间隔；连着失败几次之后歇一小时。"""
     if not settings.get("enabled") or not active:
         return False
-    elapsed = now.timestamp() - float(state.get("last_attempt") or 0.0)
     wait = float(settings.get("interval_minutes") or DEFAULT_INTERVAL_MIN) * 60
     if int(state.get("failures") or 0) >= BACKOFF_AFTER_FAILURES:
         wait = max(wait, BACKOFF_S)
-    return elapsed >= wait
+    return state_file.waited(state, now, wait)
 
 
 def since_for(state: dict, now: dt.datetime) -> dt.datetime:
@@ -189,20 +188,6 @@ class WatchResult:
     turns: int = 0
     denied: list[str] = field(default_factory=list)
 
-    @property
-    def markdown(self) -> str:
-        """给窗口看的全文。"""
-        if not self.items:
-            return "这段时间 Slack 上没有需要你看的。"
-        lines = []
-        for item in self.items:
-            mark = "**[急]** " if item.get("urgency") == "high" else ""
-            head = f"{mark}{item.get('title') or ''}"
-            source = f" · {item['from']}" if item.get("from") else ""
-            link = f" [打开]({item['link']})" if item.get("link") else ""
-            lines.append(f"- {head}{source}{link}")
-        return "\n".join(lines)
-
 
 def item_key(item: dict) -> str:
     link = str(item.get("link") or "").strip()
@@ -241,17 +226,17 @@ def parse_output(stdout: str) -> WatchResult:
     record = wb._result_record(stdout)
     if record is None:
         tail = " ".join(str(stdout or "").split())[-160:]
-        return WatchResult(error="Claude Code 没有返回结果" + (f"：{tail}" if tail else "（没装、没登录，或者超时了）"))
+        return WatchResult(error=t("briefing.error.no_result", tail=tail) if tail else t("briefing.error.no_result_hint"))
     text = str(record.get("result") or "").strip()
     denied = [str(item.get("tool_name") or "") for item in record.get("permission_denials") or []
               if isinstance(item, dict)]
     turns = int(record.get("num_turns") or 0)
     if record.get("is_error") or record.get("subtype") not in (None, "success") or not text:
-        reason = " ".join(text.split())[:160] or str(record.get("subtype") or "没有内容")
-        return WatchResult(error=f"Claude Code 没有查完：{reason}", denied=denied, turns=turns)
+        reason = " ".join(text.split())[:160] or str(record.get("subtype") or t("briefing.error.no_content"))
+        return WatchResult(error=t("slack.error.not_finished", reason=reason), denied=denied, turns=turns)
     data = _json_object(text)
     if data is None:
-        return WatchResult(error="Claude Code 的回答不是约定的 JSON：" + " ".join(text.split())[:120],
+        return WatchResult(error=t("notes.error.not_json", text=" ".join(text.split())[:120]),
                            denied=denied, turns=turns)
     if str(data.get("error") or "").strip():
         return WatchResult(error=" ".join(str(data["error"]).split())[:160], denied=denied, turns=turns)
@@ -272,7 +257,7 @@ def generate(now: dt.datetime, since: dt.datetime, model: str, *, run: wb.WslRun
     code, out = run(["-e", "bash", "-lc", claude_command(model, effort)],
                     input_text=build_prompt(now, since, template=template), timeout=CLAUDE_TIMEOUT_S)
     if code == 127 and not out:
-        result = WatchResult(error="没有找到 WSL：Slack 关注要靠 WSL 里的 Claude Code")
+        result = WatchResult(error=t("slack.error.no_wsl"))
     else:
         result = parse_output(out)
     result.checked_at = now.isoformat(timespec="seconds")
@@ -284,19 +269,7 @@ def generate(now: dt.datetime, since: dt.datetime, model: str, *, run: wb.WslRun
 # ---------------------------------------------------------------- 落盘（只留最近一次 + 提醒过的键）
 
 def load_state(config_dir: Path | str) -> dict:
-    try:
-        state = json.loads((Path(config_dir) / STATE_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return state if isinstance(state, dict) else {}
-
-
-def _save_state(config_dir: Path | str, state: dict) -> None:
-    path = Path(config_dir) / STATE_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    return state_file.load(Path(config_dir) / STATE_FILE)
 
 
 def fresh_items(result: WatchResult, state: dict) -> list[dict]:
@@ -312,22 +285,16 @@ def record(config_dir: Path | str, result: WatchResult, now: dt.datetime) -> tup
     fresh: list[dict] = []
     if result.ok:
         fresh = fresh_items(result, state)
-        alerted = [key for key in (state.get("alerted") or []) if key in {i["key"] for i in result.items}]
-        alerted += [item["key"] for item in fresh]
+        # 提醒过的键留最近 200 个：这次没查到的也留着，不然漏一次、下次又回来就会再冒一遍
+        keys = [item["key"] for item in result.items if item.get("key")]
+        alerted = [key for key in state.get("alerted") or [] if key not in keys] + keys
         state.update(last_ok=result.checked_at or now.isoformat(timespec="seconds"), failures=0,
                      result=asdict(result), alerted=alerted[-200:])
     else:
         state["failures"] = int(state.get("failures") or 0) + 1
-    _save_state(config_dir, state)
+    state_file.save(Path(config_dir) / STATE_FILE, state)
     return state, fresh
 
 
 def latest(config_dir: Path | str) -> WatchResult | None:
-    raw = load_state(config_dir).get("result")
-    if not isinstance(raw, dict):
-        return None
-    known = {item.name for item in fields(WatchResult)}
-    try:
-        return WatchResult(**{key: value for key, value in raw.items() if key in known})
-    except (TypeError, ValueError):
-        return None
+    return state_file.rebuild(WatchResult, load_state(config_dir).get("result"))

@@ -17,6 +17,7 @@
 记进本机的 ``capture-organize.json``（``remember_held``）：自动的整理不再拿没改过的去问模型，免得每小时白花一次钱。
 
 一次运行（``run``）：锁里 pull → 每条一次模型调用（锁外，几十秒）→ 锁里写盘、删收件、一个提交、push。
+模型想的那几十秒里用户改过的收件不动，留给下一次；写不进盘的那条也留下，别的照样提交。
 模型出错就停在那一条（多半是 key 或网络，后面的也不会好）；输出不合格的那条跳过、留在收件箱。
 日志和运行记录只记条数、用时、token、提交号，不记标题和正文。
 """
@@ -24,8 +25,6 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
-import json
-import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -34,6 +33,8 @@ from typing import Callable
 
 from . import capture_inbox as ci
 from . import personal_vault as pv
+from . import state_file
+from . import work_briefing as wb
 
 CONFIG_KEY = "capture"
 JOB = "capture_organize"                  # 运行记录里的任务名
@@ -108,14 +109,6 @@ def _clamp(value, bounds: tuple[int, int], default: int) -> int:
     return int(min(max(int(value), bounds[0]), bounds[1]))
 
 
-def _review_time(value) -> str:
-    match = re.fullmatch(r"\s*(\d{1,2})(?::(\d{2}))?\s*", str(value if value is not None else ""))
-    if not match:
-        return DEFAULT_REVIEW_TIME
-    hour, minute = int(match.group(1)), int(match.group(2) or 0)
-    return f"{hour:02d}:{minute:02d}" if hour < 24 and minute < 60 else DEFAULT_REVIEW_TIME
-
-
 def normalize(value) -> dict:
     """``capture`` 这个配置键。整理：开关（默认开）、记下后等几分钟、一次最多几条、模型 / effort（空 = 跟 AI 对话）、提示词模板（空 = 内置）。
     复习（``review_*``）：每天定点提醒（默认开）、几点（默认 09:00）、一轮几条（默认 5）、白天随机冒一条（默认开）。"""
@@ -128,7 +121,7 @@ def normalize(value) -> dict:
         "effort": pv.normalize_effort(data.get("effort")),
         "prompt": str(data.get("prompt") or "").strip(),
         "review_enabled": data.get("review_enabled", True) is not False,
-        "review_time": _review_time(data.get("review_time")),
+        "review_time": wb.normalize_time(data.get("review_time"), DEFAULT_REVIEW_TIME),
         "review_batch": _clamp(data.get("review_batch"), REVIEW_BATCH_RANGE, DEFAULT_REVIEW_BATCH),
         "review_random": data.get("review_random", True) is not False,
     }
@@ -154,6 +147,7 @@ class InboxItem:
     source: str
     text: str                     # 整个文件（frontmatter 也给模型看）
     images: list[str] = field(default_factory=list)     # 相对仓库的图片路径（存在的才算）
+    stamp: list[int] = field(default_factory=list)      # 读的时候文件的修改时间和大小：写盘前再比一次
 
 
 def _split_front(text: str) -> tuple[list[str], str] | None:
@@ -181,6 +175,7 @@ def _field(lines: list[str], key: str) -> str:
 
 
 def _read_item(root: Path, path: Path) -> InboxItem:
+    stamp = _stamp(path)                        # 先记再读：读完之后才改的，一比就不一样
     text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
     front = _split_front(text)
     lines = front[0] if front else []
@@ -195,7 +190,7 @@ def _read_item(root: Path, path: Path) -> InboxItem:
         if image not in images and (root / image).is_file():
             images.append(image)
     return InboxItem(path.relative_to(root).as_posix(), captured, _field(lines, "via") or "fish", _field(lines, "source"),
-                     text, images)
+                     text, images, stamp)
 
 
 def pending(repo_dir: str | Path) -> list[InboxItem]:
@@ -239,12 +234,16 @@ def _stamp(path: Path) -> list[int]:
     return [stat.st_mtime_ns, stat.st_size]
 
 
+def _untouched(root: Path, item: InboxItem) -> bool:
+    try:
+        return _stamp(root / item.path) == item.stamp
+    except OSError:
+        return False
+
+
 def load_held(config_dir: str | Path) -> dict:
     """``{收件的相对路径: {stamp, reason, at}}``；读不到就是空。"""
-    try:
-        data = json.loads((Path(config_dir) / STATE_FILE).read_text(encoding="utf-8")).get("held")
-    except (OSError, ValueError, AttributeError):
-        return {}
+    data = state_file.load(Path(config_dir) / STATE_FILE).get("held")
     return data if isinstance(data, dict) else {}
 
 
@@ -257,9 +256,7 @@ def remember_held(config_dir: str | Path, repo_dir: str | Path, held: list[tuple
             state[path] = {"stamp": _stamp(root / path), "reason": str(reason)[:300], "at": f"{now:%Y-%m-%d %H:%M}"}
         except OSError:
             continue
-    target = Path(config_dir) / STATE_FILE
-    target.parent.mkdir(parents=True, exist_ok=True)
-    ci._write(target, json.dumps({"held": state}, ensure_ascii=False, indent=1).encode("utf-8"))
+    state_file.save(Path(config_dir) / STATE_FILE, {"held": state})
     return state
 
 
@@ -406,20 +403,42 @@ def shape(text: str, item: InboxItem, repo_dir: str | Path, *, today: dt.date, t
     return Shaped(item, title, f"{NOTES_DIR}/{stem}.md", content, moves)
 
 
-def apply(repo_dir: str | Path, shaped: list[Shaped]) -> tuple[list[str], list[str]]:
-    """落盘：先挪图、再写笔记、最后删收件那条。返回 (新写的文件, 删掉的文件)，都相对仓库——交给 ``sync_path``。"""
+def _discard(path: Path) -> bool:
+    try:
+        path.unlink(missing_ok=True)
+        return True
+    except OSError:                                 # 被别的程序占着：留着
+        return False
+
+
+def apply(repo_dir: str | Path, shaped: list[Shaped]) -> tuple[list[Shaped], list[str], str]:
+    """落盘，一条一条来：抄图 → 写笔记 → 删收件那条。哪条没成就撤回它自己写的、留在收件箱，别的照走。
+    返回 (落了盘的那几条, 删掉的文件（相对仓库）, 第一个错误)。收件箱里的图最后才删：两条收件可以用同一张。"""
     root = Path(repo_dir)
-    written: list[str] = []
+    done: list[Shaped] = []
     removed: list[str] = []
+    error = ""
     for one in shaped:
-        for source, target in one.moves:
-            (root / target).parent.mkdir(parents=True, exist_ok=True)
-            os.replace(root / source, root / target)
-        ci._write(root / one.note, one.content.encode("utf-8"))
-        (root / one.item.path).unlink(missing_ok=True)
-        written += [one.note, *(target for _source, target in one.moves)]
-        removed += [one.item.path, *(source for source, _target in one.moves)]
-    return written, removed
+        written: list[Path] = []
+        try:
+            for source, target in one.moves:
+                written.append(root / target)
+                ci._write(root / target, (root / source).read_bytes())
+            written.append(root / one.note)
+            ci._write(root / one.note, one.content.encode("utf-8"))
+            (root / one.item.path).unlink(missing_ok=True)
+        except OSError as exc:
+            error = error or f"{type(exc).__name__}: {exc}"
+            for path in written:
+                _discard(path)
+            continue
+        done.append(one)
+        removed.append(one.item.path)
+    in_use = {image for item in pending(root) for image in item.images}
+    for image in sorted({source for one in done for source, _target in one.moves} - in_use):
+        if _discard(root / image):
+            removed.append(image)
+    return done, removed, error
 
 
 def commit_message(shaped: list[Shaped]) -> str:
@@ -450,14 +469,9 @@ class Result:
     commit: str = ""                      # 推上去的提交号前 12 位（时间轴拿它对账）
 
 
-def _head(repo_dir: str | Path) -> str:
-    code, out = pv.run_git(repo_dir, ["rev-parse", "HEAD"])
-    return out.strip()[:12] if code == 0 else ""
-
-
 def run(repo_dir: str | Path, settings: dict, provider, *, lock, token: Callable[[], str], now: dt.datetime,
         complete: Callable | None = None, pull: Callable = pv.pull, sync: Callable = pv.sync_path,
-        head: Callable[[str | Path], str] = _head, clock: Callable[[], float] = time.monotonic, exclude=()) -> Result:
+        head: Callable[[str | Path], str] = pv.head, clock: Callable[[], float] = time.monotonic, exclude=()) -> Result:
     """阻塞地跑一次（每条几十秒）。任何失败折进 ``Result``，不抛。``lock``：和随手记推送共用的那把 git 锁；
     ``exclude``：这次不碰的收件（以前整理不了、之后没改过的，见 ``unchanged_held``）。"""
     from .chat import anthropic_provider as ap
@@ -494,6 +508,10 @@ def run(repo_dir: str | Path, settings: dict, provider, *, lock, token: Callable
         result.tokens_out += int(getattr(answer, "output_tokens", 0) or 0)
         result.turns += int(getattr(answer, "rounds", 0) or 0)
         result.model = str(getattr(answer, "model", "") or result.model)
+        if getattr(answer, "stop_reason", "") == "max_tokens":          # 写到一半被截断的不能当成品：收件一删，原文就没了
+            result.failed += 1
+            result.held.append((item.path, t("personal.error.cut_off")))
+            continue
         try:
             one = shape(answer.text, item, repo_dir, today=now.date(), taken=taken)
         except Skip as skip:
@@ -506,20 +524,21 @@ def run(repo_dir: str | Path, settings: dict, provider, *, lock, token: Callable
             continue
         taken.add(one.stem)
         shaped.append(one)
+    root = Path(repo_dir)
     if shaped:
         with lock:
-            try:
-                written, removed = apply(repo_dir, shaped)
-            except OSError as exc:
-                result.error = result.error or f"{type(exc).__name__}: {exc}"
-                written = []
-            if written:
-                result.organized, result.notes = len(shaped), [one.note for one in shaped]
-                pushed, out = sync(repo_dir, written, commit_message(shaped), token=token(), removed=removed)
+            done, removed, problem = apply(repo_dir, [one for one in shaped if _untouched(root, one.item)])
+            result.error = result.error or problem
+            if done:
+                result.organized, result.notes = len(done), [one.note for one in done]
+                written = [path for one in done for path in (one.note, *(target for _source, target in one.moves))]
+                pushed, out = sync(repo_dir, written, commit_message(done), token=token(), removed=removed)
                 if pushed:
                     result.commit = head(repo_dir)
                 else:
                     result.error = result.error or out or "push failed"
+    # 问模型的时候被改过的，下一次会重新读：不算整理不了
+    result.held = [(item.path, reason) for path, reason in result.held for item in items if item.path == path and _untouched(root, item)]
     result.left = len(items) - result.organized
     result.state = "failed" if result.error else "ok" if result.organized else "needs_you" if result.held else "noop"
     result.ok = result.state != "failed"

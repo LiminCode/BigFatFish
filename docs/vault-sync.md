@@ -49,17 +49,18 @@ flowchart TD
 - **预检**（`_HALFWAY`）：`.git` 下有 `rebase-merge` / `rebase-apply` / `MERGE_HEAD` / `CHERRY_PICK_HEAD` / `REVERT_HEAD` = 半截状态；
   有 `index.lock` = 别的 git 正在动它；工作区有没解决的冲突；`@{upstream}` 解不出来（游离的 HEAD、分支没有上游）。
   任何一条都是 `blocked`，一个 git 写命令都不跑。
-- **冲突**：`git rebase @{upstream}` 失败且有冲突文件 → `rebase --abort`。之后的样子：工作区是用户的版本、干净；那次改动是一个
+- **冲突**：`git rebase @{upstream}` 失败且有冲突文件 → `rebase --abort`（只撤自己起的；fetch 之后会再看一眼用户有没有自己动手）。之后的样子：工作区是用户的版本、干净；那次改动是一个
   本地提交；克隆「领先 1、落后 N」；远端一个字没动。**同步器永远不传 `-X ours` / `-X theirs`。** 用户在 VS Code 里
   `git pull --rebase` 解决后再同步。再点一次同步会再撞一次同样的冲突、再撤回，不会更糟。
 - **守卫**：调用方没带 `approved`、而要提交的改动里有删除或超过 `REVIEW_ABOVE_FILES`（20）个文件 → `review`，不提交。
-  页面上的「现在同步」发之前已经 `confirm()` 过，所以带 `approved=True`；以后的定时同步不带。
+  新文件夹里的文件逐个算（`--untracked-files=all`）。
+  页面上的「现在同步」发之前已经 `confirm()` 过，所以带 `approved=True`；定时同步不带。
 - **设备状态**（`NOISE`，现在是 `.obsidian/*`）：只有它变了不提交（`noop`）；有正文改动时随车提交；远端有新提交要 rebase 时
   也提交掉，让 rebase 从干净的工作区开始。
 - **推送输了**（被拒且报错里有 `rejected` / `fetch first` / `non-fast-forward`）：再 fetch、rebase、推一轮，最多 `MAX_ROUNDS`（2）轮。
 - **提交说明**只有时间和文件数：`vault: 2026-11-22 16:05 · 2 files`。
-- **一次只跑一个**：`VaultSync.lock`，拿不到就是 `busy`。「现在核对」用同一把锁。整个进程只有一个同步器（`AppShell._vault_sync()`）。
-  灵感记录和蒸馏镜像的 git 还没走这把锁（路线图 M4c 最后一项）。
+- **一次只跑一个**：`VaultSync.lock` 就是全进程共用的 `personal_vault.VAULT_LOCK`，拿不到就是 `busy`。「现在核对」、随手记、整理、
+  复习、个人简报的拉取和蒸馏镜像用的都是它。
 - 现在只接得了个人侧的克隆：公司侧的 git 在 WSL 里。
 
 ### 结果与运行记录
@@ -96,7 +97,9 @@ flowchart TD
     跑一条本地 `git status`（实测 30 毫秒），再看改动文件的修改时间；只删了文件时看它所在目录的修改时间；
   - `startup`：肥鱼启动后的第一次检查，而且上一次运行已经过期。刚跑过又重启的不再跑；
   - `wake`：两次检查之间隔了 5 分钟以上 = 电脑中间睡过。醒来只补一次，不是每个错过的钟点各补一次。
+    一次运行自己跑了多久不算睡着。
 - 「上一次运行」启动时从运行记录里取（核对和同步都算，手点的也算），之后自己记；页面上手点一次，周期从那一刻重新算。
+  没轮到（`busy`），或 `startup` / `wake` 那次没连上（网络可能还没通），5 分钟后再试一次，还不成就按周期走。
 - **同一批改动不每分钟重试**：带着某批改动跑过一次（撞了冲突、等审核、没连上），工作区没再变之前，`idle` 不再触发；
   每个周期的那一次照常。判断靠一个指纹：`git status` 的输出加上最近一次改动的时间。
 - **三种模式**（`VaultSync.run_scheduled`），都不带 `approved`——没人点头：
