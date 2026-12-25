@@ -68,7 +68,7 @@ class AntigravityTracker:
                 if session_id in known and now - row["seen"] < keep_days * _DAY_S:
                     # 提过问、之后又动过 = 它答过了，在等用户回话
                     tell(row, phase, adopted="1", awaited_at=row["seen"] if row["seen"] > row["asked"] > 0 else 0.0)
-            elif row["asked"] > before.get(session_id, 0.0) and self._live.get(session_id, {}).get("phase") in (None, "resting"):
+            elif row["asked"] > before.get(session_id, now - keep_days * _DAY_S) and self._live.get(session_id, {}).get("phase") in (None, "resting"):
                 tell(row, "working")
                 tell(row, phase)
             elif session_id in self._live:
@@ -152,7 +152,8 @@ class AntigravitySessions(QObject):
         if signature == self._seen_signature and not self._tracker.busy() and now - self._read_at < self.IDLE_READ_S:
             return
         self._seen_signature, self._read_at = signature, now
-        self._worker.start(lambda: (self._read(self._base, texts=False), self._running()), self._loaded)
+        days = max(self._keep_days(), 1) + 1                 # 更早的反正不出场：一个对话要开一个库，不必都开
+        self._worker.start(lambda: (self._read(self._base, texts=False, days=days), self._running()), self._loaded)
 
     def _loaded(self, result) -> None:
         if result is not None and self._enabled():

@@ -470,7 +470,8 @@ def test_facade_toggle_persists_and_clears(shell):
     from pet.sprite_menu_facade import SpriteMenuFacade
 
     cleared: list = []
-    shell.session_pets = type("_Ctl", (), {"clear": lambda self: cleared.append(1)})()
+    shell.session_pets = type("_Ctl", (), {"clear": lambda self: cleared.append(1),
+                                           "reconcile": lambda self: cleared.append("on")})()
     facade = SpriteMenuFacade(shell)
 
     facade.toggle_session_pets(False)
@@ -479,7 +480,7 @@ def test_facade_toggle_persists_and_clears(shell):
     assert cleared == [1]
     facade.toggle_session_pets(True)
     assert shell._config.get("agent_link")["session_pets"] is True
-    assert cleared == [1], "打开时不用清"
+    assert cleared == [1, "on"], "打开时不用清，核对一次把开着的对话补上"
     assert shell.sprite.pos != QPointF(-1, -1)
 
 
@@ -748,6 +749,26 @@ def test_switching_session_fish_off_and_on_forgets_they_were_sent_away(shell, pe
     assert not persistent.away
 
 
+def test_switching_session_fish_off_and_on_brings_the_open_conversations_back(shell, persistent):
+    """关掉开关时在场的、关着的时候又干过活的，打开后都有鱼；用户自己退掉的不回来。"""
+    on = {"value": True}
+    persistent._enabled = lambda: on["value"]
+    for sid in ("A", "B", "C"):
+        persistent.on_session_update("claude", _update(sid, project="p"))
+    shell.exit_pet(persistent.sprite_of(("claude", "C")))
+    on["value"] = False
+    persistent.clear()
+    persistent.on_session_update("claude", _update("A", phase="resting", project="p"))
+    persistent.on_session_update("claude", _update("D", project="p"))
+    persistent.on_session_update("claude", _update("B", phase="gone"))
+    persistent.reconcile()
+    assert _session_pets(shell) == []
+
+    on["value"] = True
+    persistent.reconcile()
+    assert _fish_keys(shell, persistent) == ["A", "D"]
+
+
 from pet import overlay_shell as _overlay_shell_module  # noqa: E402
 
 _REAL_RUN_LIST_NAMES = _overlay_shell_module._local_run_list_names     # conftest 每个测试里把它换成空清单
@@ -823,6 +844,42 @@ def test_a_recent_conversation_whose_process_is_still_running_is_not_frozen(shel
     running.reconcile()
     (fish,) = _session_pets(shell)
     assert running.is_frozen(key) and fish.caption.endswith("冻结")
+
+
+def test_a_renamed_conversation_keeps_following_the_run_list(shell, running):
+    """详情卡读到新标题（``retitle``）不等于联动通道接手了它：阶段和离场照旧跟着清单走。"""
+    key = ("claude", "renamed-1111-aaaa")
+    running.history_store.record(*key, seen=NOW - 600, cwd=r"C:\w\p", title="旧名字", entrypoint="cli")
+    running.live[key] = _registry_item("working")
+    running.reconcile()
+    assert running.retitle(key, "新名字") is True
+    assert running.sessions()[0].get("adopted") is True, "还是认领来的，通道没喂过"
+    running.live.clear()
+    running.reconcile()
+    assert running.is_frozen(key)
+
+
+def test_the_full_run_list_is_not_read_while_the_link_feeds_the_sessions(shell, running):
+    """联动通道开着时活会话由它的监视器认领；这里只剩没名字的要去清单里找，用轻量读法。"""
+    channel = type("_Channel", (), {"is_running": lambda self: True})()
+    running.attach(type("_Manager", (), {"monitors": {"claude": channel}})())
+    reads, names = [], {}
+    running._registry = lambda: reads.append(1) or dict(running.live)
+    running._run_list_names = lambda: dict(names)
+    key = ("claude", "fed-1111-aaaa")
+    running.on_session_update("claude", _update(key[1], project="p"))
+    names[key] = "修登录页的布局"
+    running._clock = lambda: NOW + 60
+    running.reconcile()
+    assert reads == [] and running.sessions()[0]["title"] == "修登录页的布局"
+
+    running.live[("claude", "own-1111-aaaa")] = _registry_item("working")
+    channel.is_running = lambda: False
+    running.reconcile()
+    channel.is_running = lambda: True
+    running.live.clear()
+    running.reconcile()
+    assert [row["sessionId"] for row in running.sessions()] == [key[1]], "通道打开之前自己认领的，走了照样收掉"
 
 
 def test_the_run_list_never_overrides_what_the_live_channel_reports(shell, running):
@@ -929,6 +986,18 @@ def test_live_sessions_outrank_frozen_ones_when_the_cap_is_full(shell, persisten
     persistent.on_session_update("claude", _update("live", project="p"))
     keys = [persistent.key_of(s)[1] for s in _session_pets(shell)]
     assert "live" in keys and len(keys) == 2 and "old-1-aaaaaaaa" not in keys, "活的进来，最旧的冻结鱼让位"
+
+
+def test_the_frozen_fish_that_yields_is_the_oldest_not_the_one_just_closed(shell, persistent):
+    _cap(shell, 3)
+    for i in range(2):
+        persistent.history_store.record("claude", f"old-{i}-aaaaaaaa", seen=NOW - (i + 1) * 3600, cwd=r"C:\w\p")
+    persistent.on_session_update("claude", _update("just-closed-aaaa", project="p"))
+    persistent.history_store.record("claude", "just-closed-aaaa", seen=NOW, cwd=r"C:\w\p")
+    persistent.on_session_update("claude", _update("just-closed-aaaa", phase="gone"))
+    assert _fish_keys(shell, persistent) == ["just-closed-aaaa", "old-0-aaaaaaaa", "old-1-aaaaaaaa"]
+    persistent.on_session_update("claude", _update("live", project="p"))
+    assert _fish_keys(shell, persistent) == ["just-closed-aaaa", "live", "old-0-aaaaaaaa"]
 
 
 def _cap(shell, n):

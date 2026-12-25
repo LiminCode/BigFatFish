@@ -9,8 +9,7 @@
 
 - ``SessionHistory``：一个会话一行（同一个会话再打开 = 就地更新），按最后活动时间
   留最近 N 天、最多 M 条；落盘到肥鱼配置目录的一个 JSON 文件。**只存路径、标题、
-  入口这类信息，不存对话内容。** 置顶（2026-10-20）的行排在最前、不过期、不被条数上限挤掉；
-  置顶的入口随岛上那张列表一起没有了（2026-12-23），以前标过的照读照存。
+  入口这类信息，不存对话内容。**
 - 回填（``scan_local`` / ``scan_wsl``）：肥鱼没开着时打开过的对话，从 Claude Code 自己
   的 transcript 里补出来。那是它的**内部格式**（字段随版本变），所以读不到就跳过，
   绝不因此出错。目录取会话**开头**那一条的 ``cwd``——那才是这份记录归属的目录
@@ -129,7 +128,6 @@ class HistoryEntry:
     distro: str = ""
     host_session: str = ""          # Claude 桌面版那边的会话 id（只有进程活着时拿得到；冻结后按它深链回去）
     last_seen: float = 0.0
-    pinned: bool = False             # 用户置顶：一直排最前，直到取消
     #: VS Code 插件里的会话开在哪个工作区（``normalize_workspace`` 的形状）。会话活着时记下，冻结后
     #: 按它重开——只凭目录猜，原工作区关掉后会把对话重开到别的工作区、或只开文件夹（用户 2026-11-08）
     workspace: dict = field(default_factory=dict)
@@ -174,10 +172,6 @@ class HistoryEntry:
         """在 Antigravity / Gemini 客户端里：打开它是去客户端点开，不是在终端里恢复。"""
         return self.agent in CLIENT_AGENTS
 
-    @property
-    def resume_command(self) -> str:
-        return "" if self.in_client else f"claude --resume {self.session_id}"
-
 
 def _clamp(value, default: int, low: int, high: int) -> int:
     try:
@@ -194,6 +188,7 @@ class SessionHistory:
         self._path = Path(path) if path else None
         self._clock = clock
         self._entries: dict[tuple[str, str], HistoryEntry] = {}
+        self._noted_seen: dict[tuple[str, str], float] = {}      # 上一次说「值得落盘」时的最后活动时间
         self.max_age_days = DEFAULT_MAX_AGE_DAYS
         self.max_entries = DEFAULT_MAX_ENTRIES
         self.configure(max_age_days, max_entries)
@@ -222,6 +217,7 @@ class SessionHistory:
         if entry is None:
             self._entries[(agent, session_id)] = HistoryEntry(
                 agent=agent, session_id=session_id, last_seen=seen, workspace=workspace, **values)
+            self._noted_seen[(agent, session_id)] = seen
             return True
         changed = False
         for name, value in values.items():
@@ -231,10 +227,11 @@ class SessionHistory:
         if workspace and entry.workspace != workspace:
             entry.workspace = workspace
             changed = True
-        if seen > entry.last_seen:
-            changed = changed or seen - entry.last_seen >= SAVE_GRANULARITY_S
-            entry.last_seen = seen
-        return changed
+        entry.last_seen = max(entry.last_seen, seen)
+        if changed or entry.last_seen - self._noted_seen[entry.key] >= SAVE_GRANULARITY_S:
+            self._noted_seen[entry.key] = entry.last_seen
+            return True
+        return False
 
     def note_workspace(self, key: tuple[str, str], workspace) -> bool:
         """给已有的一行记上（或更新）它的 VS Code 工作区；不动最后活动时间。返回有没有变化。"""
@@ -254,25 +251,14 @@ class SessionHistory:
             changed = self.record(agent, session_id, **item) or changed
         return changed
 
-    def set_pinned(self, key: tuple[str, str], pinned: bool) -> bool:
-        """置顶 / 取消置顶。返回有没有变化（没这一行、或本来就是这个状态 = False）。"""
-        entry = self._entries.get(tuple(key))
-        if entry is None or entry.pinned == bool(pinned):
-            return False
-        entry.pinned = bool(pinned)
-        return True
-
     # ---------------------------------------------------------------- 读取
     def _prune(self) -> list[HistoryEntry]:
-        """丢掉过期的，返回可以列出来的（知道目录的；住在客户端里的对话没有目录，照样列）：置顶的在前，其余新的在前，不超过上限。
-
-        置顶的不过期；排在最前所以也不会被上限挤掉（上限挤的是队尾那些没置顶的）。
-        """
+        """丢掉过期的，返回可以列出来的（知道目录的；住在客户端里的对话没有目录，照样列）：新的在前，不超过上限。"""
         cutoff = self._clock() - self.max_age_days * _DAY_S
-        for key in [key for key, entry in self._entries.items() if entry.last_seen < cutoff and not entry.pinned]:
+        for key in [key for key, entry in self._entries.items() if entry.last_seen < cutoff]:
             del self._entries[key]
         listed = sorted((e for e in self._entries.values() if e.cwd or e.in_client),
-                        key=lambda e: (not e.pinned, -e.last_seen))
+                        key=lambda e: -e.last_seen)
         for entry in listed[self.max_entries:]:
             del self._entries[entry.key]
         return listed[:self.max_entries]
@@ -302,8 +288,6 @@ class SessionHistory:
             agent, session_id = str(row.get("agent") or ""), str(row.get("session_id") or "")
             self.record(agent, session_id, seen=seen, workspace=row.get("workspace"),
                         **{name: row.get(name) for name in _FIELDS if isinstance(row.get(name), str)})
-            if row.get("pinned") is True:
-                self.set_pinned((agent, session_id), True)
 
     def save(self) -> bool:
         if self._path is None:

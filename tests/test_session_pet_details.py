@@ -67,6 +67,15 @@ def test_transcript_tail_survives_a_cut_first_line_and_unknown_formats():
     assert si.parse_transcript_tail("") == {}
 
 
+def test_an_api_error_record_is_not_the_model_in_use():
+    """接口出错时 Claude Code 自己补一条回答，模型写成 ``<synthetic>``：在用的还是上一轮的。"""
+    def turn(model, tokens):
+        return json.dumps({"type": "assistant", "message": {"model": model, "usage": {"input_tokens": tokens}}})
+
+    parsed = si.parse_transcript_tail(turn("claude-fable-5-1", 1200) + "\n" + turn("<synthetic>", 0) + "\n")
+    assert parsed["model"] == "claude-fable-5-1" and parsed["context_tokens"] == 1200
+
+
 def test_long_prompts_are_cut_for_display():
     parsed = si.parse_transcript_tail(_transcript_text("长" * 2000))
     assert len(parsed["last_prompt"]) == si.PROMPT_MAX and parsed["last_prompt"].endswith("…")
@@ -101,7 +110,6 @@ def test_load_local_merges_registry_and_transcript(tmp_path):
     assert (detail.pid, detail.entrypoint, detail.name) == (100, "claude-vscode", "proj-53")
     assert detail.last_prompt == "怎么修这个 bug" and detail.git_branch == "fix/login"
     assert detail.alive is True and detail.cwd == "C:\\proj"
-    assert detail.started_at == pytest.approx(1791671005.108)
     assert detail.entry_text == "VS Code 插件"
     assert detail.resume_command == f"claude --resume {SID}"
 

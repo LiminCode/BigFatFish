@@ -93,10 +93,8 @@ class SessionDetail:
     last_prompt: str = ""
     git_branch: str = ""
     entrypoint: str = ""
-    version: str = ""
     name: str = ""
     pid: int | None = None
-    started_at: float | None = None    # Unix 秒
     alive: bool | None = None
     distro: str = ""                   # WSL 发行版名（仅 WSL 通道）
     model: str = ""                    # 最近一轮实际用的模型 id（会话记录 assistant.message.model）
@@ -145,7 +143,7 @@ def from_session(agent: str, info: dict) -> SessionDetail:
 
 # ---------------------------------------------------------------- 解析
 def parse_transcript_tail(text: str) -> dict:
-    """从 transcript 尾部取 ``last_prompt / title / git_branch / entrypoint / version / cwd``，
+    """从 transcript 尾部取 ``last_prompt / title / git_branch / entrypoint / cwd``，
     以及 ``model / effort / context_tokens``。
 
     逐行当 JSON 解析，从后往前、每个字段取最靠后的一次出现；解析不了的行（被截断的
@@ -154,7 +152,7 @@ def parse_transcript_tail(text: str) -> dict:
     found: dict[str, str] = {}
     # custom_title 也在必须找齐的名单里：没改过名的会话永远找不到它，于是整段尾部都会
     # 扫完——这是有意的，否则找齐其它字段提前收工时，可能还没扫到更靠前的那条改名记录。
-    wanted = {"last_prompt", "title", "custom_title", "git_branch", "entrypoint", "version", "cwd",
+    wanted = {"last_prompt", "title", "custom_title", "git_branch", "entrypoint", "cwd",
               "model", "effort", "context_tokens"}
     for line in reversed(text.splitlines()):
         if not line.startswith("{"):
@@ -175,8 +173,10 @@ def parse_transcript_tail(text: str) -> dict:
             # 所以它单独记，最后盖过自动标题。
             found.setdefault("custom_title", _clean(entry.get("customTitle"), 80))
         elif kind == "assistant" and not entry.get("isSidechain"):
-            # 主对话最近一轮用的模型与 effort（子代理的记录 isSidechain 为真，不算）
+            # 主对话最近一轮用的模型与 effort（子代理的记录 isSidechain 为真，不算；接口出错时补的那条也不算）
             message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+            if message.get("model") == "<synthetic>":
+                continue
             found.setdefault("model", _clean(message.get("model") or entry.get("requestedModel"), 60))
             found.setdefault("effort", _clean(entry.get("perTurnEffort") or entry.get("effort"), 20))
             used = context_used(message.get("usage"))
@@ -187,8 +187,7 @@ def parse_transcript_tail(text: str) -> dict:
             meta = entry.get("compactMetadata") if isinstance(entry.get("compactMetadata"), dict) else {}
             if isinstance(meta.get("postTokens"), int) and meta["postTokens"] > 0:
                 found.setdefault("context_tokens", meta["postTokens"])
-        for key, source in (("git_branch", "gitBranch"), ("entrypoint", "entrypoint"),
-                            ("version", "version"), ("cwd", "cwd")):
+        for key, source in (("git_branch", "gitBranch"), ("entrypoint", "entrypoint"), ("cwd", "cwd")):
             value = entry.get(source)
             if isinstance(value, str) and value:
                 found.setdefault(key, value)
@@ -279,9 +278,6 @@ def apply_registry(detail: SessionDetail, entry: dict | None) -> None:
         # user 的才是用户起的名字，这时它就是会话的标题。
         detail.title = _clean(detail.name, 80)
         detail.extra["title_by_user"] = True
-    detail.version = str(entry.get("version") or detail.version)
-    started = _number(entry.get("startedAt"))
-    detail.started_at = started / 1000.0 if started else None
     # 进程启动时所在的目录。会话中途 cd 走了之后 detail.cwd 跟着变，这个不变——
     # VS Code 插件把进程起在工作区的第一个文件夹里，跳转时靠它分辨窗口。
     detail.extra["start_cwd"] = str(entry.get("cwd") or "")
@@ -300,7 +296,6 @@ def apply_transcript(detail: SessionDetail, parsed: dict) -> None:
     detail.effort = parsed.get("effort", "")
     detail.context_tokens = int(parsed.get("context_tokens") or 0)
     detail.entrypoint = detail.entrypoint or parsed.get("entrypoint", "")
-    detail.version = detail.version or parsed.get("version", "")
     if parsed.get("custom_title"):
         detail.title = parsed["custom_title"]          # 用户改的名字盖过 hook 报上来的自动标题
     elif not detail.extra.get("title_by_user"):
