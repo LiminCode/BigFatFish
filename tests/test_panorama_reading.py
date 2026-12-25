@@ -211,7 +211,7 @@ def test_a_failed_review_reading_shows_the_reason_on_the_card(setup, review):
     assert (listen["state"], listen["failed"], listen["status"]) == ("failed", True, "MiniMax 余额不足，充值之后再点一次")
     for code, words in ((2049, "不认这把密钥"), (1004, "不认这把密钥"), (1002, "限流"), (mm.NETWORK, "连不上 MiniMax"), (1234, "错误码 1234")):
         assert words in reading_page.failure_text("failed", code), code
-    for state in ("no_key", "no_drive", "missing", "too_large", "empty", "failed"):
+    for state in ("no_key", "no_drive", "missing", "too_large", "empty", "needs_confirm", "failed"):
         assert reading_page.failure_text(state, 0).strip(), state
     failing.stop()
 
@@ -399,7 +399,7 @@ def test_the_shell_and_assets_are_served_and_every_page_string_exists_in_both_la
         for keys in (render.READING_KEYS, render.REVIEW_KEYS):
             assert [key for key in keys if not str(table.get(f"panorama.ui.{key}") or "").strip()] == []
         i18n.set_language(language)
-        for state in ("no_key", "no_drive", "missing", "too_large", "empty", "failed"):
+        for state in ("no_key", "no_drive", "missing", "too_large", "empty", "needs_confirm", "failed"):
             assert reading_page.failure_text(state, 0) != f"reading.error.{state}"
 
 
@@ -441,7 +441,12 @@ def test_the_app_wires_the_service_the_page_the_action_the_audio_route_and_the_j
         reading_service.adopt({}, {"l-issued": tmp_path / "a.mp3"})
         assert panorama.read_audio("l-issued") == b"MP3"
         assert panorama.run_action(reading_page.ACTION, {"op": "cancel"}) == {"op": "cancel", "state": "idle"}
-        reading_service.changed.emit()                                           # 页面还没人开过：什么都不做，也不出错
+        redrawn = []
+        monkeypatch.setattr(shell, "_publish_report", redrawn.append)
+        for source in ("inbox", "paste", "review"):                              # 一段一段的进度：只有念复习笔记时复习页才变
+            reading_service._source = source
+            reading_service.changed.emit()                                       # 页面还没人开过：什么都不做，也不出错
+        assert redrawn == ["review"]
         reading_service.started.emit(True)                                        # 运行记录接在服务的信号上
         reading_service.finished.emit(ReadingResult(ok=True, state="ok", source="inbox", model="m", chars=10, billed=20, chunks=1, bytes=3), True)
         (row,) = run_journal.Journal(shell.config.dir / run_journal.DIR_NAME).read(job="reading")

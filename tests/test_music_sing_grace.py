@@ -127,3 +127,53 @@ def test_disabled_switch_stops_immediately(monkeypatch):
     window_alerts.check_music_sing(host)
     assert host._music_sing_active is False
 
+
+# ---------------------------------------------------------------- 电平表
+
+
+class _Meter:
+    def __init__(self, peak):
+        self.peak = peak
+
+    def GetPeakValue(self):  # noqa: N802 - 对齐 COM 接口
+        if isinstance(self.peak, Exception):
+            raise self.peak
+        return self.peak
+
+
+def _devices(monkeypatch, *meters):
+    """依次「打开」这几个输出设备；返回打开过几次。"""
+    opened = []
+
+    def open_meter():
+        opened.append(1)
+        return meters[min(len(opened), len(meters)) - 1]
+
+    monkeypatch.setattr(music_detect.sys, "platform", "win32")
+    monkeypatch.setattr(music_detect, "_open_meter", open_meter)
+    monkeypatch.setattr(music_detect, "_meter", None)
+    monkeypatch.setattr(music_detect, "session_vetoed", lambda: False)
+    return opened
+
+
+def test_no_detection_off_windows(monkeypatch):
+    monkeypatch.setattr(music_detect.sys, "platform", "linux")
+    assert music_detect.is_music_playing() is False
+
+
+def test_a_lost_output_device_is_replaced_by_the_current_one(monkeypatch):
+    """耳机拔了，旧设备的电平读不出来：下一次换成当前的输出设备，不能从此不唱歌。"""
+    opened = _devices(monkeypatch, _Meter(OSError("device invalidated")), _Meter(0.5))
+    assert music_detect.is_music_playing() is False
+    assert music_detect.is_music_playing() is True and len(opened) == 2
+
+
+def test_the_default_output_device_is_looked_up_again_now_and_then(monkeypatch):
+    """默认输出换了而旧设备还在（插上耳机）：隔一会儿重新找一次，平时复用同一个。"""
+    now = [100.0]
+    monkeypatch.setattr(music_detect.time, "monotonic", lambda: now[0])
+    opened = _devices(monkeypatch, _Meter(0.0), _Meter(0.5))
+    assert music_detect.is_music_playing() is False and music_detect.is_music_playing() is False
+    assert len(opened) == 1
+    now[0] += music_detect.METER_REOPEN_SECONDS
+    assert music_detect.is_music_playing() is True and len(opened) == 2

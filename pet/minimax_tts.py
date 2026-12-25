@@ -55,7 +55,7 @@ BAD_INPUT = -3
 
 class MiniMaxError(Exception):
     """合成没成。``code`` 是服务的 ``base_resp.status_code``（1008 余额不足、2049 / 1004 密钥无效、1002 限流……），
-    或者上面三个负数之一；文字里永远不带密钥。"""
+    或者上面三个负数之一；HTTP 层就被拒（4xx，响应体里没有服务自己的码）时是那个状态码。文字里永远不带密钥。"""
 
     def __init__(self, code: int, message: str) -> None:
         self.code = int(code)
@@ -97,16 +97,16 @@ def _post_json(url: str, payload: dict, key: str, timeout: float) -> dict:
     request = urllib.request.Request(
         url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), method="POST",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    status = 0
     try:
         with urllib.request.urlopen(request, timeout=timeout, context=_ssl_context()) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
+        status = int(exc.code)
         try:
             raw = exc.read()
         except Exception:  # noqa: BLE001
             raw = b""
-        if not raw:
-            raise MiniMaxError(NETWORK, f"HTTP {exc.code}") from None
     except (urllib.error.URLError, OSError, ValueError) as exc:
         # 只报异常的种类和原因：这两样里没有请求头
         reason = getattr(exc, "reason", "") or ""
@@ -114,8 +114,13 @@ def _post_json(url: str, payload: dict, key: str, timeout: float) -> dict:
     try:
         data = json.loads(raw.decode("utf-8", "replace"))
     except ValueError:
-        raise MiniMaxError(NETWORK, "响应不是 JSON") from None
-    return data if isinstance(data, dict) else {}
+        if not status:
+            raise MiniMaxError(NETWORK, "响应不是 JSON") from None
+        data = None
+    data = data if isinstance(data, dict) else {}
+    if status and not isinstance(data.get("base_resp"), dict):      # 5xx 是对面一时不通，当网络问题
+        raise MiniMaxError(NETWORK if status >= 500 else status, f"HTTP {status}")
+    return data
 
 
 def _checked(data: dict) -> dict:

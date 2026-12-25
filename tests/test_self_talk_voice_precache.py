@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import threading
+from pathlib import Path
 
 from pet import self_talk_voice as stv
 from pet.config import Config
@@ -125,6 +126,22 @@ def _stub_http(monkeypatch, *, healthy=True, fail_texts=()):
     monkeypatch.setattr(stv, "_get_json", fake_get)
     monkeypatch.setattr(stv, "_post_json", fake_post)
     return calls
+
+
+def test_a_line_cut_off_while_saving_is_still_missing(tmp_path, monkeypatch):
+    """写到一半失败：不能留下半个文件当成已经合成好的。"""
+    cfg = _cfg(tmp_path)
+    _stub_http(monkeypatch)
+    write = Path.write_bytes
+
+    def cut_off(self, data):
+        write(self, data[:4])
+        raise OSError("disk full")
+
+    before = len(stv.missing_lines(cfg))
+    monkeypatch.setattr(Path, "write_bytes", cut_off)
+    stats = stv.run_precache(cfg)
+    assert stats["failed"] == before > 0 and len(stv.missing_lines(cfg)) == before
 
 
 def test_run_precache_writes_only_missing_lines(tmp_path, monkeypatch):

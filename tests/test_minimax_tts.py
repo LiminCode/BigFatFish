@@ -118,6 +118,27 @@ def test_a_network_failure_is_reported_without_the_key(monkeypatch):
     assert caught.value.code == mm.NETWORK and KEY not in str(caught.value)
 
 
+@pytest.mark.parametrize("status, body, code", [
+    (401, b'{"error": "unauthorized"}', 401),
+    (404, b"", 404),
+    (502, b'{"message": "bad gateway"}', mm.NETWORK),
+    (400, b'{"base_resp": {"status_code": 2013, "status_msg": "invalid params"}}', 2013),
+])
+def test_an_http_error_keeps_its_status(monkeypatch, status, body, code):
+    """响应体里没有服务自己的错误码时，报 HTTP 状态，而不是「没有返回音频」。5xx 是对面一时不通，算网络问题。"""
+    import io
+    import urllib.error
+
+    def fake_urlopen(request, timeout=0, context=None):
+        raise urllib.error.HTTPError(request.full_url, status, "", {}, io.BytesIO(body))
+
+    monkeypatch.setattr(mm.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(mm.MiniMaxError) as caught:
+        mm.synthesize("你好", api_key=KEY)
+    assert caught.value.code == code
+    assert code == 2013 or f"HTTP {status}" in str(caught.value)
+
+
 def test_speed_follows_the_shared_rate_setting_within_the_services_range():
     assert mm.speed_from_rate(0) == 1.0
     assert mm.speed_from_rate(20) == 1.2 and mm.speed_from_rate(-30) == 0.7
@@ -288,7 +309,8 @@ def test_by_default_the_channel_still_uses_edge_tts(service):
     assert worker.backend is None and worker.voice == "zh-CN-XiaoxiaoNeural"
 
 
-def test_with_minimax_selected_the_worker_gets_a_minimax_backend_and_its_own_cache_file(service):
+def test_with_minimax_selected_the_worker_gets_a_minimax_backend_and_its_own_cache_file(service, monkeypatch):
+    monkeypatch.setattr(service, "_play_only", lambda path: None)
     service.apply_config()
     service.speak("第一句")
     edge_path = _WorkerSpy.made[0].out_path
@@ -337,7 +359,7 @@ def _run_worker(tmp_path, monkeypatch, *, minimax, edge_ok=True):
     async def fake_edge(self, voice):
         if not edge_ok:
             raise RuntimeError("NoAudioReceived")
-        self._out_path.write_bytes(b"edge-audio")
+        self._part.write_bytes(b"edge-audio")
 
     monkeypatch.setattr(svc_mod._TTSWorker, "_synthesize", fake_edge)
     backend = {"provider": "minimax", "model": "speech-2.8-turbo", "voice_id": "v", "speed": 1.0, "region": "global",
