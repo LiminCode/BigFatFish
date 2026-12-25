@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Win32 平台层 —— 从 pet/window.py 剥离（结构优化批 6-3）。
-
-纯搬移：逐行搬移不改逻辑；ctypes 调用约定、argtypes 声明与搬移前逐字符一致。
+Win32 平台层。
 这些是直接触碰原生 API 的代码，任何一处改动都可能造成真实崩溃。
 """
 
@@ -91,8 +89,7 @@ def _set_windows_topmost(hwnd: int, on: bool, user32=None) -> bool:
     ``SWP_NOACTIVATE``：只改 z 序、不夺用户键盘焦点（与 issue #98 同口径）；
     ``SWP_NOMOVE``/``SWP_NOSIZE``：不动几何，不产生重排/重绘。
     ``user32=None`` 时取真实 user32 并声明 argtypes——64 位下 HWND 是指针，
-    不声明会被 ctypes 默认 int32 截断成无效句柄（口径同 6ebfd2b 的
-    ``window.py::_win_set_topmost``）。返回 API 是否成功。
+    不声明会被 ctypes 默认 int32 截断成无效句柄。返回 API 是否成功。
     """
     if user32 is None:
         user32 = ctypes.windll.user32
@@ -126,7 +123,7 @@ class WindowsPerPixelInputController:
     DRAG_POLL_INTERVAL_MS = 100
     #: 穿透态缓存不设过期时间，但每 N 次 refresh 无条件重读一次窗口样式
     #: （低频校正）：旧实现每 10ms 读一次样式，任何外部改写都会在一个 tick
-    #: 内被纠正（window.py:4094-4096 的收敛契约就建立在这上面）；缓存后仍需
+    #: 内被纠正；缓存后仍需
     #: 兜住「不知道是谁改了样式」的情况，代价是 10ms 档 1 次读/秒。
     RECHECK_EVERY_N_REFRESHES = 100
 
@@ -192,7 +189,7 @@ class WindowsPerPixelInputController:
            句柄变了必须重放；
         2. 目标态未变——逐像素命中的结论与上次相同；
         3. ``window.mouse_through`` 未变——仓库内唯一的外部样式写入口
-           （``window.py:_apply_effective_mouse_through``）必定先改这个标志
+          必定先改这个标志
            再写样式，标志变了即说明样式可能已被改写，缓存立即作废；
         4. 未到低频校正窗口——每 ``RECHECK_EVERY_N_REFRESHES`` 次 refresh
            无条件重读一次，兜住未知的外部改写（见该类常量注释）。

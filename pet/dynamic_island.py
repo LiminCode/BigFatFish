@@ -396,7 +396,7 @@ class DynamicIsland(QWidget):
         # 肥鱼聚合可见性回调（碰撞体据此挂起/恢复）：AppShell 注入。
         self.on_pet_visibility_changed = None
 
-        # ---- 模式与动效状态（静止时全部为稳态，_anim_timer 不运行）----
+        # ---- 模式与动效状态（静止时全部为稳态，_anim_timer 不运行） ----
         self._mode = "normal"  # normal / docked / expanded
         self._hover_peek = False  # 停靠状态下鼠标靠近的临时滑出
         # 展开卡片前胶囊的左上角：收起回到这里（卡片放不下被 _clamp_rect 顶走的位置不算数）
@@ -684,7 +684,7 @@ class DynamicIsland(QWidget):
         return t(key) if key else ""
 
     def set_message_count(self, count: int | None) -> None:
-        """「消息记录」铃铛：``None`` 不显示（没接消息记录——旧 PetWindow 拓扑）；``0`` 安静；``>0`` 有这么多条新的
+        """「消息记录」铃铛：``None`` 不显示；``0`` 安静；``>0`` 有这么多条新的
         （换成琥珀色并带角标）。画在简报图标右边（简报不显示时顶上它的位置）。"""
         count = None if count is None else max(0, int(count))
         if count != self._message_count:
@@ -1171,7 +1171,7 @@ class DynamicIsland(QWidget):
         for label in (self._card_headline_label, self._card_detail_label,
                       self._card_message_label):
             layout.addWidget(label)
-        # 「消息记录」：没接消息记录（旧 PetWindow 拓扑）时整个不出现（见 set_messages）
+        # 「消息记录」：没接消息记录时整个不出现（见 set_messages）
         from .island_message_panel import MessagePanel
 
         self._message_panel = MessagePanel(self._card_box)
@@ -2486,7 +2486,7 @@ class DynamicIsland(QWidget):
         self._topmost_watch.start()
         self._refresh()
         # 原生窗口此刻已就绪；再延迟一拍重申一次 topmost——show 期间 Qt 还在
-        # 收尾窗口排序，它可能覆盖同步那次（口径同 legacy window.py showEvent）
+        # 收尾窗口排序，它可能覆盖同步那次
         QTimer.singleShot(0, self, self.reassert_topmost)
 
     # ------------------------------------------------------------ 悬停

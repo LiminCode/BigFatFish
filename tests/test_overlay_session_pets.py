@@ -456,7 +456,7 @@ def _menu_actions(pet) -> dict:
 
 
 def test_menu_offers_the_switch_only_where_session_pets_exist(tmp_path):
-    """旧拓扑（PetWindow）没有会话小鱼：没有这个能力就不放开关。"""
+    """旧拓扑没有会话小鱼：没有这个能力就不放开关。"""
     assert "每个会话一只小鱼" not in _menu_actions(_MenuPet(Config(base=tmp_path), with_toggle=False))
 
     pet = _MenuPet(Config(base=tmp_path), with_toggle=True)

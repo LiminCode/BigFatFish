@@ -60,8 +60,8 @@ _LIVE_SHELLS: "weakref.WeakSet" = weakref.WeakSet()
 def _instance_config_identity(instance) -> str:
     """实例的配置身份（"" = 主身份，``slot-N`` = 子宠；slot_manager 同口径）。
 
-    独立设置进程按这个身份选 ``config.json`` / ``config-slot-N.json``，进程内多窗
-    下也是"这个设置页属于哪只宠"的判据（``_launch_settings_process`` 与设置页占用
+    独立设置进程按这个身份选 ``config.json`` / ``config-slot-N.json``，
+    也是"这个设置页属于哪只宠"的判据（``_launch_settings_process`` 与设置页占用
     提示共用一处实现）。
     """
     return str(getattr(getattr(instance, "config", None), "instance_id", "") or "")
@@ -206,7 +206,7 @@ class PetInstance:
     # ------------------------------------------------------------ 素材库
     def _create_library(self, character_id: str) -> MovieLibrary:
         # 预热策略：默认 balanced（瞬时交互核 pinned 预热首帧，随机动作池
-        # 按需解码）。预热开关已并入省电模式：省电开启 = 闲置降帧 + 关闭
+        # 按需解码）。预热开关已并入省电模式：省电开启 = 关闭
         # 后台预热（此处经 prewarm_enabled 传入，设置保存后由
         # _sync_animation_prewarm 同步）。media_prewarm 键保留给高级用户。
         prewarm = str(self.config.get("media_prewarm", "balanced") or "balanced")
@@ -591,7 +591,7 @@ class AppShell:
 
     @property
     def modern_settings_dialog(self):
-        """转发主窗实例的设置对话框引用（TodoReminderService 气泡抑制判定用）。"""
+        """设置对话框引用（TodoReminderService 气泡抑制判定用）。"""
         inst = getattr(self, 'instance', None)
         return getattr(inst, 'modern_settings_dialog', None) if inst is not None else None
 
@@ -872,7 +872,7 @@ class AppShell:
             logging.exception("Gemini 的对话没接上")
 
     def _wire_waiting_callout(self) -> None:
-        """把口头提醒接到会话登记表上（overlay 拓扑才有登记表；没有就不建，绝不阻断启动）。"""
+        """把口头提醒接到会话登记表上（没有就不建，绝不阻断启动）。"""
         self.waiting_callout = None
         registry = self._claude_session_registry()
         changed = getattr(registry, "sessions_changed", None)
@@ -1008,7 +1008,7 @@ class AppShell:
     def _notify_settings_already_open(self, instance) -> None:
         """设置页已开着时的可见反馈（此前是静默 no-op，右击另一只宠像没反应）。
 
-        独立设置进程是**单实例**：进程内多窗共用同一份 Config，所有宠的设置页
+        独立设置进程是**单实例**：所有宠的设置页
         走的都是那一个设置进程，无法再开第二扇窗。2026-10-21 起先试着把它调到
         前台（``_focus_settings_process``），这里只在调不上来时说清现状。文案按归属分三种：同一只（"已经打开"）、另一只
         （"先关闭"）、归属未知（外部拉起的设置进程）。
@@ -1112,9 +1112,7 @@ class AppShell:
         if page:
             arguments += ["--settings-page", str(page)]
         if instance_id and instance_id != (os.environ.get("DSH_PET_INSTANCE") or "").strip():
-            # 进程内多窗下第二窗的 instance_id
-            # 不等于进程级 env：显式传参，否则独立设置进程会打开主窗的配置。
-            # 主窗/独立槽位进程 env 已一致，命令保持 ["--settings"] 原样。
+            # 子肥鱼的 instance_id 不等于进程级 env：显式传参，否则设置进程会打开主宠的配置。
             arguments += ["--instance", instance_id]
         try:
             started, _pid = QProcess.startDetached(program, arguments, workdir)
@@ -1347,18 +1345,12 @@ class AppShell:
             logging.exception("安装会话结束探测器失败")
 
     def _on_session_end(self) -> None:
-        """会话结束（关机/注销）：冻结各窗并停止全部 ffmpeg reader（issue #111）。
+        """会话结束（关机/注销）：关 ffmpeg spawn 闸门、放开单实例锁、留一行日志。
 
-        幂等：重复的会话结束信号（WM_QUERYENDSESSION 之后又有 WM_ENDSESSION、
-        Qt 的 commitDataRequest/aboutToQuit）只收口一次。
+        幂等：重复的会话结束信号（WM_QUERYENDSESSION 之后又有 WM_ENDSESSION、Qt 的 commitDataRequest/aboutToQuit）
+        只收口一次。肥鱼这一侧（停全部 clip、停 tick）由 ``OverlayShell._on_session_end`` 自己做。
 
-        只做正常退出路径（``_on_about_to_quit``）不做、且关机场景必需的三件事：
-        关 ffmpeg spawn 闸门、冻结窗口动画（``match_shutdown``）、把各窗素材库
-        里**已建的全部 clip** 一起停掉（不只是各窗当前在播的那个：圈末软停驻留
-        的 clip 仍持有一个存活但空闲的 ffmpeg 进程，关机时一并收口）、留一行日志。
-
-        刻意**不**做会话保存/写盘/槽位解锁：关机时登录会话已在拆除，那些收尾
-        既非必需（多开文件锁由操作系统在进程退出时释放）又会拉长清理窗口，
+        刻意**不**做会话保存/写盘：关机时登录会话已在拆除，那些收尾既非必需又会拉长清理窗口，
         与「静默、快速、不再派生任何进程」的目标相反。
         """
         if getattr(self, "_session_end_done", False):
@@ -1366,7 +1358,7 @@ class AppShell:
         # 「真会话结束」才置位（ops5.5 终审 C2）：SessionWatcher 把 aboutToQuit 也
         # 汇进同一条 arm 回调——那只是正常退出的兜底，不是关机/注销。靠
         # ``_on_about_to_quit`` 先行置下的标记区分（Qt 按连接序调槽，主退出先到）。
-        # 不区分的话，:2137/:2185/:2369 三处会把「正常退出」误当「会话结束」跳过。
+        # 不区分的话，查这个标记的地方会把「正常退出」误当「会话结束」跳过。
         if not getattr(self, "_plain_about_to_quit", False):
             self._session_end_done = True
         self._mark_session_ending()
@@ -1394,7 +1386,7 @@ class AppShell:
         （如托盘退出、Qt aboutToQuit、测试直接调收口）。
         """
         # 退出标记与闸门同源（R3-gemini P1）：只走 aboutToQuit 置位会漏掉
-        # 会话结束观察路径（:2042），在途 autostart worker 会无视退出继续拉起。
+        # 会话结束观察路径，在途 autostart worker 会无视退出继续拉起。
         self._quitting = True
         try:
             webm_clip_mod.set_session_ending(True)
@@ -1570,7 +1562,7 @@ class AppShell:
             # 胶囊最右边的「会话看板」「配置全景」（有没有看板由 _push_island_page_buttons 定）
             self.island.session_board_requested.connect(self._open_session_board_from_island)
             self.island.panorama_requested.connect(self.open_config_panorama)
-            # 「消息记录」铃铛与卡片里的消息框（有没有由 _push_island_messages 定：overlay 拓扑才有记录）
+            # 「消息记录」铃铛与卡片里的消息框（有没有由 _push_island_messages 定）
             self.island.messages_requested.connect(self._on_island_messages_opened)
             self.island.message_activated.connect(self._on_island_message_activated)
             self.island.message_action.connect(self._on_island_message_action)
@@ -2241,7 +2233,7 @@ class AppShell:
     def open_reading_paste(self) -> bool:
         """「长文转语音」（右键菜单、「语音」磁贴里的那张卡片）：在浏览器里打开贴字那一页。"""
         try:
-            self._start_reading()                       # 幂等；朗读服务没起来过（单宠旧拓扑）就现在起
+            self._start_reading()                       # 幂等；朗读服务没起来过就现在起
             return getattr(self, "_reading", None) is not None and self._open_report("reading_paste")
         except Exception:  # noqa: BLE001 - 菜单项和页面按钮不许抛
             logging.exception("长文转语音：朗读页打不开")
@@ -2712,7 +2704,7 @@ class AppShell:
                              vault_repos, lambda work: self._panorama_service.on_gui(work),
                              lambda side: self._panorama_service.refresh(side), self._vault_sync(), after=timeline_changed),
                          panorama_actions.OPEN_REPORT_ACTION: panorama_actions.open_report(
-                             # 贴字那一页要用的服务可能还没起（单宠旧拓扑），走右键菜单那条路
+                             # 贴字那一页要用的服务可能还没起，走右键菜单那条路
                              lambda name: self.open_reading_paste() if name == panorama_reading.PASTE_REPORT
                              else self._panorama_service.open_report(name)),
                          panorama_reports.CAPTURE_ACTION: panorama_reports.add_capture(personal_service),

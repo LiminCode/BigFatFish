@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Phase 4.2b：overlay 拓扑的活跃宠集合 + 无锁 slot 身份分配 + 每身份几何持久化。
+"""Phase 4.2b：活跃宠集合 + 无锁 slot 身份分配 + 每身份几何持久化。
 
 设计稿：.scratch/single-overlay-window/PHASE4_DESIGN.md（D5/D6/T5）。
 
@@ -8,8 +8,7 @@
   "退出子肥鱼"只关进程、slot 配置保留；若按配置存在复活，退出的子肥鱼会在
   重启后复活，与旧语义冲突。清单是运行时状态，不进 Config schema/设置页。
 - **D6 无锁 slot 分配器**：进程内扫 ``config-slot-N.json`` + 活跃身份分配
-  最小空闲 N，替代 ``spawn_in_process_window`` 的文件锁分配（app.py:2789-2807
-  旧语义）。overlay 拓扑由 D4 进程门保证单实例，不再需要 slot 锁做跨进程互斥。
+  最小空闲 N，替代 ``spawn_in_process_window`` 的文件锁分配。由 D4 进程门保证单实例，不再需要 slot 锁做跨进程互斥。
 - **每身份几何持久化**：每只子肥鱼按各自 slot 身份把 rx/ry/facing/scale 合并
   写回 ``config-slot-N.json``（命名冻结：``agent_link.other_instances_use_agent``
   依赖 ``config-*.json`` glob，T5）。
@@ -218,8 +217,7 @@ def read_slot_config(config_dir: Path | str, slot_id: int) -> dict | None:
     """读 slot 身份配置的原始 dict（**通用只读读点**，B7b 的 per-slot 取源入口）。
 
     旧实现（base-2786c15）：每只肥鱼是独立进程、各读自己的
-    ``config-slot-N.json``（``Config(instance_id="slot-N")`` + ``window.py``
-    逐键读 ``self.cfg``）。单进程壳只有一份主配置，per-slot 取源必须从这份文件
+    ``config-slot-N.json``。单进程壳只有一份主配置，per-slot 取源必须从这份文件
     读回来——本函数就是那条"读点"，语义与 ``Config`` 的加载口径对齐：
 
     - 文件缺失 / 不可读 → ``None``：旧启动语义是"按主配置落种"，调用方据此
@@ -244,8 +242,7 @@ def write_slot_setting(config_dir: Path | str, slot_id: int, key: str, value,
 
     B7b：子肥鱼右键菜单/切角色的设置曾经只改运行态（写主配置会污染主宠），
     按旧契约它们本该落到**这只子肥鱼自己的** ``config-slot-N.json``——旧架构
-    里"右键改大小"就是这个语义（``window.py:998-1001``：写本窗 cfg + 置位
-    ``user_customized``）。
+    里"右键改大小"就是这个语义。
 
     ``user_customized=True``（用户主动设置）时一并置位该旗标，与旧契约一致：
     ``seed_slot_config_from_main`` 对已自定义的 slot 一个键都不碰（下次生成
@@ -284,8 +281,7 @@ def read_slot_collision_enabled(config_dir: Path | str, slot_id: int, *,
 
     旧实现（base-2786c15）：子宠进程按 ``--instance slot-N`` 起自己的 ``Config``
     （``config.py:683-689``：该 slot 文件不存在 → 先按主配置落种；存在 → 一个键
-    都不碰），运行期读的也是**自己的** ``config-slot-N.json``（``window.py:3929``
-    ``bool(self.cfg.get('collision_enabled', True))``）。本函数把这条语义收敛成
+    都不碰），运行期读的也是**自己的** ``config-slot-N.json``。本函数把这条语义收敛成
     一个只读"读点"：
 
     - 文件存在 + 键合法（``config._bool_or_default`` 口径，字符串 true/false 也认）

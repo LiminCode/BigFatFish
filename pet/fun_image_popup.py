@@ -272,6 +272,3 @@ _MANAGER = OjingjingWindowManager()
 def open_ojingjing_window(config: dict | None = None) -> OjingjingWindow:
     return _MANAGER.open_window(config=config)
 
-
-def restore_ojingjing_windows() -> None:
-    _MANAGER.restore_all()

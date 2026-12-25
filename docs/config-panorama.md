@@ -577,7 +577,7 @@ flowchart LR
   服务的每一种回答（包括 4xx、5xx）原样交给表单，只有连不上才算失败。
 - **从设置窗口跳过来**：按钮（`pet/settings_moved.py` 的 `moved_row`，以后每搬一组都用它）经设置进程 → 主进程的指令通道
   （`overlay_settings_command`，指令 `open_panorama`，`focus` 只许是 `[a-z][a-z0-9_]*` 的组名）请主进程打开配置全景。
-  overlay 拓扑由壳消费、转给 `AppShell.open_config_panorama(focus)`，legacy 拓扑由 `AppShell` 自己消费；主进程没在跑时指令
+  由 `OverlayShell` 消费、转给 `AppShell.open_config_panorama(focus)`；主进程没在跑时指令
   两分钟后作废。`PanoramaService.open(focus)` 只认设置表里有的组，把 `&settings=<组>` 接在令牌后面——同在 `#` 片段里，
   不发给服务器、不进日志，页面取走后整段从地址栏抹掉。服务起不来、退回离线快照时不带组名。
 - **升级时开着的旧设置窗口**：它跑的是旧代码，里面还有搬走的那一组，一保存就把页面改的值盖回去。主进程启动 2.5 秒后发现设置窗口

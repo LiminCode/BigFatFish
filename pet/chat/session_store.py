@@ -498,7 +498,7 @@ class SessionStore:
     def append_messages(self, session, messages):
         """原子「读 → 追加 → 提交」（审查 R3 P1：M7 修复的硬版本）。
 
-        多前端（modern/legacy/QuickChat）共享同一会话目录且各持内存快照：
+        多前端共享同一会话目录且各持内存快照：
         「先 load 对齐再 append/save」在 load 与 save 之间仍有被另一前端
         插入写入的窗口。本方法在同进程全局 io 锁内完成读-改-写提交
         （pending 层的 read-your-writes 保证另一实例的写入立即可见），

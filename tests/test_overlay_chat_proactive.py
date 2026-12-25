@@ -1,11 +1,6 @@
 # -*- coding: utf-8 -*-
 """Phase 4.3 后半 offscreen 单测：共享子系统接入 sprite 世界 + 自说自话 + 快速对话。
 
-背景（PHASE4_DESIGN T1/D0 的另一半）：overlay 拓扑下 ``instances[].win`` 恒为
-None，进程级共享子系统（agent_link / 全屏 watcher）的扇出集合为空
-= 联动与自说自话静默缺失。本刀让 ``OverlayShell`` 成为扇出目标，并补齐
-PetWindow 的呈现面。
-
 覆盖：
 1. （扇出目标见 test_agent_link_shared.py）；
 2. 注入接线：AppShell.start() 把 ``shared.agent_link``
@@ -170,7 +165,7 @@ def test_set_pet_visible_pauses_and_resumes_subsystems(tmp_path):
 
 
 def test_fullscreen_autohide_pauses_subsystems(tmp_path):
-    """全屏自动隐藏与手动隐藏同语义（legacy 走同一个 hide() → _pause_activity）。"""
+    """全屏自动隐藏与手动隐藏同语义。"""
     manager = StubMonitor()
     shell, _ = _make_shell(tmp_path, manager=manager)
     try:

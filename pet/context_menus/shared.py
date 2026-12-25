@@ -111,7 +111,7 @@ def release_menu_tree(menu: QMenu) -> None:
     ``aboutToShow.connect(lambda menu=menu: ...)`` 自引用连接让 Python 侧也永不
     释放（详见 ``tests/test_menu_tree_release.py``）。
 
-    流程与 window.py 原实现逐位一致：
+    流程：
 
     1. 先 ``pool.clear()`` 掉各动画分类子菜单尚未启动的解码任务——否则
        QThreadPool 析构时会在 GUI 线程等运行中的 worker；
@@ -361,7 +361,7 @@ def add_agent_link_menu(menu: QMenu, pet) -> None:
         if act.isChecked() and callable(hooks_missing) and callable(repair) and hooks_missing(agent_key):
             connect_action(sub.addAction(t("menu.shared.repair_agent_hooks")),
                            lambda k=agent_key: repair(k))
-    # 每个 Claude Code 会话一只小鱼：只有 overlay 拓扑有这个能力（旧 PetWindow 没有）
+    # 每个 Claude Code 会话一只小鱼
     toggle_session_pets = getattr(pet, "toggle_session_pets", None)
     if callable(toggle_session_pets):
         sub.addSeparator()
@@ -369,7 +369,7 @@ def add_agent_link_menu(menu: QMenu, pet) -> None:
         act.setCheckable(True)
         act.setChecked(bool(agent_cfg.get("session_pets", True)))
         act.toggled.connect(lambda on: toggle_session_pets(on))
-    # 最近的对话：记下每个会话在哪打开的，冻结的小鱼和消息记录靠它回去（同样只有 overlay 拓扑有）
+    # 最近的对话：记下每个会话在哪打开的，冻结的小鱼和消息记录靠它回去
     toggle_session_history = getattr(pet, "toggle_session_history", None)
     if callable(toggle_session_history):
         act = sub.addAction(t("menu.shared.remember_recent_chats"))
@@ -411,7 +411,7 @@ _PAGE_BY_ID = {entry[0]: entry for entry in PAGE_ENTRIES}
 
 
 def page_available(pet, action_id: str) -> bool:
-    """这张页在这台机器上有没有：门面背后的壳挂了对应的控制器（旧 PetWindow 没有壳 → 一律没有）。"""
+    """这张页在这台机器上有没有：门面背后的壳挂了对应的控制器。"""
     _id, attr, method, _icon = _PAGE_BY_ID[action_id]
     return callable(getattr(pet, method, None)) and getattr(getattr(pet, "_shell", None), attr, None) is not None
 
@@ -609,7 +609,7 @@ def set_music_mode(pet, on: bool) -> None:
 def add_vscode_workspaces_menu(menu: QMenu, pet, *, icons: bool = True):
     """「VS Code 工作区」子菜单：开着的（带 ●）、最近用过的、用户目录里的；点一条切过去或打开。
 
-    宿主没有这两个回调（旧 PetWindow）就不出这一项。条目在菜单弹出时现算
+    宿主没有这两个回调就不出这一项。条目在菜单弹出时现算
     （``pet.vscode_workspace_entries``：平时读几个小文件、十几毫秒；其中有 WSL 里的文件，
     所以是限时拿的，WSL 不回话时用上一次的，见 ``vscode_workspaces.BoundedListing``）。"""
     entries_of = getattr(pet, "vscode_workspace_entries", None)
@@ -639,7 +639,7 @@ def add_vscode_workspaces_menu(menu: QMenu, pet, *, icons: bool = True):
 
 
 def desktop_layout_available(pet) -> bool:
-    """「桌面布局」这一项有没有：门面背后的壳挂了控制器（只有 Windows 上的 overlay 拓扑有）。"""
+    """「桌面布局」这一项有没有：门面背后的壳挂了控制器（只有 Windows 有）。"""
     return callable(getattr(pet, "desktop_layout_save", None)) and getattr(getattr(pet, "_shell", None), "desktop_layout", None) is not None
 
 
@@ -767,7 +767,7 @@ def add_youtube_music(menu: QMenu, pet, *, icons: bool = True):
 
 
 def _tell(pet, text: str) -> None:
-    """启动失败时冒一句（壳的门面与 PetWindow 都有 ``show_bubble``；没有就只写日志）。"""
+    """启动失败时冒一句。"""
     show = getattr(pet, "show_bubble", None)
     if callable(show):
         show(text)

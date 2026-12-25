@@ -11,7 +11,7 @@ _ArmInvoker（QObject）信号排队到 GUI 线程执行创建/启动。
 编排信号请求」与「GUI 线程就地建并启动」两条不变量；Qt 跨线程排队投递
 本身不在套件内做真实投递断言——该事件处理窗口在压满残留状态的套件里
 会撞上既有 webm 族 flake 崩溃（登记册 #2），而同一投递模式在生产环境
-已被长期使用（PetWindow.fullscreen_changed 等 watcher 线程 → GUI 的
+已被长期使用（watcher 线程 → GUI 的
 queued 信号，同属 QObject receiver 路径）。
 """
 from __future__ import annotations

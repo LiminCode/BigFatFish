@@ -13,8 +13,7 @@
 2. **更新**：岛几何/显隐变化 → 重登记或注销（岛隐藏不留幽灵墙）。
 3. **反馈**：碰撞 listener 识别 pair 含岛成员且冲量 ``j`` 达到世界侧 dv 门的
    冲量等价（``j > world.static_hit_min_dv × 成员质量下界``，见
-   ``_impulse_floor``）→ bump 回调 ``(min(3.0, j / 400.0), dir_x, dir_y)``（口径同
-   旧架构 ``island_collision._apply_feedback``：strength 封顶 3、dir = 岛被顶的方向）。
+   ``_impulse_floor``）→ bump 回调 ``(min(3.0, j / 400.0), dir_x, dir_y)``（strength 封顶 3、dir = 岛被顶的方向）。
    **撞击音效不在这里派发**：同一个 ``SpriteSoundPlayer`` 由壳注册在世界侧
    （``overlay_shell._build`` 的 ``collision.add_collision_listener``），世界扇出
    已覆盖岛击事件，桥内再调一次 = 每个岛击两遍 ``on_collision``（``sound=`` 入参
@@ -26,8 +25,7 @@
 产品化增强（demo 版没有）
 ----------------------
 - **stadium 胶囊圆链**：静态成员碰撞体走 ``sprite_collision.capsule_circles``
-  的体育场等效圆链（4bfa6f3 / D9 口径），对齐旧架构
-  ``island_collision._island_stadium``。demo 版只给矩形（世界回退内切三圆），
+  的体育场等效圆链（4bfa6f3 / D9 口径）；只给矩形会回退成内切三圆，
   宽扁岛（如 400×80）胶囊中段存在可穿入空档；
 - **幂等**：重复 ``attach``/``detach``/``update_geometry`` 不产生第二份监听器
   或重复注册；同几何重复同步不再打脏碰撞世界（静止豁免依赖 ``_static_dirty``，
@@ -51,7 +49,7 @@ Qt 耦合面（写清）
 - 岛若不用 QWidget（自绘 / 远端几何），直接接核心桥：``attach(world)`` +
   ``update_geometry(...)``，Qt 侧零依赖。
 - **单槽回调警告**：``island.on_geometry_changed`` 是单槽（旧路径
-  ``app.py`` 用它接 ``IslandCollisionBody.submit``）——overlay 拓扑下由本桥
+  ``app.py`` 用它接 ``IslandCollisionBody.submit``）——由本桥
   占用，旧果冻墙路径不得与同一个岛同时挂（覆盖时有 WARNING 日志）。
   ``on_pet_visibility_changed`` 是另一个槽，本桥不碰。
 
@@ -70,11 +68,11 @@ logger = logging.getLogger(__name__)
 
 __all__ = ["IslandCollisionBridge", "IslandWindowBridge"]
 
-# bump 强度口径（旧架构 island_collision._apply_feedback: bump(min(3.0, j/400.0))）
+# bump 强度口径
 BUMP_STRENGTH_DIVISOR = 400.0
 BUMP_STRENGTH_MAX = 3.0
 
-# 岛速估计参数（口径整体沿用 island_collision._update_motion:204-266）：
+# 岛速估计参数：
 # 拖岛拍鱼靠岛速进求解器的相对法向速度，岛速恒 0 就只剩位置分离（平推）。
 # - 采样最小间隔（s）：拖拽时几何回调可达 100Hz+，dt 常低于它——"跳过"而不是
 #   "清零并刷新采样点"，否则拖拽全程岛速恒 0（实机教训）；
@@ -317,7 +315,7 @@ class IslandCollisionBridge:
         return bool(dragging)
 
     def _update_motion(self, rect: tuple[float, float, float, float]) -> None:
-        """从相邻两次几何采样估计岛速（口径对齐 island_collision._update_motion）。
+        """从相邻两次几何采样估计岛速。
 
         守卫逐条（旧代码注释记载的实机教训，一条都不能少）：
 
@@ -469,8 +467,7 @@ class IslandCollisionBridge:
         j = float(getattr(event, "j", 0.0) or 0.0)
         if j <= self._impulse_floor():
             return  # 轻触不反馈（形变纪律同现架构）
-        # 岛被顶的方向 = 从对方指向岛（island_collision 从对方 dv 取反的口径
-        # 在进程内等价于碰撞法线方向）
+        # 岛被顶的方向 = 从对方指向岛（= 碰撞法线方向）
         if event.b == self._member_id:
             dir_x, dir_y = event.nx, event.ny
         else:
@@ -626,8 +623,7 @@ class IslandWindowBridge:
         try:
             previous = getattr(self._island, "on_geometry_changed", None)
             if callable(previous) and previous != self.sync_geometry:
-                # 单槽回调被外来方占用：旧 island_collision 路径与 overlay 拓扑
-                # 不能同挂一个岛（壳层接线须二选一），这里给出可诊断的告警
+                # 单槽回调被外来方占用，给出可诊断的告警
                 logger.warning("island_bridge: 覆盖岛既有 on_geometry_changed=%r"
                                "（单槽回调，旧果冻墙路径不应与本桥同挂）", previous)
             self._island.on_geometry_changed = self.sync_geometry

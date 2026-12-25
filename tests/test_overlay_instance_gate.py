@@ -1,15 +1,13 @@
 # -*- coding: utf-8 -*-
-"""D4 overlay 拓扑单实例进程门测试（全 offscreen）。
+"""D4 单实例进程门测试（全 offscreen）。
 
 覆盖验收口径：
 1. 抢到门拒绝双开、释放后可再开、未持有者 release 不碰别人的锁文件；
 2. 崩溃残留锁（真子进程被 kill 后留下的锁文件）按 QLockFile 既有 stale 语义接管；
 3. 环境错误（锁文件根本建不出来）放行启动，不把坏环境伪装成"已有实例"；
-4. legacy 拓扑无门：不建锁文件/留痕；4.4a 起 main() 不再抢 slot 文件锁
-   （`--slot` 兼容解析保留）；
-5. 启动链接线：overlay 双开在 slot 竞争之前被拒 + 留痕 + 静默退出码；
+4. 启动链接线：overlay 双开在 slot 竞争之前被拒 + 留痕 + 静默退出码；
    正常退出（main finally）与会话结束（_on_session_end）两条路径都释放门；
-6. 真进程/真 QApplication 端到端双开（子进程跑 `python -m pet`）。
+5. 真进程/真 QApplication 端到端双开（子进程跑 `python -m pet`）。
 
 时序纪律：子进程就绪用「标记文件 + 宽预算轮询」（同 tests/test_slot_and_memory.py
 的持锁 worker 范式），不赌固定 sleep。env 一律经 monkeypatch 隔离。
@@ -287,47 +285,6 @@ def test_main_refuses_second_overlay_instance_before_slot(tmp_path, monkeypatch,
     assert not (config_dir / "migration-spawns.done").exists()
     assert any("已有实例在运行" in record.getMessage() for record in caplog.records)
     assert "refused" in (config_dir / gate_mod.TRACE_NAME).read_text(encoding="utf-8")
-
-
-def test_main_legacy_topology_skips_gate_and_does_not_take_slot_lock(
-        tmp_path, monkeypatch):
-    """legacy 拓扑不触门，且 main() 不再抢 slot 文件锁（T5）。
-
-    `--slot N` 兼容解析保留：合法值只用于选 config-slot-N.json 身份，
-    不再有任何跨进程竞争副作用（不建 slots/、不落种、不留痕）。
-    """
-    from pet import app as app_mod
-    from pet.config import Config as RealConfig
-
-    monkeypatch.delenv("DSH_PET_INSTANCE", raising=False)
-    monkeypatch.setattr(app_mod, "_default_base", lambda: tmp_path)
-    monkeypatch.setattr(app_mod, "QApplication", _FakeQApplication)
-    monkeypatch.setattr(app_mod, "Config", lambda *a, **k: RealConfig(base=tmp_path))
-    monkeypatch.setattr(app_mod, "_setup_logging", lambda _config: None)
-    monkeypatch.setattr(app_mod.autostart_mod, "cleanup_stale_entries", lambda: 0)
-
-    # 退役层符号已删除：取用即失败（比"断言没调用"更强的守卫）
-    assert not hasattr(app_mod.slot_manager_mod, "acquire_pet_slot")
-
-    started = []
-
-    class _StubShell:
-        def __init__(self, *_args, **kwargs):
-            started.append(kwargs)
-
-        def start(self):
-            pass
-
-    monkeypatch.setattr(app_mod, "AppShell", _StubShell)
-
-    assert app_mod.main(["dsh-pet", "--slot", "3"]) == 0
-    config_dir = tmp_path / APP_DIR_NAME
-    assert started and started[0]["slot_id"] == 3          # 身份照旧按 --slot 选
-    assert os.environ["DSH_PET_INSTANCE"] == "slot-3"
-    assert not (config_dir / "slots").exists()              # 不抢锁 = 不建 slots/
-    assert not list(config_dir.glob("config-slot-*.json"))
-    assert not (config_dir / gate_mod.LOCK_NAME).exists()
-    assert not (config_dir / gate_mod.TRACE_NAME).exists()
 
 
 def test_main_releases_gate_when_startup_fails(tmp_path, monkeypatch):

@@ -530,7 +530,7 @@ def test_settings_standalone_module_does_not_import_heavy_modules():
 # ------------------------------------------------- 7. D12「退出子肥鱼」指令分流
 
 def _clear_dialog(config):
-    """standalone 设置页（无 parent、无 PetWindow 回调面）= 独立设置进程形态。"""
+    """standalone 设置页= 独立设置进程形态。"""
     from pet.modern_settings_dialog import ModernSettingsDialog
 
     _qapp()

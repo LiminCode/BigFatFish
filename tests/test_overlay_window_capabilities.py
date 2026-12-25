@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Phase 4.1b 窗口能力 parity offscreen 单测（QT_QPA_PLATFORM=offscreen 可跑）。
 
-每条对应一条「旧语义 = 新行为」（pet/window.py / pet/window_screen.py）：
+每条对应一条「旧语义 = 新行为」：
 - FullscreenCursorWatcher：全屏探测翻转、配置门关停即恢复、光标 HIDDEN
   0.2s 去抖、探针异常不翻转；
 - OverlayShell：on_top 应用与持久化、有效穿透 = 用户 OR 光标自动、

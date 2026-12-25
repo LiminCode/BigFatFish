@@ -1,13 +1,9 @@
 # -*- coding: utf-8 -*-
 """点击触发黄金回旋（``golden_spin_on_click``）overlay 接线回归（DS 审查 M5e）。
 
-旧架构落点：``window.py:3356-3357`` 的 ``_effects_route_click_golden_spin`` +
-``window_optional_services.py:242-265`` 的直连/armed 两模式。overlay 侧此前
-只把该键接在设置页与 legacy 窗口上——点击链路完全没读它（死开关）。
-
 - 直连模式（``golden_spin_direct`` 或角色无点击素材）：点击立即回旋并累计圈数；
 - armed 模式（有点击素材且未开直连）：点击动画播完后接续旋转；
-- 探头激活时不叠加（旧机同纪律）。
+- 探头激活时不叠加。
 
 纪律：offscreen；同步直调事件处理器/接续回调，不启动真实 QTimer、不 sleep。
 """

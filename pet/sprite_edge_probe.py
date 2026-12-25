@@ -1,34 +1,30 @@
 # -*- coding: utf-8 -*-
 """边缘探头（overlay/sprite 架构）：sprite 静止贴到屏幕左右缘后自动 45° 窥视。
 
-语义蓝本是旧窗口机 pet/edge_probe.py（只读参考，本模块不 import 其控制器，
-仅 import 纯几何函数 probe_body_bounds 做口径对拍测试）。旧实现把探头实现
-为「移顶层窗口 + GNOME 虚拟坐标 + 窗口级旋转 + 绘制偏移」；overlay 架构下
-窗口 = 整屏 overlay、宠物 = sprite，于是同一状态机按 sprite 语义重写：
+窗口 = 整屏合成窗、宠物 = sprite，状态机按 sprite 语义实现：
 
 - 位置：``sprite.set_pos``（唯一位置写入口）直接写探头姿态的目标 x，不需要
   虚拟坐标/绘制偏移换算；
 - 旋转：``sprite.set_probe_pose(角度, 曝光)``，渲染侧绕帧绘制矩形中心旋转
-  （render 口径同旧 ``_apply_pose`` 的 pivot = ``_frame_draw_rect`` 中心）；
+  ；
 - 出屏：探头期间 sprite 自身钳制域放宽（``probe_body_bounds`` 语义：左右各
   放宽一个身体宽），身体按曝光比例藏出屏幕缘；取消即清姿态、恢复常规钳制。
 
-状态机逐条对齐旧机：``OFF/ENTERING/PEEKING/STRAIGHTENING/STRAIGHTENED/
+状态机：``OFF/ENTERING/PEEKING/STRAIGHTENING/STRAIGHTENED/
 RETURNING``；进入条件 = 边缘 + 持续静止（``EDGE_REST_SECONDS``，「拖着经过
 边缘」不算）；过渡动画是角度/曝光 tween，**时间基是注入时钟而不是 tick
 计数**；点击真实角色 → 拉直（0°/``EDGE_ENGAGE_EXPOSURE``）→
 ``EDGE_IDLE_SECONDS`` 后自动退回探头姿态；拖拽开始/碰撞真撞击/抛掷态 →
 ``cancel``；多 sprite 各自独立；隐藏时 ``pause`` 冻结进度、``resume`` 从原处
-继续（同旧机）。
+继续。
 
-与旧机的两处刻意差异（sprite 世界无对应物，已在测试里固化）：
+两个约定：
 
 1. **曝光分母用稳定身体框**（``sprite.body_rect()``）而不是逐帧可见像素包围
-   盒（旧 ``character_local_region()``）：sprite 世界没有廉价的 per-frame
+   盒：sprite 世界没有廉价的 per-frame
    mask bbox，而 body_box 本就是 manifest 声明的贴边/钳制锚点（AGENTS.md）；
-   旧机注释也自陈像素口径会被 alpha 羽化过渡带留出判定间隙。
-2. **没有窗口 x 恢复值**：``cancel`` 清掉探头姿态即按常规钳制把身体钳回屏内
-   （旧 ``_restore_x`` 的等价物），不需要记账进入前的坐标。
+   像素口径会被 alpha 羽化过渡带留出判定间隙。
+2. **没有窗口 x 恢复值**：``cancel`` 清掉探头姿态即按常规钳制把身体钳回屏内，不需要记账进入前的坐标。
 
 tick 链挂载建议（壳层接线）：行为控制器之后（探头姿态是位置/角度的最终写
 入口）、抛掷物理之前；``collision.add_collision_listener`` 里把命中事件翻译
@@ -51,12 +47,12 @@ from .pet_sprite import INTERACTION_NORMAL, INTERACTION_THROWN
 from .sprite_bounds import bounds_for
 from .window_effects import eased_progress, rotated_region_bounds
 
-# 日志锚点口径同旧机：定位「探出太多/按框探」需要姿态与分母框数据。
+# 日志：定位「探出太多/按框探」需要姿态与分母框数据。
 log = logging.getLogger(__name__)
 
 EDGE_PROBE_ANGLE = 45.0
 # 露出比例的分母 = 当前姿态（含 ±45° 旋转）投影 bbox 宽度；0.55 使常驻探头
-# 只露头/脸并贴住屏幕边缘（0.70 曾导致整个角色探出过多）。与旧机同值。
+# 只露头/脸并贴住屏幕边缘（0.70 曾导致整个角色探出过多）。
 EDGE_PEEK_EXPOSURE = 0.55
 # 点击拉直后基本全出（短暂查看完整肥鱼）。
 EDGE_ENGAGE_EXPOSURE = 0.82
@@ -71,7 +67,7 @@ EDGE_REST_SECONDS = 0.35
 # 静止判定的速度上限（px/s）：行为控制器的步态速度远高于此。
 EDGE_REST_SPEED_EPS = 1.0
 # 贴边判定容差（px）：身体框被 set_pos 钳到边缘时与 bounds 边界相等，留 1px
-# 吸收整数取整（对齐旧机 tolerance=0 的宽松版，sprite 的 rect 是整数化口径）。
+# 吸收整数取整。
 EDGE_TOLERANCE_PX = 1
 
 OFF = "OFF"
@@ -82,8 +78,7 @@ STRAIGHTENED = "STRAIGHTENED"
 RETURNING = "RETURNING"
 
 _TRANSITION_MODES = frozenset({ENTERING, STRAIGHTENING, RETURNING})
-# 触发「等待落地停稳后重新进入」的取消原因（旧机只有碰撞撞飞 arm；抛掷是
-# sprite 世界的独立触发源，同样给 5 秒缓冲，避免刚摔回来又被吸住）。
+# 触发「等待落地停稳后重新进入」的取消原因（碰撞撞飞与抛掷都给 5 秒缓冲，避免刚摔回来又被吸住）。
 _REENTRY_REASONS = frozenset({"collision_throw", "throw"})
 
 
@@ -92,7 +87,7 @@ def edge_side_at_rest(sprite: Any, bounds: QRect) -> str | None:
 
     与贴边钳制同源：sprite.body_rect() 必须完整落在 bounds 内，所以钳到缘
     时身体边界与 bounds 边界相等——用身体框而不是像素 mask 判定，不受素材
-    羽化边缘影响（旧机 GNOME 上曾因像素口径静默失效）。
+    羽化边缘影响。
     """
     body = sprite.body_rect() if hasattr(sprite, "body_rect") else sprite.rect()
     if body.width() <= 0:
@@ -109,9 +104,7 @@ def probe_target_x(side: str, exposure: float, projected_local: QRect,
     """探头姿态下 sprite 左上角的目标 x（旧 probe_window_x 的 sprite 版）。
 
     ``projected_local`` = 身体框（sprite 局部坐标）绕帧绘制矩形中心旋转后的
-    投影外接矩形——露出比例的分母是"当前姿态的投影宽度"，与旧机
-    ``probe_window_x`` 的 ``vis_local`` 位置一一对应（旧机那是虚拟窗口坐标下
-    的可见像素包围盒，这里是 sprite 局部坐标下的身体框投影）。
+    投影外接矩形——露出比例的分母是"当前姿态的投影宽度"。
 
     left：按曝光比例把投影框推到左缘外（保留从中心往右的 exposure）；
     right：右缘外，保留从中心往左的 exposure。
@@ -231,7 +224,7 @@ class SpriteEdgeProbeWorld:
 
     # ---------------------------------------------------------------- tick
     def tick(self, sprites, dt: float) -> None:
-        """推进一 tick（dt 不参与推进：时间基是注入时钟，对齐旧机 timer 口径）。"""
+        """推进一 tick。"""
         if self._hidden:
             return
         if not self._enabled():
@@ -252,7 +245,7 @@ class SpriteEdgeProbeWorld:
 
     # ---------------------------------------------------------------- 事件入口
     def on_sprite_drag_started(self, sprite: Any) -> None:
-        """拖拽开始：取消会话，并作废预进入累计/重进倒计时（旧机同语义）。"""
+        """拖拽开始：取消会话，并作废预进入累计/重进倒计时。"""
         if self._hidden or not self._enabled():
             return
         st = self._states.get(sprite)
@@ -275,7 +268,7 @@ class SpriteEdgeProbeWorld:
         """点击真实角色：PEEKING/RETURNING → 拉直；STRAIGHTENED → 重置倒计时。
 
         返回 True = 本次点击被探头消费（壳层据此抑制点击音效/点击反应）。
-        ENTERING/STRAIGHTENING 期间不重复打断（旧机同语义）。
+        ENTERING/STRAIGHTENING 期间不重复打断。
         """
         if self._hidden or not self._enabled():
             return False
@@ -310,8 +303,7 @@ class SpriteEdgeProbeWorld:
     def cancel(self, sprite: Any, reason: str = "", restore: bool = False) -> None:
         """取消会话（幂等）：清探头姿态（角度 0/曝光 1）→ 常规钳制把身体钳回屏内。
 
-        ``restore`` 保留只为对齐旧机签名：sprite 世界没有窗口 x 恢复值，清姿态
-        本身就是恢复（旧 ``_restore_x`` 的等价物）。碰撞/抛掷取消会 arm
+        ``restore`` 没有作用：清姿态本身就是恢复。碰撞/抛掷取消会 arm
         ``EDGE_REENTRY_SECONDS`` 重进倒计时（旧批 A 语义）。
         """
         del restore  # 见 docstring：sprite 世界不需要窗口坐标恢复
@@ -365,8 +357,7 @@ class SpriteEdgeProbeWorld:
     # ---------------------------------------------------------------- 状态机
     @staticmethod
     def _at_rest(sprite: Any) -> bool:
-        """静止判据：normal 交互态、未拖拽、速度低于阈值（旧机没有速度口径，
-        它靠"事件驱动的入场时机"隐含静止；sprite 世界是持续 tick，必须显式判）。"""
+        """静止判据：normal 交互态、未拖拽、速度低于阈值（持续 tick，必须显式判）。"""
         if getattr(sprite, "interaction_state", INTERACTION_NORMAL) != INTERACTION_NORMAL:
             return False
         if getattr(sprite, "dragging", False):
@@ -421,7 +412,7 @@ class SpriteEdgeProbeWorld:
             st.idle_remaining = max(0.0, st.idle_remaining - dt)
             if st.idle_remaining <= 0.0:
                 self._begin_return(sprite, st, now)
-        # PEEKING 稳态：不推进、不需要 timer（等点击/取消），同旧机
+        # PEEKING 稳态：不推进、不需要 timer（等点击/取消）
 
     def _enter(self, sprite: Any, st: _ProbeState, now: float) -> None:
         side = edge_side_at_rest(sprite, self._bounds_of(sprite)) or "left"
@@ -431,7 +422,7 @@ class SpriteEdgeProbeWorld:
         st.idle_remaining = 0.0
         set_velocity = getattr(sprite, "set_velocity", None)
         if callable(set_velocity):
-            set_velocity(QPointF(0, 0))  # 会话期间不允许位移（旧机 cancel_move 语义）
+            set_velocity(QPointF(0, 0))  # 会话期间不允许位移
         sign = 1.0 if side == "left" else -1.0
         self._begin_transition(sprite, st, ENTERING, EDGE_ENTER_MS,
                                to_angle=sign * EDGE_PROBE_ANGLE,

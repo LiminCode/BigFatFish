@@ -99,7 +99,7 @@ Windows 又不通知「你被盖住了」，所以岛要自己重申。唯一入
 - **账号标志**：Windows 的四格窗是代码画的（按设备像素取整，不糊）；Ubuntu 的取自本机发行版自带的 `shortcut.ico`
   （`host_icons.wsl_distribution_icon`，只读注册表找位置，不会拉起 WSL），没有就画一个橙底的。
 - 会话看板、配置全景（`_PAGE_BUTTONS`，2026-12-23）点一下打开浏览器里那张页，不展开卡片；叫法与右键菜单里那两项
-  相同。全景一直有；看板要壳上挂了 `session_board` 才有（`AppShell._push_island_page_buttons`），旧 `PetWindow` 拓扑没有。
+  相同。全景一直有；看板要壳上挂了 `session_board` 才有（`AppShell._push_island_page_buttons`）。
 - 岛上原来的「最近的对话」列表同一天去掉：会话看板列的是全部对话，也能打开、接着聊。**记录还在**
   （`claude-session-history.json`）——冻结的小鱼（[会话小鱼](session-fish.md)）、消息记录的跳转、看板的工作区都查它，
   别当成死数据删掉。以前置顶过的行照读照存（不过期），只是没有地方再改。为什么这样分见 [ADR 0033](adr/0033-the-board-replaces-the-islands-chat-list.md)。
@@ -125,7 +125,6 @@ Windows 又不通知「你被盖住了」，所以岛要自己重申。唯一入
   会话，按「该通道最近一条记录的 sessionId」归属；审批 / 问题 / 失败的记录自带。
 - **标题定格在记录时**（`AppShell._record_message`）：先查「最近的对话」，再查在用的会话登记表；会话关了记录
   仍完整。认不出的 Claude Code 会话用通道名，别的通道与 Slack 总结记成肥鱼自己的消息（标题「大肥鱼」，点了不动）。
-- 旧 `PetWindow` 拓扑没有记录服务，岛上不画铃铛。
 
 ### 今日用量与近 7 天仪表盘
 
@@ -167,8 +166,7 @@ Windows 又不通知「你被盖住了」，所以岛要自己重申。唯一入
 - 隐藏肥鱼后单击岛照常展开卡片，恢复入口是卡片上的「显示肥鱼」；隐藏时点卡片的「聊天」直接开完整聊天窗。
 - 配置键 `dynamic_island.hidden_chat` 和 `pet/island_chat.py` **不能删**：隐藏期间联动提醒 / AI 回复到达时用它在岛上弹预览；
   更要紧的是「隐藏期间联动监视器不暂停」的条件（`_island_feedback_available`）挂在这个开关上，删了岛上的会话状态在隐藏期间会停更。
-- overlay 拓扑下 `AppShell` 里只遍历 `instances[].win` 的代码是空转（`win` 恒为 `None`）。涉及岛状态的动作要交给
-  `OverlayShell`（例如 `set_pet_visible`，它在显示之后自己同步岛状态），否则会把岛状态写成「已完成」而实际什么都没做。
+- 涉及岛状态的动作要交给 `OverlayShell`（例如 `set_pet_visible`，它在显示之后自己同步岛状态），否则会把岛状态写成「已完成」而实际什么都没做。
 
 ### 连接图标与「模型连接」面板
 

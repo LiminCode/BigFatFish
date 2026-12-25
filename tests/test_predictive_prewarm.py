@@ -6,7 +6,6 @@ a) 动画临近结束 → 预测已掷且首帧预热被触发；
 b) _pick_next 消费到预测名（hit）；
 c) 交互打断后消费走现场掷骰（miss_invalid）；
 d) gap=0 与 gap>0 两路径各一条；
-e) 节流 divisor>1 时 lead 触发时机按修正公式；
 f) 隐藏期间预测作废。
 
 另含控制器单测（roll_next 分布 / on_frame 触发时机 / consume 校验）、
@@ -76,7 +75,7 @@ class TestRollNext:
 
 
 # ============================================================================
-# 控制器单测：on_frame 触发时机（含 divisor 修正）/ consume 校验
+# 控制器单测：on_frame 触发时机/ consume 校验
 # ============================================================================
 def _roll_acts(exclude):
     return "吃白饭"
@@ -99,8 +98,8 @@ class TestPredictivePrewarmController:
 
     def test_on_frame_predicts_within_lead(self, monkeypatch):
         pp = self._make()
-        # frames=10, fps=10, divisor=1 → wall=(9-n)/10；n=8 → 0.1s ≤ 0.35
-        assert pp.on_frame("写代码", 8, 10, 10.0, 1, 0.35, exclude="写代码") is True
+        # frames=10, fps=10 → wall=(9-n)/10；n=8 → 0.1s ≤ 0.35
+        assert pp.on_frame("写代码", 8, 10, 10.0, 0.35, exclude="写代码") is True
         assert pp.prediction == {"name": "吃白饭", "context_anim": "写代码", "gen": 0}
         assert pp.counts["made"] == 1
         assert _warm_ok.names == ["吃白饭"]
@@ -108,19 +107,9 @@ class TestPredictivePrewarmController:
     def test_on_frame_respects_lead_window(self, monkeypatch):
         pp = self._make()
         # n=5 → wall=(9-5)/10=0.4s > 0.35 → 不预测
-        assert pp.on_frame("写代码", 5, 10, 10.0, 1, 0.35, exclude="写代码") is False
+        assert pp.on_frame("写代码", 5, 10, 10.0, 0.35, exclude="写代码") is False
         assert pp.prediction is None
         assert pp.counts["made"] == 0
-
-    def test_on_frame_divisor_corrects_timing(self, monkeypatch):
-        """e) divisor>1 → lead 触发时机按 (frames-1-n)/(fps/divisor) 修正。"""
-        pp = self._make()
-        # fps=10, divisor=2 → wall=(9-n)/5；n=6 → 0.6s > 0.35 不预测（未修正公式会在 n=6 触发）
-        assert pp.on_frame("写代码", 6, 10, 10.0, 2, 0.35, exclude="写代码") is False
-        assert pp.prediction is None
-        # n=8 → wall=(9-8)/5=0.2s ≤ 0.35 → 预测
-        assert pp.on_frame("写代码", 8, 10, 10.0, 2, 0.35, exclude="写代码") is True
-        assert pp.counts["made"] == 1
 
     def test_on_frame_stores_but_skips_warm_for_pinned_product(self, monkeypatch):
         """idle/turn 分支产物：预测照存（P1-1 方案 a：拒收重掷会漂分布），
@@ -128,30 +117,30 @@ class TestPredictivePrewarmController:
         _warm_ok.names.clear()
         pp = PredictivePrewarm(roll=lambda exclude: catalog.IDLE, warm=_warm_ok,
                                should_predict=_pred)
-        assert pp.on_frame("写代码", 8, 10, 10.0, 1, 0.35, exclude="写代码") is True
+        assert pp.on_frame("写代码", 8, 10, 10.0, 0.35, exclude="写代码") is True
         assert pp.prediction is not None and pp.prediction["name"] == catalog.IDLE
         assert _warm_ok.names == [], "pinned 产物不得预热"
 
     def test_on_frame_unknown_frames_skip(self, monkeypatch):
         pp = self._make()
         _warm_ok.names.clear()
-        assert pp.on_frame("写代码", 8, 0, 0.0, 1, 0.35, exclude="写代码") is False
+        assert pp.on_frame("写代码", 8, 0, 0.0, 0.35, exclude="写代码") is False
         assert pp.counts["made"] == 0
         assert _warm_ok.names == []
 
     def test_on_frame_predicts_once_per_generation(self, monkeypatch):
         pp = self._make()
-        assert pp.on_frame("写代码", 8, 10, 10.0, 1, 0.35) is True
+        assert pp.on_frame("写代码", 8, 10, 10.0, 0.35) is True
         # 同代次再次 on_frame 不再重复预测
         _warm_ok.names.clear()
-        assert pp.on_frame("写代码", 9, 10, 10.0, 1, 0.35) is False
+        assert pp.on_frame("写代码", 9, 10, 10.0, 0.35) is False
         assert pp.counts["made"] == 1
         assert _warm_ok.names == []
 
     def test_consume_hit(self):
         pp = self._make()
         pp.begin_anim("写代码")
-        pp.on_frame("写代码", 8, 10, 10.0, 1, 0.35, exclude="写代码")
+        pp.on_frame("写代码", 8, 10, 10.0, 0.35, exclude="写代码")
         assert pp.consume(context_anim="写代码", exclude="写代码", gap_active=False) == "吃白饭"
         assert pp.counts["hit"] == 1
         assert pp.counts["miss_invalid"] == 0
@@ -161,7 +150,7 @@ class TestPredictivePrewarmController:
         """c) 交互打断（上下文不符）→ 作废，消费走现场掷骰。"""
         pp = self._make()
         pp.begin_anim("写代码")
-        pp.on_frame("写代码", 8, 10, 10.0, 1, 0.35, exclude="写代码")
+        pp.on_frame("写代码", 8, 10, 10.0, 0.35, exclude="写代码")
         # 交互打断：换到别的动画（context 不符）
         pp.begin_anim("待机呼吸休闲")  # 换代
         assert pp.consume(context_anim="待机呼吸休闲", exclude="待机呼吸休闲",
@@ -180,7 +169,7 @@ class TestPredictivePrewarmController:
     def test_clear_discards_prediction(self):
         pp = self._make()
         pp.begin_anim("写代码")
-        pp.on_frame("写代码", 8, 10, 10.0, 1, 0.35, exclude="写代码")
+        pp.on_frame("写代码", 8, 10, 10.0, 0.35, exclude="写代码")
         pp.clear()
         assert pp.prediction is None
         assert pp.consume("写代码", "写代码", False) is None
@@ -300,7 +289,7 @@ class TestDistributionParity:
                 cur = "a0"
                 # 模拟 lead 窗口内逐帧驱动（100 帧动画、24fps、lead=0.35s → n=92..100）
                 for n in range(92, 101):
-                    pp.on_frame(cur, n, 100, 24.0, 1, 0.35, exclude=cur)
+                    pp.on_frame(cur, n, 100, 24.0, 0.35, exclude=cur)
                 name = pp.consume(context_anim=cur, exclude=cur, gap_active=False)
                 assert name is not None, "同 context 同代次的预测必须可消费"
                 if name in pools["idles"]:
@@ -328,7 +317,7 @@ class TestDistributionParity:
             warm=lambda n: None,
             should_predict=lambda n: True,
         )
-        assert pp.on_frame("m1", 8, 10, 10.0, 1, 0.35, exclude="m1") is True
+        assert pp.on_frame("m1", 8, 10, 10.0, 0.35, exclude="m1") is True
         # 不传 moves（旧行为）：撞名作废旧预测
         assert pp.consume(context_anim="m1", exclude="m1", gap_active=False) is None
         pp2 = PredictivePrewarm(
@@ -336,7 +325,7 @@ class TestDistributionParity:
             warm=lambda n: None,
             should_predict=lambda n: True,
         )
-        assert pp2.on_frame("m1", 8, 10, 10.0, 1, 0.35, exclude="m1") is True
+        assert pp2.on_frame("m1", 8, 10, 10.0, 0.35, exclude="m1") is True
         # 传 moves：move 产物豁免，合法命中
         assert pp2.consume(context_anim="m1", exclude="m1", gap_active=False,
                            moves=moves) == "m1"

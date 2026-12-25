@@ -329,7 +329,7 @@ def _anchor_of(shell, sprite) -> QRect:
 
 
 def test_drag_start_forces_immediate_bubble_sync(tmp_path):
-    """拖拽起步那一拍必须立即同步气泡（旧 window.py:3330 拖拽第一帧）。
+    """拖拽起步那一拍必须立即同步气泡。
 
     新版位置通知只在 tick 扇出里发 + follower 30Hz 限频：拖拽起止若不做任何
     动作，抓起的首帧气泡要等一次 tick + 可能一次节流窗口（最坏约 50ms）才动。
@@ -369,7 +369,7 @@ def test_drag_start_forces_immediate_bubble_sync(tmp_path):
 
 
 def test_release_forces_immediate_final_sync(tmp_path):
-    """松手终位立即同步（旧 window.py:3401）——不等 tick、不等节流补发。"""
+    """松手终位立即同步——不等 tick、不等节流补发。"""
     shell, follower = _drag_env(tmp_path)
     sprite, overlay = shell.sprite, shell.overlay
     try:
@@ -393,7 +393,7 @@ def test_release_forces_immediate_final_sync(tmp_path):
 
 
 def test_click_without_drag_does_not_force_sync(tmp_path):
-    """没升级真拖拽的单击不得触发强制同步（旧机同步只在拖拽分支里）。"""
+    """没升级真拖拽的单击不得触发强制同步。"""
     shell, follower = _drag_env(tmp_path)
     sprite, overlay = shell.sprite, shell.overlay
     try:
@@ -409,7 +409,7 @@ def test_click_without_drag_does_not_force_sync(tmp_path):
 
 # ---------------------------------------------------------------- P2：缩放重排 / 锚点刷新
 def test_reflow_passes_new_pet_scale(tmp_path):
-    """可见气泡在缩放变更后按**新** pet_scale 重排（旧 window.py:1000-1004）。
+    """可见气泡在缩放变更后按**新** pet_scale 重排。
 
     调用点在壳层/菜单侧：``sprite_menu_facade`` 改大小（经
     ``overlay_shell.on_sprite_scale_changed``）、``overlay_shell.switch_character``

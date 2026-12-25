@@ -319,7 +319,7 @@ class _OrphanClipRegistry:
         主线程；在任意线程 emit 都安全（Qt 排队投递）。
 
         槽必须挂在 QObject（本类自身）上：排队投递到 QObject receiver 是
-        Qt 久经验证的跨线程路径（与 PetWindow.fullscreen_changed 同款）；
+        Qt 久经验证的跨线程路径；
         投递到非 QObject 的 plain callable 在跨线程场景不稳定（终审修复
         初版曾因此原生崩溃）。"""
 
@@ -464,7 +464,7 @@ def _unregister_orphan(clip: "WebMClip") -> None:
     _ORPHAN_REGISTRY.unregister(clip)
 
 
-# ---- 首帧缓存总预算（内存瘦身批，2026-09-03）----
+# ---- 首帧缓存总预算（内存瘦身批，2026-09-03） ----
 # 现状问题：每段动画的首帧缓存 ~0.88MB（640×360 RGBA QImage），按内容
 # 规模自然累积（97 段 ≈ 85MB/实例），无总量上限。
 # 预算 LRU：总量超预算时逐出「最久未用」的首帧——冷门动画下次冷播重新

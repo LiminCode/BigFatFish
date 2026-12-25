@@ -1,44 +1,17 @@
 # -*- coding: utf-8 -*-
-"""Phase 4.1a 产品壳：overlay 拓扑（单合成窗）的 AppShell 挂载层。
+"""肥鱼的产品壳：一个透明合成窗（``OverlayWindow``）+ 里面的所有肥鱼（``PetSprite``）。
 
-设计稿：.scratch/single-overlay-window/PHASE4_DESIGN.md（T1/T4/T5 + §5 4.1a 行
-+ v1.1 §10 屏热插拔/会话事件升级项）。本模块只做骨架与生命周期：
+- 每只肥鱼一份素材库（``MovieLibrary``），不跨 sprite 共享 clip 对象；
+- 进程级一组三控制器（``BehaviorController`` / ``SpriteCollisionWorld`` / ``ThrowPhysicsController``）挂在统一的
+  ``tick_driver.TickDriver`` 上，每 tick 顺序固定：行为 → 碰撞 → 抛掷物理；合成窗只负责推进与脏矩形重绘；
+- 屏事件（增减 / 换主屏 / 改几何）：重建或同步合成窗，按「身体中心相对可用区的比例」迁移位置；拖拽中拔屏先收尾拖拽；
+- 会话结束（Windows 关机 / 注销）：经 ``session_watcher`` 的闸门停掉全部 clip；
+- 多只肥鱼：生小肥鱼分配 slot 身份并写进清单（``overlay-active-pets.json``），退出即出清单、slot 配置保留，重启按清单复活；
+  主宠退出时列表里第一只子宠接管主身份。清单与几何读写的纯逻辑在 ``overlay_spawn_state``；
+- 托盘聚合；独立设置进程写指令文件，本壳经目录监视 + 轮询消费（``overlay_settings_command``）；菜单按被点 sprite 的
+  配置身份传 ``--instance``。
 
-- 主屏 OverlayWindow + 主 sprite（MovieLibrary 经主 PetInstance._create_library
-  创建——per-pet 库是 T3 定论，禁止跨 sprite 共享 clip 对象）；
-- 进程级一组三控制器（BehaviorController/SpriteCollisionWorld/
-  ThrowPhysicsController），挂在**统一 tick 驱动器**（tick_driver.TickDriver，
-  M-2/T2）上：驱动器持有控制器与 tick 时钟，调
-  ``tick_sim(全部 overlays 的 sprites, dt)``，tick 顺序协议语义不变
-  （行为 → 碰撞 → 抛掷物理）；overlay 只负责 advance+paint/脏矩形。
-  接线口径同 .scratch/single-overlay-window/run_overlay_demo.py；
-- 屏事件：screenAdded/screenRemoved/primaryScreenChanged/geometryChanged →
-  overlay 重建或几何同步，sprite 位置按 rx/ry（中心相对可用区比例）语义
-  迁移；主屏 DPR 变化重喂 sprite.set_dpr；拖拽中拔屏先收尾拖拽再迁移；
-- 会话结束（Windows 关机/注销）：复用 session_watcher 的闸门与信号链，
-  收口本路径 MovieLibrary 的全部 clip（issue #111 等价链，D10 落点）。
-
-T5 切换策略：PET_RENDER_TOPOLOGY=overlay 环境变量是开发期一次性分流 flag，
-读取收口在本模块 is_overlay_topology()，不进 Config/设置页/schema。
-4.1a 明确不做：多 sprite（4.2）、位置持久化（4.2a，本刀恒走默认右下角）、
-岛/气泡/聊天/菜单全量 parity（4.1b/4.1c）、捕获模式切换（T4 后续）。
-
-4.2b（本刀后段）：多 sprite 生命周期按 D5/D6 落地——spawn 分配 slot 身份并写
-活跃宠清单（``overlay-active-pets.json``，运行时状态文件）；退出即出清单
-（slot 配置保留）；重启严格按清单复活（含各自 rx/ry/facing/scale）；主宠退出
-按 app.py P1-3 语义提升列表首只子宠为主（接管主身份/持久化身份）。清单、无锁
-身份分配、每身份几何读写的纯逻辑在 ``overlay_spawn_state``（零 Qt，便于单测）。
-
-4.2c 后段（本刀）：托盘聚合（单托盘 + 逐只子菜单，对齐 app.py:3267-3301 的
-单托盘多窗语义）、D12「退出子肥鱼」指令通道消费（独立设置进程写指令文件 →
-本壳经 config 目录 watcher + 轮询消费，纯逻辑在 ``overlay_settings_command``）、
-D13 逐 sprite 设置路由（菜单按被点 sprite 的 config 身份传 ``--instance``）。
-
-4.3 后半（本刀）：把本壳做成进程级共享子系统（agent_link /
-全屏 watcher）的**呈现扇出目标**——overlay 拓扑下 ``instances[].win`` 恒为
-None，扇出集合为空等于联动/自说自话静默缺失（D0 的另一半，见
-``multi_window_shared.presentation_targets``）。本类因此补齐 PetWindow 的
-呈现等价面：
+本类同时是进程级共享子系统（agent_link、三个提醒服务、音乐）的呈现宿主：
 
 - 气泡：``show_bubble`` / ``hold_bubble`` / ``hide_bubble`` 落主 sprite 头顶
   （``SpriteBubbleFollower.show``）；提醒队列 ``show_alert`` / ``resolve_alert``
@@ -46,14 +19,12 @@ None，扇出集合为空等于联动/自说自话静默缺失（D0 的另一半
   语义，不重复造）；飞行期（``_flying_sprites``）气泡整体禁掉——统一门禁
   ``_bubble_blocked(sprite)``，飞的那只禁泡、其余宠照常（见
   ``_on_sprite_flight_changed``）；
-- 聚合状态：``isVisible`` / ``_dragging`` / ``_physics_mode`` /
-  ``_click_effect_phase`` / ``mouse_through`` / ``_bubble_busy_until`` /
+- 聚合状态：``isVisible`` / ``_dragging`` / ``_bubble_busy_until`` /
   ``_bubble_suppressed``（联动节流门读的就是这些；
   ``_bubble_suppressed`` **不含**飞行态——它同时是联动节流位）；
 - 联动动作：``request_link_anim`` / ``request_link_idle`` / ``switch_clip`` /
   ``cats`` / ``idles`` 映射到 ``BehaviorController``；
-- 显隐：``set_pet_visible`` 同步 pause/resume agent_link
-  （``window.py:1214-1250`` 语义）；
+- 显隐：``set_pet_visible`` 同步 pause/resume agent_link；
 - 快速对话：气泡可点 → ``open_quick_chat``，``QuickChatBubble`` 锚定被点
   sprite（``_SpriteChatAnchor`` 提供 pet 形的 ``visible_content_rect`` /
   ``on_open_chat``），回车发送走既有 ChatService/SessionStore 链路；
@@ -98,7 +69,7 @@ from .config import (
 from .fun_image_popup import oijingjing_image_path, resolve_fun_asset
 from .overlay_peripherals import FullscreenCursorWatcher
 from .overlay_window import OverlayWindow
-from .pet_sprite import INTERACTION_DRAG, INTERACTION_THROWN, PetSprite
+from .pet_sprite import PetSprite
 from .session_watcher import install_session_watcher
 from .speech_bubble_text import SELF_TALK_IMAGE_MAX_EDGE_DEFAULT, clamp_image_max_edge
 from .speech_bubble import (
@@ -122,11 +93,11 @@ from .tick_driver import TickDriver
 from .i18n import t
 
 
-# 联动动作链里「一次性动作正在播」（window.py _is_one_shot_playing 的 sprite 等价物）：
+# 联动动作链里「一次性动作正在播」：
 # 动作池 / 点击回应 / 移动三类都不可被打断，联动请求排进待播槽。
 _LINK_ONESHOT_STATES = (STATE_ACTS, STATE_CLICK, STATE_MOVE)
 
-# 托盘首帧取图轮询：sprite 侧没有 legacy 的 ``frame_ready`` 信号，只能用短轮询。
+# 托盘首帧取图轮询：sprite 没有「首帧就绪」信号，只能用短轮询。
 # 预算内 500ms（首帧通常几百毫秒内到），超预算降频到 5s **继续等**——首帧晚于
 # 预算（首跑帧序列转码/慢启动/内存压力）时必须还能自愈，绝不永久停在占位图标。
 _TRAY_ICON_POLL_MS = 500
@@ -173,11 +144,9 @@ def self_talk_image_cache_edge_for_limit(max_edge: int, dpr: float = 1.0, style_
 
 
 def _resolve_self_talk_image_dir(raw: str) -> str:
-    """解析自言自语配图目录（语义逐行对齐 ``window.py:123``）。
+    """解析自言自语配图目录。
 
-    为什么不直接 import 那个私有函数：overlay 拓扑不构造 PetWindow，壳不该
-    为了一个 8 行路径换算去依赖 ``pet.window`` 的私有面；这里按源实现的语义
-    逐行镜像，行为差异一眼可查。用户显式配置的外部目录被删除后不再回退内置
+    用户显式配置的外部目录被删除后不再回退内置
     彩蛋池（用户删目录的意图就是"不要再看图"），相对路径（内置 assets）保留
     回退以兼容便携包目录迁移。
     """
@@ -211,8 +180,8 @@ def _import_quick_chat():
 class _SpriteChatAnchor:
     """快速对话气泡的 pet 形锚点（``QuickChatBubble.position_near_pet`` 只读两面）。
 
-    ``quick_chat.py`` 只用 ``visible_content_rect()`` 定位（242-285）与
-    ``on_open_chat`` 打开完整聊天窗（445-450），不需要 PetWindow 的其余面；
+    ``quick_chat.py`` 只用 ``visible_content_rect()`` 定位 与
+    ``on_open_chat`` 打开完整聊天窗；
     每个 sprite 一个锚点，被点中的是哪一只就锚在哪一只头顶。
     """
 
@@ -237,11 +206,9 @@ class _SpriteChatAnchor:
 class _GoldenSpinSpriteHost:
     """``GoldenSpinController`` 的 sprite 宿主：``update()`` = 把当前角度写进 sprite。
 
-    旧路径由 ``PetWindow.paintEvent`` 读 ``current_angle_deg()`` 应用旋转
-    （window_effects.begin/end_rotation）；sprite 世界的绘制入口是
-    ``PetSprite.set_throw_rotation``，故控制器每次 ``win.update()`` 都等价地
-    写一次角度（0 = 回正）。目标 sprite 由 ``shell._golden_spin_target`` 指定
-    ——多宠时点击哪只转哪只（旧架构一窗一宠，天然只有一只）。
+    sprite 的绘制入口是 ``PetSprite.set_throw_rotation``，故控制器每次 ``win.update()`` 都写一次角度（0 = 回正）。
+    目标 sprite 由 ``shell._golden_spin_target`` 指定
+    ——多宠时点击哪只转哪只。
     """
 
     __slots__ = ("_shell",)
@@ -261,13 +228,11 @@ class _GoldenSpinSpriteHost:
 
 
 class _MusicSingChain:
-    """音乐唱歌续播（``window.py:2473-2481 _on_anim_ended`` 的 sprite 等价物）。
+    """音乐唱歌续播。
 
     sprite 行为控制器没有动画结束回调面（``sprite_behavior`` 的收口在 tick），
     改由驱动器 extras 每 tick 观测：唱歌 clip 自然播完回待机链时，只要音乐
-    还在放就立即无缝重播（旧机 ``_music_sing_enabled and _music_sing_active``
-    分支，不再每次查音频 COM）。用户点击/拖拽/掷骰接管唱歌时不再续播
-    （旧机点击动画结束没有唱歌分支，同款语义）。
+    还在放就立即无缝重播。用户点击/拖拽/掷骰接管唱歌时不再续播。
     """
 
     def __init__(self, shell) -> None:
@@ -296,11 +261,10 @@ class _MusicSingChain:
 
 
 class _LinkAnimChain:
-    """联动动作链接续（``window.py _on_anim_ended`` → ``_link_next_provider`` 等价物）。
+    """联动动作链接续。
 
-    PetWindow 靠动画结束回调接续联动动作；sprite 世界的行为控制器没有结束
-    回调面（``sprite_behavior`` 不在本刀范围），改由驱动器 extras 每 tick
-    观测「一次性动作结束」的下降边沿，等价地接续待播动作/下一个联动动作。
+    行为控制器没有结束回调，由驱动器 extras 每 tick
+    观测「一次性动作结束」的下降边沿，接续待播动作/下一个联动动作。
     零新线程、每 tick 一次 ``state_of`` 查询（字典取值）。
     """
 
@@ -315,10 +279,8 @@ class _LinkAnimChain:
         if busy or not was_busy:
             return
         # 一次性状态（动作/点击/移动）刚播完：黄金回旋 armed 模式在此接续
-        # （旧机 _on_anim_ended → _effects_on_click_anim_finished，window.py:2533-2537）
         shell._on_click_anim_finished()
         # 待播优先，否则向 provider 要下一个
-        # （顺序同 legacy _on_anim_ended：先消费待播，再问联动链）
         if shell._pending_link_anim:
             shell._play_pending_link_anim()
             return
@@ -336,8 +298,7 @@ class _LinkAnimChain:
 
 # ---------------------------------------------------------------- B7b：per-slot 取源
 #
-# 旧架构：每只肥鱼是**独立进程**，各读自己的 ``config-slot-N.json``
-# （``Config(instance_id="slot-N")`` + ``window.py`` 逐键读 ``self.cfg``），
+# 旧架构：每只肥鱼是**独立进程**，各读自己的 ``config-slot-N.json``，
 # 所有 sprite 级设置天然各存各的。单进程壳只有一份 ``self._config``，本组常量
 # 与视图类把那条身份→配置的对应关系复原：
 #
@@ -419,10 +380,8 @@ class _SpriteConfig:
 class _SpritePetHost:
     """被点 sprite 的 pet 形宿主（host 形消费方的 per-sprite 落点）。
 
-    ``window_alerts`` 这类消费方按 PetWindow 面取值
-    （``show_bubble`` / ``cfg`` / ``isVisible``），旧架构每窗各有一个这样的宿主，
-    所以"点小肥鱼 → 气泡出现在小肥鱼头顶"。这里给子 sprite 一只最小宿主，主
-    sprite 仍直接用壳本身（行为与历史逐点一致）。
+    ``window_alerts`` 这类消费方只读宿主的 ``show_bubble`` / ``cfg`` / ``isVisible``。
+    给子 sprite 一只最小宿主，"点小肥鱼 → 气泡出现在小肥鱼头顶"；主 sprite 直接用壳本身。
 
     刻意不暴露 ``request_link_anim``：联动动作链的落点是主 sprite 的行为控制器，
     子宠没有等价面。
@@ -440,7 +399,7 @@ class _SpritePetHost:
     def scale(self) -> float:
         return float(getattr(self._sprite, "scale", 1.0) or 1.0)
 
-    def isVisible(self) -> bool:  # noqa: N802 (Qt/PetWindow 命名)
+    def isVisible(self) -> bool:  # noqa: N802 (Qt 命名)
         return self._shell._sprite_speech_visible(self._sprite)
 
     def _sprite_in_flight(self, sprite=None) -> bool:
@@ -475,7 +434,7 @@ class _SpritePetHost:
 class _SpriteSelfTalkHost:
     """一只**子** sprite 的自言自语宿主（``window_alerts`` host 形函数的适配面）。
 
-    旧架构每只宠各自计时、各自冒泡（``window.py:458-480`` + ``:740``）；主 sprite
+    旧架构每只宠各自计时、各自冒泡；主 sprite
     在单进程壳里仍走壳自身的自言自语机（``OverlayShell._self_talk_*``，历史行为
     逐点不变），本类只服务子 sprite：各自一份配置快照、各自一个**单发**定时器
     （不新增常驻高频表——每次冒泡后重排下一次，与旧版同构）。
@@ -503,7 +462,7 @@ class _SpriteSelfTalkHost:
         """朗读通道（与主宠共用同一条：旧架构都是 ``win.on_self_talk_speak``）。"""
         return getattr(self._shell, "on_self_talk_speak", None)
 
-    # ``window_alerts`` 的 host 形函数直接读这些私有属性（同 PetWindow 口径）
+    # ``window_alerts`` 的 host 形函数直接读这些私有属性
     @property
     def _bubble_suppressed(self) -> bool:
         return bool(getattr(self._shell, "_bubble_suppressed", False))
@@ -530,7 +489,7 @@ class _SpriteSelfTalkHost:
     def _bubble_busy_until(self) -> float:
         return float(getattr(self._shell, "_bubble_busy_until", 0.0))
 
-    def isVisible(self) -> bool:  # noqa: N802 (Qt/PetWindow 命名)
+    def isVisible(self) -> bool:  # noqa: N802 (Qt 命名)
         return self._shell._sprite_speech_visible(self._sprite)
 
     def reload(self) -> None:
@@ -648,7 +607,7 @@ class _SettingsIdentityConfig:
 class _SettingsIdentity:
     """D13：喂给 ``AppShell.open_settings_process`` 的身份载体（鸭子类型）。
 
-    该入口只读 ``instance.config.instance_id``（app.py:1518-1523）：主身份与
+    该入口只读 ``instance.config.instance_id``：主身份与
     进程级 ``DSH_PET_INSTANCE`` 同值 → 命令逐字不变；子 sprite 的 ``slot-N``
     不等于 env → 追加 ``--instance slot-N``，独立设置进程因此打开该子肥鱼的
     ``config-slot-N.json`` 而不是静默打开主宠配置。这里不建 Config、不碰磁盘。
@@ -685,7 +644,7 @@ def _sprite_current_pixmap(sprite):
 
 
 def _crop_icon_pixmap(pm: QPixmap, size: int) -> QPixmap:
-    """裁掉帧的透明留白后等比缩放到 ``size``（旧 ``PetWindow._crop_icon_pixmap`` 同口径）。
+    """裁掉帧的透明留白后等比缩放到 ``size``。
 
     动画帧是整张视频画布，直接缩放会把角色缩成几个像素（``context_menus/icons``
     记录了同一个坑）；托盘与灵动岛头像共用这一份裁剪语义，不另造第二套。
@@ -708,8 +667,7 @@ class ShellOverlayWindow(OverlayWindow):
         self._press_pos = None
         self.behavior = None  # OverlayShell 挂载；contextMenuEvent 查表读它
         self.edge_probe = None  # OverlayShell 挂载；拖拽/点击事件接线
-        # 真拖拽升级（过 DRAG_THRESHOLD）才通知探头取消会话（旧机语义：
-        # 按下只是点击候选，探头会话的点击拉直因此才有机会生效——按下即
+        # 真拖拽升级（过 DRAG_THRESHOLD）才通知探头取消会话（按下只是点击候选，探头会话的点击拉直因此才有机会生效——按下即
         # 取消会让 on_sprite_clicked 永远遇到 mode==OFF）。
         self._drag_committed_cb = self._on_real_drag_started
         self.setAcceptDrops(True)  # 4.1c 投喂（命中 sprite 才 accept）
@@ -736,15 +694,14 @@ class ShellOverlayWindow(OverlayWindow):
         if grab is None or press is None or self.behavior is None:
             return
         threshold = catalog.DRAG_THRESHOLD * getattr(grab, "scale", 1.0)
-        # click_only：锁定位/未按 SHIFT 的按下（M5a/M5b）——位移再大也只算点击，
-        # 与旧机两处闸门「取消拖拽但保留点击」语义一致
+        # click_only：锁定位/未按 SHIFT 的按下（M5a/M5b）——位移再大也只算点击
         if click_only or (not committed
                           and (event.position() - press).manhattanLength() < threshold):
             # 边缘探头消费点击（PEEKING 拉直/STRAIGHTENED 重置倒计时）时，
             # 抑制点击反应与点击音效——拉直本身就是反馈
             if self.edge_probe is not None and self.edge_probe.on_sprite_clicked(grab):
                 return
-            # M5e：点击触发黄金回旋（window.py:3356-3357 的同位置路由）。
+            # M5e：点击触发黄金回旋。
             # 返回 True = 本次点击被效果层消费（直连模式），不再播点击反应/音效
             route_spin = getattr(self, "_click_route_spin", None)
             if callable(route_spin) and route_spin(grab):
@@ -752,7 +709,7 @@ class ShellOverlayWindow(OverlayWindow):
             clicked = self.behavior.on_sprite_clicked(grab)
             squash = getattr(grab, "squash", None)
             if callable(squash):
-                squash()  # 4.1c 点击 Q 弹（window.py:3473 语义）
+                squash()  # 4.1c 点击 Q 弹
             cb = getattr(self, "click_feedback", None)
             if callable(cb):
                 cb()  # 4.1c 点击音效（有无 click 素材都发声，同旧架构）
@@ -768,7 +725,7 @@ class ShellOverlayWindow(OverlayWindow):
         elif self.edge_probe is not None:
             # 真拖拽释放（非单击）：通知探头按 tick 静止判定重新评估进入
             self.edge_probe.on_sprite_drag_released(grab)
-            # F1：真拖拽松手切回待机池（旧 window.py:3260-3264）。点击候选
+            # F1：真拖拽松手切回待机池。点击候选
             # 分支不走这里——它由 on_sprite_clicked 改绑 click clip；无 click
             # 素材时控制器的接管态自愈会在下一 tick 收回待机（不卡悬空动画）。
             self.behavior.on_drag_released(grab)
@@ -801,9 +758,8 @@ class ShellOverlayWindow(OverlayWindow):
 
         close_on_trigger 动作在菜单可见时会被 ``connect_action`` 挂起
         （``shared.defer_menu_callback`` → 根菜单 ``_deferred_callbacks``），
-        window.py 在 ``menu.exec()`` 返回后统一派发；overlay 此前没人派发 →
-        所有 close_on_trigger 条目（AI 对话/肥鱼设置/隐藏肥鱼/退出…）点下去
-        静默无反应。这里补上同一条收口。
+        这里在 ``menu.exec()`` 返回后统一派发；漏了这一步，close_on_trigger 条目
+        （AI 对话/肥鱼设置/隐藏肥鱼/退出…）点下去就静默无反应。
         """
         builder = getattr(self, "_full_menu_builder", None)
         if builder is None:
@@ -820,7 +776,7 @@ class ShellOverlayWindow(OverlayWindow):
         event.accept()
 
     def _dispatch_deferred_menu_callbacks(self, menu) -> None:
-        """菜单关闭后派发挂起命令（window.py ``_show_context_menu`` 尾部等价物）。
+        """菜单关闭后派发挂起命令。
 
         定时器 context 绑**本窗**（长寿命）而不是菜单：菜单在事件返回后即无
         Python 引用，绑定菜单会让 0ms 定时器随对象一起消失、命令永远不执行。
@@ -838,10 +794,9 @@ class ShellOverlayWindow(OverlayWindow):
         QTimer.singleShot(0, self, dispatch)
 
     def reopen_context_menu(self, menu) -> None:
-        """按原位置重开右键菜单（模板切换立即生效；window.py 同名方法等价物）。
+        """按原位置重开右键菜单。
 
-        QMenu 会把请求点挪到不出屏的位置，沿用用户实际看到的坐标（同
-        window.py ``reopen_context_menu`` 的 ``_context_menu_anchor`` 口径）。
+        QMenu 会把请求点挪到不出屏的位置，沿用用户实际看到的坐标。
         """
         if menu is None:
             return
@@ -924,20 +879,10 @@ def _start_self_talk_loader() -> None:
 
 
 class OverlayShell(QObject):
-    """overlay 拓扑产品壳：主屏 overlay + 主 sprite + 进程级三控制器。
+    """产品壳：主屏合成窗 + 主 sprite + 进程级三控制器（总览见模块说明）。
 
-    依赖最小化：QApplication + 主 PetInstance（config 与 per-pet MovieLibrary
-    身份源）。屏事件/会话事件/退出收口全部在本类内自接，AppShell 只在
-    拓扑分支处构造并 start()。
-
-    4.3 后半：本类同时是进程级共享子系统（agent_link）的呈现
-    扇出目标——``agent_link_manager`` 由 AppShell 在
-    拓扑分支处注入（等价 PetWindow 的构造参数）。注入失败=None 时全部呈现面
-    静默空转，绝不阻断启动。
-
-    4.3 收口（菜单 parity 配套）：本壳同时承担 PetWindow 的**服务宿主**——
-    音乐（歌词）控制器（``install_music_lyric`` 四件套），以及 sprite 版「黄金回旋」。
-    overlay 拓扑下 PetWindow 不再存在，这两项功能没有别的落点。
+    依赖最小化：QApplication + 主 PetInstance（config 与素材库来源）。屏事件 / 会话事件 / 退出收口都在本类内自接，
+    AppShell 只构造并 start()。``agent_link_manager`` 由 AppShell 注入；没有注入时呈现面静默空转，绝不阻断启动。
     """
 
     def __init__(self, app, instance, *, screen=None, sprite_factory=None,
@@ -968,7 +913,7 @@ class OverlayShell(QObject):
         # 托盘逐只显隐勾选动作（M14：[sprite, QAction]，菜单重建时替换）
         self._pet_visible_actions: list = []
         self._session_watcher = None
-        # D12 指令通道（overlay 拓扑：独立设置进程 → 主进程）；未装时为惰性空转
+        # D12 指令通道（独立设置进程 → 主进程）；未装时为惰性空转
         self._command_watcher = None
         self._command_timer = QTimer(self)
         self._bounds = QRect()
@@ -988,7 +933,7 @@ class OverlayShell(QObject):
         # 子宠 slot 配置的 (mtime_ns, size) 签名缓存：目录事件/既有 3s 兜底轮询时
         # 用它筛出"配置真的变了"（只 stat；内容读只在命中变化时发生）。
         self._slot_signature_cache = None
-        # 音乐（歌词）宿主：懒建（window_optional_services 同款生命周期）
+        # 音乐（歌词）宿主：懒建
         self._music_lyric = None
         # 黄金回旋：直接复用 golden_spin.GoldenSpinController（纯状态机：圈数
         # 累计/逐圈加速/缓动），宿主适配器把角度写进 sprite 的整帧旋转通道。
@@ -996,7 +941,7 @@ class OverlayShell(QObject):
         self._golden_spin = None
         self._golden_spin_host = _GoldenSpinSpriteHost(self)
         self._golden_spin_target = None
-        # 4.3 后半：共享子系统注入（等价 PetWindow 的构造参数；None = 惰性空转）
+        # 4.3 后半：共享子系统注入
         self.agent_link_manager = agent_link_manager
         from .session_fish_decisions import DECISIONS_FILE, SessionFishDecisions
         decisions_dir = self._spawn_config_dir()
@@ -1032,8 +977,8 @@ class OverlayShell(QObject):
                                              self._agent_link_value("session_history_max", 30))
         # 最近 X 天开过、进程已不在的对话 → 冻结的小鱼（用户 2026-11-02：小鱼要一直在，除非主动关闭）
         self.session_pets.attach_history(self.session_history)
-        # 呈现/提醒状态（PetWindow 同名私有面的 sprite 等价物；window_alerts 的
-        # host 形函数与 agent_link 的聚合读取都直接读这些属性）
+        # 呈现/提醒状态（window_alerts 的 host 形函数与
+        # agent_link 的聚合读取都直接读这些属性）
         self._alert_queue: deque = deque()
         self._alert_current: dict | None = None
         self._sticky_bubble_active = False
@@ -1048,8 +993,7 @@ class OverlayShell(QObject):
         self.message_sink = None
         # 飞行中的 sprite 集合（B1）：被撞飞的那只禁气泡，其余宠不受影响。
         # 由行为控制器的飞行边沿回调维护（见 _on_sprite_flight_changed），
-        # **不**复用 _bubble_suppressed——那个位同时是联动节流信号
-        # （multi_window_shared / agent_link / todo_reminder 读它），飞行期置真
+        # **不**复用 _bubble_suppressed——那个位同时是联动节流信号，飞行期置真
         # 会把联动与主动搭话一起掐掉。
         self._flying_sprites: set = set()
         # 联动动作链（agent_link 的 request_link_anim/idle 落点）
@@ -1158,8 +1102,7 @@ class OverlayShell(QObject):
         self._apply_window_capabilities()
         # 4.1c 气泡跟随（真实 PetSpeechBubble；静默降级）
         self._bind_bubble()
-        # 自言自语族（周期气泡 / 点击台词 / 配图 / 朗读）：旧架构唯一宿主是
-        # PetWindow（window.py:458-480 + :740），overlay 拓扑下必须由本壳装配
+        # 自言自语族（周期气泡 / 点击台词 / 配图 / 朗读）
         self._init_self_talk()
         # 音乐自动唱歌（M5f）：轮询定时器 + 唱歌续播链（extras 尾段观测唱歌结束）
         self._init_music_sing()
@@ -1229,8 +1172,7 @@ class OverlayShell(QObject):
 
     @staticmethod
     def _default_corner_pos(bounds: QRect, rect: QRect) -> QPointF:
-        """默认右下角（对齐 window_placement._default_corner_pos 的旧算式：
-        右缘留 CORNER_MARGIN、底贴可用区底）。"""
+        """默认右下角（右缘留 CORNER_MARGIN、底贴可用区底）。"""
         return QPointF(bounds.x() + bounds.width() - 1 - rect.width() - catalog.CORNER_MARGIN,
                        bounds.y() + bounds.height() - 1 - rect.height())
 
@@ -1252,8 +1194,7 @@ class OverlayShell(QObject):
         并按聊天可用性切换气泡的可点状态。
 
         自言自语族：气泡风格（``self_talk_bubble_style``）与「气泡文字大小」
-        （``bubble_text_scale``）此前在 overlay 拓扑下被静默降级成默认值——
-        旧架构由 PetWindow 构造期注入（window.py:454-478），这里补齐同一注入。
+        （``bubble_text_scale``）在这里注入。
 
         B7b：主 sprite 之外，每只子 sprite 也各有**自己那只**气泡（旧架构一窗
         一气泡，"点小肥鱼 → 气泡出现在小肥鱼头顶"）；已在册的子宠跟随器幂等补齐。
@@ -1278,7 +1219,7 @@ class OverlayShell(QObject):
         if self._quick_chat_resolved:
             # 快速对话可用性已解析过（不重付 import 成本）：新气泡直接对齐
             # 可点状态；否则等首次冒泡时由 show_bubble 的
-            # _apply_bubble_interactive 惰性解析（与 legacy 触点一致）。
+            # _apply_bubble_interactive 惰性解析。
             self._apply_bubble_interactive()
 
     def _make_bubble_follower(self, sprite):
@@ -1356,11 +1297,10 @@ class OverlayShell(QObject):
         return host
 
     def on_sprite_scale_changed(self, sprite=None) -> None:
-        """sprite 缩放变更后的气泡刷新（旧机 ``window.py:1000-1004`` 等价物）。
+        """sprite 缩放变更后的气泡刷新。
 
         气泡画布尺寸/内容内边距按 ``pet_scale`` 排（思考泡泡尤甚），而缩放只发
-        脏区、不发位置通知——跟随器无从自行感知，必须由改大小的那一侧显式调
-        （旧机在 ``change_scale`` 后直接 ``bubble.reflow(新锚点, pet_scale=新scale)``）。
+        脏区、不发位置通知——跟随器无从自行感知，必须由改大小的那一侧显式调。
         B7b：每只 sprite 有自己的跟随器，按被改的那一只刷新（子宠不再静默跳过）。
         """
         follower = self._bubble_for(sprite)
@@ -1394,7 +1334,7 @@ class OverlayShell(QObject):
                 logging.debug("overlay: 气泡锚点刷新失败", exc_info=True)
 
     def _apply_bubble_text_scale(self, bubble, cfg=None) -> None:
-        """把「气泡文字大小」注入气泡控件（window.py:472-478 的 sprite 等价物）。
+        """把「气泡文字大小」注入气泡控件。
 
         getattr 守卫保留：测试替身气泡（``_BubbleStub`` 等）不实现
         ``set_text_scale``，守卫缺失会把无关用例打红。``cfg`` = 该 sprite 的
@@ -1496,7 +1436,7 @@ class OverlayShell(QObject):
             self._slot_signature_cache = self._slot_config_signatures()
         return ok
 
-    # ---- 子 sprite 的自言自语宿主（各自计时；主 sprite 仍走壳自身的机）----
+    # ---- 子 sprite 的自言自语宿主（各自计时；主 sprite 仍走壳自身的机） ----
     def _ensure_self_talk_host(self, sprite):
         """子 sprite 的自言自语宿主（幂等）；主 sprite/未知身份返回 None。"""
         if sprite is None or sprite is getattr(self, "sprite", None):
@@ -1546,18 +1486,15 @@ class OverlayShell(QObject):
             host.schedule()
 
     def _init_self_talk(self) -> None:
-        """自言自语状态装配 + 周期定时器（``window.py:458-480`` / ``:740`` 对齐）。
+        """自言自语状态装配 + 周期定时器。
 
-        overlay 拓扑下 PetWindow 不构造，这一族（周期气泡、点击台词、配图、
-        朗读）没有别的宿主，缺这一步就整族静默失效。文本池走
-        ``window_alerts.read_self_talk_texts``（host 形共享实现）；DEFAULT
-        常量取 ``pet/config.py``（不在壳里依赖 ``pet.window`` 的再导出面）。
+        文本池走 ``window_alerts.read_self_talk_texts``；DEFAULT 常量取 ``pet/config.py``。
         """
         self._load_self_talk_settings()
         self._self_talk_timer = QTimer(self)
         self._self_talk_timer.setSingleShot(True)
         self._self_talk_timer.timeout.connect(self._on_self_talk_timeout)
-        self._schedule_self_talk()  # 首次排程（window.py:740）
+        self._schedule_self_talk()  # 首次排程
 
     def _load_self_talk_settings(self) -> None:
         """（重）读 self_talk 族配置字段。构造期由 _init_self_talk 调一次；
@@ -1603,10 +1540,8 @@ class OverlayShell(QObject):
     def _install_shared_link(self) -> None:
         """把本壳接进共享联动链。
 
-        共享 manager 的 ``win`` 是 ``MultiWindowProxy``，其 ``__init__`` 期
-        注入 provider 时 overlay 壳还不存在（AppShell.start() 才构造），
-        扇出集合为空 → provider 永远送不到。这里由壳自接一次；legacy 路径
-        仍由 app.py 在每窗创建后调用，两边不重叠。
+        共享 manager 注入 provider 时本壳还不存在（``AppShell.start()`` 才构造），
+        那一次送不到，所以由壳自接一次。
         """
         shared = getattr(getattr(self._instance, "shell", None), "_shared", None)
         if shared is None:
@@ -1618,10 +1553,9 @@ class OverlayShell(QObject):
 
     # ---------------------------------------------------------------- 4.3 后半：共享子系统呈现面
     #
-    # 本段是 PetWindow 呈现面的 sprite 等价物，消费方是进程级共享子系统：
-    #   - ``MultiWindowProxy``（agent_link 的 win）：读聚合状态属性
-    #     （isVisible/_dragging/_physics_mode/_click_effect_phase/mouse_through/
-    #     _bubble_busy_until/_bubble_suppressed/_sticky_bubble_active/
+    # 消费方是进程级共享子系统：
+    #   - ``PetHostProxy``（agent_link 的 win）：读聚合状态属性
+    #     （isVisible/_dragging/_bubble_busy_until/_bubble_suppressed/_sticky_bubble_active/
     #     _alert_current/_alert_queue/agent_link_manager）并调用呈现方法；
     #   - ``window_alerts`` 的 host 形函数：show_alert/resolve_alert/
     #     pump_alerts/clear_alerts/hide_bubble/on_speech_bubble_hidden/
@@ -1629,16 +1563,15 @@ class OverlayShell(QObject):
     # 缺失任一方法只会让对应功能静默降级，绝不抛到调用方。
     @property
     def _speech_bubble(self):
-        """主 sprite 的气泡控件（PetWindow._speech_bubble 的等价物；无气泡=None）。"""
+        """主 sprite 的气泡控件。"""
         return getattr(getattr(self, "_bubble_follower", None), "bubble", None)
 
     @property
     def cfg(self):
-        """PetWindow 同名的配置面。
+        """配置（``_config`` 的只读别名）。
 
         host 形消费者（``MusicLyricController`` / ``window_alerts`` 的若干分支）
-        直接读 ``win.cfg``；本壳内部用 ``_config``，这里补一个只读别名，避免
-        为了别名去改那些共享实现。
+        直接读 ``win.cfg``。
         """
         return self._config
 
@@ -1647,13 +1580,13 @@ class OverlayShell(QObject):
         """主 sprite 缩放（气泡字号/锚点的 pet_scale 来源）。"""
         return float(getattr(self.sprite, "scale", 1.0) or 1.0)
 
-    def isVisible(self) -> bool:  # noqa: N802 (Qt/PetWindow 命名)
+    def isVisible(self) -> bool:  # noqa: N802 (Qt 命名)
         """聚合可见性 = overlay 是否可见（隐藏/全屏自动隐藏都算不可见）。"""
         overlay = getattr(self, "overlay", None)
         return bool(overlay is not None and overlay.isVisible())
 
     def visible_content_rect(self) -> QRect:
-        """主 sprite 身体框的全局矩形（气泡锚点；window_placement 口径的 sprite 版）。"""
+        """主 sprite 身体框的全局矩形。"""
         if self.sprite is None:
             return QRect()
         return sprite_anchor_rect_global(self.sprite, self.overlay.geometry().topLeft())
@@ -1662,30 +1595,6 @@ class OverlayShell(QObject):
     def _dragging(self) -> bool:
         """拖拽中（联动聚合状态的 interacting 判定之一）。"""
         return getattr(self.overlay, "_mouse_grab", None) is not None
-
-    @property
-    def _physics_mode(self):
-        """'drag'/'throw'/None——**必须保持哨兵语义**（None = 不在物理模式）。
-
-        消费方读 ``getattr(win, "_physics_mode", None) is not None``：返回
-        ``False`` 会让 G1 恒真拦截（multi_window_shared 的同款注释记录了
-        legacy 侧踩过的坑）。
-        """
-        state = getattr(self.sprite, "interaction_state", None)
-        if state == INTERACTION_DRAG:
-            return "drag"
-        if state == INTERACTION_THROWN:
-            return "throw"
-        return None
-
-    @property
-    def _click_effect_phase(self) -> int:
-        """sprite 世界没有点击效果相位（旧路径的 squash 相位计数）→ 恒 0。"""
-        return 0
-
-    @property
-    def mouse_through(self) -> bool:
-        return bool(getattr(self.overlay, "mouse_through", False))
 
     @property
     def cats(self) -> dict:
@@ -1704,13 +1613,7 @@ class OverlayShell(QObject):
     def hidden_bubble_redirect(self):
         """肥鱼隐藏时的气泡改道面（灵动岛反馈气泡；``window_alerts`` 读它）。
 
-        可见时返回 None：改道只在隐藏期有意义，且 AppShell 的
-        ``_island_feedback_bubble`` 用 ``_aggregate_pet_visible()``（读
-        ``instances[].win``）判定——overlay 拓扑下恒为 False，故这里先按
-        本壳自己的可见性过滤，语义与 legacy 逐条对齐。
-
-        agent_link 侧经共享 ``MultiWindowProxy`` 读到本属性（proxy 仅在
-        overlay 拓扑转发它，见 multi_window_shared）。
+        可见时返回 None：改道只在隐藏期有意义。agent_link 侧经 ``PetHostProxy`` 读到本属性。
         """
         if self.isVisible():
             return None
@@ -1718,7 +1621,7 @@ class OverlayShell(QObject):
         redirect = getattr(shell, "_island_feedback_bubble", None)
         return redirect if callable(redirect) else None
 
-    # ---- 飞行期气泡门禁（B1：鱼飞行过程中不弹气泡）----
+    # ---- 飞行期气泡门禁（B1：鱼飞行过程中不弹气泡） ----
     def _sprite_in_flight(self, sprite=None) -> bool:
         """该 sprite 是否正在飞行（``sprite=None`` = 主 sprite）。"""
         target = self.sprite if sprite is None else sprite
@@ -1758,7 +1661,7 @@ class OverlayShell(QObject):
             return
         window_alerts.restore_after_suppression(self)
 
-    # ---- 气泡呈现（PetWindow.show_bubble / hold_bubble 等价）----
+    # ---- 气泡呈现 ----
     def _note_message(self, text, subtitle, kind: str, origin) -> None:
         """把一条通知气泡交给消息记录（有注入才记；记录出错不影响冒泡）。"""
         sink = self.message_sink
@@ -1774,7 +1677,7 @@ class OverlayShell(QObject):
                     buttons: list | None = None, title_first: bool = False,
                     width_locked: bool = False, origin: dict | None = None,
                     on_click: Callable[[], None] | None = None, **_ignored) -> None:
-        """向主 sprite 头顶冒泡（window.py:3850-3886 的 sprite 等价语义）。
+        """向主 sprite 头顶冒泡。
 
         ``origin``（``{"agent", "session_id", "name"}``）只给消息记录用：说明这条来自哪个
         Claude Code 会话；不传就记成大肥鱼自己的消息。``on_click``：点这条气泡的主体时做什么（一次性，
@@ -1864,7 +1767,7 @@ class OverlayShell(QObject):
         window_alerts.resolve_alert(self, alert_id)
 
     def set_bubble_suppressed(self, suppressed: bool) -> None:
-        """设置页打开期间暂停气泡（PetWindow.set_bubble_suppressed 等价）。"""
+        """设置页打开期间暂停气泡。"""
         if self._speech_bubble is None:
             self._bubble_suppressed = bool(suppressed)
             return
@@ -1877,7 +1780,7 @@ class OverlayShell(QObject):
         window_alerts.pump_alerts(self)
 
     def _on_speech_bubble_hidden(self, *_args, **_kwargs) -> None:
-        """气泡隐藏后的恢复/队列推进（PetWindow 同款委托）。"""
+        """气泡隐藏后的恢复/队列推进。"""
         if self._speech_bubble is None:
             return
         window_alerts.on_speech_bubble_hidden(self)
@@ -1888,7 +1791,7 @@ class OverlayShell(QObject):
         self._sticky_subtitle = ""
         self._sticky_buttons = None
 
-    # ---- 自言自语族（window.py:3686-3708 的 sprite 等价 host 面）----
+    # ---- 自言自语族 ----
     def _schedule_self_talk(self, *, after_display: bool = False) -> None:
         """排下一次自言自语（``window_alerts.schedule_self_talk`` host 形转发）。"""
         window_alerts.schedule_self_talk(self, after_display=after_display)
@@ -1900,12 +1803,7 @@ class OverlayShell(QObject):
     def _show_self_talk_text(self, text: str) -> bool:
         """自言自语文本落地（sprite 版，**不可**直接复用 window_alerts 同名函数）。
 
-        差异点：``window_alerts.show_self_talk_text`` 会
-        ``from .window import _set_speech_bubble_interactive``，而那个实现判的是
-        ``host.on_open_quick_chat``——旧 PetWindow 的快速对话回调名。sprite 壳上
-        叫 ``open_quick_chat``（见 ``_apply_bubble_interactive``），直接复用会把
-        气泡每次置为「不可点」，快速对话入口静默失效。这里改用壳自己的可点态
-        切换，文本交给跟随器，锚点由 follower 自算（气泡锚 sprite 身体框）。
+        可点态由壳自己切换（见 ``_apply_bubble_interactive``），文本交给跟随器，锚点由 follower 自算（气泡锚 sprite 身体框）。
         """
         if self._bubble_blocked():
             return False
@@ -2118,7 +2016,7 @@ class OverlayShell(QObject):
         return bool(window_alerts.show_click_self_talk(host, click_name))
 
     def _on_sprite_click(self, sprite, click_name: str) -> None:
-        """单击 sprite 后的点击分支（``window.py:3370-3377`` 的 sprite 等价物）。
+        """单击 sprite 后的点击分支。
 
         由 ``ShellOverlayWindow.mouseReleaseEvent`` 注入调用（``click_name`` =
         本次点击实际绑定的动画名，取不到为 ""）。旧架构一窗一宠：点击音效、
@@ -2145,26 +2043,25 @@ class OverlayShell(QObject):
             if self._show_click_self_talk(click_name, target):
                 self._schedule_self_talk_for(target, after_display=True)
 
-    # ---- 音乐自动唱歌（M5f：window_alerts host 形函数复用 + 定时器 + 热改）----
+    # ---- 音乐自动唱歌（M5f：window_alerts host 形函数复用 + 定时器 + 热改） ----
     def _init_music_sing(self) -> None:
-        """音乐检测轮询装配（``window.py:484-490`` 的 sprite 等价物）。
+        """音乐检测轮询装配。
 
-        overlay 拓扑下 PetWindow 不构造，``music_sing_enabled`` 此前零消费。
         检测/唱歌态/静音宽限期整体复用 ``window_alerts`` 的 host 形函数
         （``start_music_sing_polling`` / ``check_music_sing``），本壳只补
         host 面（定时器 + ``_switch`` / ``_is_one_shot_playing`` / 可见性）。
-        构造期与旧机一致：开关开着就先起表（不可见时判定自身早退）。
+        构造期开关开着就先起表（不可见时判定自身早退）。
         """
         self._music_sing_enabled = bool(self._config.get("music_sing_enabled", False))
         self._music_sing_active = False
-        # 唱歌续播判据（window.py:2595-2601）：行为层不查音频，只问这一面。
+        # 唱歌续播判据：行为层不查音频，只问这一面。
         # 缺这行则唱歌 clip 播完走掷骰链——约 60% 概率被切到随机动作，唱歌循环
-        # 碎裂（旧机是"音乐还在就直接 _switch(SING_ANIM)"）。
+        # 碎裂。
         self.behavior.sing_continue_provider = lambda: self._music_sing_active
         self._music_sing_silent_since = None
         self._instrumental_playing = False
         timer = QTimer(self)
-        # 1s 轮询：兼顾 COM 开销与「识别到音频后尽快触发」的体验（旧机同值）
+        # 1s 轮询：兼顾 COM 开销与「识别到音频后尽快触发」的体验
         timer.setInterval(1000)
         timer.timeout.connect(self._check_music_sing)
         self._music_sing_timer = timer
@@ -2176,18 +2073,18 @@ class OverlayShell(QObject):
         window_alerts.check_music_sing(self)
 
     def _switch(self, name: str) -> None:
-        """``PetWindow._switch`` 的 sprite 等价物（唱歌入口 ``_switch(SING_ANIM)``）。"""
+        """切动画（唱歌入口 ``_switch(SING_ANIM)``）。"""
         self.switch_clip(name)
 
     def _is_one_shot_playing(self) -> bool:
-        """一次性动作/点击/移动是否在播（window.py ``_is_one_shot_playing`` 等价）。
+        """一次性动作/点击/移动是否在播。
 
-        检测到音乐时若正在播一次性动作，先不抢绑唱歌（旧机同款守卫）。
+        检测到音乐时若正在播一次性动作，先不抢绑唱歌。
         """
         return self._link_anim_busy()
 
     def set_instrumental_playing(self, on: bool) -> None:
-        """纯音乐标志（``window_optional_services.py:130-139`` 的 sprite 等价物）。
+        """纯音乐标志。
 
         纯音乐没有可唱的句子，``window_alerts.check_music_sing`` 见标志即不唱；
         置位时同步退出唱歌态，避免"一边关一边开"打架。
@@ -2204,7 +2101,7 @@ class OverlayShell(QObject):
             timer.stop()
 
     def sync_music_sing(self) -> None:
-        """按配置（+可见性）启停轮询（window.py:3868-3875 / :1241-1242 口径）。
+        """按配置（+可见性）启停轮询。
 
         - 开关关：停表并清唱歌态；
         - 开关开且可见：``start_music_sing_polling``（含立即检查一次的 singleShot）；
@@ -2223,14 +2120,11 @@ class OverlayShell(QObject):
         if self.isVisible():
             window_alerts.start_music_sing_polling(self)
 
-    # ---- 音乐（歌词）宿主（window_optional_services 四件套的 sprite 等价物）----
+    # ---- 音乐（歌词）宿主 ----
     def install_music_lyric(self):
         """安装歌词控制器（幂等）。
 
-        overlay 拓扑下 PetWindow 不存在，而右键菜单「音乐」子菜单与设置页
-        ``music_lyric_enabled`` 都需要一个控制器宿主。控制器只消费
-        ``cfg / isVisible / show_bubble / hold_bubble`` 四面，本壳全部具备，
-        故逐行对齐 ``window_optional_services.install_music_lyric``。
+        控制器只消费宿主的 ``cfg / isVisible / show_bubble / hold_bubble`` 四面。
         """
         if self._music_lyric is None:
             from .music_lyric_controller import MusicLyricController
@@ -2258,7 +2152,7 @@ class OverlayShell(QObject):
             controller.shutdown()
 
 
-    # ---- 黄金回旋（复用 golden_spin.GoldenSpinController + sprite 宿主）----
+    # ---- 黄金回旋（复用 golden_spin.GoldenSpinController + sprite 宿主） ----
     def _golden_spin_capable(self, sprite) -> bool:
         """sprite 是否支持整帧旋转通道（假 sprite/替身没有则整族静默降级）。"""
         return callable(getattr(sprite, "set_throw_rotation", None))
@@ -2291,8 +2185,7 @@ class OverlayShell(QObject):
     def trigger_golden_spin(self, sprite=None) -> None:
         """右键菜单入口：让**被点的那一只**原地逆时针转一圈（探头/彩蛋在跑时让路）。
 
-        ``sprite=None`` = 主 sprite（兼容既有调用面）。旧 PetWindow「边缘探头激活时
-        不叠加」同纪律；角度状态机/缓动直接复用 ``golden_spin`` /
+        ``sprite=None`` = 主 sprite（兼容既有调用面）。边缘探头激活时不叠加；角度状态机/缓动直接复用 ``golden_spin`` /
         ``window_effects``，杜绝第二套数值。
         """
         target = self.sprite if sprite is None else sprite
@@ -2307,12 +2200,12 @@ class OverlayShell(QObject):
         spin.start()
 
     def _route_click_golden_spin(self, sprite) -> bool:
-        """点击触发黄金回旋路由（window_optional_services.py:242-265 的 sprite 版）。
+        """点击触发黄金回旋路由。
 
         - 直连模式（``golden_spin_direct``）或角色无点击素材：立即开转并返回
           True，调用方不再播点击反应/音效（点击已被效果层消费）；
         - armed 模式（有点击素材且未开直连）：记 pending 并返回 False，点击
-          动画播完后由 ``_on_click_anim_finished`` 接续（旧机同款两段式）。
+          动画播完后由 ``_on_click_anim_finished`` 接续。
         - 开关关 / 探头激活 / sprite 不支持旋转：False（调用方走普通点击链路）。
         """
         if getattr(self._probe, "active", False):
@@ -2334,7 +2227,7 @@ class OverlayShell(QObject):
         return True
 
     def _on_click_anim_finished(self) -> None:
-        """点击动画自然结束（armed 回旋接续点，window.py:2533-2537 等价物）。"""
+        """点击动画自然结束。"""
         spin = getattr(self, "_golden_spin", None)
         if spin is not None:
             spin.consume_click_finished()
@@ -2367,7 +2260,7 @@ class OverlayShell(QObject):
         if spin is not None:
             spin._rev_started_at = float(value)
 
-    # ---- 联动动作（agent_link 的 request_link_* 落点）----
+    # ---- 联动动作（agent_link 的 request_link_* 落点） ----
     def _link_anim_busy(self) -> bool:
         """一次性动作（动作池/点击/移动）是否在播——联动请求不打断它。"""
         behavior = getattr(self, "behavior", None)
@@ -2440,7 +2333,7 @@ class OverlayShell(QObject):
         agent_link 的事件语义，等降帧刀落地后在此接真。
         """
 
-    # ---- 快速对话（气泡可点 → 锚定 sprite 的输入气泡）----
+    # ---- 快速对话（气泡可点 → 锚定 sprite 的输入气泡） ----
     def _chat_enabled(self) -> bool:
         """进程级聊天开关（E2 单源 = AppShell.enable_chat，经 PetInstance 转发）。"""
         return bool(getattr(self._instance, "enable_chat", True))
@@ -2476,7 +2369,7 @@ class OverlayShell(QObject):
             follower.set_interactive(self.quick_chat_available())
 
     def _on_bubble_clicked(self, sprite) -> None:
-        """气泡主体点击 → 快速对话（``window.py:3419`` 语义：提醒/交互气泡 no-op）。"""
+        """气泡主体点击 → 快速对话。"""
         if self._sticky_bubble_active or self._alert_current is not None:
             return
         action = self._take_bubble_click()
@@ -2533,7 +2426,7 @@ class OverlayShell(QObject):
         except Exception:
             logging.debug("overlay: 收起快速对话失败", exc_info=True)
 
-    # ---- 显隐：共享子系统 pause/resume（window.py:1214-1250 语义）----
+    # ---- 显隐：共享子系统 pause/resume ----
     def _pause_shared_subsystems(self) -> None:
         """隐藏 → agent_link.pause（岛反馈面可用时不停联动）。"""
         manager = getattr(self, "agent_link_manager", None)
@@ -2594,15 +2487,13 @@ class OverlayShell(QObject):
 
     # ---------------------------------------------------------------- 生命周期
     def _warm_sound_effects_once(self) -> None:
-        """首次 start 时预热音效后端（口径 = legacy ``app.py:535-539``）。
+        """首次 start 时预热音效后端。
 
         同一预热函数、同一组开关（``click_sound_enabled`` OR
-        ``collision_sound_enabled``）与同一 pack/data_dir：overlay 拓扑没有
-        PetWindow 走 ``_build_window``，缺这段接线时本进程第一次发声要现付
-        winmm ``waveOutOpen`` 冷启动（实测 159.6ms，落在 GUI 事件循环里：
-        ``.scratch/arch-ab/CTL-COLL-SOUND-NEW-10-REPORT.md``）。预热池是进程级
+        ``collision_sound_enabled``）与同一 pack/data_dir；不预热，本进程第一次发声要现付
+        winmm ``waveOutOpen`` 冷启动（实测 159.6ms，落在 GUI 事件循环里）。预热池是进程级
         的，故只做一次：重 show / stop→start 都不重复；开关都关时不预热，不
-        无谓拉起池。异常纪律同 legacy：预热函数自身已对音频失败静默降级，这里
+        无谓拉起池。预热函数自身已对音频失败静默降级，这里
         不额外 catch，未知错误照旧抛出（不吞真故障）。
         """
         if self._sound_warmed:
@@ -2632,7 +2523,7 @@ class OverlayShell(QObject):
         if self.tray is not None:
             self.tray.show()
             self._arm_tray_icon_refresh()
-        # 音乐（歌词）：配置开着才装/启（默认关 → 一行不跑，与 legacy 同纪律）
+        # 音乐（歌词）：配置开着才装/启
         self.sync_music_lyric()
         # M5f：音乐自动唱歌轮询（可见即按开关恢复；隐藏期间保持停止）
         self.sync_music_sing()
@@ -2851,7 +2742,7 @@ class OverlayShell(QObject):
     def _build_tray(self) -> None:
         """建单托盘 + 双击显隐；菜单本体交给 ``_refresh_tray_menu`` 聚合重建。
 
-        对齐 legacy（app.py:3171-3309）：进程级**单**托盘，多宠时逐只子菜单；
+        进程级**单**托盘，多宠时逐只子菜单；
         图标/双击接线只做一次，菜单随生灭刷新（托盘菜单是快照，不重建会把已
         退出的身份留在菜单里）。
 
@@ -2878,25 +2769,22 @@ class OverlayShell(QObject):
             logging.exception("overlay: 重建托盘菜单失败（托盘保留）")
 
     def _refresh_tray_menu(self) -> None:
-        """重建聚合托盘菜单：进程级动作 + 逐只子菜单（legacy 单托盘多窗语义）。
+        """重建聚合托盘菜单：进程级动作 + 逐只子菜单。
 
-        逐条对照 legacy（app.py:3203-3301，见 PR 报告）：
-        - 顶层「显示 / 隐藏」「回到右下角」= legacy 主窗两项（overlay 单窗，
-          显隐天然覆盖全部 sprite）；
-        - 「生小肥鱼 / 退出子肥鱼」= overlay 多宠生命周期入口（legacy 在右键
-          菜单/设置页，不重复造第二个实现，直接复用壳的两个公开方法）；
-        - 多宠时逐只子菜单「主肥鱼 / 小肥鱼 [slot-N]」= legacy 每窗子菜单，
+        - 顶层「显示 / 隐藏」「回到右下角」（显隐覆盖全部 sprite）；
+        - 「生小肥鱼 / 退出子肥鱼」；
+        - 多宠时逐只子菜单「主肥鱼 / 小肥鱼 [slot-N]」，
           含「回到右下角」「显示这只」（per-sprite visible，M14）「退出这只」；
           顶层「显示 / 隐藏」仍是整窗语义（overlay 单窗，全显全隐）；
           会话小鱼不列（2026-12-24，见 ``_pet_entries``）；
         - 「肥鱼设置」按主身份路由（D13）、「退出」= app.quit；
-        - 「鼠标穿透」「开机自启」= legacy 托盘后段两项（穿透只有托盘/设置页能取消；
+        - 「鼠标穿透」「开机自启」（穿透只有托盘/设置页能取消；
           自启勾选态按系统登录项实况，弹出前同步）。
         """
         if self.tray is None:
             return
         menu = QMenu()
-        # 气泡是置顶 Tool 窗口（层级高于菜单）：弹出前先隐藏（legacy 同款）
+        # 气泡是置顶 Tool 窗口（层级高于菜单）：弹出前先隐藏
         menu.aboutToShow.connect(self._hide_bubble_for_menu)
         # 弹出前同步逐只勾选态（外部改过 sprite.visible 也能反映）
         menu.aboutToShow.connect(self._sync_tray_pet_visibility)
@@ -2932,7 +2820,7 @@ class OverlayShell(QObject):
                 menu.addAction(t(f"menu.action.{action_id}"), lambda open_page=opener: open_page())
         menu.addSeparator()
         menu.addAction(t("menu.tray.settings"), lambda: self.open_settings_for(self.sprite))
-        # legacy 托盘两项（app.py:3333-3343）：鼠标穿透的取消入口只有托盘/设置页，
+        # 鼠标穿透的取消入口只有托盘/设置页，
         # 开着时肥鱼点不动；开机自启此前只有右键菜单有勾选项。
         mouse_through = menu.addAction(t("menu.tray.click_through"))
         mouse_through.setCheckable(True)
@@ -2943,7 +2831,7 @@ class OverlayShell(QObject):
         autostart.setCheckable(True)
         autostart.setChecked(self._autostart_enabled())
         autostart.toggled.connect(self._set_autostart_from_tray)
-        # 弹出前同步勾选态（设置页/右键菜单改过的不刷新会过期，legacy 同款）
+        # 弹出前同步勾选态
         menu.aboutToShow.connect(
             lambda: self._sync_tray_toggle_checks(mouse_through, autostart))
         menu.addSeparator()
@@ -2952,7 +2840,7 @@ class OverlayShell(QObject):
         self.tray.setContextMenu(menu)  # 新菜单先接管，旧菜单才允许释放（F5）
         self._tray_menu = menu
         # QAction wrapper 一并保活：子菜单的 menuAction 挂在父菜单 actions 里，
-        # wrapper 被回收会让整棵菜单被 PySide6 判为已删除（app.py:3319 同因）
+        # wrapper 被回收会让整棵菜单被 PySide6 判为已删除
         snapshot = list(menu.actions())
         for act in list(snapshot):
             sub = act.menu()
@@ -2963,7 +2851,7 @@ class OverlayShell(QObject):
             old.deleteLater()
 
     def _autostart_enabled(self) -> bool:
-        """系统当前是否已注册开机自启（legacy ``autostart_mod.is_enabled()`` 口径）。"""
+        """系统当前是否已注册开机自启。"""
         try:
             return bool(autostart_mod.is_enabled())
         except Exception:
@@ -2988,7 +2876,7 @@ class OverlayShell(QObject):
             logging.exception("overlay: 托盘写入开机自启失败")
 
     def _sync_tray_toggle_checks(self, mouse_through, autostart) -> None:
-        """托盘弹出前同步两个勾选项（legacy ``sync_tray_checks`` 口径）。
+        """托盘弹出前同步两个勾选项。
 
         设置页/右键菜单改过的开关若不刷新，托盘里的勾选态会过期（用户会以为
         「点了没反应」）。
@@ -3023,7 +2911,7 @@ class OverlayShell(QObject):
         sprite.set_pos(self._default_corner_pos(self._bounds_of(sprite), sprite.rect()))
 
     def _hide_bubble_for_menu(self) -> None:
-        """托盘菜单弹出前隐藏气泡（legacy menu.aboutToShow → hide_speech_bubble）。
+        """托盘菜单弹出前隐藏气泡。
 
         气泡是置顶 Tool 窗口，**每只 sprite 各一只**（B7b），故逐只收起。
         """
@@ -3034,12 +2922,11 @@ class OverlayShell(QObject):
                 follower.hide()
 
     def _tray_placeholder_icon(self):
-        """首帧未就绪时的托盘占位图标 = legacy 同款宠物爪印（app.py:3127）。
+        """首帧未就绪时的托盘占位图标：宠物爪印。
 
         不用系统 ``SP_ComputerIcon``：首帧未就绪期间（首跑转码/慢启动）用户在
         托盘里看到的会是「电脑」图标而不是肥鱼图标，观感等同「托盘栏里没有
-        肥鱼图标」。刻意不传本壳当主题色宿主——托盘观感与窗口 QSS 无关
-        （legacy ``_tray_placeholder_icon`` 同款口径）。
+        肥鱼图标」。刻意不传本壳当主题色宿主——托盘观感与窗口 QSS 无关。
         """
         from .context_menus.icons import vector_menu_icon
         return vector_menu_icon(QWidget(), "pet", 64)
@@ -3055,8 +2942,7 @@ class OverlayShell(QObject):
     def _arm_tray_icon_refresh(self) -> None:
         """首帧就绪后把托盘图标从占位换成角色头像。
 
-        legacy 同款修复（app.py:3132-3148：占位图标 + frame_ready 换头像）的
-        sprite 壳等价物——sprite 没有 frame_ready 信号，用 500ms 短轮询。
+        sprite 没有 frame_ready 信号，用 500ms 短轮询。
         必须有这一步：托盘图标只在建造时取一次，而 ``_build_tray`` 跑在
         ``overlay.show()`` 之前，此刻 sprite 首帧尚未上屏、clip 也未起播，
         ``icon_pixmap`` 只能回退系统占位图标，不刷新就永远显示不出鱼。
@@ -3075,8 +2961,7 @@ class OverlayShell(QObject):
     def _poll_tray_icon(self) -> None:
         """轮询槽：拿到帧即换头像并停表；超预算只降频（5s）继续等，绝不放弃。
 
-        legacy 用无时限的 ``frame_ready``（app.py:3185-3192 + window.py:347）
-        换图；sprite 侧没有该信号，若照旧在 20 拍（10s）后永久停表，首帧晚于
+        若在 20 拍（10s）后永久停表，首帧晚于
         10s（首跑帧序列转码、慢启动、内存压力）就会让托盘**整个进程生命期**
         停在占位图标——正是用户报的「托盘栏里没有肥鱼图标」。降频而非保频是
         为了不常驻 500ms 高频表。
@@ -3138,7 +3023,7 @@ class OverlayShell(QObject):
     def icon_pixmap(self, size: int = 64):
         """主 sprite 当前帧图标（裁透明留白 + 缩放）；帧未就绪返回 ``None``。
 
-        窗口版 ``PetWindow.icon_pixmap`` 的 sprite 等价物，两个消费方共用：
+        两个消费方共用：
 
         - 灵动岛头像 provider（app.py ``_island_icon_pixmap``）：``None`` = 帧未
           就绪，岛侧按 ``dynamic_island._icon_pixmap`` 的契约稍后重试（不缓存 None）；
@@ -3163,8 +3048,7 @@ class OverlayShell(QObject):
         # 先停表再按 enabled 早退，开/关/改间隔都收敛到这一条路径）。
         self._load_self_talk_settings()
         self._schedule_self_talk()
-        # 气泡风格/字号热改（M10，legacy window.py:3879-3895 在
-        # refresh_pet_settings 里热生效，不走重建）：直接对活气泡下手。
+        # 气泡风格/字号热改（不走重建）：直接对活气泡下手。
         bubble = self._speech_bubble
         if bubble is not None:
             set_style = getattr(bubble, "set_style", None)
@@ -3187,10 +3071,10 @@ class OverlayShell(QObject):
         self._user_mouse_through = bool(self._config.get("mouse_through", False))
         self._apply_effective_mouse_through()
         # M5a/M5b：拖拽闸门（锁定位 / SHIFT 门）推到 overlay——命中按下不进
-        # 拖拽 grab，点击语义保留（legacy window.py:3126-3133 / :3172-3181）
+        # 拖拽 grab，点击语义保留
         self.overlay.lock_position = bool(self._config.get("lock_position", False))
         self.overlay.shift_drag_required = bool(self._config.get("shift_drag", False))
-        # M5c：整窗不透明度（overlay 单窗 = legacy 单宠窗口语义）
+        # M5c：整窗不透明度
         self.overlay.apply_opacity(self._pet_opacity_percent())
         self._sync_sprite_settings()
         self._watcher.set_fullscreen_enabled(
@@ -3207,7 +3091,7 @@ class OverlayShell(QObject):
         self.behavior.predict_enabled = lead_ms > 0
 
     def _pet_opacity_percent(self) -> int:
-        """``pet_opacity`` 配置读数（10-100 钳制，口径同 window.py:3853-3857）。"""
+        """``pet_opacity`` 配置读数。"""
         try:
             value = int(float(self._config.get("pet_opacity", 100)))
         except (TypeError, ValueError):
@@ -3215,7 +3099,7 @@ class OverlayShell(QObject):
         return max(10, min(100, value))
 
     def set_on_top(self, on: bool, *, persist: bool = True) -> None:
-        """窗口置顶（window.py set_on_top 等价）。"""
+        """窗口置顶。"""
         on = bool(on)
         current = bool(self.overlay.windowFlags()
                        & Qt.WindowType.WindowStaysOnTopHint)
@@ -3237,8 +3121,7 @@ class OverlayShell(QObject):
                 save()
 
     def _sync_sprite_settings(self) -> None:
-        """config → sprite/behavior 同步点（legacy ``window.py``
-        ``refresh_pet_settings`` 的等价物）：启动、``refresh_settings`` 与
+        """config → sprite/behavior 同步点：启动、``refresh_settings`` 与
         spawn 后各走一次。
 
         缺了它（DS 全量审查 M6）：``drag_physics``/``throw_strength``/
@@ -3290,8 +3173,7 @@ class OverlayShell(QObject):
         cfg = self._sprite_config(sprite) if cfg is None else cfg
         sprite.throw_speed_cap = throw_speed_cap(cfg.get("throw_strength"))
         sprite.drag_physics = bool(cfg.get("drag_physics", False))
-        # 肥鱼大小（scale）：旧机 refresh_pet_settings 即时 change_scale
-        # （window.py:3937-3938），改完即改气泡画布/锚点。
+        # 肥鱼大小（scale）：改完即改气泡画布/锚点。
         scale = self._config_scale(cfg)
         if sprite in self._session_pets:      # 会话小鱼：主肥鱼的一半大
             scale = catalog.half_scale(scale)
@@ -3393,8 +3275,7 @@ class OverlayShell(QObject):
     def _sprite_collision_enabled(self, sprite) -> bool:
         """该 sprite 的宠物间总碰撞资格（per-sprite 口径 = 各自的 config）。
 
-        旧契约（base-2786c15）：每个肥鱼是独立进程、各读自己的 config
-        （``window.py:3929``），子宠的 ``config-slot-N.json`` 由设置进程按其身份
+        旧契约（base-2786c15）：每个肥鱼是独立进程、各读自己的 config，子宠的 ``config-slot-N.json`` 由设置进程按其身份
         写就。本方法把这条身份→配置的对应关系在当前单进程壳里复原：
 
         - 主 sprite（``self.sprite``）= 本进程运行期 config（主配置）；
@@ -3416,7 +3297,7 @@ class OverlayShell(QObject):
             config_dir, int(slot), default=True, fallback=main_value)
 
     def _apply_effective_mouse_through(self) -> None:
-        """有效穿透 = 用户手动穿透 OR 光标自动穿透（window.py:4204 同式）。"""
+        """有效穿透 = 用户手动穿透 OR 光标自动穿透。"""
         self.overlay.mouse_through = bool(
             self._user_mouse_through or self._auto_cursor_hidden)
 
@@ -3430,11 +3311,10 @@ class OverlayShell(QObject):
         self._apply_effective_mouse_through()
 
     def _on_fullscreen_changed(self, hit: bool) -> None:
-        """全屏出现 → 隐藏；退出 → 恢复（window_screen.on_fullscreen_changed 等价）。
+        """全屏出现 → 隐藏；退出 → 恢复。
 
         自动隐藏与手动隐藏同语义（4.3 后半）：隐藏期间 agent_link
-        一并 pause，恢复时 resume——legacy 的 ``host.hide()`` 走自定义 hide →
-        ``_pause_activity`` 正是这条链。
+        一并 pause，恢复时 resume。
         """
         # 诊断留痕：探测翻转时记录判定原因（2026-09-23 实机抓到 1Hz 翻转，
         # 无原因无法归因——probe 的 why 串本来就有，只差落日志）
@@ -3495,7 +3375,7 @@ class OverlayShell(QObject):
     def _pos_from_ratios(self, rx: float, ry: float, sprite=None) -> QPointF:
         """rx/ry（身体中心相对可用区比例）反解 sprite 左上角坐标。
 
-        口径同 window_placement.restore_position：以**身体框**中心为锚，扣除
+        以**身体框**中心为锚，扣除
         身体框在 sprite 矩形内的偏移（body_box 未声明的角色退化为全画布）。
         """
         sprite = self.sprite if sprite is None else sprite
@@ -3539,8 +3419,7 @@ class OverlayShell(QObject):
         return self._screens.bounds_of(sprite)
 
     def _restore_position(self) -> None:
-        """按"身体中心相对可用区比例"恢复位置（window_placement.restore_position
-        语义；贴边钳制由 set_pos 的 body_box 钳制收口）。"""
+        """按"身体中心相对可用区比例"恢复位置（贴边钳制由 set_pos 的 body_box 钳制收口）。"""
         rx, ry = self._config.get("rx"), self._config.get("ry")
         if rx is None or ry is None:
             self.sprite.set_pos(self._default_corner_pos(
@@ -3556,7 +3435,7 @@ class OverlayShell(QObject):
             self.sprite.facing = facing
 
     def save_position(self) -> None:
-        """身体中心相对可用区比例持久化（window_placement.save_position 语义）。"""
+        """身体中心相对可用区比例持久化。"""
         geometry = self._sprite_geometry(self.sprite, self._bounds_of(self.sprite))
         if not geometry:
             return
@@ -4002,7 +3881,7 @@ class OverlayShell(QObject):
         return False
 
     def _exit_main_pet(self) -> bool:
-        """主宠退出（app.py:2944-2956 等价）：无子宠 → 全部退出语义；
+        """主宠退出：无子宠 → 全部退出语义；
         有子宠 → 活跃清单列表头提升为主（接管主身份/持久化身份）。"""
         self.save_position()
         # 会话小鱼没有持久身份，不接管主身份：只在手动生的小肥鱼里挑提升者
@@ -4203,8 +4082,7 @@ class OverlayShell(QObject):
 
         目录事件不带文件名（runtime 标记、settings.lock 等也会触发），所以先用
         stat 签名筛掉噪声，命中变化的 slot 才重读内容并把它那份设置下发到**对应
-        的那只**子肥鱼（旧契约：设置保存即覆盖该宠运行态；见
-        ``window.py:3928-4033`` 的逐窗 refresh）。
+        的那只**子肥鱼。
 
         窄契约（不出圈）：只有**签名变了的那几个 slot** 会被重读/重下发，其余
         子宠的运行态一个键都不碰——目录事件不该顺手把别的宠刷成主配置值。
@@ -4300,8 +4178,7 @@ class OverlayShell(QObject):
     def sprite_instance_id(self, sprite) -> str:
         """sprite 的 config 身份：主 sprite = 主身份，子 sprite = 各自 slot 身份。
 
-        D13：独立设置进程按 ``--instance`` 打开对应 ``config-slot-N.json``
-        （app.py:1518-1523 的透传模式）；主身份与进程级 DSH_PET_INSTANCE 同值
+        D13：独立设置进程按 ``--instance`` 打开对应 ``config-slot-N.json``；主身份与进程级 DSH_PET_INSTANCE 同值
         → 命令逐字不变。陌生 sprite（不在登记表）回退主身份，绝不瞎猜 slot。
         """
         main_id = str(getattr(self._config, "instance_id", "") or "")
@@ -4317,7 +4194,7 @@ class OverlayShell(QObject):
 
         返回 True = 已交给独立设置进程（与 ``AppShell.open_settings_process``
         同义）。只认 AppShell 的 opener：拿不到（测试替身）或开关关闭 → False；
-        overlay 拓扑没有 PetWindow 可挂 parent，故不做进程内回退。
+        不做进程内回退。
         """
         opener = getattr(getattr(self._instance, "shell", None),
                          "open_settings_process", None)
@@ -4336,16 +4213,13 @@ class OverlayShell(QObject):
         逐只是"这一只退出合成与交互面"，两者互不联动。隐藏走 sprite 既有脏
         矩形通道，overlay 立即擦除残留。
 
-        隐藏时同时收**这一只自己的**气泡（旧机 ``window.py:1160-1237``：
-        逐宠 ``hide()`` → ``_pause_activity`` → ``bubble.hide()``）。不收的话
+        隐藏时同时收**这一只自己的**气泡。不收的话
         气泡会继续浮在桌面上直到自身停留计时结束（最长时长 + 2s），且因该只
         已不可见，位置扇出早退——气泡停在原地不动。B7b 起子宠也有自己的气泡，
         故逐只收气泡对所有 sprite 生效（隐藏子宠不影响主宠的气泡）。
 
-        A5：用户主动隐藏**主**宠（= 整窗？不，逐只隐藏主宠）时给托盘提示——
-        旧机 ``on_hidden`` 由 app 注入（``app.py:545``），overlay 下托盘挂在壳
-        上、``AppShell.tray`` 恒为 None，故由壳自己走那条通知（getattr 探测，
-        不改 app.py）。
+        A5：用户主动隐藏**主**宠（= 整窗？不，逐只隐藏主宠）时给托盘提示
+        （``_notify_pet_hidden``）。
 
         O3：显隐同时切换该 sprite 的播放节拍（隐藏 → ``pause_clip``，显示 →
         ``resume_clip``），并把"可见 sprite 数变化"通知驱动器——藏光最后一只
@@ -4450,19 +4324,17 @@ class OverlayShell(QObject):
     def set_pet_visible(self, visible: bool) -> None:
         """显隐切换（app.py toggle_visible 等价）+ 岛状态同步 + 共享子系统 pause/resume。
 
-        4.3 后半：显隐钩子上接主动识屏/联动监视器的 pause/resume
-        （``window.py:1214-1250`` 语义）。隐藏时也收起气泡；恢复时把仍挂着的
-        粘滞提醒重新挂上（legacy ``_resume_activity`` 同款）。
+        4.3 后半：显隐钩子上接联动监视器的 pause/resume。隐藏时也收起气泡；恢复时把仍挂着的
+        粘滞提醒重新挂上。
 
-        自言自语定时器与显隐对称（``window.py:1183`` / ``:1240``）：隐藏期间
+        自言自语定时器与显隐对称：隐藏期间
         停表（不可见壳不冒泡），恢复显示时重排下一次。
 
-        音乐自动唱歌轮询同样对称（window.py:1145-1147 / :1241-1242）：隐藏
+        音乐自动唱歌轮询同样对称：隐藏
         停表、恢复显示按开关重启。
 
         O3：整窗隐藏/显示同时逐 sprite 停/续播放节拍，并把主库与**全部**子宠库
-        的动画预热 ``pause_warm`` / ``resume_warm`` 成对切换（旧机 ``hide()`` →
-        ``_pause_activity`` → ``lib.pause_warm()`` 的等价链，``window.py:1214-1248``）；
+        的动画预热 ``pause_warm`` / ``resume_warm`` 成对切换；
         隐藏期预热没有可见收益，却仍在派生 ffmpeg。恢复侧在 ``overlay.show()``
         之后同一分支内补回。
         """
@@ -4494,7 +4366,7 @@ class OverlayShell(QObject):
             self._pause_shared_subsystems()
             self._set_all_clips_paused(True)
             self._pause_warm_all()
-            # A5：用户主动隐藏 → 托盘提示怎么恢复（旧机 app 注入 on_hidden 的等价物）
+            # A5：用户主动隐藏 → 托盘提示怎么恢复
             self._notify_pet_hidden()
             self._note_sprite_visibility_changed()
         island = getattr(getattr(self._instance, "shell", None), "island", None)
@@ -4540,10 +4412,7 @@ class OverlayShell(QObject):
     def _notify_pet_hidden(self) -> None:
         """用户主动隐藏肥鱼 → 托盘提示（说明怎么恢复）。
 
-        旧机由 app 注入 ``win.on_hidden``（``app.py:545`` → ``_notify_pet_hidden``，
-        实现读 ``shell.tray``）；overlay 拓扑下托盘挂在**壳**上（``AppShell.tray``
-        恒为 None）、注入链也不存在，故由壳直接调实例上的同一个方法（getattr 探测：
-        测试替身/精简装配静默跳过，绝不因提示失败拖垮隐藏动作）。
+        直接调实例上的同名方法；没有就静默跳过，绝不因提示失败拖垮隐藏动作。
         """
         notify = getattr(self._instance, "_notify_pet_hidden", None)
         if not callable(notify):
@@ -4562,7 +4431,7 @@ class OverlayShell(QObject):
                 follower.hide()
 
     def _restore_sticky_bubble(self) -> None:
-        """恢复显示：仍挂着的粘滞提醒重新挂上（legacy ``_resume_activity`` 同款）。"""
+        """恢复显示：仍挂着的粘滞提醒重新挂上。"""
         if not self._sticky_bubble_active or not self._sticky_text:
             return
         if self._speech_bubble is None:
@@ -4580,8 +4449,7 @@ class OverlayShell(QObject):
 
         不再用 hit_min_dv 二次过滤：CollisionEvent 只在真撞击时 fire，
         且阈值已按 pair 类型分级（普通 300 / 撞静态成员 60 / thrown 任意）——
-        壳层再按 300 卡一刀会把 60-300 的岛撞（合法真撞击）整段截掉
-        （旧机低速撞岛也会挤压）。
+        壳层再按 300 卡一刀会把 60-300 的岛撞（合法真撞击）整段截掉。
         """
         from .sprite_collision import SpriteCollisionWorld
         for sprite in self.overlay.sprites:
@@ -4591,14 +4459,13 @@ class OverlayShell(QObject):
                     squash()
 
     def _on_collision_probe(self, event) -> None:
-        """碰撞真撞击 → 边缘探头取消会话（旧机 collision_client 取消链语义）
+        """碰撞真撞击 → 边缘探头取消会话
         + throw_egg arm（探头被撞飞头部跟随速度）。
 
         arm 只认「本次真取消了活跃探头会话」这个显式事实（探头入口的返回
         值）——探头侧的 5 秒重进倒计时会残留，不能反过来当证据。
 
-        同 _on_collision_squash：不按 hit_min_dv 二次过滤（事件的阈值已按
-        pair 分级，岛撞 60-300 也是合法真撞击，旧机同样取消探头会话）。
+        同 _on_collision_squash：不按 hit_min_dv 二次过滤。
         """
         probe = getattr(self, "_probe", None)
         egg = getattr(self, "_throw_egg", None)
@@ -4851,8 +4718,7 @@ class OverlayShell(QObject):
 
     def _migrate_sprite_position(self, old_bounds: QRect, new_bounds: QRect,
                                  sprite=None) -> None:
-        """rx/ry 语义迁移：sprite 中心相对可用区的比例在几何变化前后不变
-        （口径同 window_placement.save_position 的持久化比例）。
+        """rx/ry 语义迁移：sprite 中心相对可用区的比例在几何变化前后不变。
 
         两步各按自己那一侧的边界口径算，顺序不能合并：
 
@@ -4967,7 +4833,7 @@ class OverlayShell(QObject):
             self._set_all_clips_paused(False)
             # 迁移不丢气泡：新建的跟随器自带一只**空**气泡窗（未 show），
             # 把原内容按同一口径重新挂上——粘滞提醒（含队列来源，pump_alerts
-            # 与 legacy sticky 都写 ``_sticky_*``）优先；非粘滞的限时气泡用
+            # 与粘滞提醒都写 ``_sticky_*``）优先；非粘滞的限时气泡用
             # 迁移前抓下的文案补一次（不可见壳不冒泡，故本分支只在迁移前
             # 可见时进入，与 set_pet_visible(False) 同纪律）。
             self._restore_sticky_bubble()

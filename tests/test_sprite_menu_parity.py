@@ -263,7 +263,7 @@ def test_menu_routes_legacy_service_semantics(tmp_path, monkeypatch):
 
 
 def test_menu_agent_link_rolls_back_when_manager_refuses(tmp_path):
-    """set_enabled 返回 False（拒绝授权）→ 菜单勾选态回滚（legacy 同语义）。"""
+    """set_enabled 返回 False（拒绝授权）→ 菜单勾选态回滚。"""
     shell, _instance, _config = _make_overlay(tmp_path, template="legacy")
 
     class _Refusing:
@@ -443,7 +443,7 @@ def test_golden_spin_rotates_once_and_restores(tmp_path):
 
 
 def test_golden_spin_skips_while_throw_egg_active(tmp_path):
-    """探头/彩蛋在跑时不叠加旋转（PetWindow「探头激活时不叠加」同纪律）。"""
+    """探头/彩蛋在跑时不叠加旋转。"""
     shell, _instance, _config = _make_overlay(tmp_path, template="legacy")
 
     class _BusyEgg:

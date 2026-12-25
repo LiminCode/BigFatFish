@@ -1,10 +1,6 @@
 # -*- coding: utf-8 -*-
 """音乐自动唱歌（``music_sing_enabled``）overlay 接线回归（DS 审查 M5f）。
 
-旧架构落点：``window.py:485-489/745-746`` 建 1s 轮询 + 显隐对称启停；
-``window_alerts.py:495-550`` 的 host 形实现（检测/唱歌态/静音宽限期）。
-overlay 拓扑下 PetWindow 不构造，该键此前零消费（死开关）。
-
 接法对齐 self_talk：壳提供 host 形转发（``_check_music_sing`` /
 ``_switch`` / ``_is_one_shot_playing``）+ 定时器 + 配置热改/显隐对称。
 
@@ -100,7 +96,7 @@ def test_music_sing_switches_to_sing_anim_and_back(tmp_path):
 
 
 def test_music_sing_replays_clip_while_music_continues(tmp_path):
-    """唱歌 clip 播完而音乐仍在放 → 无缝续播（window.py:2595-2601 语义）。
+    """唱歌 clip 播完而音乐仍在放 → 无缝续播。
 
     收口判据归状态机（``BehaviorController.sing_continue_provider``），不再是
     extras 链观测到的「ACTS → IDLE 下降沿」：后者只在掷骰恰好落到待机时才成立，

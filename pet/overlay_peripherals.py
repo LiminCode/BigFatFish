@@ -1,9 +1,7 @@
 # -*- coding: utf-8 -*-
 """overlay 外围窗口能力（Phase 4.1b）：全屏/光标监视器。
 
-语义逐位对齐旧架构的每窗路径（pet/window_screen.py 的
-on_fullscreen_changed / on_cursor_visibility_changed 与 multi_window_shared
-的探测节拍），只是消费者从 PetWindow 换成 OverlayShell：
+消费者是 ``OverlayShell``：
 
 - 全屏探测 1Hz（platform_win._fg_fullscreen_probe）：前台出现全屏应用 →
   隐藏 overlay；退出 → 恢复。配置门 auto_hide_fullscreen（默认 True）。

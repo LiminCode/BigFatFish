@@ -4,8 +4,7 @@
 架构背景见 .scratch/single-overlay-window/spec.md「Phase 3 设计」：sprite 不
 拥有应用级状态，本阶段菜单只做"窗级动作"——戳一下（播点击动画）/ 大小
 （sprite.scale）/ 鼠标穿透（overlay.mouse_through）/ 退出（关进程）。
-不接 context_menus 的注册表/模板体系（id→spec 那套绑定 PetWindow API，
-属 Phase 4 收口范围）；样式用默认 QMenu。
+不接 context_menus 的注册表/模板体系；样式用默认 QMenu。
 
 菜单动作全部走 duck-typing：overlay 只需暴露 mouse_through 字段，sprite
 只需暴露 scale 属性（帧签名含 scale，改值即自动重建帧，见 pet_sprite.py），

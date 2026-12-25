@@ -7,7 +7,7 @@ thrown/低速或停顿松手回 normal/初速方向/软上限/轨迹修剪）。
 
 纪律（AGENTS.md 时序测试）：drag 轨迹时间戳用注入的假钟（sprite._clock）
 确定性构造，控制器 tick 直接同步调用，不启动真实 QTimer、不固定 sleep。
-素材用纯 QImage 假 clip（同 tests/test_overlay_window.py 的造假方式）。
+素材用纯 QImage 假 clip。
 """
 from __future__ import annotations
 
@@ -248,7 +248,7 @@ def test_flight_anim_speed_follows_velocity_and_landing_resets():
 
 
 def test_flight_anim_speed_stacks_on_user_rate():
-    """倍率叠加在用户播放速率之上（window.py:4328-4340），不是硬写成 1.75×。"""
+    """倍率叠加在用户播放速率之上，不是硬写成 1.75×。"""
     controller = ThrowPhysicsController(BOUNDS)
     sprite = _make_sprite((100.0, 100.0))
     clip = sprite._clip
@@ -372,7 +372,7 @@ def test_drag_trail_sampling_and_pruning():
 
 def test_press_is_click_candidate_until_begin_drag():
     """M3 语义：按下只是点击候选（不置拖拽态、不动画、探头不取消），
-    过 DRAG_THRESHOLD 的 begin_drag 才升级真拖拽（旧 window.py:3169-3171）。"""
+    过 DRAG_THRESHOLD 的 begin_drag 才升级真拖拽。"""
     sprite = _make_sprite((100.0, 100.0))
     sprite.set_velocity(QPointF(200, 50))
 
@@ -473,7 +473,7 @@ def test_throw_entry_warms_and_pins_landing_idles_off_gui_thread():
 
 
 def test_landing_returns_to_idle_and_unpins_landing_idles():
-    """落地（物理切回 normal）→ 收口回待机并摘 pin（window.py:4289）。"""
+    """落地（物理切回 normal）→ 收口回待机并摘 pin。"""
     from pet.sprite_behavior import STATE_IDLE
 
     clip = WarmClip()
@@ -494,7 +494,7 @@ def test_landing_returns_to_idle_and_unpins_landing_idles():
 
 
 def test_flight_interrupted_by_drag_unpins_landing_idles():
-    """飞行被拖拽打断（空中抓住）→ 摘 pin（window.py:4318 同款语义）。"""
+    """飞行被拖拽打断（空中抓住）→ 摘 pin。"""
     from pet.sprite_behavior import STATE_DRAG
 
     clip = WarmClip()

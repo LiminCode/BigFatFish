@@ -129,10 +129,10 @@ def test_restart_clip_starts_current_clip_again():
     assert sprite.restart_clip() is True
 
     assert clip.start_count == 2            # 原地续播
-    # 必须先 jumpToFrame(0) 再 start（旧机 _restart_current_clip 序列）：
+    # 必须先 jumpToFrame(0) 再 start：
     # WebM 软停续圈的前提 _soft_parked 只在 stop() 里置位，jumpToFrame 内部
     # 走 stop()；只 start 会落 fresh start——换代、退役 reader、每圈新起
-    # ffmpeg（实跑实证 gen 1->2 retired=1，旧机序列 1->1 retired=0）。
+    # ffmpeg。
     assert clip.events[-2:] == ["jump", "start"]
 
 

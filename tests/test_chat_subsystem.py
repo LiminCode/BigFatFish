@@ -1878,7 +1878,7 @@ def test_delete_current_session_during_streaming_resets_typewriter(tmp_path: Pat
 
 def test_append_message_atomic_across_store_instances(tmp_path: Path):
     """审查 R3 P1 回归：append_message 原子「读-追加-提交」——两个
-    SessionStore 实例（模拟 modern/legacy/QuickChat 各持一份）交错发送
+    SessionStore 实例交错发送
     互不覆盖；吸收外部消息时 absorbed=True；会话已删返回 (None, False)。"""
     from pet.chat.models import ChatMessage
     from pet.chat.session_store import SessionStore

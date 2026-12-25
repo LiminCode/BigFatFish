@@ -459,11 +459,7 @@ class _FakeInstanceForChat:
 
 
 def test_island_chat_button_opens_quick_chat_on_the_overlay(tmp_path):
-    """实机：点岛卡片的「聊天」没有任何反应。
-
-    overlay 拓扑不构造 PetWindow，``instance.win`` 恒为 None；旧代码把请求交给
-    ``PetInstance.open_quick_chat``，它第一行就是 ``if self.win is None: return``。
-    """
+    """点岛卡片的「聊天」走壳的快速对话（实机出过「点了没反应」）。"""
     _qapp()
     shell = _make_shell(tmp_path)
     shell.instance = _FakeInstanceForChat()

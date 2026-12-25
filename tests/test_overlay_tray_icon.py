@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
-"""托盘图标首帧刷新（overlay 等价 legacy app.py:3132-3148 的占位+frame_ready）。
+"""托盘图标首帧刷新。
 
 回归：托盘图标只在 _build_tray 建造时取一次，而建造跑在 overlay.show() 之前，
 sprite 首帧未上屏、clip 未起播，icon_pixmap 只能回退系统占位图标——不刷新
-就永远显示不出鱼（用户「托盘栏没有肥鱼图标」；上游 b37a44c 只修了 legacy
-PetWindow 路径，overlay 壳是另一条建造链）。
+就永远显示不出鱼。
 """
 from __future__ import annotations
 
@@ -116,7 +115,7 @@ def test_tray_icon_poll_keeps_retrying_at_low_rate_after_budget(tmp_path):
 
     旧断言把「20 拍（10s）后永久放弃」锁成期望——首帧晚于 10s（首跑帧序列
     转码、慢启动、内存压力）时托盘**整个进程生命期**停在兜底图标；legacy 用的是
-    无时限的 ``frame_ready``（app.py:3185-3192 + window.py:347）。降频是为了不
+    无时限的 ``frame_ready``。降频是为了不
     常驻 500ms 高频表。
     """
     shell = _make_shell(tmp_path)

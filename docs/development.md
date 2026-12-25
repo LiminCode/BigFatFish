@@ -15,7 +15,6 @@ run.bat                                  # 或 .venv\Scripts\python.exe -m pet
 - 数据目录是 `%APPDATA%\big-fat-fish\`：`config.json`、日志 `pet-<pid>.log`、各功能的缓存与状态文件。
   运行中的进程不会热加载手改的 `config.json`，要么重启，要么经设置窗口保存。
 - Windows 控制台默认 GBK，`Get-Content` 读 UTF-8 源码会显示乱码（文件没坏），加 `-Encoding UTF8`。
-- `PET_RENDER_TOPOLOGY=overlay` 切到 overlay 拓扑（见 `AGENTS.md`）。
 
 ## 测试
 

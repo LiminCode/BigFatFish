@@ -441,8 +441,7 @@ def solve_collision_impulse(
             or (state_b.is_infinite_mass and state_b.flags & FLAG_STATIC)
         )
         # 弹床系数是**入场用的一次性系数**：只有动态方还没被抛掷时才是
-        # "撞岛进抛掷"的那一下（对齐 legacy island_collision._clamp_body：
-        # 非 throw 分支给 dv=-(1+STATIC_RESTITUTION)*vn 并把肥鱼切进抛掷物理）。
+        # "撞岛进抛掷"的那一下（给 dv=-(1+STATIC_RESTITUTION)*vn 并把肥鱼切进抛掷物理）。
         # 动态方一旦带 FLAG_THROWN，岛就必须退化成普通反弹面，用调用方传入
         # 的恢复系数（已在上面 clamp 到 ≤1）——legacy 的 throw 分支反射速度
         # 用的就是 physics.RESTITUTION(0.78<1)。若这里仍按 1.3 放大，thrown

@@ -846,7 +846,7 @@ class TestAgentLinkBubbles:
         # 连续 busy 状态，thinking→working 互跳不重复弹
         assert len(bubbles_on) == 1
 
-        # idle 后再 working → 弹「开始干活」气泡（legacy 预设 start 首句）
+        # idle 后再 working → 弹「开始干活」气泡
         clock_on[0] += 3.0
         mgr_on._on_agent_state("opencode", "idle")
         clock_on[0] += 3.0
@@ -865,7 +865,7 @@ class TestAgentLinkBubbles:
         assert "OpenCode 大脑飞速运转中……" == bubbles[0]
         assert "深度思考" not in bubbles[0]
 
-        # 空字符串 → 回退默认（legacy 内置预设 thinking 首句）
+        # 空字符串 → 回退默认
         mgr2, win2, bubbles2, _ = self._make_mgr(
             tmp_path / "b", agent_link_cfg={"thinking_text": ""}
         )

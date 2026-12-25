@@ -37,7 +37,7 @@ class _Host:
         if on_speaker is not None:
             self.on_self_talk_speak = on_speaker
 
-    # PetWindow 的薄委托：本测试只关心"显示了什么、朗读了什么"
+    # 宿主的薄委托：本测试只关心"显示了什么、朗读了什么"
     def _show_self_talk_text(self, text):
         self.shown.append(text)
         return True

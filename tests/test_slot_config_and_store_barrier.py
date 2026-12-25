@@ -110,12 +110,6 @@ def test_enable_chat_setter_does_not_write_shell(tmp_path, app):
     assert bare.enable_chat is False
 
 
-# ---------------------------------------------------------------- N-1 修复回归
-# GLM 复审（REVIEW_batch52_fix1_glm53）阻塞项 N-1：flag 快照必须在 PetWindow
-# 构造期就生效——__init__ 尾部的 _restore_position 会写/读 runtime 标记，
-# 构造返回后再注入会让 flag 开的窗用旧名写初始标记（两窗互踩）。
-
-
 # ---------------------------------------------------------------- 新 slot 落种
 def test_seed_slot_config_follows_main_settings(tmp_path):
     """新 slot 首次多开：配置跟随主设置（剔除每窗状态键，落种含 user_customized=False）。"""

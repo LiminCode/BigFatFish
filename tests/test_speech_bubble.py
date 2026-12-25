@@ -903,3 +903,16 @@ def test_image_bubble_same_geometry_still_repaints_on_new_pixmap():
     assert bubble._surface_path is not path_before, "换图必须重建表面路径"
     assert bubble.updates > updates_before, "换图必须重绘"
     bubble.dismiss()
+
+
+def test_the_bubble_is_an_independent_tool_window():
+    from PySide6.QtCore import Qt
+
+    _get_app()
+    bubble = PetSpeechBubble()
+    try:
+        assert bubble.parentWidget() is None
+        assert bubble.windowFlags() & Qt.WindowType.WindowType_Mask == Qt.WindowType.Tool
+        assert bubble.windowTitle() == ""
+    finally:
+        bubble.deleteLater()

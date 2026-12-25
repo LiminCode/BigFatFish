@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """overlay 文件投喂（4.1c）：拖文件喂 sprite。
 
-旧链（file_eater.FileEaterDropHandler）是绑在 PetWindow 上的事件过滤器；
-overlay 是全屏窗（逐像素穿透），拖放事件只在命中 sprite 的非透明区
+合成窗是全屏窗（逐像素穿透），拖放事件只在命中 sprite 的非透明区
 才会送达——因此落点是 ShellOverlayWindow 的原生 dragEnter/drop 覆写，
 命中判定复用 overlay.sprite_at（与穿透同一口径），统计/动画选择复用
 file_eater 的模块级纯函数（不复制口径）。

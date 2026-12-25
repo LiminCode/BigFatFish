@@ -275,7 +275,7 @@ class PoolLibrary:
 
 def test_press_is_candidate_and_threshold_drag_binds_drag_clip():
     """M3 语义：按下只是点击候选（不绑 drag）；mouseMove 过 DRAG_THRESHOLD
-    才升级真拖拽并绑悬空动画（旧 window.py:3169-3171/3192-3193）。
+    才升级真拖拽并绑悬空动画。
 
     基类 release 只做 grab 收尾（点击/拖拽判别在壳层），松手后控制器靠
     接管态自愈回待机——这条路径覆盖「看门狗收尾 / 壳层分支没走到」。

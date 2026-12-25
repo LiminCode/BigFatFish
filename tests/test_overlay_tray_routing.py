@@ -3,10 +3,10 @@
 
 覆盖验收口径：
 
-- **托盘聚合**（对齐 legacy 单托盘 + 每窗子菜单的聚合语义）：有子肥鱼时逐只
+- **托盘聚合**：有子肥鱼时逐只
   子菜单（主肥鱼 / 小肥鱼 [slot-N]）各含「回到右下角」「退出这只」，动作路由到
   被点的那一只而不是主宠；spawn/退出后菜单自动重建（旧条目不得残留）；
-  单宠时无逐只子菜单（legacy 单窗无「退出这只」的 parity）；托盘不可用时壳照常活；
+  单宠时无逐只子菜单；托盘不可用时壳照常活；
 - **D12 指令消费**：主进程按 config 目录 watcher + QTimer 轮询消费「退出子肥鱼」
   指令（含 target slot 只退一只、未知 slot 空操作、消费即删、无 config 目录不装
   watcher、stop/退出收口）；
@@ -310,7 +310,7 @@ def test_tray_survives_menu_build_failure(tmp_path, monkeypatch):
 
 
 def test_tray_menu_has_mouse_through_and_autostart(tmp_path):
-    """托盘菜单补「鼠标穿透」「开机自启」（legacy app.py:3333-3343 两项）。
+    """托盘菜单补「鼠标穿透」「开机自启」。
 
     穿透开关只在托盘/设置页有取消入口；开机自启此前只有右键菜单有勾选项。
     """
@@ -338,7 +338,7 @@ def test_tray_menu_has_mouse_through_and_autostart(tmp_path):
         auto.trigger()
         assert len(calls) == 1, "勾选必须真的写系统登录项"
         assert calls[0][0] == auto.isChecked()
-        assert calls[0][1] is shell, "失败提示的宿主必须是壳（overlay 无 PetWindow）"
+        assert calls[0][1] is shell, "失败提示的宿主必须是壳"
     finally:
         _teardown(shell)
 

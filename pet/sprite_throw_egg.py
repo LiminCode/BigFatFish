@@ -2,11 +2,6 @@
 """彩蛋（overlay/sprite 架构）：边缘探头状态的肥鱼被撞飞时，飞行中整帧旋转
 使头部跟随速度方向；落地停稳 / 低速触碰边界或肥鱼后回正。
 
-语义蓝本是旧窗口机 ``pet/throw_egg.py``（只读参考；**阈值常量直接 import，
-不复制数值**）。旧机把彩蛋实现为「窗口级整帧旋转 + 每物理 tick 更新角度」；
-overlay 架构下窗口 = 整屏 overlay、宠物 = sprite，于是同一控制器按 sprite
-语义重写：
-
 - 状态：``sprite -> 当前角度``（会话表本身就是激活标记；空表时 tick 只做
   一次 dict 判空即早退）；
 - 角度写入：``sprite.set_throw_rotation(角度)``——渲染侧走既有
@@ -14,23 +9,21 @@ overlay 架构下窗口 = 整屏 overlay、宠物 = sprite，于是同一控制�
   同旋转中心 = 帧绘制矩形中心），并经既有 ``_notify_dirty`` 通道报脏，
   角度 0 时零绘制成本；
 - 时间基：角度只依赖速度与触界，不依赖 dt/墙钟——**不设飞行时间硬上限**
-  （用户明确要求），对齐旧机 ``update(vx, vy, touching_boundary)`` 口径。
+  （用户明确要求）。
 
-arm 条件严格对齐旧机（批 A/批 D 通用约束）：只有「边缘探头会话存在且被
+arm 条件：只有「边缘探头会话存在且被
 真撞击 ``cancel(reason="collision_throw")``」才 arm；普通抛掷（非探头状态
-被击飞）不 arm，维持批 A 现状。取消了会话这个事实由探头世界
-``on_sprite_collision_hit`` 的返回值显式传给本模块（对齐旧机
-``edge_probe.py:283-287`` 的 was_active 原子绑定），不读探头侧残留倒计时。
+被击飞）不 arm。取消了会话这个事实由探头世界
+``on_sprite_collision_hit`` 的返回值显式传给本模块，不读探头侧残留倒计时。
 彩蛋常开，不加配置开关。
 
-判定口径逐条对齐旧机 ``window.py`` 的接线（``:4275`` 落地兜底 /
-``:4453-4455`` 每 tick 驱动）：
+判定口径：
 
 1. **触界**（``touching_boundary``）：sprite 左上角回到「身体框贴 bounds 四边」
    的活动范围端点即算触界，与 ``ThrowPhysicsController._sprite_bounds``
    （``sprite_physics.py:69-84``，物理反弹/落地口径）逐式同源——该口径目前
-   是私有方法、无只读状态可取，故本模块按同式重算并注释出处；旧机只把
-   左右缘与地面算触界，本移植照抄（顶边反弹后速度通常仍高，空中阈值继续
+   是私有方法、无只读状态可取，故本模块按同式重算。只有
+   左右缘与地面算触界（顶边反弹后速度通常仍高，空中阈值继续
    跟随即可）。
 2. **跟随分档**：触界阈值 ``THROW_EGG_RECOVER_SPEED``（贴地弹跳防抖），
    空中阈值 ``THROW_EGG_AIR_FOLLOW_SPEED``（只防近零速 atan2 抖动）；
@@ -39,7 +32,7 @@ arm 条件严格对齐旧机（批 A/批 D 通用约束）：只有「边缘探�
 3. **回正**：速度 < 触界阈值且触界 → 回正结束；飞行中再次撞到其它肥鱼
    （``on_probe_collision_throw`` 复入 → ``on_pet_contact``）而速度低于
    该阈值 → 回正；落地停稳（physics 把 ``interaction_state`` 切回 normal）
-   → tick 无条件兜底回正（旧 ``_stop_physics`` 的 ``_te.end()``）；拖拽
+   → tick 无条件兜底回正；拖拽
    抓住飞行中的 sprite 同样回正（任何离开 thrown 态都是回正条件）。
 
 壳层接线（主人侧；本模块不 import overlay/shell，bounds 与探头世界由集成层
@@ -80,7 +73,7 @@ THROW_EGG_RECOVER_SPEED = 780.0  # px/s
 THROW_EGG_AIR_FOLLOW_SPEED = 150.0  # px/s
 
 # 触界容差（px）：物理 throw_step 在贴边/落地时把坐标精确定到活动范围端点，
-# 浮点比较取小容差即可——与旧机 _tick_throw_physics 的 1e-6 同值。
+# 浮点比较取小容差即可。
 THROW_EGG_BOUNDARY_EPS = 1e-6
 
 
@@ -104,11 +97,10 @@ def sprite_activity_bounds(sprite: Any, bounds: QRectF) -> tuple[float, float, f
 
 def touching_boundary(sprite: Any, bounds: QRect | QRectF,
                       *, eps: float = THROW_EGG_BOUNDARY_EPS) -> bool:
-    """sprite 是否贴住 bounds 的左右缘或地面（旧机触界判定的 sprite 版）。
+    """sprite 是否贴住 bounds 的左右缘或地面。
 
     只用「身体框贴边界」的活动范围端点判定：``set_pos`` 的钳制域与物理反弹
-    同源，贴边/落地后坐标恰好等于端点。顶边（天花板）刻意不算触界——旧机
-    ``px <= left or px >= right or py >= bottom`` 就没有顶边，本移植逐条对齐。
+    同源，贴边/落地后坐标恰好等于端点。顶边（天花板）刻意不算触界。
     """
     left, _top, right, bottom = sprite_activity_bounds(sprite, QRectF(bounds))
     pos = sprite.pos
@@ -159,8 +151,7 @@ class SpriteThrowEggWorld:
     def tick(self, sprites, dt: float) -> None:
         """推进一 tick：对每个在会话中的 sprite 更新角度或回正。
 
-        ``dt`` 不参与推进（对齐旧机 update：角度只依赖速度与触界，无时间基，
-        不设飞行时间硬上限）。会话表为空时立即返回。
+        ``dt`` 不参与推进。会话表为空时立即返回。
         """
         del dt  # 见 docstring：本世界没有时间基
         if not self._angles:
@@ -172,8 +163,7 @@ class SpriteThrowEggWorld:
     def _tick_sprite(self, sprite: Any) -> None:
         if getattr(sprite, "interaction_state", INTERACTION_NORMAL) != INTERACTION_THROWN:
             # 落地停稳：抛掷物理把状态切回 normal（sprite_physics._advance_thrown
-            # 的 is_at_rest 分支）→ 无条件兜底回正（旧机 _stop_physics 的
-            # _te.end()）；拖拽打断飞行（状态 = drag）同样在这里回正。
+            # 的 is_at_rest 分支）→ 无条件兜底回正；拖拽打断飞行（状态 = drag）同样在这里回正。
             self.end(sprite, "settled")
             return
         vx, vy = self._velocity_of(sprite)
@@ -186,7 +176,7 @@ class SpriteThrowEggWorld:
             # 屏幕坐标 y 朝下：向右飞=90°、向下=180°、向上=0°、向左=270°。
             self._set_angle(sprite, 90.0 + math.degrees(math.atan2(vy, vx)))
         if speed < THROW_EGG_RECOVER_SPEED and touching:
-            # 贴地/贴边低速段：一碰就回正（旧机防「鱼头快速来回变向」的定案）
+            # 贴地/贴边低速段：一碰就回正
             self.end(sprite, "touching_boundary")
 
     @staticmethod
@@ -203,12 +193,11 @@ class SpriteThrowEggWorld:
 
         两种语义按会话表分流：
 
-        - **已在彩蛋会话中**（飞行中再次撞到其它肥鱼）：走旧机
+        - **已在彩蛋会话中**（飞行中再次撞到其它肥鱼）：走
           ``on_pet_contact``——用碰撞结算后的速度判定，低速回正；
         - **不在会话中**：只有确认「本次撞击真取消了活跃探头会话」才 arm。
           ``probe_cancelled`` 是探头世界 ``on_sprite_collision_hit`` 的返回
-          值（显式事实传递，见旧机 ``edge_probe.py:283-287`` 的 was_active
-          原子绑定）：True = arm；False = 本次没取消任何会话，绝不 arm。
+          值：True = arm；False = 本次没取消任何会话，绝不 arm。
           缺省 None 时回退 ``_probe_hit_confirmed``（兼容反向接线顺序：先
           egg 后 probe，此时会话仍在）。
         """
@@ -222,7 +211,7 @@ class SpriteThrowEggWorld:
         self.arm(sprite)
 
     def on_pet_contact(self, sprite: Any, speed: float | None = None) -> None:
-        """飞行中再次撞到其它肥鱼：低速则立刻回正（旧机同语义）。
+        """飞行中再次撞到其它肥鱼：低速则立刻回正。
 
         ``speed`` 缺省取 ``sprite.velocity``（碰撞世界在触发 listener 前已写回
         冲量，读到的是撞击后的速度）。
@@ -235,7 +224,7 @@ class SpriteThrowEggWorld:
             self.end(sprite, "pet_contact")
 
     def arm(self, sprite: Any) -> None:
-        """开始头部跟随速度：角度归零（旧机 arm 同式）；幂等。"""
+        """开始头部跟随速度：角度归零；幂等。"""
         self._angles[sprite] = 0.0
         setter = getattr(sprite, "set_throw_rotation", None)
         if callable(setter):
@@ -243,7 +232,7 @@ class SpriteThrowEggWorld:
         log.info("[抛掷彩蛋] arm 角度跟随开始")
 
     def end(self, sprite: Any, reason: str = "") -> None:
-        """回正（角度归零）并结束会话；幂等（旧机 end 同式）。"""
+        """回正（角度归零）并结束会话；幂等。"""
         if sprite not in self._angles:
             return
         self._angles.pop(sprite, None)

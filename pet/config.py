@@ -244,7 +244,7 @@ def _default_agent_link_data() -> dict:
         # 自定义联动 Agent（协议见 docs/agent-link-protocol.md §4）：只读监听
         # 用户指定的事件文件，不写外部配置、无需授权弹窗，默认空
         "custom_agents": [],
-        # 每个在用的 Claude Code 会话单独生一只小鱼（标题 + 状态），overlay 拓扑才有
+        # 每个在用的 Claude Code 会话单独生一只小鱼（标题 + 状态）
         "session_pets": True,
         # 会话小鱼上限（1~24）：实测每只约 9% 单核 + 3~4MB，超出的会话只体现在汇总状态里
         "session_pets_max": 6,

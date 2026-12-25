@@ -5,8 +5,7 @@
 提醒队列正常恢复。
 
 缺口成因：气泡入口里有一半直写控件（提醒队列 / 自言自语 / 语音报时 / 识屏答复），它们只读设置页抑制位 ``_bubble_suppressed``——而那个位同时
-是 proactive/联动节流信号（multi_window_shared / agent_link / todo_reminder
-读它），飞行期置真会把主动搭话与联动一起掐掉。故飞行态另开一位：行为层报
+是 proactive/联动节流信号，飞行期置真会把主动搭话与联动一起掐掉。故飞行态另开一位：行为层报
 边沿（``BehaviorController.on_flight_changed``），壳按 sprite 维护飞行集合，
 全部气泡入口统一读 ``OverlayShell._bubble_blocked(sprite)``。
 
