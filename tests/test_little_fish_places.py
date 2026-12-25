@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""小肥鱼记得自己待在哪：重启、换成冻结鱼再换回来、被直接结束进程之后，都回到原来的位置。
+"""肥鱼（主肥鱼、手动生的、会话小鱼）记得自己待在哪：重启、换成冻结鱼再换回来、被直接结束进程之后，都回到原来的位置。
 
 「重启」= 同一个数据目录上再建一个壳；「被直接结束」= 不走 ``_on_about_to_quit``，只有定时记的那一份。
 """
@@ -94,11 +94,13 @@ def test_positions_survive_being_killed(boot):
     fish = _adopt(controller, "A")
     shell.start()
     assert shell._autosave_timer.isActive()
+    shell.sprite.set_pos(QPointF(1500, 700))
     manual.set_pos(QPointF(260, 640))
     fish.set_pos(QPointF(1200, 300))
     shell._autosave_timer.timeout.emit()
 
     later, again = boot()
+    assert _near(later.sprite, 1500, 700), "主肥鱼也算"
     assert _near(later._spawned[0], 260, 640)
     assert _near(_adopt(again, "A"), 1200, 300)
 
@@ -108,17 +110,21 @@ def test_autosave_writes_nothing_when_nobody_moved_and_skips_fish_in_the_air(boo
     shell.spawn_pet()
     fish = _adopt(controller, "A")
     fish.set_pos(QPointF(500, 300))
-    shell._autosave_little_fish()
-    files = [shell._config.dir / PLACES_FILE, shell._config.dir / "config-slot-1.json"]
+    shell.sprite.set_pos(QPointF(1300, 600))
+    shell._config.refresh_due = False
+    shell._autosave_positions()
+    assert shell._config.refresh_due is False, "只是挪了位置，不用把所有设置再应用一遍"
+    files = [shell._config.dir / PLACES_FILE, shell._config.dir / "config-slot-1.json",
+             shell._config.dir / "config.json"]
     before = [(f.stat().st_mtime_ns, f.read_bytes()) for f in files]
 
-    shell._autosave_little_fish()
-    for sprite in (fish, shell._spawned[0]):
+    shell._autosave_positions()
+    for sprite in (fish, shell._spawned[0], shell.sprite):
         sprite.interaction_state = INTERACTION_DRAG
         sprite.set_pos(QPointF(20, 20))
-    shell._autosave_little_fish()
+    shell._autosave_positions()
     assert before == [(f.stat().st_mtime_ns, f.read_bytes()) for f in files], "正被拖着 / 飞着的位置不是它的位置"
-    for sprite in (fish, shell._spawned[0]):
+    for sprite in (fish, shell._spawned[0], shell.sprite):
         sprite.interaction_state = INTERACTION_NORMAL
 
 
@@ -135,7 +141,7 @@ def test_autosave_does_not_swallow_a_setting_changed_in_the_same_moment(boot, mo
     path.write_text(json.dumps({**data, "sound_enabled": False, "padding": "x"}), encoding="utf-8")
     shell._spawned[0].set_pos(QPointF(400, 400))
 
-    shell._autosave_little_fish()
+    shell._autosave_positions()
     assert applied == [shell._spawned[0]]
 
 
