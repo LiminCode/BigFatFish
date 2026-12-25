@@ -44,10 +44,9 @@ class FakeWinmmApi:
     def __init__(self, *, fail_open: bool = False, fail_write: bool = False) -> None:
         self.opened: list[tuple[int, int, int]] = []
         self.writes: list[tuple[int, bytes]] = []
-        self.volumes: list[tuple[int, int]] = []
         self.closed: list[int] = []
         self.reaped: list[int] = []
-        self.resets: list[int] = []
+        self.lost: set[int] = set()         # 设备没了的句柄：写入一律失败
         # 复刻 WAVEHDR 的两种状态：在队列里（WHDR_INQUEUE）与已播完待回收（WHDR_DONE）。
         # reap 只放行"已播完"的，pending_count 两者都算占用——否则测试会误以为
         # 写完即播完，掩盖真实设备上"上一声还在播"的并发语义。
@@ -75,7 +74,7 @@ class FakeWinmmApi:
         self._done.pop(handle, None)
 
     def write(self, handle: int, pcm: bytes) -> None:
-        if self.fail_write:
+        if self.fail_write or handle in self.lost:
             raise sound_winmm.WinmmError("waveOutWrite failed")
         self.writes.append((handle, pcm))
         self._inflight[handle] = self._inflight.get(handle, 0) + 1
@@ -86,13 +85,6 @@ class FakeWinmmApi:
     def reap(self, handle: int) -> int:
         self.reaped.append(handle)
         return self._done.pop(handle, 0)
-
-    def reset(self, handle: int) -> None:
-        self.resets.append(handle)
-        self._done[handle] = self._done.get(handle, 0) + self._inflight.pop(handle, 0)
-
-    def set_volume(self, handle: int, packed: int) -> None:
-        self.volumes.append((handle, packed))
 
     # 测试侧用于模拟"这一路播放完成（WHDR_DONE 置位）"
     def finish(self, handle: int) -> None:
@@ -224,12 +216,6 @@ _QT_FREE_SCRIPT = textwrap.dedent(
 
         def reap(self, handle):
             return 0
-
-        def reset(self, handle):
-            pass
-
-        def set_volume(self, handle, packed):
-            pass
 
 
     api = FakeApi()
@@ -411,10 +397,6 @@ def _fake_winmm_dll():
         dll.calls.append("close")
         return 0
 
-    def waveOutSetVolume(handle, packed):
-        dll.calls.append(("volume", int(packed)))
-        return 0
-
     dll.waveOutGetNumDevs = waveOutGetNumDevs
     dll.waveOutOpen = waveOutOpen
     dll.waveOutPrepareHeader = waveOutPrepareHeader
@@ -422,7 +404,6 @@ def _fake_winmm_dll():
     dll.waveOutUnprepareHeader = waveOutUnprepareHeader
     dll.waveOutReset = waveOutReset
     dll.waveOutClose = waveOutClose
-    dll.waveOutSetVolume = waveOutSetVolume
     return dll
 
 
@@ -448,33 +429,16 @@ def test_winmm_api_close_resets_before_unprepare_and_close():
     api = sound_winmm.WinmmApi(dll)
     handle = api.open(1, 22050)
     api.write(handle, b"\x00\x00" * 4)
-    api.set_volume(handle, 0x80008000)
     api.close(handle)
 
     assert dll.calls.index("reset") < dll.calls.index("close"), "关闭前必须 reset 清队列"
     assert "unprepare" in dll.calls, "在途 header 必须 unprepare，不能泄漏"
-    assert ("volume", 0x80008000) in dll.calls
     assert api.pending_count(handle) == 0
 
 
 # ---------------------------------------------------------------------------
-# 3. 音量映射（0 / 0.5 / 1.0）
+# 3. 每次播放的音量
 # ---------------------------------------------------------------------------
-
-@pytest.mark.parametrize(
-    ("volume", "packed"),
-    [(0.0, 0x00000000), (0.5, 0x80008000), (1.0, 0xFFFFFFFF)],
-)
-def test_winmm_volume_packed_mapping(volume, packed):
-    assert sound_winmm.pack_volume(volume) == packed
-
-
-def test_winmm_volume_clamped_to_unit_range():
-    assert sound_winmm.pack_volume(-3.0) == 0x00000000
-    assert sound_winmm.pack_volume(2.5) == 0xFFFFFFFF
-    assert sound_winmm.pack_volume("bad") == 0xFFFFFFFF
-    assert sound_winmm.pack_volume(None) == 0xFFFFFFFF
-
 
 def test_winmm_per_play_volume_scales_pcm(tmp_path, monkeypatch):
     api = FakeWinmmApi()
@@ -551,6 +515,46 @@ def test_winmm_write_failure_falls_back_to_qt_wav(tmp_path, monkeypatch):
 
     assert pool.play_sound(wav, 0.5) is True
     assert effect_cls.instances and effect_cls.instances[-1].play_count == 1
+
+
+def test_winmm_reopens_a_lost_device_instead_of_leaving_it_in_the_pool(tmp_path):
+    """设备没了（拔耳机）：坏句柄关掉、换一个新的再写，之后的点击继续走 winmm。"""
+    api = FakeWinmmApi()
+    pool = sound_winmm.WinmmSoundPool(api=api)
+    wav = _pcm16_wav(tmp_path / "click.wav")
+    assert pool.play(wav) is True
+    first = api.opened[0][0]
+    api.finish(first)
+    api.lost.add(first)
+
+    assert pool.play(wav) is True
+    assert api.closed == [first] and len(api.opened) == 2
+    api.finish(api.opened[1][0])
+    assert pool.play(wav) is True and len(api.opened) == 2, "换过一次就够了"
+
+
+def test_winmm_recovers_after_a_time_without_any_device(tmp_path):
+    api = FakeWinmmApi()
+    pool = sound_winmm.WinmmSoundPool(api=api)
+    wav = _pcm16_wav(tmp_path / "click.wav")
+    assert pool.play(wav) is True
+    api.finish(api.opened[0][0])
+    api.lost.add(api.opened[0][0])
+    api.fail_open = True
+    assert pool.play(wav) is False and pool.play(wav) is False
+    api.fail_open = False
+    assert pool.play(wav) is True
+
+
+def test_a_wav_cache_that_was_cut_off_is_not_left_behind(tmp_path, monkeypatch):
+    """写到一半失败：缓存名下不能留半个文件，否则以后每次都播它。"""
+    def cut_off(self, _data):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(wave.Wave_write, "writeframes", cut_off)
+    cache = tmp_path / "cache" / "a.wav"
+    assert sound_winmm.write_wav(cache, b"\0\0", channels=1, width=2, rate=8000) is False
+    assert not cache.exists()
 
 
 def test_winmm_missing_file_is_not_played(tmp_path, monkeypatch):
@@ -769,7 +773,7 @@ def test_real_device_smoke_click_wav_and_decoded_duck_mp3(capsys, monkeypatch):
     cache = click_sound._cache_path(duck)
     if not cache.is_file():
         qt_pool = click_sound.ClickSoundPool()
-        qt_pool.decode_to_wav(duck, cache, 0.0)
+        qt_pool.decode_to_wav(duck, cache)
         deadline = time.monotonic() + 10.0
         while not cache.is_file() and time.monotonic() < deadline:
             app.processEvents()

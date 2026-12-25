@@ -25,7 +25,6 @@ import sys
 import tempfile
 import threading
 import time
-import wave
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -52,16 +51,14 @@ BUILTIN_AGENT_SOUNDS: tuple[tuple[str, str], ...] = (
 
 
 class ClickSoundPool:
-    """模块级单例音效池：收编全部 QtMultimedia 音效对象与缓存状态（A14）。
+    """模块级单例音效池：全部 QtMultimedia 音效对象与播放状态都在这一个对象里。
 
-    所有权形态：本模块的全部可变播放状态（播放器/音频输出/音效/解码器/
-    播放器池/导入失败标志/类缓存/时长缓存/配对状态）收进这一个对象，
-    模块级公开函数只是委托给模块底部单例 ``_pool`` 的薄壳，调用点零改动。
+    模块级公开函数只是委托给模块底部单例 ``_pool`` 的薄壳。
 
     线程归属（owning thread）：
     - QtMultimedia 对象（QMediaPlayer / QAudioOutput / QSoundEffect /
       QAudioDecoder）只能在 GUI 线程创建与操作。本池的所有播放入口
-      （play_* / warm_* / set_audio_volume / play_sound）都必须由 GUI
+      （play_* / warm_* / play_sound）都必须由 GUI
       线程调用；
     - 唯一例外是惰性 import 探测（qt_available / qt_multimedia_classes），
       只读模块导入结果、不触碰 Qt 对象，任何线程调用均安全；
@@ -72,11 +69,9 @@ class ClickSoundPool:
     生命周期：
     - 进程级单例，应用存活期间不复位——播放器/音效必须持久化，否则
       Python GC 会在播放开始前回收对象；
-    - close()/clear() 语义：停止全部音效与播放器对象、清空对象缓存/
-      播放器池/解码器注册表、复位播放游标与时长/配对缓存，并释放 winmm
-      直放池（关设备/回收 header）。本池不拥有任何后台线程，close 无
-      join/等待语义；调用方须在 GUI 线程调用。
-      生产路径不调用（生命周期=进程），主要供测试隔离与模块热重载场景。
+    - clear()：停止全部音效与播放器对象、清空对象缓存/播放器池/解码器
+      注册表、复位播放游标，并释放 winmm 直放池（关设备/回收 header）。
+      须在 GUI 线程调用；生产路径不调用（生命周期=进程），只供测试隔离。
 
     winmm 直放（P1）：
     - ``winmm_pool()`` 惰性建一个 ``sound_winmm.WinmmSoundPool``；不可用时
@@ -147,7 +142,7 @@ class ClickSoundPool:
         if cache.is_file():
             return pool.play(cache, volume)
         if clip is not None:
-            if sound_winmm.write_pcm16_wav(clip, cache):
+            if sound_winmm.write_wav(cache, clip.data, channels=clip.channels, width=2, rate=clip.sample_rate):
                 return pool.play(cache, volume)
             return pool.play_clip(clip, volume)     # 写盘失败也别丢这一声
         # clip is None：`wave` 读不了（浮点/压缩/多声道 wav）→ 交给现有 Qt 路径，
@@ -286,10 +281,12 @@ class ClickSoundPool:
             log.exception("QMediaPlayer 池播放失败: %s", path)
             return False
 
-    def decode_to_wav(self, source: Path, cache: Path, volume: float) -> bool:
-        classes = self.qt_multimedia_classes()
+    def decode_to_wav(self, source: Path, cache: Path) -> None:
+        """把压缩音频异步转成 wav 缓存；同一个文件正在解就不再起一个。"""
+        key = str(source.resolve())
+        classes = None if key in self._qt_decoders else self.qt_multimedia_classes()
         if classes is None:
-            return False
+            return
         try:
             decoder = classes[0]()
             # 统一输出 16-bit PCM：源是浮点（如 mp3float）时直接写 WAV 会被
@@ -309,7 +306,7 @@ class ClickSoundPool:
                     state["format"] = buffer.format()
                     state["chunks"].append(_audio_buffer_bytes(buffer))
             def on_finished():
-                self._qt_decoders.pop(str(source.resolve()), None)
+                self._qt_decoders.pop(key, None)
                 fmt = state["format"]
                 if not fmt or not state["chunks"]:
                     log.warning("音频解码没有产生 PCM: %s", source)
@@ -319,27 +316,25 @@ class ClickSoundPool:
                     # PySide6 返回 SampleFormat 枚举（不能直接 int()），mock/旧版返回 int
                     sample_width = {1: 1, 2: 2, 3: 4, 4: 4}.get(
                         int(getattr(sample_format, "value", sample_format)), 2)
-                    cache.parent.mkdir(parents=True, exist_ok=True)
-                    with wave.open(str(cache), "wb") as out:
-                        out.setnchannels(fmt.channelCount())
-                        out.setsampwidth(sample_width)
-                        out.setframerate(fmt.sampleRate())
-                        out.writeframes(b"".join(state["chunks"]))
+                    sound_winmm.write_wav(cache, b"".join(state["chunks"]), channels=fmt.channelCount(),
+                                          width=sample_width, rate=fmt.sampleRate())
                 except Exception:
                     log.exception("写入音效缓存失败: %s", cache)
+            def on_error(*_):
+                self._qt_decoders.pop(key, None)      # 留着的话这个文件到重启都不会再解
+                log.warning("音频解码失败: %s", source)
             decoder.bufferReady.connect(on_buffer_ready)
             decoder.finished.connect(on_finished)
             error_signal = getattr(decoder, "error", None)
             if error_signal is not None and hasattr(error_signal, "connect"):
-                error_signal.connect(lambda *_: log.warning("音频解码失败: %s", source))
+                error_signal.connect(on_error)
             from PySide6.QtCore import QUrl
             decoder.setSource(QUrl.fromLocalFile(str(source)))
-            self._qt_decoders[str(source.resolve())] = decoder
+            self._qt_decoders[key] = decoder
             decoder.start()
-            return True
         except Exception:
+            self._qt_decoders.pop(key, None)
             log.exception("启动音频解码失败: %s", source)
-            return False
 
     def play_with_qt(self, path: Path, volume: float = 1.0) -> bool:
         if path.suffix.lower() == ".wav":
@@ -351,10 +346,7 @@ class ClickSoundPool:
 
         # The decoder is asynchronous. Keep the first click audible through the
         # pool, while the finished callback warms the low-latency effect cache.
-        key = str(path.resolve())
-        if key not in self._qt_decoders and self.decode_to_wav(path, cache, volume):
-            self.player_pool_play(path, volume)
-            return True
+        self.decode_to_wav(path, cache)
         return self.player_pool_play(path, volume)
 
     def warm_click_sound_effects(
@@ -415,10 +407,8 @@ class ClickSoundPool:
                             if effect is not None:
                                 effects.append(effect)
                         else:
-                            key = str(path.resolve())
-                            if key not in self._qt_decoders:
-                                self.decode_to_wav(path, cache, 0.0)
-                            decoding.append((path, cache, key))
+                            self.decode_to_wav(path, cache)
+                            decoding.append((path, cache, str(path.resolve())))
                 except Exception:
                     log.exception("预热点击音效失败: %s", path)
 
@@ -493,8 +483,7 @@ class ClickSoundPool:
         """释放全部 Qt 音效对象并复位池状态（GUI 线程调用）。
 
         停止并丢弃全部 QSoundEffect / QMediaPlayer / QAudioDecoder 引用，
-        清空音效缓存、解码器注册表与播放器池，复位播放游标与时长/配对
-        缓存；winmm 直放池一并释放（reset + 回收 header + waveOutClose）并
+        清空音效缓存、解码器注册表与播放器池，复位播放游标；winmm 直放池一并释放（reset + 回收 header + waveOutClose）并
         复位"不可用"记忆，使下一次点击重新探测。保留 _qt_classes /
         _qt_import_failed 的惰性探测结果（不清除导入失败记忆，维持"失败只记
         一次日志"语义）。
@@ -527,30 +516,18 @@ class ClickSoundPool:
         self._qt_player_pool.clear()
         self._qt_player_index = 0
 
-    def close(self) -> None:
-        """close 语义 = clear（本池不拥有后台线程，无 join/等待）。
-
-        与 clear() 完全等价，仅为对称的生命周期命名；须在 GUI 线程调用。
-        """
-        self.clear()
-
 
 # 模块级单例：全部音效状态与生命周期的唯一所有权对象。
 _pool = ClickSoundPool()
 
 
 # ---------------------------------------------------------------------------
-# 模块级函数：公开 API 为薄壳（调用点零改动）；仅 _warm_player_pool 保留为
-# 测试桩点（替换模块级名称），其余模块级 helper 属生产内部实现。
+# 模块级函数：公开 API 都是 _pool 的薄壳。
 # ---------------------------------------------------------------------------
 
 def _new_winmm_pool() -> sound_winmm.WinmmSoundPool:
     """winmm 直放池工厂（模块级测试替换点：注入替身后端跑真实产品路由）。"""
     return sound_winmm.WinmmSoundPool()
-
-
-def _decode_to_wav(source: Path, cache: Path, volume: float) -> bool:
-    return _pool.decode_to_wav(source, cache, volume)
 
 
 def warm_click_sound_effects(
@@ -596,7 +573,7 @@ def _sound_cache_dir() -> Path:
         base = QStandardPaths.writableLocation(QStandardPaths.AppDataLocation)
     except Exception:
         base = ""
-    root = Path(base) if base else Path(tempfile.gettempdir()) / "dsh-pet"
+    root = Path(base) if base else Path(tempfile.gettempdir()) / "big-fat-fish"
     result = root / "sounds_cache"
     result.mkdir(parents=True, exist_ok=True)
     _SOUND_CACHE_DIR = result
@@ -909,7 +886,7 @@ def resolve_click_sound_pair(pack: dict | None, data_dir: Path | None = None) ->
         cache = _cache_path(path)
         if cache.is_file():
             return cache
-        _decode_to_wav(path, cache, 0.0)
+        _pool.decode_to_wav(path, cache)
         return cache if cache.is_file() else path
     return cached(press), cached(release)
 

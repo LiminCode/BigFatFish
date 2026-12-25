@@ -208,7 +208,9 @@ def run_precache(config, *, server: str | None = None) -> dict:
             if not blob:
                 raise ValueError("合成结果为空")
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(blob)
+            part = target.with_suffix(".part")      # 写全了才改成正式名，半个文件不算已缓存
+            part.write_bytes(blob)
+            os.replace(part, target)
         except Exception:
             stats["failed"] += 1
             logger.exception("台词语音预缓存失败：[%s] %s", voice, text)

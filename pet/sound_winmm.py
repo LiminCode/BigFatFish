@@ -14,8 +14,8 @@ MFCORE，正式程序里常驻约 40MB。点击音效绝大多数是 PCM16 wav�
 - ``WinmmSoundPool``：按 (声道, 采样率) 分组的小池子（默认 4 路，与
   ``ClickSoundPool._PLAYER_POOL_SIZE`` 同规模）。快速连点时优先占用空闲句柄、
   不够则增长、全忙则排队——``waveOutWrite`` 本身是队列语义，先入先播，不丢音；
-- 模块级纯函数：``read_pcm16`` / ``write_pcm16_wav`` / ``scale_pcm16`` /
-  ``pack_volume``，不触碰任何原生状态，任何平台都能测。
+- 模块级纯函数：``read_pcm16`` / ``write_wav`` / ``scale_pcm16``，不触碰任何原生状态，
+  任何平台都能测。
 
 非阻塞
 ------
@@ -27,10 +27,8 @@ PCM 缓冲与 WAVEHDR 由池持有，播完靠 ``reap()`` 轮询 WHDR_DONE 位�
 
 音量
 ----
-- 每次播放的音量（与 ``QSoundEffect.setVolume`` 对齐）用**软件缩放** PCM16：
-  ``waveOutSetVolume`` 是设备级的，拿它做每声独立音量会误伤同设备的其它流；
-- ``pack_volume`` 把 0.0-1.0 映射成双声道 packed DWORD，配合 ``set_volume``
-  （设备级，与 ``click_sound.set_audio_volume`` 对齐）。
+每次播放的音量（与 ``QSoundEffect.setVolume`` 对齐）用**软件缩放** PCM16：
+``waveOutSetVolume`` 是设备级的，拿它做每声独立音量会误伤同设备的其它流。
 """
 from __future__ import annotations
 
@@ -129,7 +127,7 @@ class WavClip:
 
 
 def clamp_volume(volume: Any) -> float:
-    """把任意输入收敛到 0.0..1.0（非法输入按 1.0，与 set_audio_volume 一致）。"""
+    """把任意输入收敛到 0.0..1.0（非法输入按 1.0）。"""
     try:
         value = float(volume)
     except (TypeError, ValueError):
@@ -137,12 +135,6 @@ def clamp_volume(volume: Any) -> float:
     if value != value:  # NaN
         return 1.0
     return max(0.0, min(1.0, value))
-
-
-def pack_volume(volume: Any) -> int:
-    """0.0-1.0 → 双声道 packed DWORD（waveOutSetVolume 的入参形态）。"""
-    word = int(round(clamp_volume(volume) * 0xFFFF))
-    return (word << 16) | word
 
 
 def scale_pcm16(pcm: bytes, volume: Any) -> bytes:
@@ -253,16 +245,18 @@ def _parse_cache_key(path: str | Path) -> tuple[str, int, int] | None:
         return None
 
 
-def write_pcm16_wav(clip: WavClip, dest: str | Path) -> bool:
-    """把已归一化的 PCM16 写成标准 wav（转码缓存产物）。"""
+def write_wav(dest: str | Path, data: bytes, *, channels: int, width: int, rate: int) -> bool:
+    """写一个标准 wav 缓存；写全了才改成正式名，中途失败不会留下半个文件。"""
     try:
         target = Path(dest)
         target.parent.mkdir(parents=True, exist_ok=True)
-        with wave.open(str(target), "wb") as out:
-            out.setnchannels(clip.channels)
-            out.setsampwidth(2)
-            out.setframerate(clip.sample_rate)
-            out.writeframes(clip.data)
+        part = target.with_suffix(".part")
+        with wave.open(str(part), "wb") as out:
+            out.setnchannels(channels)
+            out.setsampwidth(width)
+            out.setframerate(rate)
+            out.writeframes(data)
+        part.replace(target)
         return True
     except (OSError, wave.Error, ValueError):
         log.warning("写入标准 wav 缓存失败: %s", dest, exc_info=True)
@@ -276,8 +270,7 @@ def write_pcm16_wav(clip: WavClip, dest: str | Path) -> bool:
 class WinmmApi:
     """winmm.dll 的薄封装：句柄与 WAVEHDR 的生命周期都在这一层。
 
-    测试替身只需实现同名方法（open/close/write/pending_count/
-    reap/reset/set_volume），整条产品路径即可在无音频设备的环境下验证。
+    测试替身只需实现同名方法（open/close/write/pending_count/reap），整条产品路径即可在无音频设备的环境下验证。
     """
 
     def __init__(self, dll: Any) -> None:
@@ -316,8 +309,6 @@ class WinmmApi:
         dll.waveOutReset.restype = ctypes.c_uint
         dll.waveOutClose.argtypes = [ctypes.c_void_p]
         dll.waveOutClose.restype = ctypes.c_uint
-        dll.waveOutSetVolume.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
-        dll.waveOutSetVolume.restype = ctypes.c_uint
 
     @staticmethod
     def _check(code: Any, what: str) -> None:
@@ -399,12 +390,6 @@ class WinmmApi:
             voices.remove(voice)
         return len(done)
 
-    def reset(self, handle: int) -> None:
-        self._dll.waveOutReset(self._handle_ref(handle))
-
-    def set_volume(self, handle: int, packed: int) -> None:
-        self._check(self._dll.waveOutSetVolume(self._handle_ref(handle), int(packed)), "waveOutSetVolume")
-
 
 # ---------------------------------------------------------------------------
 # 池
@@ -426,7 +411,7 @@ class _FormatPool:
 
 
 class WinmmSoundPool:
-    """waveOut 小池子：非阻塞提交、轮询回收、设备级音量。
+    """waveOut 小池子：非阻塞提交、轮询回收。
 
     线程归属：GUI 线程（与 ClickSoundPool 一致）。所有入口都不阻塞、不抛异常，
     失败一律返回 False/0 让调用方回退 Qt 路径。
@@ -443,7 +428,6 @@ class WinmmSoundPool:
         self._size = max(1, int(size))
         self._max_formats = max(1, int(max_formats))
         self._formats: dict[tuple[int, int], _FormatPool] = {}
-        self._volume = 1.0
         self._timer: Any = None
         self._scaled_cache: dict[Any, bytes] = {}
         _LIVE_POOLS.add(self)
@@ -494,13 +478,39 @@ class WinmmSoundPool:
         handle = self._pick_device(api, pool)
         if handle is None:
             return False
-        try:
-            api.write(handle, self._scaled(clip, volume))
-        except Exception:
-            log.warning("winmm 播放失败，回退 Qt 路径（channels=%s rate=%s）", clip.channels, clip.sample_rate, exc_info=True)
-            return False
+        pcm = self._scaled(clip, volume)
+        for last in (False, True):
+            try:
+                api.write(handle, pcm)
+                break
+            except Exception:
+                if not last:
+                    handle = self._replace_device(api, pool, handle)
+                if last or handle is None:
+                    log.warning("winmm 播放失败，回退 Qt 路径（channels=%s rate=%s）",
+                                clip.channels, clip.sample_rate, exc_info=True)
+                    return False
         self._start_reaper()
         return True
+
+    def _replace_device(self, api: "WinmmApi", pool: _FormatPool, handle: int) -> "int | None":
+        """写不进去的句柄（设备没了）关掉，换一个新开的；开不出来返回 ``None``。
+
+        坏句柄不能留在池里：之后每次点击都会先失败一次再去加载 QtMultimedia。
+        """
+        pool.handles.remove(handle)
+        try:
+            api.close(handle)
+        except Exception:
+            log.debug("waveOutClose 失败 handle=%s", handle, exc_info=True)
+        try:
+            fresh = api.open(pool.key[0], pool.key[1], 16)
+        except Exception:
+            if not pool.handles:
+                self._formats.pop(pool.key, None)
+            return None
+        pool.handles.append(fresh)
+        return fresh
 
     def _scaled(self, clip: WavClip, volume: float) -> bytes:
         """按音量缩放 PCM16，结果按 (clip, 音量) 缓存。
@@ -567,7 +577,6 @@ class WinmmSoundPool:
             return None
         pool = _FormatPool(key, handles)
         pool.exhausted = len(handles) < max(1, int(fill))
-        self._apply_volume(api, handles)
         return pool
 
     def _pick_device(self, api: "WinmmApi", pool: _FormatPool) -> "int | None":
@@ -589,7 +598,6 @@ class WinmmSoundPool:
                 pool.exhausted = True
             if handle is not None:
                 handles.append(handle)
-                self._apply_volume(api, (handle,))
                 pool.index = len(handles)
                 pool.stamp = time.monotonic()
                 return handle
@@ -668,35 +676,6 @@ class WinmmSoundPool:
         except Exception:
             pass
 
-    # ---------------- 音量 ----------------
-
-    def set_volume(self, volume: float) -> float:
-        """设备级音量（对齐 set_audio_volume 语义），返回 clamp 后的值。"""
-        value = clamp_volume(volume)
-        self._volume = value
-        api = self._api
-        if api is not None:
-            packed = pack_volume(value)
-            for handle in self._all_handles():
-                try:
-                    api.set_volume(handle, packed)
-                except Exception:
-                    log.debug("设置 winmm 音量失败 handle=%s", handle, exc_info=True)
-        return value
-
-    def _apply_volume(self, api: "WinmmApi", handles: Iterable[int]) -> None:
-        if self._volume >= 1.0:
-            return
-        packed = pack_volume(self._volume)
-        for handle in handles:
-            try:
-                api.set_volume(handle, packed)
-            except Exception:
-                log.debug("设置 winmm 音量失败 handle=%s", handle, exc_info=True)
-
-    def _all_handles(self) -> list[int]:
-        return [handle for pool in self._formats.values() for handle in pool.handles]
-
     def _evict_formats(self, api: "WinmmApi", protect: "_FormatPool | None" = None) -> None:
         """格式组数超限时，按最久未用淘汰没有在途 buffer 的组。
 
@@ -736,10 +715,6 @@ class WinmmSoundPool:
             for pool in self._formats.values():
                 self._close_pool(api, pool)
         self._formats.clear()
-
-    def close(self) -> None:
-        """close 语义 = clear（本池不拥有后台线程，仅可选一个 GUI 定时器）。"""
-        self.clear()
 
 
 # ---------------------------------------------------------------------------
