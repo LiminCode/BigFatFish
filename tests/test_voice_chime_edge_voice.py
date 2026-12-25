@@ -40,6 +40,7 @@ def _clean_caches(monkeypatch):
     """每个用例都从干净的缓存出发（在线表 + 一次性提示）。"""
     monkeypatch.setattr(svc_mod, "_live_voices", None)
     monkeypatch.setattr(svc_mod, "_live_voices_at", 0.0)
+    monkeypatch.setattr(svc_mod, "_voice_list_failed_at", 0.0, raising=False)
     monkeypatch.setattr(svc_mod, "_VOICE_SUBSTITUTION_NOTICES", set())
     monkeypatch.setattr(svc_mod, "EDGE_RETRY_DELAY_S", 0.0)
     monkeypatch.setattr(svc_mod, "_EDGE_TTS_AVAILABLE", True)
@@ -52,11 +53,14 @@ class _FakeCommunicate:
     calls: list[str] = []
     plan: list[str] = ["ok"]
     payload = b"MP3-BYTES"
+    on_disk: list[list[str]] = []                      # 每次写到一半时，目录里有哪些 mp3
 
     def __init__(self, text, voice, rate=None, pitch=None):
         self.voice = voice
 
     async def save(self, path):
+        Path(path).write_bytes(b"half")               # edge-tts 边收边写：先有半截文件
+        _FakeCommunicate.on_disk.append(sorted(p.name for p in Path(path).parent.glob("*.mp3")))
         index = len(_FakeCommunicate.calls)
         _FakeCommunicate.calls.append(self.voice)
         outcome = _FakeCommunicate.plan[min(index, len(_FakeCommunicate.plan) - 1)]
@@ -78,6 +82,7 @@ def _install_fake_edge_tts(monkeypatch, *, live_voices=None):
     module.Communicate = _FakeCommunicate
     monkeypatch.setitem(sys.modules, "edge_tts", module)
     _FakeCommunicate.calls = []
+    _FakeCommunicate.on_disk = []
     _FakeCommunicate.plan = ["ok"]
     return module
 
@@ -134,7 +139,7 @@ def test_resolve_voice_swaps_deprecated_voice_and_explains(monkeypatch):
 
     assert voice == DEFAULT_VOICE
     assert "晓涵" in note and "晓晓" in note, "提示要说中文名"
-    assert "设置" in note, "提示要告诉用户去哪儿改"
+    assert "配置全景 → 语音" in note, "提示要告诉用户去哪儿改"
 
 
 def test_resolve_voice_keeps_live_voice(monkeypatch):
@@ -196,6 +201,50 @@ def test_worker_treats_empty_audio_as_failure(monkeypatch, tmp_path):
 
     assert "空文件" in results[0][2] or "合成失败" in results[0][2]
     assert not (tmp_path / "chime.mp3").exists(), "失败产物必须清掉"
+
+
+def test_a_half_written_file_never_looks_like_cached_audio(monkeypatch, tmp_path):
+    """合成到一半时缓存名下面什么都没有：别处看缓存不会播出半截，应用这时退出也不留坏缓存。"""
+    _install_fake_edge_tts(monkeypatch, live_voices=[DEFAULT_VOICE])
+    results = _run_worker(monkeypatch, tmp_path, DEFAULT_VOICE, ["raise", "ok"])
+
+    assert _FakeCommunicate.on_disk == [[], []]
+    assert results[0][2] == "" and (tmp_path / "chime.mp3").read_bytes() == _FakeCommunicate.payload
+    assert [path.name for path in tmp_path.iterdir()] == ["chime.mp3"], "不留半截文件"
+
+
+@pytest.mark.parametrize("voice, plan, attempts", [
+    (DEFAULT_VOICE, ["raise"], 2),
+    (DEFAULT_VOICE, ["empty"], 2),
+    ("zh-CN-XiaoyiNeural", ["raise", "empty", "raise", "raise"], 4),
+])
+def test_there_is_a_pause_before_every_retry(monkeypatch, tmp_path, voice, plan, attempts):
+    """连发请求正是被拒绝的原因：每次再试之前都要等一下，默认音色和「回了空文件」也一样。"""
+    _install_fake_edge_tts(monkeypatch, live_voices=[DEFAULT_VOICE, "zh-CN-XiaoyiNeural"])
+    waits = []
+    monkeypatch.setattr(svc_mod, "EDGE_RETRY_DELAY_S", 1.5)
+    monkeypatch.setattr(svc_mod.time, "sleep", waits.append)
+
+    _run_worker(monkeypatch, tmp_path, voice, plan)
+    assert len(_FakeCommunicate.calls) == attempts and waits == [1.5] * (attempts - 1)
+
+
+def test_a_voice_list_that_cannot_be_fetched_is_not_asked_for_every_sentence(monkeypatch):
+    module = _install_fake_edge_tts(monkeypatch)
+    asked, now = [], [1000.0]
+
+    async def refuse():
+        asked.append(1)
+        raise RuntimeError("网络不通")
+
+    module.list_voices = refuse
+    monkeypatch.setattr(svc_mod.time, "time", lambda: now[0])
+    svc_mod.refresh_voice_list()
+    svc_mod.refresh_voice_list()
+    assert len(asked) == 1
+    now[0] += svc_mod.VOICE_LIST_RETRY_S + 1
+    svc_mod.refresh_voice_list()
+    assert len(asked) == 2
 
 
 def test_worker_reports_missing_edge_tts(monkeypatch, tmp_path):

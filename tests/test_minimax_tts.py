@@ -288,7 +288,8 @@ def test_by_default_the_channel_still_uses_edge_tts(service):
     assert worker.backend is None and worker.voice == "zh-CN-XiaoxiaoNeural"
 
 
-def test_with_minimax_selected_the_worker_gets_a_minimax_backend_and_its_own_cache_file(service):
+def test_with_minimax_selected_the_worker_gets_a_minimax_backend_and_its_own_cache_file(service, monkeypatch):
+    monkeypatch.setattr(service, "_play_only", lambda path: None)
     service.apply_config()
     service.speak("第一句")
     edge_path = _WorkerSpy.made[0].out_path
@@ -337,7 +338,7 @@ def _run_worker(tmp_path, monkeypatch, *, minimax, edge_ok=True):
     async def fake_edge(self, voice):
         if not edge_ok:
             raise RuntimeError("NoAudioReceived")
-        self._out_path.write_bytes(b"edge-audio")
+        self._part.write_bytes(b"edge-audio")
 
     monkeypatch.setattr(svc_mod._TTSWorker, "_synthesize", fake_edge)
     backend = {"provider": "minimax", "model": "speech-2.8-turbo", "voice_id": "v", "speed": 1.0, "region": "global",

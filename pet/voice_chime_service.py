@@ -26,9 +26,11 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import logging
+import os
 import threading
 import time
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 from . import edge_tts_endpoint, minimax_tts, tts_health, tts_settings
@@ -87,12 +89,15 @@ EDGE_RETRY_TIMES = 2
 EDGE_RETRY_DELAY_S = 1.5
 # 在线音色表缓存时长：厂家会下架音色，配置里存的是「当时有效」的值
 VOICE_LIST_TTL_S = 6 * 3600
+# 音色表拉不到时隔多久再问：接口不通时每一句都要先等满一次超时
+VOICE_LIST_RETRY_S = 600
 
 #: 同一条音色替换提示每个进程只弹一次（避免每次报时都刷屏）
 _VOICE_SUBSTITUTION_NOTICES: set[str] = set()
 
 _live_voices: frozenset[str] | None = None
 _live_voices_at = 0.0
+_voice_list_failed_at = 0.0
 _voice_lock = threading.Lock()
 
 
@@ -110,13 +115,15 @@ def known_voices() -> frozenset[str]:
 def refresh_voice_list(*, force: bool = False, timeout: float = 10.0) -> frozenset[str] | None:
     """拉一次微软在线音色表并缓存（**会联网**，只该在后台合成线程里调）。
 
-    失败/超时返回 ``None`` 并保留旧缓存——联网失败不该让报时跟着失败。
+    失败/超时返回 ``None`` 并保留旧缓存——联网失败不该让报时跟着失败；之后 ``VOICE_LIST_RETRY_S`` 秒内不再问。
     """
-    global _live_voices, _live_voices_at
+    global _live_voices, _live_voices_at, _voice_list_failed_at
     now = time.time()
     with _voice_lock:
         if not force and _live_voices and now - _live_voices_at < VOICE_LIST_TTL_S:
             return _live_voices
+        if not force and 0 <= now - _voice_list_failed_at < VOICE_LIST_RETRY_S:
+            return None
     try:
         import edge_tts
 
@@ -124,9 +131,11 @@ def refresh_voice_list(*, force: bool = False, timeout: float = 10.0) -> frozens
         voices = frozenset(str(item.get("ShortName") or "") for item in raw if item)
     except Exception as exc:  # noqa: BLE001 —— 拉不到不是错误，用旧的就够
         logger.debug("拉取在线音色表失败（沿用内置/旧表）：%s", exc)
-        return None
+        voices = frozenset()
     voices = frozenset(name for name in voices if name)
     if not voices:
+        with _voice_lock:
+            _voice_list_failed_at = now
         return None
     with _voice_lock:
         _live_voices = voices
@@ -144,20 +153,15 @@ def resolve_voice(configured) -> tuple[str, str]:
     voice = clean_voice(configured)
     if not _EDGE_TTS_AVAILABLE or voice in known_voices():
         return voice, ""
-    note = (
-        f"音色「{voice_label(voice)}」已不在微软在线音色表里（多半被下架了），"
-        f"本次改用默认音色「{voice_label(DEFAULT_VOICE)}」；"
-        "可在 设置 → 语音 → 语音报时 → 音色 里换一个可用的。"
-    )
+    note = t("voice.chime.voice_gone", voice=voice_label(voice), default=voice_label(DEFAULT_VOICE))
     return DEFAULT_VOICE, note
 
 
 def _cache_hit(path: Path) -> bool:
     """缓存命中判定：文件存在**且非空**。
 
-    只判 ``exists()`` 不够——失败的合成会留下 0 字节/半截文件（``edge_tts.save``
-    先建文件再写），那会被当成「已有缓存」，于是播出一声静音且不再重新合成
-    （实机在缓存目录里抓到过一串 0 字节 mp3）。
+    合成先写进 ``.part``、成了才改名（见 ``_TTSWorker``），所以这个名字下面不会有半截音频；
+    0 字节的旧文件不算，否则会一直播一声静音、不再重新合成。
     """
     try:
         return path.is_file() and path.stat().st_size > 0
@@ -191,6 +195,9 @@ class _TTSWorker(threading.Thread):
     它没成（没密钥、余额不足、网络不通……）这一句仍然要出声：退回 edge-tts，写进 edge-tts 自己的缓存文件
     （``backend["fallback_path"]``）——MiniMax 的缓存位不留东西，问题解决后下一次重新合成。
 
+    音频先写进同目录的 ``.part``，成了才改名：别处看缓存（``_cache_hit``）时不会碰上写到一半的文件，应用在合成中途
+    退出也不留坏缓存。
+
     线程不直接碰 Qt 对象；完成后把结果交给 owner 提供的回调（owner 在
     GUI 线程，回调触发 queued 信号桥接）。
     """
@@ -202,9 +209,14 @@ class _TTSWorker(threading.Thread):
         self._voice = voice
         self._rate = rate
         self._pitch = pitch
-        self._out_path = out_path
         self._on_done = on_done
         self._backend = backend
+        self._aim(out_path)
+
+    def _aim(self, out_path: Path) -> None:
+        """这次的产物放哪。半截文件的名字带上本线程：超时作废的那一个可能还在写同一句。"""
+        self._out_path = Path(out_path)
+        self._part = self._out_path.with_name(f"{self._out_path.stem}.{id(self):x}.part")
 
     def _run_minimax(self) -> str:
         """问 MiniMax 要这一句。成了就回调并返回空串；没成返回原因（不带密钥）。"""
@@ -213,7 +225,8 @@ class _TTSWorker(threading.Thread):
             audio = minimax_tts.synthesize(
                 self._text, api_key=minimax_tts.api_key(), model=backend.get("model"),
                 voice_id=backend.get("voice_id"), speed=backend.get("speed", 1.0), region=backend.get("region"))
-            self._out_path.write_bytes(audio)
+            self._part.write_bytes(audio)
+            os.replace(self._part, self._out_path)
         except minimax_tts.MiniMaxError as exc:
             reason = str(exc)
             tts_health.record(tts_health.MINIMAX, False, code=exc.code, detail=exc.message)
@@ -236,7 +249,7 @@ class _TTSWorker(threading.Thread):
             if not _EDGE_TTS_AVAILABLE:
                 self._on_done(str(self._out_path), self._text, minimax_error)
                 return
-            self._out_path = Path(self._backend["fallback_path"])
+            self._aim(self._backend["fallback_path"])
             self._voice = str(self._backend["fallback_voice"])
         # 在线音色表顺手刷新（有网就更新缓存，失败无所谓）——只在这个后台线程里联网
         refresh_voice_list()
@@ -247,8 +260,13 @@ class _TTSWorker(threading.Thread):
         errors: list[str] = []
         for candidate in candidates:
             for attempt in range(1, EDGE_RETRY_TIMES + 1):
+                if errors:                      # 前面有一次没成：连发正是被拒绝的原因，等一下再试
+                    time.sleep(EDGE_RETRY_DELAY_S)
                 try:
                     asyncio.run(self._synthesize(candidate))
+                    got_audio = _cache_hit(self._part)
+                    if got_audio:
+                        os.replace(self._part, self._out_path)
                 except ImportError:
                     # edge_tts 本该在 _synthesize 里惰性导入（见 _edge_tts_available）：
                     # 探测通过但真导入失败（半装 / 被禁用）时也走这里，回 GUI 侧同一套
@@ -260,10 +278,8 @@ class _TTSWorker(threading.Thread):
                     errors.append(f"{candidate} 第{attempt}次: {type(exc).__name__}: {exc}")
                     logger.warning("edge-tts 合成失败（%s 第%d次）：%s", candidate, attempt, exc)
                     self._discard_partial()
-                    if attempt < EDGE_RETRY_TIMES and candidate != candidates[-1]:
-                        time.sleep(EDGE_RETRY_DELAY_S)
                     continue
-                if self._out_path.exists() and self._out_path.stat().st_size > 0:
+                if got_audio:
                     if candidate != self._voice:
                         logger.warning(
                             "音色 %s 合成失败，已改用默认音色 %s", self._voice, candidate
@@ -283,11 +299,11 @@ class _TTSWorker(threading.Thread):
         )
 
     def _discard_partial(self) -> None:
-        """删掉失败留下的半截产物：留在缓存目录会被下一次当成「已有缓存」。"""
+        """删掉失败留下的半截产物。"""
         try:
-            self._out_path.unlink(missing_ok=True)
+            self._part.unlink(missing_ok=True)
         except OSError:
-            logger.debug("清理半截合成产物失败：%s", self._out_path)
+            logger.debug("清理半截合成产物失败：%s", self._part)
 
     async def _synthesize(self, voice: str) -> None:
         # 惰性导入：只在真的要合成的后台线程里付这笔 import 成本。
@@ -300,7 +316,7 @@ class _TTSWorker(threading.Thread):
                 rate=self._rate,
                 pitch=self._pitch,
             )
-            await communicate.save(str(self._out_path))
+            await communicate.save(str(self._part))
 
         try:
             await save()
@@ -319,7 +335,7 @@ class _AudioBridge:
     _Signals 实例本身即 QObject，随服务存活到进程退出；历史遗留的无主
     QObject（_obj）与其 destroy() 从未被调用，删除以免误导生命周期判断。
 
-    信号对象在 GUI 线程创建（_fire 由 GUI 线程调用），PySide6 依其线程亲和
+    信号对象在 GUI 线程创建（_start_worker 由 GUI 线程调用），PySide6 依其线程亲和
     把跨线程 emit 排到 GUI 线程执行——已在实机测过：后台 emit、槽在 GUI
     线程运行（不要把这里改成普通 Python 回调绕开信号）。
     """
@@ -328,22 +344,23 @@ class _AudioBridge:
         from PySide6.QtCore import QObject, Signal
 
         class _Signals(QObject):
-            synthesized = Signal(str, str, str)  # path, text, error
+            synthesized = Signal(int, str, str, str)  # 第几个合成, path, text, error
 
         self.signals = _Signals()
 
-    def on_synthesized(self, path: str, text: str, error: str) -> None:
+    def on_synthesized(self, job: int, path: str, text: str, error: str) -> None:
         # 从后台线程调用：Qt 自动 queued 到 GUI 线程
-        self.signals.synthesized.emit(path, text, error)
+        self.signals.synthesized.emit(job, path, text, error)
 
 
 class VoiceChimeService:
     """语音报时服务（AppShell 持有，GUI 线程）。
 
-    配置键（config.py 平铺顶层键）：
-      voice_chime_enabled / voice_chime_schedule / voice_chime_custom_times /
-      voice_chime_voice / voice_chime_rate / voice_chime_pitch / voice_chime_volume /
-      voice_chime_show_bubble / voice_chime_show_quote
+    一条通道：同一时刻只有一个合成、一段播放。合成分四种用途（``role``）：``play`` 报时（出声 + 气泡）、``speak`` 替别处念一句
+    （只出声，没成只记日志）、``preview`` 试听（只出声，没成要说）、``prepare`` / ``precache`` 只备进缓存。每个合成有自己的编号，
+    超时作废之后才回来的结果按编号认出来、丢掉。
+
+    配置：报时的开关、时间点、台词在 ``voice_chime_*``；来源、音色、语速、音调、音量在 ``tts``（见 pet/tts_settings.py）。
     """
 
     TICK_INTERVAL_MS = 20_000
@@ -361,18 +378,22 @@ class VoiceChimeService:
         # 契约形状（enabled/schedule/custom_times/voice/rate/pitch/volume）：
         # 与 _on_tick/_fire 读取的键一致，勿用带 voice_chime_ 前缀的镜像默认值。
         self._cfg: dict = normalize_chime_config(None)
+        self._tts: dict = tts_settings.normalize(None)
         self._last_slot: str | None = None
         self._busy = False
         # monotonic 时间戳：_busy_since 用于合成卡死自愈，_last_prune_at 用于
         # 缓存清理节流（两者都只做"多久没做过了"的判断，不参与业务语义）。
         self._busy_since = 0.0
         self._last_prune_at = 0.0
-        self._synthesis_role = "play"  # play | precache：区分合成完成回调的用途
+        self._job = 0                   # 最近一个合成的编号；回调带的不是它就是作废的
+        self._synthesis_role = "play"   # 正在跑的合成是哪种用途（见类说明）
         # 预合成状态：目标槽位 / 语音文本 / 气泡文本 / 缓存文件（到点命中即零延迟播放）
         self._precache_slot: str | None = None
         self._precache_text: str | None = None
         self._precache_bubble: str | None = None
         self._precache_path: str | None = None
+        # 已经为它问过付费来源的那个报时槽位：同一次报时不问第二次（问过就可能已经计费）
+        self._paid_slot: str | None = None
         # 即时合成中的气泡文本：合成完成回调里与语音文本配对展示（二者解耦）
         self._pending_bubble: str | None = None
         # 停止作废标记：stop()（关闭开关/退出）后，飞行中的合成结果不再回放
@@ -385,7 +406,7 @@ class VoiceChimeService:
         self._bridge: _AudioBridge | None = None
         self._player = None
         self._audio_out = None
-        # 合成在飞时被 busy 门拦下的待补播报（_fire 排队，_on_synthesized 补播）
+        # 通道忙时被拦下的那次播报（_fire 的参数），空出来就补播
         self._queued_fire: tuple | None = None
         self._timer = QTimer()
         self._timer.setInterval(self.TICK_INTERVAL_MS)
@@ -418,13 +439,13 @@ class VoiceChimeService:
         直接失败）。
         """
         config = getattr(self._app, "config", None)
+        before = (self._cfg, self._tts)
         self._cfg = normalize_chime_config(config if config is not None else {})
         self._tts = tts_settings.normalize(config.get(tts_settings.CONFIG_KEY) if config is not None else None)
-        # 配置变更后预合成缓存可能失效（音色/语速/台词开关/时间点变化），丢弃。
-        self._precache_slot = None
-        self._precache_text = None
-        self._precache_bubble = None
-        self._precache_path = None
+        if (self._cfg, self._tts) != before:
+            # 音色、语速、台词、时间点变了：备好的那一段可能不对了，丢掉重来
+            self._clear_precache()
+            self._paid_slot = None
         self._prune_cache()
 
     # ------------------------------------------------------------ 对外入口
@@ -443,19 +464,19 @@ class VoiceChimeService:
             return
         self._fire(build_chime_sentence(now, self._cfg), now, build_bubble_sentence(now, self._cfg))
 
-    def speak(self, text: str, *, log_tag: str = "外部播报") -> bool:
+    def speak(self, text: str, *, log_tag: str = "外部播报", report_failure: bool = False) -> bool:
         """向本服务（进程内唯一的音频通道）提交一段**纯语音**播报，不含气泡。
 
         供台词朗读等功能复用：合成、缓存、播放与报时**共用同一套**，因此结构上
         不可能与报时叠音。通道忙（合成中或正在出声）时不打断也不丢弃，进深度 1
-        的待播队列，当前一段播完后自动播；队列已有待播时后来的覆盖前面的
+        的待播队列，通道一空出来就播；队列已有待播时后来的覆盖前面的
         （只留最新一条，避免堆积出已过期的内容）。
 
         气泡刻意不在这里做：调用方有自己的气泡，若再走报时的 ``_bubble`` 会被
         ``voice_chime_show_bubble`` 二次影响，也会出现"两个气泡"。
 
-        返回 False 仅表示文本为空；edge-tts 不可用时只记日志、不出声（调用方的
-        气泡照常）。
+        返回 False 仅表示文本为空；edge-tts 不可用、合成失败时只记日志、不出声（调用方的
+        气泡照常）。用户点的「试听」给 ``report_failure=True``：念不出来要冒泡说为什么。
         """
         stripped = (text or "").strip()
         if not stripped:
@@ -464,7 +485,7 @@ class VoiceChimeService:
             self._pending_speech = stripped
             logger.info("%s：音频通道忙，已排队待播", log_tag)
             return True
-        self._fire(stripped, datetime.now(), None, show_bubble=False, role="speak")
+        self._fire(stripped, datetime.now(), role="preview" if report_failure else "speak")
         return True
 
     def prepare(self, text: str, *, log_tag: str = "预先合成") -> bool:
@@ -479,25 +500,8 @@ class VoiceChimeService:
             return True
         if self._busy:
             return False
-        out_path, voice, backend = self._synthesis_target(stripped)
-        self._busy = True
-        self._busy_since = time.monotonic()
-        self._synthesis_role = "prepare"
-        self._stopped = False
-        if self._bridge is None:
-            self._bridge = _AudioBridge()
-            self._bridge.signals.synthesized.connect(self._on_synthesized)
-        worker = _TTSWorker(
-            stripped,
-            voice,
-            edge_rate_arg(self._cfg["rate"]),
-            edge_pitch_arg(self._cfg["pitch"]),
-            out_path,
-            self._bridge.on_synthesized,
-            **({"backend": backend} if backend else {}),
-        )
-        logger.info("%s：%s", log_tag, out_path.name)
-        worker.start()
+        logger.info("%s：%s", log_tag, stripped[:20])
+        self._start_worker("prepare", stripped, *self._synthesis_target(stripped))
         return True
 
     def speak_if_ready(self, text: str, *, log_tag: str = "即时播报") -> bool:
@@ -510,12 +514,13 @@ class VoiceChimeService:
         logger.info("%s：播放已备好的音频 %s", log_tag, path.name)
         return bool(self._play_only(str(path)))
 
-    def _ready_path(self, sentence: str) -> Path | None:
-        """这句话现在能直接播的那个缓存文件；没有返回 None。选了付费来源时，退回 edge-tts 留下的那份也算。"""
+    def _ready_path(self, sentence: str, *, fallback: bool = True) -> Path | None:
+        """这句话现在能直接播的那个缓存文件；没有返回 None。选了付费来源时，退回 edge-tts 留下的那份也算
+        （``fallback=False`` 不算：这一句值得再问一次付费来源）。"""
         out_path, _voice, backend = self._synthesis_target(sentence)
         if _cache_hit(out_path):
             return out_path
-        if backend and _cache_hit(Path(backend["fallback_path"])):
+        if fallback and backend and _cache_hit(Path(backend["fallback_path"])):
             return Path(backend["fallback_path"])
         return None
 
@@ -538,24 +543,22 @@ class VoiceChimeService:
     # ------------------------------------------------------------ 调度
     def _on_tick(self, now: datetime | None = None) -> None:
         now = now or datetime.now()
+        # 兜底自愈：合成线程若异常未回调，_busy 会永久置位（报时静默无声）。
+        # tick 是 20s 周期的常驻入口，超时即复位。报时关着也要做：别处念的那一句用的是同一条通道。
+        self._release_stale_busy()
         if not self._cfg.get("enabled"):
             return
-        # 兜底自愈：合成线程若异常未回调，_busy 会永久置位（报时静默无声）。
-        # tick 是 20s 周期的常驻入口，超时即复位，让后续报时/预合成恢复可用。
-        self._release_stale_busy()
         slot = chime_slot(now, self._cfg)
         if slot:
             if slot == self._last_slot:
                 return
             self._last_slot = slot
-            precache_bubble = self._precache_bubble  # 消费前取用（consume 会清空预合成状态）
+            bubble = self._precache_bubble  # 消费前取用（consume 会清空预合成状态）
             sentence = self._consume_precache(slot)
-            bubble = precache_bubble if sentence is not None else None
-            self._precache_bubble = None
             if sentence is None:
                 sentence = build_chime_sentence(now, self._cfg)
                 bubble = build_bubble_sentence(now, self._cfg)
-            self._fire(sentence, now, bubble)
+            self._fire(sentence, now, bubble, paid=slot != self._paid_slot)
             return
         # 未命中：尝试为下一报时点预合成（距下一报时点 ≤ 窗口秒数）。
         self._maybe_precache(now)
@@ -566,10 +569,7 @@ class VoiceChimeService:
         if self._precache_slot is not None:
             slot_time = self._precache_slot[:16]  # YYYY-MM-DDTHH:MM
             if now.strftime("%Y-%m-%dT%H:%M") > slot_time:
-                self._precache_slot = None
-                self._precache_text = None
-                self._precache_bubble = None
-                self._precache_path = None
+                self._clear_precache()
         next_secs = next_chime_in_seconds(now, self._cfg)
         if next_secs > self.PRECACHE_WINDOW_S:
             return
@@ -583,32 +583,24 @@ class VoiceChimeService:
             return
         sentence = build_chime_sentence(next_at, self._cfg)
         bubble = build_bubble_sentence(next_at, self._cfg)
-        out_path, voice, backend = self._synthesis_target(sentence)
+        paid = next_slot != self._paid_slot
+        out_path, voice, backend = self._synthesis_target(sentence, paid=paid)
+        ready = self._ready_path(sentence, fallback=not paid)
         # 先占位：即便本次合成未在报时点前完成，到点也会回退即时合成。
         self._precache_slot = next_slot
         self._precache_text = sentence
         self._precache_bubble = bubble
-        self._precache_path = str(out_path) if _cache_hit(out_path) else None
-        if _cache_hit(out_path):
-            logger.info("预合成命中已有缓存：%s", out_path.name)
+        self._precache_path = str(ready) if ready is not None else None
+        if ready is not None:
+            logger.info("预合成命中已有缓存：%s", ready.name)
             return
-        self._busy = True
-        self._busy_since = time.monotonic()
-        self._synthesis_role = "precache"
-        if self._bridge is None:
-            self._bridge = _AudioBridge()
-            self._bridge.signals.synthesized.connect(self._on_synthesized)
-        worker = _TTSWorker(
-            sentence,
-            voice if backend else self._cfg["voice"],
-            edge_rate_arg(self._cfg["rate"]),
-            edge_pitch_arg(self._cfg["pitch"]),
-            out_path,
-            self._bridge.on_synthesized,
-            **({"backend": backend} if backend else {}),
-        )
+        if backend:
+            self._paid_slot = next_slot
         logger.info("预合成下一报时音频（%ds 后）：%s", next_secs, out_path.name)
-        worker.start()
+        self._start_worker("precache", sentence, out_path, voice, backend)
+
+    def _clear_precache(self) -> None:
+        self._precache_slot = self._precache_text = self._precache_bubble = self._precache_path = None
 
     def _consume_precache(self, slot: str) -> str | None:
         """到点取用预合成文本；未完成/文件丢失时清空并回退即时合成。
@@ -616,60 +608,55 @@ class VoiceChimeService:
         无论命中与否都清空整组预合成状态（含气泡文本）：气泡文本由调用方
         ``_on_tick`` 在消费前取用，避免残留串到下一次报时。
         """
-        if self._precache_slot == slot and self._precache_path:
-            path = Path(self._precache_path)
-            if path.is_file():
-                text = self._precache_text
-                self._precache_slot = None
-                self._precache_text = None
-                self._precache_bubble = None
-                self._precache_path = None
-                logger.info("报时命中预合成缓存：%s", path.name)
-                return text
-        self._precache_slot = None
-        self._precache_text = None
-        self._precache_bubble = None
-        self._precache_path = None
-        return None
+        text = None
+        if self._precache_slot == slot and self._precache_path and Path(self._precache_path).is_file():
+            text = self._precache_text
+            logger.info("报时命中预合成缓存：%s", Path(self._precache_path).name)
+        self._clear_precache()
+        return text
 
     def _fire(self, sentence: str, now: datetime, bubble_text: str | None = None,
-              *, show_bubble: bool = True, role: str = "play") -> None:
+              *, role: str = "play", paid: bool = True) -> None:
         """播报一次。
 
         语音用口播文本 ``sentence``（同时作为合成输入与缓存键）；气泡用
         ``bubble_text``（阿拉伯数字为主，缺省按 ``now`` 现算），二者解耦。
 
-        ``show_bubble=False`` / ``role="speak"`` 是给外部播报用的：
-        只出声、不出气泡（气泡由调用方自己管），合成完成回调据此走 ``_play_only``。
+        ``role``（见类说明）不是 ``play`` 的只出声、不出气泡，气泡由调用方自己管。
+        ``paid=False``：这次报时已经问过付费来源了，有它退回 edge-tts 留下的那份就播，没有就直接用 edge-tts 合成。
         """
         if not self._can_synthesize():
-            self._notify_missing_tts()
-            return
-        bubble = bubble_text if bubble_text is not None else build_bubble_sentence(now, self._cfg)
-        out_path, voice, backend = self._synthesis_target(sentence)
-        # 缓存命中（含预合成已完成）直接播放，零网络延迟；合成中不阻塞缓存播放。
-        # 命中要求文件非空：失败的合成会留下 0 字节/半截文件，只判 exists() 会把
-        # 它当成「已有缓存」→ 播出一声静音且再也不重新合成。
-        if _cache_hit(out_path):
-            if show_bubble:
-                self._play_and_bubble(str(out_path), sentence, bubble)
+            if role == "speak":
+                logger.warning("没有可用的语音来源，这一句不出声")
             else:
-                self._play_only(str(out_path))
+                self._notify_missing_tts()
             return
-        if self._busy:
-            # 合成在飞（多为本次报时的预合成）：排队待补，不得直接丢弃——
-            # 到点回退即时合成正经此路径（_on_tick 在预合成未完成时调 _fire，
-            # 被 busy 门挡死曾导致到点静默丢报时且 _last_slot 已盖戳不再重试）。
-            self._queued_fire = (sentence, now, bubble_text, show_bubble, role)
-            logger.info("语音报时合成在飞，排队待补：%s", sentence[:20])
+        out_path, voice, backend = self._synthesis_target(sentence, paid=paid)
+        ready = self._ready_path(sentence, fallback=not paid)
+        # 已有音频的不用等别人合成完；正在出声时谁都要等。拦下的不丢：_last_slot 已盖戳，丢了这次报时就没了。
+        if self._player_busy() or (self._busy and ready is None):
+            self._queued_fire = (sentence, now, bubble_text, role, paid)
+            logger.info("音频通道忙，排队待补：%s", sentence[:20])
             return
+        bubble = None
+        if role == "play":
+            bubble = bubble_text if bubble_text is not None else build_bubble_sentence(now, self._cfg)
+        if ready is None:
+            self._pending_bubble = bubble
+            self._start_worker(role, sentence, out_path, voice, backend)
+        elif role == "play":
+            self._play_and_bubble(str(ready), sentence, bubble)
+        else:
+            self._play_only(str(ready))
+
+    def _start_worker(self, role: str, sentence: str, out_path: Path, voice: str, backend: dict | None) -> None:
+        """起一个合成。调用方先看过 ``_busy``：同一时刻只有一个。"""
         self._busy = True
         self._busy_since = time.monotonic()
         self._synthesis_role = role
-        self._pending_bubble = bubble if show_bubble else None
-        # 本次合成有效：清掉上一次 stop() 留下的作废标记，
-        # 否则新起的合成结果会被当成"迟到结果"丢弃。
+        # 新起的合成有效：清掉上一次 stop() 留下的作废标记，否则结果会被当成迟到的丢掉
         self._stopped = False
+        self._job += 1
         if self._bridge is None:
             self._bridge = _AudioBridge()
             self._bridge.signals.synthesized.connect(self._on_synthesized)
@@ -679,22 +666,21 @@ class VoiceChimeService:
             edge_rate_arg(self._cfg["rate"]),
             edge_pitch_arg(self._cfg["pitch"]),
             out_path,
-            self._bridge.on_synthesized,
+            partial(self._bridge.on_synthesized, self._job),
             **({"backend": backend} if backend else {}),
         )
         worker.start()
 
     # ------------------------------------------------------------ 语音来源
     def _provider(self) -> str:
-        # getattr：object.__new__ 构造的测试替身、还没 apply_config 的实例都没有 _tts
-        return str((getattr(self, "_tts", None) or {}).get("provider") or tts_settings.DEFAULT_PROVIDER)
+        return str(self._tts.get("provider") or tts_settings.DEFAULT_PROVIDER)
 
     def _can_synthesize(self) -> bool:
         """这会儿有没有能用的来源：edge-tts 要装了包；MiniMax 走 HTTP，不靠它（退路没了而已）。"""
         return self._provider() != tts_settings.DEFAULT_PROVIDER or _EDGE_TTS_AVAILABLE
 
-    def _synthesis_target(self, sentence: str) -> tuple[Path, str, dict | None]:
-        """这一句的 ``(缓存文件, 交给合成线程的音色, 后端)``；后端 None = edge-tts。
+    def _synthesis_target(self, sentence: str, *, paid: bool = True) -> tuple[Path, str, dict | None]:
+        """这一句的 ``(缓存文件, 交给合成线程的音色, 后端)``；后端 None = edge-tts。``paid=False``：不用付费来源。
 
         选了 MiniMax 时后端里带着退路：edge-tts 的音色和它自己的缓存文件（两个来源各存各的）。"""
         edge_voice, note = resolve_voice(self._cfg["voice"])
@@ -703,7 +689,7 @@ class VoiceChimeService:
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         edge_key = cache_key(sentence, {"voice": edge_voice, "rate": self._cfg["rate"], "pitch": self._cfg["pitch"]})
         edge_path = self._cache_dir / f"{edge_key}.mp3"
-        if self._provider() != "minimax":
+        if not paid or self._provider() != "minimax":
             return edge_path, edge_voice, None
         tts = self._tts
         key = cache_key(sentence, {"voice": tts["minimax_voice"], "rate": self._cfg["rate"], "pitch": self._cfg["pitch"],
@@ -714,26 +700,33 @@ class VoiceChimeService:
         return self._cache_dir / f"{key}.mp3", tts["minimax_voice"], backend
 
     # ------------------------------------------------------------ 播放
-    def _on_synthesized(self, path: str, text: str, error: str) -> None:
+    def _on_synthesized(self, job: int, path: str, text: str, error: str) -> None:
+        if job != self._job or not self._busy:
+            take_fallback_notice()
+            logger.warning("超时作废的合成回来了，丢弃：%s", Path(path).name)
+            return
         role = self._synthesis_role
         self._synthesis_role = "play"
         self._busy = False
         try:
             self._handle_synthesized(role, path, text, error)
         finally:
-            # 任何结局（完成/失败/已停止）都必须结算排队项：_stopped 时
-            # _drain 内部丢弃，其余情况补播——不能让到点报时静默消失。
-            self._drain_queued_fire()
+            self._drain()           # 什么结局都要轮到下一个：不出声的合成没有「播完」这个时刻
 
-    def _drain_queued_fire(self) -> None:
-        """补播被 busy 门拦下的排队播报（若有）；stop() 后一律丢弃。"""
-        # getattr 守卫：object.__new__ 构造的测试替身没有 __init__ 属性
-        queued = getattr(self, "_queued_fire", None)
-        self._queued_fire = None
-        if queued is None or self._stopped:
+    def _drain(self) -> None:
+        """通道空出来了：先补播被拦下的那次播报，再轮到排队的一句。还在合成或出声就留着；stop() 之后一律丢掉。"""
+        if self._stopped:
+            self._queued_fire = self._pending_speech = None
             return
-        sentence, now, bubble_text, show_bubble, role = queued
-        self._fire(sentence, now, bubble_text, show_bubble=show_bubble, role=role)
+        queued = self._queued_fire
+        if queued is not None and not self._busy and not self._player_busy():
+            self._queued_fire = None
+            sentence, now, bubble_text, role, paid = queued
+            self._fire(sentence, now, bubble_text, role=role, paid=paid)
+        pending = self._pending_speech
+        if pending and not self._busy and not self._player_busy():
+            self._pending_speech = None
+            self._fire(pending, datetime.now(), role="speak")
 
     def _handle_synthesized(self, role: str, path: str, text: str, error: str) -> None:
         fallback = take_fallback_notice()       # 先取走：停了也别把这条留给下一次不相干的合成
@@ -742,6 +735,8 @@ class VoiceChimeService:
             # 否则「关掉语音报时之后又响一声」，退出路径上还可能触碰正在析构的窗口。
             logger.info("语音报时已停止，丢弃迟到的合成结果：%s", Path(path).name)
             return
+        if not error:
+            self._prune_cache()
         if fallback and not error:
             # 付费来源这次没用上、退回 edge-tts 念的：说一声为什么（同一个原因每个进程只弹一次）
             self._announce_voice_substitution(t("voice.tts.fell_back", reason=fallback))
@@ -757,30 +752,28 @@ class VoiceChimeService:
                 # 运行期才发现 edge-tts 缺失（顶层只做 find_spec 探测）：清掉可能
                 # 残留的预合成占位，再走既有缺依赖降级文案。
                 if role == "precache":
-                    self._precache_slot = None
-                    self._precache_text = None
-                    self._precache_bubble = None
-                    self._precache_path = None
+                    self._clear_precache()
+                if role == "speak":
+                    logger.warning("edge-tts 不可用，这一句不出声")
+                    return
                 self._notify_missing_tts()
                 return
             if role == "precache":
                 # 预合成失败：丢弃占位，到点走即时合成回退。
-                self._precache_slot = None
-                self._precache_text = None
-                self._precache_bubble = None
-                self._precache_path = None
+                self._clear_precache()
                 logger.warning("预合成失败，到点将即时合成：%s", error)
                 return
-            logger.warning("语音报时合成失败：%s", error)
-            self._bubble(f"语音合成失败（{error[:40]}…）")
+            logger.warning("语音合成失败：%s", error)
+            if role != "speak":
+                self._bubble(t("voice.chime.synthesis_failed", reason=error[:40]))
             return
         if role == "precache":
             # 预合成完成：仅记录缓存路径，不播放（到点由 _fire 直接播缓存）。
             self._precache_path = str(path)
             logger.info("预合成完成：%s", Path(path).name)
             return
-        if role == "speak":
-            # 外部播报：只出声，气泡由调用方自己展示。
+        if role != "play":
+            # 替别处念的：只出声，气泡由调用方自己展示。
             self._play_only(path)
             return
         self._play_and_bubble(path, text, self._pending_bubble)
@@ -792,7 +785,7 @@ class VoiceChimeService:
         （阿拉伯数字文本），未传时回退 ``text`（兼容旧调用与测试）。
         """
         if not self._ensure_player():
-            self._bubble(f"播放器不可用，音频已缓存：{Path(path).name}")
+            self._bubble(t("voice.chime.no_player"))
             return
         try:
             from PySide6.QtCore import QUrl
@@ -802,7 +795,7 @@ class VoiceChimeService:
             self._player.play()
         except Exception:
             logger.exception("语音报时播放失败：%s", path)
-            self._bubble("语音播放失败（设备/解码器异常）")
+            self._bubble(t("voice.chime.playback_failed"))
             return
         self._bubble(bubble_text if bubble_text is not None else text)
 
@@ -827,18 +820,23 @@ class VoiceChimeService:
             return False
 
     def _player_busy(self) -> bool:
-        """音频通道当前是否正在出声（判断能否立即播报）。"""
+        """音频通道当前是否正在出声（判断能否立即播报）。刚 ``play()`` 完文件还在加载时状态仍是「停止」，也算在出声；
+        收到「播完」通知的那一刻算空出来了。"""
         if self._player is None:
             return False
         try:
             from PySide6.QtMultimedia import QMediaPlayer
 
-            return self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState
+            status = self._player.mediaStatus()
+            if status in self._terminal_statuses:
+                return False
+            return (status == QMediaPlayer.MediaStatus.LoadingMedia
+                    or self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState)
         except Exception:
             return False
 
     def _on_media_status(self, status) -> None:
-        """一条音频播完后，播放待播队列里的那一条（若有）。
+        """一条音频播完（或者播不了）：轮到排队的。
 
         **刻意不在本方法里 import QtMultimedia**：终止态枚举在 ``_ensure_player``
         成功创建播放器时缓存到 ``self._terminal_statuses``。这样本方法没有 Qt
@@ -846,13 +844,8 @@ class VoiceChimeService:
         也让单元测试无需为了拿枚举值去导入 QtMultimedia——CI 的 ubuntu 作业正是
         因为测试里那次导入而红过。
         """
-        if status not in getattr(self, "_terminal_statuses", ()):
-            return
-        pending = self._pending_speech
-        self._pending_speech = None
-        if not pending or self._stopped:
-            return
-        self._fire(pending, datetime.now(), None, show_bubble=False, role="speak")
+        if status in self._terminal_statuses:
+            self._drain()
 
     def _ensure_player(self) -> bool:
         if self._player is not None:
@@ -868,7 +861,6 @@ class VoiceChimeService:
                 QMediaPlayer.MediaStatus.EndOfMedia,
                 QMediaPlayer.MediaStatus.InvalidMedia,
             )
-            # 播完一条后排空待播队列（外部播报排队用）。
             self._player.mediaStatusChanged.connect(self._on_media_status)
             return True
         except Exception:
@@ -921,12 +913,12 @@ class VoiceChimeService:
         notify = getattr(app, "system_notify", None)
         if callable(notify):
             try:
-                notify("语音报时", text)
+                notify(t("voice.chime.title"), text)
             except Exception:
                 logger.exception("桌面通知失败")
 
     def _notify_missing_tts(self) -> None:
-        msg = "语音报时需要 edge-tts 库：请运行 pip install edge-tts 后重试"
+        msg = t("voice.chime.no_edge_tts")
         logger.warning(msg)
         self._bubble(msg)
 
@@ -948,8 +940,7 @@ class VoiceChimeService:
         logger.warning("语音合成超时未回调，复位合成锁（%.0fs）", _SYNTH_TIMEOUT_S)
         self._busy = False
         self._synthesis_role = "play"
-        # 合成锁复位后结算排队项：挂死的合成不会再来回调，到点报时靠这里补。
-        self._drain_queued_fire()
+        self._drain()
 
     # ------------------------------------------------------------ 缓存维护
     def _prune_cache(self) -> None:
@@ -965,7 +956,8 @@ class VoiceChimeService:
                 (p for p in self._cache_dir.glob("*.mp3")),
                 key=lambda p: p.stat().st_mtime,
             )
-            for old in files[: max(0, len(files) - self.MAX_CACHE_FILES)]:
+            abandoned = [p for p in self._cache_dir.glob("*.part") if time.time() - p.stat().st_mtime > 3600]    # 合成中途退出留下的
+            for old in files[: max(0, len(files) - self.MAX_CACHE_FILES)] + abandoned:
                 try:
                     old.unlink(missing_ok=True)
                 except OSError:

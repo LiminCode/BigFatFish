@@ -934,7 +934,7 @@ class AppShell:
         """配置全景语音那一组的「试听」：按存着的设置念一句。通道没开着就为这一句建起来。"""
         service = self.ensure_audio_channel()
         service.apply_config()
-        return bool(service.speak(t("panorama.voice.preview_text"), log_tag="语音试听"))
+        return bool(service.speak(t("panorama.voice.preview_text"), log_tag="语音试听", report_failure=True))
 
     # ------------------------------------------------------------ 设置进程隔离
     def _apply_external_config_change(self) -> None:
@@ -2218,7 +2218,7 @@ class AppShell:
                     logging.info("朗读页没能重画", exc_info=True)
 
             def pages_changed() -> None:
-                if reading.source != "inbox":       # 念收件箱里的文件时复习页上什么都没变：不为每一段把笔记重读一遍
+                if reading.source == "review":      # 念收件箱里的文件、贴的字时复习页上什么都没变：不为每一段把笔记重读一遍
                     self._publish_report("review")
                 panorama = getattr(self, "_panorama_service", None)
                 if panorama is not None and shiboken6.isValid(panorama):
