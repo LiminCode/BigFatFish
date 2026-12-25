@@ -265,8 +265,7 @@ def test_scale_applies_at_runtime(tmp_path):
         shell.spawn_pet()
         child = shell._spawned[0]
         # 这只子肥鱼自己的设置页保存了 0.5 → 只有它按 0.5 走
-        assert ovs.write_slot_setting(cfg.dir, 1, "scale", 0.5,
-                                      user_customized=True)
+        assert ovs.write_slot_setting(cfg.dir, 1, "scale", 0.5)
         shell._on_settings_command_dir_changed(str(cfg.dir))
         assert child.scale == pytest.approx(0.5)
         assert shell.sprite.scale == pytest.approx(1.0)

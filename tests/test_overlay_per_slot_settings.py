@@ -46,8 +46,7 @@ app = QApplication.instance() or QApplication([])
 def _write_slot(cfg, slot: int, **values) -> None:
     """按"这只子肥鱼自己的设置页保存"的写法改它的 slot 配置（原子写单键）。"""
     for key, value in values.items():
-        assert ovs.write_slot_setting(cfg.dir, slot, key, value,
-                                      user_customized=True), key
+        assert ovs.write_slot_setting(cfg.dir, slot, key, value), key
 
 
 def _character_action(menu, label: str):
@@ -470,7 +469,6 @@ def test_facade_persists_child_settings_to_its_slot(tmp_path):
         assert slot["scale"] == pytest.approx(1.5)
         assert slot["playback_speed"] == pytest.approx(2.0)
         assert slot["drag_physics"] is True
-        assert slot.get("user_customized") is True   # 旧契约：用户主动设置过
 
         # 主宠菜单照旧写主配置
         SpriteMenuFacade(shell, main).change_scale(0.8)

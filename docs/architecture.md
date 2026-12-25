@@ -32,9 +32,8 @@
 
 这几处都是「漏一处测试就红」的刻意设计：
 
-- **新增顶层配置键**要改三处：`pet/config.py` 的默认值字典、`Config.reload()` 的白名单、
-  `tests/test_config_schema.py` 的两个快照。白名单里没有的键，保存后读不回来。
-  `version` / `agent_link` / `chat` 走各自的合并路径，不进普通白名单。
+- **新增顶层配置键**只登记一处：`pet/config.py` 的默认值字典。读盘认的就是默认值里有的键；没登记的键保存后读不回来。
+  值要防手改坏，再在 `_normalize_pet_settings` 里加一行。`version` / `agent_link` / `chat` 走各自的合并路径。
   详见 [配置与数据](config-and-data.md)。
 - **新增右键菜单项**要同步四处：`context_menus/registry.py` 的动作、`menu_templates/modern-default-v1.json`
   的节点、`tests/test_menu_layout.py`、`tests/test_desktop_pet_features.py` 的期望标签。

@@ -89,13 +89,11 @@ class FishMixin:
     def save_position(self) -> None:
         """身体中心相对可用区比例持久化。"""
         geometry = self._sprite_geometry(self.sprite, self._bounds_of(self.sprite))
-        if not geometry:
+        if not geometry or all(self._config.get(key) == value for key, value in geometry.items()):
             return
         for key, value in geometry.items():
             self._config.set(key, value)
-        save = getattr(self._config, "save", None)
-        if callable(save):
-            save()
+        self._config.save(refresh=False)        # 位置早就生效了，别处也不读
 
     # ---------------------------------------------------------------- 多 sprite 生灭
     def _spawn_config_dir(self):
@@ -295,7 +293,7 @@ class FishMixin:
             if not config_dir:
                 return False
             return overlay_spawn_state.write_slot_setting(
-                config_dir, int(slot), key, value, user_customized=True)
+                config_dir, int(slot), key, value)
 
         return _write
 
@@ -536,8 +534,14 @@ class FishMixin:
         self._refresh_tray_menu()
         logging.info("overlay: 召回子肥鱼，在场 %d 只", len(self._spawned))
 
+    def _save_positions_after_drag(self) -> None:
+        """拖完一会儿就记一次：只在退出时记的话，蓝屏或断电会丢掉这次启动以来的所有挪动。"""
+        self.save_position()
+        self.save_spawned_positions()
+        self._slot_signature_cache = self._slot_config_signatures()     # 自己写的，不算外部变更
+
     def save_spawned_positions(self) -> None:
-        """退出收口：逐只按各自 slot 身份持久化几何（重启复活的位置来源）。"""
+        """逐只按各自 slot 身份持久化几何（重启复活的位置来源）。"""
         config_dir = self._spawn_config_dir()
         if not config_dir:
             return
@@ -761,12 +765,10 @@ class FishMixin:
             logging.exception("overlay: 子宠切换角色建库失败 %s", character_id)
             return
         if slot is not None and config_dir:
-            # 用户主动给这只选了角色：写进口它的 slot 配置（原子写单键；同时置位
-            # user_customized——旧契约里"已自定义的 slot 下次生成不被主设置刷新"）。
+            # 用户主动给这只选了角色：写进口它的 slot 配置（原子写单键）。
             # 素材缺失时上面的 fallback_writer 已把回退后的默认角色写进去。
             overlay_spawn_state.write_slot_setting(
-                config_dir, int(slot), "character", str(character_id),
-                user_customized=True)
+                config_dir, int(slot), "character", str(character_id))
         old_lib = self._spawned_libs.get(sprite)
         self._spawned_libs[sprite] = new_lib
         sprite.detach_clip()          # 同主宠：旧库收尾之前先放开它的 clip

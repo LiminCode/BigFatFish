@@ -106,7 +106,7 @@ def idle_seconds() -> float:
     """键鼠闲置了多少秒（``GetLastInputInfo``）；非 Windows 恒 0。"""
     from .vision import get_system_idle_seconds
 
-    return float(get_system_idle_seconds())
+    return get_system_idle_seconds() or 0.0
 
 
 def session_active(idle_limit_s: float, *, desktop: Callable[[], str] | None = None,

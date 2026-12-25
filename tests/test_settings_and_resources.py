@@ -60,7 +60,6 @@ def test_modern_settings_dialog_round_trip(qapp, tmp_path: Path):
         assert dialog.click_sound_volume_spin.value() == 70
         assert not hasattr(dialog, "agent_sound_check"), "Agent 提示音效 2026-11-21 搬到配置全景，这扇窗里没有它的控件了"
         assert dialog.spawn_inherit_size_check.isChecked() is True
-        assert dialog.spawn_inherit_dynamic_island_check.isChecked() is False
 
         # 2. 模拟用户修改各个设置项
         dialog.slingshot_check.setChecked(False)
@@ -69,7 +68,6 @@ def test_modern_settings_dialog_round_trip(qapp, tmp_path: Path):
         dialog.click_sound_picker.set_pack({"kind": "builtin", "id": "duck", "path": ""})
         dialog.spawn_inherit_size_check.setChecked(False)
         dialog.spawn_scale_combo.setCurrentData(0.5)
-        dialog.spawn_inherit_dynamic_island_check.setChecked(True)
 
         # 3. 触发写入
         ok = dialog._write_config()
@@ -85,7 +83,6 @@ def test_modern_settings_dialog_round_trip(qapp, tmp_path: Path):
     assert reloaded_cfg.get("click_sound_pack") == {"kind": "builtin", "id": "duck", "path": ""}
     assert reloaded_cfg.get("spawn_inherit_size") is False
     assert abs(reloaded_cfg.get("spawn_scale") - 0.5) < 1e-6
-    assert reloaded_cfg.get("spawn_inherit_dynamic_island") is True
     # agent_link 这扇窗不再写（提示音效 2026-11-21 搬到配置全景，是它在这扇窗里的最后一组）：盘上还是默认值
     assert reloaded_cfg.get("agent_link")["sound_enabled"] is False
 
@@ -458,51 +455,6 @@ def test_export_dialogue_template_mentions_agents_separator(qapp, tmp_path):
         )
     finally:
         dialog.deleteLater()
-
-
-def test_subfish_settings_save_sets_user_customized(qapp, tmp_path: Path):
-    """批 C：子肥鱼自己的设置界面保存会置位 user_customized=True。"""
-    cfg_root = tmp_path / "appdata"
-    cfg = Config(cfg_root, instance_id="slot-1")
-    dialog = ModernSettingsDialog(cfg, include_ai=False)
-    try:
-        ok = dialog._write_config()
-        assert ok is True
-    finally:
-        dialog.deleteLater()
-    assert cfg.get("user_customized") is True
-    reloaded = Config(cfg_root, instance_id="slot-1")
-    assert reloaded.get("user_customized") is True
-
-
-def test_main_settings_save_does_not_set_user_customized(qapp, tmp_path: Path):
-    """批 C：主配置（slot 0/主肥鱼）保存不置位 user_customized（保持默认假）。"""
-    cfg_root = tmp_path / "appdata"
-    cfg = Config(cfg_root)
-    dialog = ModernSettingsDialog(cfg, include_ai=False)
-    try:
-        ok = dialog._write_config()
-        assert ok is True
-    finally:
-        dialog.deleteLater()
-    assert cfg.get("user_customized") is False
-    reloaded = Config(cfg_root)
-    assert reloaded.get("user_customized") is False
-
-
-def test_position_autosave_does_not_set_user_customized(tmp_path):
-    """批 C：位置自动保存等后台写盘不得置位 user_customized（保留默认假）。"""
-    cfg_root = tmp_path / "appdata"
-    cfg = Config(cfg_root, instance_id="slot-2")
-    # 模拟窗口 _save_position：写位置键 + save()，不经过设置界面。
-    cfg.set("rx", 0.5)
-    cfg.set("ry", 0.5)
-    cfg.set("screen_name", "X")
-    cfg.set("facing", "right")
-    cfg.save()
-    assert cfg.get("user_customized") is False
-    reloaded = Config(cfg_root, instance_id="slot-2")
-    assert reloaded.get("user_customized") is False
 
 
 def test_clear_spawned_pets_button_writes_the_command(

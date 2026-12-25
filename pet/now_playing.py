@@ -19,7 +19,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import sys
 import threading
 import time
@@ -392,6 +391,8 @@ def get_now_playing(
     """
     if sys.platform != "win32":
         return None
+    import asyncio      # 约 60 ms，开设置窗口就会 import 本模块：真要问系统时才付
+
     try:
         # 必须有时限：WinRT 请求偶尔永不返回，会把采样线程钉死，歌词直到重启都不再更新
         return asyncio.run(asyncio.wait_for(
@@ -473,6 +474,8 @@ async def _facts_async() -> tuple:
 
 async def _facts_async_bounded() -> tuple:
     """带超时的事实采样（见 :data:`SESSION_PROBE_TIMEOUT_SECONDS`）。"""
+    import asyncio
+
     return await asyncio.wait_for(_facts_async(), SESSION_PROBE_TIMEOUT_SECONDS)
 
 
@@ -484,6 +487,8 @@ def refresh_session_probe_once() -> tuple:
     且**必须**让控制权回到探针循环，否则挂起的采样会把线程钉死。
     """
     global _session_facts, _session_facts_at
+    import asyncio
+
     try:
         facts = tuple(asyncio.run(_facts_async_bounded()))
     except Exception:

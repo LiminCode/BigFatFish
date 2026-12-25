@@ -496,3 +496,32 @@ def test_revived_pets_resume_playback_pace_when_shell_starts(tmp_path):
         shell.overlay.close()
         shell._delete_runtime_marker()
 
+
+def test_positions_are_saved_after_a_drag_without_waiting_for_the_exit(tmp_path):
+    """蓝屏 / 断电不走退出流程：拖完就要落盘，主肥鱼和小肥鱼都算。"""
+    shell, _libs = _make_persistent_shell(tmp_path)
+    try:
+        shell.spawn_pet()
+        child = shell._spawned[0]
+        shell.sprite.set_pos(QPointF(400, 300))
+        child.set_pos(QPointF(900, 200))
+        shell._on_grab_finished()
+        assert shell._position_timer.isActive()
+        shell._config.refresh_due = False
+        shell._position_timer.timeout.emit()
+
+        config_dir = shell._config.dir
+        main = json.loads((config_dir / "config.json").read_text(encoding="utf-8"))
+        assert main["rx"] == pytest.approx(shell._sprite_geometry(shell.sprite, shell._bounds)["rx"])
+        assert ovs.read_slot_geometry(config_dir, 1)["rx"] == pytest.approx(
+            shell._sprite_geometry(child, shell._bounds)["rx"])
+        assert shell._config.refresh_due is False, "只是挪了位置，不用把所有设置再应用一遍"
+        assert shell._slot_signature_cache == shell._slot_config_signatures(), "自己写的不算外部变更"
+
+        before = [(config_dir / name).stat().st_mtime_ns for name in ("config.json", "config-slot-1.json")]
+        shell._position_timer.timeout.emit()
+        assert before == [(config_dir / name).stat().st_mtime_ns
+                          for name in ("config.json", "config-slot-1.json")], "没挪过就不写盘"
+    finally:
+        shell.stop()
+        shell._delete_runtime_marker()

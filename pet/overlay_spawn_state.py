@@ -21,12 +21,11 @@ from __future__ import annotations
 import json
 import logging
 import math
-import os
 import re
 import time
 from pathlib import Path
 
-from .config import atomic_replace_with_retry
+from .config import _write_durably, write_lock
 from .slot_manager import backup_corrupt_config
 
 # 活跃宠清单：运行时状态文件。刻意不带 config- 前缀——既不进旧 slot 配置
@@ -35,7 +34,7 @@ ACTIVE_PETS_FILENAME = "overlay-active-pets.json"
 ACTIVE_PETS_VERSION = 1
 # slot 扫描上限。身份只增不复用（退出的鱼留着配置，等召回），所以这是「一共生过多少只」的上限。
 MAX_SCAN_SLOTS = 9999
-# 读配置被别的进程占着时重试几次、每次等多久（写的一侧见 config.atomic_replace_with_retry）
+# 读配置被别的进程占着时重试几次、每次等多久（写的一侧见 config._write_durably）
 _READ_ATTEMPTS = 4
 _READ_RETRY_DELAY = 0.02
 
@@ -64,14 +63,9 @@ def _read_bytes(path: Path) -> bytes | None:
 
 
 def _write_json(path: Path, data: dict) -> None:
-    """原子写 JSON：临时文件 + 替换（目标被占用时有界重试）。失败抛 ``OSError``。"""
+    """原子写 JSON，写完刷到磁盘（目标被占用时有界重试）。失败抛 ``OSError``。"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    try:
-        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        atomic_replace_with_retry(temp, path)
-    finally:
-        temp.unlink(missing_ok=True)
+    _write_durably(path, json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8", errors="replace"))
 
 
 # ------------------------------------------------------------------ 活跃宠清单
@@ -213,9 +207,14 @@ def _update_slot_config(config_dir: Path | str, slot_id: int, change) -> bool:
     """读出 → ``change(data)`` 就地改 → 原子写回，别的键原样保留。返回是否落盘成功。
 
     读不出来就不写：这时手里只有要改的那几个键，写回去等于把这只鱼的其它设置全删了。
-    内容损坏则先留一份 ``.corrupt-*`` 副本再写。
+    内容损坏则先留一份 ``.corrupt-*`` 副本再写。全程拿着 ``write_lock``：设置进程写的是同一个文件。
     """
     path = slot_config_path(config_dir, slot_id)
+    with write_lock(path):
+        return _update_locked(path, config_dir, slot_id, change)
+
+
+def _update_locked(path: Path, config_dir: Path | str, slot_id: int, change) -> bool:
     try:
         data = _read_slot_file(config_dir, slot_id)
     except SlotUnreadable:
@@ -302,29 +301,16 @@ def read_slot_config(config_dir: Path | str, slot_id: int) -> dict | None:
         return None
 
 
-def write_slot_setting(config_dir: Path | str, slot_id: int, key: str, value,
-                       *, user_customized: bool | None = None) -> bool:
+def write_slot_setting(config_dir: Path | str, slot_id: int, key: str, value) -> bool:
     """把**一个** sprite 级设置键写进该 slot 身份配置（保留其它键；原子替换）。
 
-    B7b：子肥鱼右键菜单/切角色的设置曾经只改运行态（写主配置会污染主宠），
-    按旧契约它们本该落到**这只子肥鱼自己的** ``config-slot-N.json``——旧架构
-    里"右键改大小"就是这个语义。
-
-    ``user_customized=True``（用户主动设置）时一并置位该旗标，与旧契约一致：
-    ``seed_slot_config_from_main`` 对已自定义的 slot 一个键都不碰（下次生成
-    不被主设置刷新）。位置/朝向等后台自存写盘**不置位**（见
-    ``write_slot_geometry``）——调用方按需传 None 保持原值。
+    子肥鱼的右键菜单、切角色走这里：写主配置会改到主肥鱼。
     """
     name = str(key or "").strip()
     if not name:
         return False
 
-    def _change(data: dict) -> None:
-        data[name] = value
-        if user_customized is not None:
-            data["user_customized"] = bool(user_customized)
-
-    return _update_slot_config(config_dir, slot_id, _change)
+    return _update_slot_config(config_dir, slot_id, lambda data: data.update({name: value}))
 
 
 def read_slot_collision_enabled(config_dir: Path | str, slot_id: int, *,
@@ -367,6 +353,8 @@ def write_slot_geometry(config_dir: Path | str, slot_id: int, geometry) -> bool:
     clean = _clean_geometry(geometry)
     if not clean:
         return False
+    if read_slot_geometry(config_dir, slot_id) == clean:
+        return True                                     # 没挪过：不写盘
 
     def _change(data: dict) -> None:
         data.update(clean)

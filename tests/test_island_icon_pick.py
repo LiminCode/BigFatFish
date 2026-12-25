@@ -63,6 +63,17 @@ def _icon_row(config) -> dict:
     return next(row for row in api.read(config, "island")["settings"] if row["id"] == "icon")
 
 
+def test_picking_the_same_image_again_repairs_a_half_written_copy(tmp_path):
+    """写副本写到一半断电：文件名是内容哈希，再挑同一张图不能认下那个坏文件。"""
+    config, photo = Config(tmp_path / "cfg"), str(_image(tmp_path / "my-photo.jpg"))
+    stored = Path(_pick(config, photo)["value"][len("img:"):])
+    whole = stored.read_bytes()
+    stored.write_bytes(whole[:20])
+    assert _pick(config, photo)["value"] == f"img:{stored}"
+    assert stored.read_bytes() == whole
+    assert [p.name for p in stored.parent.iterdir()] == [stored.name]
+
+
 def test_picking_an_image_stores_a_small_copy_and_the_page_can_save_it(tmp_path):
     asked: list = []
     config = Config(tmp_path / "cfg")

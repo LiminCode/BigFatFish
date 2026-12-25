@@ -152,6 +152,10 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
         # D12 指令通道（独立设置进程 → 主进程）；未装时为惰性空转
         self._command_watcher = None
         self._command_timer = QTimer(self)
+        self._position_timer = QTimer(self)     # 拖完两秒记位置（甩出去的鱼要飞一会儿才停）
+        self._position_timer.setSingleShot(True)
+        self._position_timer.setInterval(2000)
+        self._position_timer.timeout.connect(self._save_positions_after_drag)
         self._bounds = QRect()
         # 4.2b 子肥鱼登记：sprite 顺序 = spawn 顺序 = 活跃宠清单顺序
         self._spawned: list = []
@@ -725,6 +729,7 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
         每步单独隔离，一步抛错不影响后面的。
         """
         steps = [
+            ('停记位置的计时', self._position_timer.stop),
             ('停自言自语计时', self._self_talk_timer.stop),
             ('停小肥鱼的自言自语计时', self._stop_all_self_talk_hosts),
             ('摘设置命令监听', self._teardown_settings_command_watch),
@@ -925,7 +930,8 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
                 self._apply_effective_mouse_through()
 
     def _on_grab_finished(self) -> None:
-        """拖拽收尾（overlay._finish_grab 钩子）：冲刷光标恢复滞留。"""
+        """拖拽收尾（overlay._finish_grab 钩子）：冲刷光标恢复滞留，过会儿记下位置。"""
+        self._position_timer.start()
         # 拖拽期间不关视口（按下的那个握着鼠标捕获），收尾后补一次清理
         self._screens.schedule_prune()
         if self._cursor_restore_pending:
@@ -942,7 +948,7 @@ class OverlayShell(TrayMixin, SelfTalkMixin, SlotSettingsMixin, EffectsMixin, Bu
             slot_manager.write_runtime_marker(
                 self._config.dir, self._config.instance_id,
                 origin.x() + body.x(), origin.y() + body.y(),
-                body.width(), body.height(), versioned=True)
+                body.width(), body.height())
         except Exception:
             logging.debug("overlay: 写 runtime 标记失败", exc_info=True)
 

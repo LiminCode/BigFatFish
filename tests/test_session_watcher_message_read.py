@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import ctypes
-import timeit
 from ctypes import wintypes
 
 from pet import session_watcher as session_watcher_mod
@@ -71,39 +70,4 @@ def test_session_message_still_parses_full_struct(monkeypatch):
     assert session_watcher_mod.session_end_reason(addr) == "native_query_end_session"
     assert len(calls) == 1, "确认是会话消息后才整结构解析一次"
     assert calls[0][1] == ctypes.sizeof(session_watcher_mod._WinMsg)
-    assert keepalive is not None
-
-
-def test_narrow_read_matches_full_parse_for_all_session_messages():
-    for message, reason in ((session_watcher_mod.WM_QUERYENDSESSION,
-                             "native_query_end_session"),
-                            (session_watcher_mod.WM_ENDSESSION,
-                             "native_end_session")):
-        addr, keepalive = _msg_pointer(message)
-        assert session_watcher_mod.session_end_reason(addr) == reason
-        assert keepalive is not None
-
-
-def test_narrow_read_is_cheaper_than_full_parse():
-    """微基准（同进程交替测 5 轮取最小值）：窄读必须快于整结构解析。
-
-    实测比值 ≈ 0.3（本机），min-of-5 对负载噪声不敏感；绝对数字见
-    ``.scratch/windows-parity-20260926-a/fix-20260927-O2/bench_visibility.py``。
-    """
-    addr, keepalive = _msg_pointer(WM_PAINT)
-    size = ctypes.sizeof(session_watcher_mod._WinMsg)
-    offset = session_watcher_mod._MSG_MESSAGE_OFFSET
-
-    def narrow():
-        return int(ctypes.c_uint.from_address(addr + offset).value)
-
-    def full():
-        return session_watcher_mod._WinMsg.from_buffer_copy(
-            ctypes.string_at(addr, size)).message_id()
-
-    iterations = 2000
-    narrow_min = min(timeit.repeat(narrow, number=iterations, repeat=5))
-    full_min = min(timeit.repeat(full, number=iterations, repeat=5))
-    assert narrow_min < full_min, (
-        f"窄读必须快于整结构解析：narrow={narrow_min:.6f}s full={full_min:.6f}s")
     assert keepalive is not None

@@ -1037,7 +1037,7 @@ class ChatWindow(QDialog):
         self.follow_button.setIcon(vector_widget_icon(self.follow_button, "pin", 14))
         if persist:
             self.config.set("chat_follow_pet", self.follow_pet)
-            self.config.save()
+            self.config.save(refresh=False)
         self.set_pet_window(self.pet_window)
         if self.follow_pet and self.isVisible():
             self.position_near_pet()
@@ -1053,7 +1053,7 @@ class ChatWindow(QDialog):
     def toggle_always_on_top(self) -> None:
         on = self.pin_button.isChecked()
         self.config.set("chat_always_on_top", on)
-        self.config.save()
+        self.config.save(refresh=False)
         self.set_chat_always_on_top(on)
 
     def set_chat_always_on_top(self, on: bool) -> None:

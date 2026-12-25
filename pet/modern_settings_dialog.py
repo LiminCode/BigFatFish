@@ -42,15 +42,12 @@ from .click_sound import warm_click_sound_effects
 from .config import (
     DEFAULT_CONTEXT_MENU_APPEARANCE,
     DEFAULT_MENU_EASTER_EGG,
-    DEFAULT_SELF_TALK_TEXTS,
 )
 from .context_menus.icons import (
     vector_widget_icon,
 )
 from .context_menus.registry import MENU_ACTIONS
-from .fun_image_popup import oijingjing_image_path, store_fun_asset
 from .menu_layout import (
-    load_default_menu_layout,
     resolve_menu_layout,
 )
 from .settings_moved import moved_row
@@ -83,7 +80,7 @@ from . import settings_music
 from . import settings_pet_controls
 from . import settings_save
 from . import settings_config_backup
-from . import settings_help, settings_vscode
+from . import settings_form, settings_help, settings_vscode
 from .i18n import t
 from .settings_dialogue_text import DIALOGUE_LABELS, dialogue_label, dialogue_param
 
@@ -271,12 +268,6 @@ class ModernSettingsDialog(QDialog):
                     ),
                     SettingRow("spawn_smaller_than_main", t("settings.dlg.one_size_smaller_than_main"), t("settings.dlg.when_inheriting_size_new_little"), self.spawn_smaller_check),
                     SettingRow("spawn_scale", t("settings.dlg.little_fish_size"), t("settings.dlg.desktop_size_new_little_fish"), self.spawn_scale_combo, stacked=True),
-                    SettingRow(
-                        "spawn_inherit_dynamic_island",
-                        t("settings.dlg.little_fish_inherit_dynamic_island"),
-                        t("settings.dlg.off_by_default_new_little"),
-                        self.spawn_inherit_dynamic_island_check,
-                    ),
                     SettingRow(
                         "clear_spawned_pets", t("settings.dlg.close_all_little_fish"), t("settings.dlg.close_every_spawned_little_fish"), self.clear_spawned_pets_btn
                     ),
@@ -533,6 +524,8 @@ class ModernSettingsDialog(QDialog):
         settings_pet_controls._apply_dialogue_scope_rows(self)
         # 行全部就位后标注窗口级键的生效范围（overlay 一窗多宠：只有子宠页需要）
         settings_pet_controls._apply_window_scope_rows(self)
+        #: 表单最近一次和配置一致时的样子：保存时只写和它不同的项
+        self._form_saved = settings_form.collect(self)
 
     def _sync_menu_action_states(self, *_args) -> None:
         enabled = set(self.menu_available_actions)
@@ -909,7 +902,7 @@ class ModernSettingsDialog(QDialog):
                 (t("settings.dlg.music"), claim("music_sing", "music_lyric", "music_lyric_lead", "music_browser_media")),
                 (t("settings.dlg.drag_fling"), claim("drag_physics", "throw_strength", "slingshot_enabled", "lock_position", "shift_drag")),
                 (t("settings.dlg.peek_from_edge"), claim("edge_probe")),
-                (t("settings.dlg.spawn_little_fish"), claim("spawn_inherit_size", "spawn_smaller_than_main", "spawn_scale", "spawn_inherit_dynamic_island", "clear_spawned_pets")),
+                (t("settings.dlg.spawn_little_fish"), claim("spawn_inherit_size", "spawn_smaller_than_main", "spawn_scale", "clear_spawned_pets")),
                 (t("settings.dlg.multi_fish_collisions"), collision_primary),
                 (t("settings.dlg.collision_parameters_advanced"), collision_advanced, True),
             ]
@@ -1186,12 +1179,10 @@ class ModernSettingsDialog(QDialog):
         self.accept()
 
     def _write_config(self) -> bool:
-        """把当前控件值写入 config 并落盘（按钮与直接关闭共用）。
+        """把这扇窗里改过的值写入 config 并落盘（按钮与直接关闭共用）。
 
-        保存前从磁盘重读：吸收外部对本对话框未暴露字段的改动。
-        standalone 下这条尤其关键——主进程在设置开着期间会自己写 config
-        （托盘菜单开关等），不 reload 就把别人的改动回滚了。
-        已知限制：已暴露字段仍是 last-writer-wins（对话框获胜）。
+        保存前从磁盘重读，再只写表单里动过的项（``settings_form``）：设置开着期间右键菜单、
+        配置全景改的设置，不会被这里还停在旧值上的控件盖回去。
         返回是否成功落盘；失败时提示用户。
         """
         menu_layout_value = self.menu_layout_editor.value()
@@ -1208,151 +1199,13 @@ class ModernSettingsDialog(QDialog):
             )
             return False
         self.config.reload()
-        minimum = min(self.min_spin.value(), self.max_spin.value())
-        maximum = max(self.min_spin.value(), self.max_spin.value())
-        texts = [line.strip()[:120] for line in self.texts_edit.toPlainText().splitlines() if line.strip()]
-        self.config.set("scale", float(self.scale_combo.currentData()))
-        self.config.set("spawn_inherit_size", self.spawn_inherit_size_check.isChecked())
-        self.config.set("spawn_smaller_than_main", self.spawn_smaller_check.isChecked())
-        self.config.set("spawn_scale", float(self.spawn_scale_combo.currentData()))
-        self.config.set("spawn_inherit_dynamic_island", self.spawn_inherit_dynamic_island_check.isChecked())
-        self.config.set("no_move", self.no_move_check.isChecked())
-        self.config.set("mouse_through", self.mouse_through_check.isChecked())
-        self.config.set("drag_physics", self.drag_physics_check.isChecked())
-        self.config.set("throw_strength", str(self.throw_strength_select.currentData() or "standard"))
-        self.config.set("slingshot_enabled", self.slingshot_check.isChecked())
-        self.config.set("collision_enabled", self.collision_enabled_check.isChecked())
-        self.config.set("collision_restitution", self.collision_restitution_spin.value())
-        self.config.set("collision_friction", self.collision_friction_spin.value())
-        self.config.set("collision_mass_scale", self.collision_mass_scale_spin.value())
-        self.config.set("collision_impulse_cap", self.collision_impulse_cap_spin.value())
-        self.config.set("collision_sound_enabled", self.collision_sound_check.isChecked())
-        self.config.set("collision_sound_volume", float(self.collision_sound_volume_spin.value()) / 100.0)
-        self.config.set("lock_position", self.lock_position_check.isChecked())
-        self.config.set("shift_drag", self.shift_drag_check.isChecked())
-        self.config.set("pet_opacity", int(self.pet_opacity_spin.value()))
-        click_sound_enabled = self.click_sound_check.isChecked()
-        click_sound_pack = self.click_sound_picker.value()
-        click_sound_volume = float(self.click_sound_volume_spin.value()) / 100.0
-        click_sound_pack_changed = self.config.get("click_sound_pack") != click_sound_pack
-        click_sound_enabled_changed = self.config.get("click_sound_enabled") != click_sound_enabled
-        self.config.set("click_sound_enabled", click_sound_enabled)
-        self.config.set("click_sound_pack", click_sound_pack)
-        self.config.set("click_sound_volume", click_sound_volume)
-        # 只在真正需要时预热：点击音效处于启用状态，且本次写回改变了启用开关或音效包。
-        # 音量变化/未改动不需要重建 QSoundEffect；开关从关到开已由勾选回调即时预热，
-        # 因此普通“打开设置再关闭”不应在每次落盘都创建 QtMultimedia 音频对象。
-        if click_sound_enabled and (click_sound_enabled_changed or click_sound_pack_changed):
-            warm_click_sound_effects(
-                click_sound_pack,
-                data_dir=self.config.dir,
-            )
-        settings_config_backup.save_config_backup(self)
-        # dynamic_island 和当前角色的显示名这扇窗不再写（2026-12-22 搬到配置全景的 island 组；ADR 0014：一项设置一个编辑入口）
-        self.config.set("click_show_self_talk", self.click_self_talk_check.isChecked())
-        self.config.set("self_talk_speak_enabled", self.click_self_talk_speak_check.isChecked())
-        self.config.set("self_talk_voice_precache_enabled",
-                        self.self_talk_voice_precache_check.isChecked())
-        self.config.set("music_sing_enabled", self.music_sing_check.isChecked())
-        if getattr(self, "music_lyric_check", None) is not None:
-            self.config.set("music_lyric_enabled", self.music_lyric_check.isChecked())
-        if getattr(self, "music_lyric_lead_spin", None) is not None:
-            self.config.set(
-                "music_lyric_lead_seconds", float(self.music_lyric_lead_spin.value())
-            )
-        if getattr(self, "music_browser_media_check", None) is not None:
-            self.config.set(
-                "music_browser_media_enabled", self.music_browser_media_check.isChecked()
-            )
-        self.config.set("golden_spin_on_click", self.golden_spin_click_check.isChecked())
-        self.config.set("golden_spin_direct", self.golden_spin_direct_check.isChecked())
-        self.config.set("edge_probe_enabled", self.edge_probe_check.isChecked())
-        # 「单进程多开」键不落盘控件值：开关已隐藏（拓扑收口 Phase A），
-        # 配置字典里加载的原值随 config.save() 原样回写（兼容保留）。
-        # 语言、置顶、全屏时隐藏、光标隐藏时穿透、直播捕获兼容、Dock 图标、托盘图标不在这里存了：搬到了配置全景
-        #（general 组），这扇窗保存时不碰那几个键。
-        self.config.set("playback_speed", float(self.speed_select.currentData()))
-        self.config.set("animation_gap_seconds", self.gap_spin.value())
-        self.config.set("idle_low_fps_enabled", self.idle_low_fps_check.isChecked())
-        self.config.set("self_talk_enabled", self.self_talk_check.isChecked())
-        self.config.set("self_talk_bubble_style", self.bubble_style_select.currentData())
-        self.config.set("self_talk_min_interval", minimum)
-        self.config.set("self_talk_max_interval", maximum)
-        self.config.set("self_talk_duration_seconds", self.self_talk_duration_spin.value())
-        self.config.set("self_talk_texts", texts or list(DEFAULT_SELF_TALK_TEXTS))
-        self.config.set("self_talk_image_dir", self.self_talk_image_dir_picker.text())
-        self.config.set("self_talk_image_scale", self.self_talk_image_scale_spin.value())
-        self.config.set("self_talk_image_max_edge", self.self_talk_image_max_edge_spin.value())
-        self.config.set("self_talk_image_chance", self.self_talk_image_chance_spin.value())
-        self.config.set("bubble_text_scale", self.bubble_text_scale_spin.value())
-        # Agent 联动：自定义 thinking 文案与音效（合并写回，不覆盖 agent_link 其他开关）
-        self.config.set("dialogue_mode", str(self.dialogue_mode_select.currentData() or "legacy"))
-        # 统一预设：编辑区当前层 flush 后，global 层 + agents delta 分层写回
-        self._dialogue_flush_scope()
-        new_global = self._dialogue_scope_values("")
-        agents_delta: dict[str, dict[str, list[str]]] = {}
-        for scope in self._dialogue_scope_buffer:
-            if scope == "":
-                continue
-            values = self._dialogue_scope_values(str(scope))
-            if values:
-                agents_delta[str(scope)] = values
-        # 兼容旧扁平存储：双层仅当存在 agents delta 或原配置已是双层时启用
-        current_phrases = self.config.get("dialogue_phrases", {})
-        was_preset = isinstance(current_phrases, dict) and ("global" in current_phrases or "agents" in current_phrases)
-        if agents_delta or was_preset:
-            self.config.set("dialogue_phrases", {"global": new_global, "agents": agents_delta})
-        else:
-            self.config.set("dialogue_phrases", new_global)
-        # 记住上次编辑层：下次打开设置直接回到该 Agent 专属层（未知值回落全局）
-        self.config.set("dialogue_last_scope", str(getattr(self, "_dialogue_scope", "") or ""))
-        # agent_link 这个键这扇窗不再写（2026-11-21 起最后一组——提示音效——也搬到了配置全景；ADR 0014：一项设置一个编辑入口）
-        self.config.set("todo_reminder_enabled", self.todo_reminder_check.isChecked())
-        self.config.set("todo_reminder_lead_minutes", int(self.todo_reminder_lead_spin.value()))
-        # voice_chime_* 这扇窗不再写（2026-12-20 搬到配置全景；ADR 0014：一项设置一个编辑入口）
-        self.config.set(
-            "context_menu_appearance",
-            {
-                "theme": self.menu_theme_select.currentData(),
-                "density": self.menu_density_select.currentData(),
-                "corner_radius": self.menu_radius_select.currentData(),
-                "ui_font": self.menu_font_select.currentData(),
-                "ui_font_size": self.menu_font_size_select.currentData(),
-                "translucent": self.menu_translucent_check.isChecked(),
-                "opacity": self.menu_opacity_spin.value(),
-                "light_background": self.light_background_picker.text(),
-                "light_foreground": self.light_foreground_picker.text(),
-                "light_hover": self.light_hover_picker.text(),
-                "dark_background": self.dark_background_picker.text(),
-                "dark_foreground": self.dark_foreground_picker.text(),
-                "dark_hover": self.dark_hover_picker.text(),
-            },
-        )
-        self.config.set("context_menu_template", self.menu_template_select.currentData())
-        default_menu_nodes = load_default_menu_layout().get("nodes", [])
-        self.config.set(
-            "context_menu_layout",
-            None if menu_layout_value.get("nodes") == default_menu_nodes else menu_layout_value,
-        )
-        self.config.set(
-            "menu_easter_egg",
-            {
-                "enabled": self.egg_enabled_check.isChecked(),
-                "title": self.egg_title_edit.text(),
-                "hint": self.egg_hint_edit.text(),
-                # 内置 assets 内的路径归一化回相对值，保持 portable（目录移动/自更新后仍可用）
-                "avatar": store_fun_asset(self.egg_avatar_picker.text(), oijingjing_image_path()),
-                "image_dir": store_fun_asset(self.egg_image_dir_picker.text(), oijingjing_image_path().parent),
-            },
-        )
-        settings_vscode.save_workspace_settings(self)
-        # 工作简报、Slack 关注、工作笔记、个人助理、会话记忆蒸馏不在这里存了：设置搬到了配置全景（那几节只剩跳转），
-        # 这扇窗保存时不碰那几个键
-        self.config.set("autostart_wanted", self.autostart_check.isChecked())
-        # 批 C：落种占位语义——仅当用户在该子肥鱼自己的设置界面保存过才置真；
-        # 位置自动保存等一切后台写盘不得置位。主配置（slot 0/主肥鱼）保存不置位。
-        if self.config.instance_id:
-            self.config.set("user_customized", True)
+        form = settings_form.collect(self)
+        click_sound = (self.config.get("click_sound_enabled"), self.config.get("click_sound_pack"))
+        settings_form.write_changes(self, form)
+        # 开关或音效包变了才预热（开关从关到开已由勾选回调即时预热）：打开设置再关闭不该创建音频对象
+        now = (self.config.get("click_sound_enabled"), self.config.get("click_sound_pack"))
+        if now[0] and now != click_sound:
+            warm_click_sound_effects(now[1], data_dir=self.config.dir)
         ok = self.config.save()
         if not ok:
             QMessageBox.warning(
@@ -1360,6 +1213,8 @@ class ModernSettingsDialog(QDialog):
                 t("settings.dlg.save_failed"),
                 t("settings.dlg.settings_couldn_t_written_disk") + str(self.config.path),
             )
+        else:
+            self._form_saved = form
         return ok
 
     def reject(self) -> None:  # noqa: N802 - Qt API

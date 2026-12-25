@@ -169,21 +169,11 @@ def last_input_age() -> float | None:
     if sys.platform != "win32":
         return None
     try:
-        import ctypes
-
         from .slack_watch import input_desktop_name
+        from .vision import get_system_idle_seconds
 
         if input_desktop_name().lower() != "default":
             return None                                    # 锁屏 / 安全桌面
-
-        class LASTINPUTINFO(ctypes.Structure):
-            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint32)]
-
-        info = LASTINPUTINFO()
-        info.cbSize = ctypes.sizeof(LASTINPUTINFO)
-        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
-            return None
-        ticks = ctypes.windll.kernel32.GetTickCount() & 0xFFFFFFFF
-        return ((ticks - info.dwTime) & 0xFFFFFFFF) / 1000.0  # 两个 32 位毫秒数：开机 49.7 天会回绕
+        return get_system_idle_seconds()
     except Exception:  # noqa: BLE001 - 探测本身出错就这一刻不记
         return None

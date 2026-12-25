@@ -117,8 +117,7 @@ class WindowsPerPixelInputController:
 
     NORMAL_POLL_INTERVAL_MS = 10
     #: 光标在窗口包围盒外：逐像素判定必然「无命中 → 穿透」，低频空转即可
-    #: （overlay 铺满整屏时，命中判定还要每 tick 走一遍全部 sprite 的 alpha
-    #: 查询；小窗 legacy 更是绝大多数时间都在盒外）。
+    #: （命中判定每 tick 要走一遍全部 sprite 的 alpha 查询）。
     IDLE_POLL_INTERVAL_MS = 50
     DRAG_POLL_INTERVAL_MS = 100
     #: 穿透态缓存不设过期时间，但每 N 次 refresh 无条件重读一次窗口样式
@@ -370,10 +369,9 @@ def _fg_fullscreen_probe() -> tuple[bool, str]:
     if not info:
         return False, "无可判定前台窗口(不可见/最小化/cloaked)"
     hwnd = info['hwnd']
-    # 排除本进程与其他变体/多开的肥鱼进程（置顶小窗，几何不会误判，
-    # 但 SHQueryUserNotificationState 兜底需要进程名兜底排除）
+    # 排除本进程
     proc = info.get('process', '')
-    if info.get('pid') == os.getpid() or proc.lower().startswith('dsh-pet-'):
+    if info.get('pid') == os.getpid():
         return False, f"前台是肥鱼自身 {proc}"
     # 已知覆盖层工具进程永不视为全屏（实测：PixPin 截屏覆盖层全屏无边框置顶，
     # 用户打字时其热键监听闪现覆盖层 → 误命中全屏 → 肥鱼频闪）。

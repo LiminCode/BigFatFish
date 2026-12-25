@@ -146,7 +146,7 @@ class SlotSettingsMixin:
         if slot is None or not config_dir:
             return False
         ok = overlay_spawn_state.write_slot_setting(
-            config_dir, int(slot), name, value, user_customized=True)
+            config_dir, int(slot), name, value)
         if ok:
             # 立刻以文件为准：丢快照 + 同步签名（本次写入不该被随后的目录事件
             # 当成"外部变更"再刷一遍）。
