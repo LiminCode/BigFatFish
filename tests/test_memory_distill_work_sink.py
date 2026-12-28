@@ -358,3 +358,30 @@ def test_page_tells_the_sides_apart_and_has_a_work_side_button(tmp_path):
     finally:
         window.close()
         window.deleteLater()
+
+
+def test_page_says_which_handwritten_line_to_fix_and_how_many_old_ones_were_put_away(tmp_path):
+    import dataclasses
+
+    runner = _Wsl({CLAUDE_MD: ORIGINAL})
+    service, _home, _vault = _service(tmp_path, runner)
+    old = dataclasses.replace(_proposal("add", "global", "九月的旧提案"), run_at="2026-09-01T21:30:00")
+    by_hand = dataclasses.replace(_proposal("change", "global", "解释只用中文"), run_at="2026-11-09T21:30:00", handwritten="Prose is bilingual")
+    service.proposals().add([old, by_hand])
+    controller = ui.MemoryDistillController(_Host(), service)
+    controller.open_window()
+    window = controller.window
+    try:
+        window.distill_work_btn.click()
+        assert "1 条放了四周没审的旧提案已收起" in window.status_label.text() and "已收起" in window.run_label.text()
+        labels = [window.proposal_list.item(i).text() for i in range(window.proposal_list.count())]
+        assert labels == ["公司 · 修改 · 全局 · 解释只用中文", "公司 · 新增 · 全局 · 文档按模板写"]
+        window.proposal_list.setCurrentRow(1)
+        assert "手写" not in window.evidence_label.text()
+        window.proposal_list.setCurrentRow(0)
+        assert "「Prose is bilingual」" in window.evidence_label.text() and "原话" in window.evidence_label.text()
+        window.accept_btn.click()
+        assert runner.files[CLAUDE_MD].startswith(ORIGINAL) and "- **解释只用中文**" in runner.files[CLAUDE_MD], "手写的一个字不动"
+    finally:
+        window.close()
+        window.deleteLater()
