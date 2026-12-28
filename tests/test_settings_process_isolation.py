@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from PySide6.QtCore import QLockFile, QRect, QTimer
+from PySide6.QtCore import QEvent, QEventLoop, QLockFile, QRect, QTimer
 from PySide6.QtWidgets import QApplication, QDialog
 
 from pet import config as config_mod
@@ -90,20 +90,32 @@ class _AutoCloseDialog(QDialog):
             QTimer.singleShot(0, app.quit)
 
 
-def test_exec_settings_builds_standalone_dialog(tmp_path, monkeypatch):
-    """--settings 主体：parent=None + standalone=True，退出时释放 settings.lock。"""
+def _run_settings_here(config: Config) -> int:
+    """在测试进程里跑一遍设置进程的主体，跑完把共用的 QApplication 恢复原样。
+
+    ``app.quit()`` 关掉最后一个窗口时，Qt 会再排一个 Quit 事件，而这时 ``exec()`` 已经要返回了。真的设置进程
+    跟着就结束，没有影响；测试进程还活着，之后谁 ``processEvents()`` 一下就会执行它，把主线程标成「已退出」，
+    从此每个 ``QEventLoop.exec()`` 都立刻返回 -1（2026-12-28：CI 单进程跑全量时 test_waiting_callout 因此失败）。
+    """
     import pet.__main__ as entry
-    import pet.modern_settings_dialog as settings_mod
 
     app = _qapp()
+    previous = app.quitOnLastWindowClosed()
+    try:
+        return entry._run_settings(config)
+    finally:
+        app.setQuitOnLastWindowClosed(previous)
+        app.removePostedEvents(app, QEvent.Type.Quit.value)
+
+
+def test_exec_settings_builds_standalone_dialog(tmp_path, monkeypatch):
+    """--settings 主体：parent=None + standalone=True，退出时释放 settings.lock。"""
+    import pet.modern_settings_dialog as settings_mod
+
     monkeypatch.setattr(settings_mod, "ModernSettingsDialog", _AutoCloseDialog)
     _AutoCloseDialog.captured = {}
     config = Config(base=tmp_path)
-    previous = app.quitOnLastWindowClosed()
-    try:
-        assert entry._run_settings(config) == 0
-    finally:
-        app.setQuitOnLastWindowClosed(previous)
+    assert _run_settings_here(config) == 0
     assert _AutoCloseDialog.captured["standalone"] is True
     assert _AutoCloseDialog.captured["parent"] is None
     assert _AutoCloseDialog.captured["include_ai"] is True
@@ -134,16 +146,23 @@ def test_run_settings_disables_ai_page_without_chat_module(tmp_path, monkeypatch
     import pet.__main__ as entry
     import pet.modern_settings_dialog as settings_mod
 
-    app = _qapp()
     monkeypatch.setattr(settings_mod, "ModernSettingsDialog", _AutoCloseDialog)
     monkeypatch.setattr(entry, "_chat_available", lambda: False)
     _AutoCloseDialog.captured = {}
-    previous = app.quitOnLastWindowClosed()
-    try:
-        assert entry._run_settings(Config(base=tmp_path)) == 0
-    finally:
-        app.setQuitOnLastWindowClosed(previous)
+    assert _run_settings_here(Config(base=tmp_path)) == 0
     assert _AutoCloseDialog.captured["include_ai"] is False
+
+
+def test_running_the_settings_body_here_leaves_event_loops_working(tmp_path, monkeypatch):
+    """跑完之后，同一个进程里后面的测试还能等事件（见 ``_run_settings_here``）。"""
+    import pet.modern_settings_dialog as settings_mod
+
+    monkeypatch.setattr(settings_mod, "ModernSettingsDialog", _AutoCloseDialog)
+    assert _run_settings_here(Config(base=tmp_path)) == 0
+    _qapp().processEvents()
+    loop = QEventLoop()
+    QTimer.singleShot(0, lambda: loop.exit(7))
+    assert loop.exec() == 7, "立刻返回 -1 = 主线程被标成「已退出」了"
 
 
 # ------------------------------------------------- 2. standalone 保存前 reload

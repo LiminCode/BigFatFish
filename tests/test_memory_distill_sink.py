@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 from pathlib import Path
 
 import pytest
@@ -155,6 +156,7 @@ def test_an_unreadable_store_is_never_overwritten(tmp_path, monkeypatch):
 
     for broken in (good[:-20], b"", b'{"other": 1}'):   # 断电写了半截 / 空的 / 形状不对
         entries.path.write_bytes(broken)
+        os.utime(entries.path, ns=(10**18, 10**18))     # Windows 的改动时间一格十几毫秒：先后坏成两种样子，时间可以一模一样
         for _ in range(2):
             done = sink.apply_proposal(_proposal("第二条"), NOW, **kwargs)
             assert "entries.json" in done.error and entries.path.read_bytes() == broken

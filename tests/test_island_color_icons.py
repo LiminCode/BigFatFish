@@ -95,7 +95,8 @@ def test_unread_is_a_white_dot_in_the_corner(metro, glyph_font):
         assert dot(key) != "#ffffff", key
 
 
-def test_the_link_tile_takes_the_colour_of_the_connection(metro):
+def test_the_link_tile_takes_the_colour_of_the_connection(metro, glyph_font):
+    del glyph_font
     link = metro.metro_blocks()["link"]
     seen = {}
     for state in ("ok", "bad", "unknown"):
@@ -110,7 +111,12 @@ def test_the_link_tile_takes_the_colour_of_the_connection(metro):
     def differs(a, b):
         return sum(x != y for x, y in zip(seen[a], seen[b]))
 
-    assert differs("ok", "unknown") < 5, "底色不同，抗锯齿的边上差一两个像素"
+    if island_glyphs.glyph_path("link") is not None:
+        assert differs("ok", "unknown") < 5, "同一个记号，底色不同，抗锯齿的边上差一两个像素"
+    else:
+        # 手绘的链环（``_paint_link_icon``）连通时中间多一横：没有图标字体的机器（Linux / macOS）画的都是它
+        assert differs("ok", "unknown") > 10, "没有字体时，连通和还没查过的形状也不同"
+        assert differs("bad", "unknown") > 10
     assert differs("ok", "bad") > 15
 
 

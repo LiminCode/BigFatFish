@@ -172,7 +172,7 @@ def test_os_request_happens_on_probe_thread_not_the_caller(monkeypatch):
     assert _wait_until(lambda: records), "探针应在一个宽预算内完成首次采样"
 
     assert caller not in records, f"调用线程自己查了 SMTC：{records}"
-    assert records == ["smtc-session-probe"], records
+    assert set(records) == {"smtc-session-probe"}, records       # 几次不限：每 FAST_TTL 就再采一次，机器忙时这里已经采过两次
 
 
 def test_fresh_cache_read_never_touches_the_os(monkeypatch):

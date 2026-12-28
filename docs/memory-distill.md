@@ -142,7 +142,7 @@ flowchart TD
 - **条目库是唯一真相**：`entries.json`（个人侧）/ `entries-work.json`（公司侧）。受管块和知识库那篇都从它整体渲染，
   所以 `change` / `retire` 是真的改掉旧内容。两份必须分开：公司侧条目混进 `entries.json` 就会被渲染进个人侧文件。
 - **读不了的库不当成空的**（`json_store`）：`entries*.json` / `proposals.json` 在、却读不出来或不是认得的样子时，什么都不写（写了就是
-  拿空的盖掉它），另存一份 `<文件名>.corrupt-<时间>`，接受 / 总结当场停下，页面上说是哪个文件。
+  拿空的盖掉它），另存一份 `<文件名>.corrupt-<时间>-<内容校验>`，接受 / 总结当场停下，页面上说是哪个文件。
 - **`~/.claude/CLAUDE.md` 受管块**：起止标记 `<!-- big-fat-fish:memory-distill:start/end -->`，`splice_block` 原位替换，
   找不到就追加到末尾；**块外逐字节不动**（换行也照文件原来的）；标记不成对、顺序不对或不止一对时**不猜**：拒写、报出来，由用户自己删掉
   多余的那行再接受。条目正文里的 `<!--` 会被拆开，写不出第二对标记。不是 UTF-8 的文件不碰。改前整文件备份到 `memory-distill/backups/CLAUDE.md.<时间>.bak`
