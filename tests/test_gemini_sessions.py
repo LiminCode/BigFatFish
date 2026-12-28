@@ -208,7 +208,7 @@ def test_gemini_names_never_reach_the_voice_service():
     from pet.app import AppShell
 
     class Shell:
-        waiting_callout_settings = speak_waiting_callout = _waiting_callout_muted = prepare_waiting_sentence = None
+        waiting_callout_enabled = speak_waiting_callout = _waiting_callout_held = prepare_waiting_sentence = None
         push_next_waiting = waiting_next_enabled = None
 
         def _claude_session_registry(self):

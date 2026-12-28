@@ -621,7 +621,7 @@ class AppShell:
         return (
             bool(self.config.get("voice_chime_enabled", False))
             or self._self_talk_speak_wanted()
-            or self.waiting_callout_settings()[0]
+            or self.waiting_callout_enabled()
             or self.waiting_next_enabled()
         )
 
@@ -701,16 +701,10 @@ class AppShell:
         return True
 
     # ------------------------------------------------------------ 会话「等你」的口头提醒（pet/waiting_callout.py）
-    def waiting_callout_settings(self) -> tuple[bool, float]:
-        """``(开没开, 等多少秒)``：``agent_link.waiting_callout_enabled / _seconds``，每次检查现读，存了就生效。"""
+    def waiting_callout_enabled(self) -> bool:
+        """「等你时念一句」开没开（``agent_link.waiting_callout_enabled``），每次检查现读，存了就生效。"""
         link = self.config.get("agent_link", {})
-        if not isinstance(link, dict):
-            return False, 30.0
-        try:
-            seconds = float(link.get("waiting_callout_seconds", 30.0))
-        except (TypeError, ValueError):
-            seconds = 30.0
-        return bool(link.get("waiting_callout_enabled", False)), seconds
+        return bool(link.get("waiting_callout_enabled", False)) if isinstance(link, dict) else False
 
     def speak_waiting_callout(self, text: str = "") -> bool:
         """把「哪个对话在等你」这一句送进报时服务的音频通道（只出声，不出气泡）。
@@ -797,6 +791,12 @@ class AppShell:
             logging.exception("会话等你：读勿扰 / 全屏状态失败，按不闭嘴处理")
             return False
 
+    def _waiting_callout_held(self) -> bool:
+        """「念一句」这会儿要不要压着：该闭嘴，或者锁着屏（屋里没人，留到解锁再说；非 Windows 探不到，等于一直压着）。"""
+        from .activity_log import last_input_age
+
+        return self._waiting_callout_muted() or last_input_age() is None
+
     def _wire_antigravity(self) -> None:
         """Antigravity 的对话也有小鱼（pet/antigravity_sessions.py）。旁路：接不上只记日志，绝不阻断启动。"""
         registry, history = self._claude_session_registry(), self._session_history()
@@ -856,18 +856,18 @@ class AppShell:
         changed = getattr(registry, "sessions_changed", None)
         if changed is None or not callable(getattr(registry, "sessions", None)):
             return
-        from .waiting_callout import WaitingCallout, is_away
+        from .waiting_callout import WaitingCallout
 
         self.waiting_callout = WaitingCallout(
             # Gemini 的对话不念：念之前要把对话名发给语音合成服务，那里的名字多半是私事
             sessions=lambda: [item for item in registry.sessions() if item.get("agent") != "gemini"],
-            settings=self.waiting_callout_settings, speak=self.speak_waiting_callout,
-            away=is_away, muted=self._waiting_callout_muted, prepare=self.prepare_waiting_sentence,
+            enabled=self.waiting_callout_enabled, speak=self.speak_waiting_callout,
+            muted=self._waiting_callout_held, prepare=self.prepare_waiting_sentence,
             nudge=self.push_next_waiting, nudge_enabled=self.waiting_next_enabled)
         changed.connect(self.waiting_callout.sync)
 
     def _sync_waiting_callout(self) -> None:
-        """设置落盘后：开关 / 秒数可能变了，重新决定定时器转不转。"""
+        """设置落盘后：开关可能变了，重新决定定时器转不转。"""
         callout = getattr(self, "waiting_callout", None)
         if callout is not None:
             callout.sync()

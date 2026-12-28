@@ -266,8 +266,8 @@ def test_restored_conversations_are_not_called_out_but_are_next_up_candidates(sh
     from pet.waiting_callout import WaitingCallout
 
     now, spoken, nudged = [9000.0], [], []
-    callout = WaitingCallout(sessions=controller.sessions, settings=lambda: (True, 30.0),
-                             speak=lambda text: spoken.append(text) or True, away=lambda limit: True, clock=lambda: now[0],
+    callout = WaitingCallout(sessions=controller.sessions, enabled=lambda: True,
+                             speak=lambda text: spoken.append(text) or True, clock=lambda: now[0],
                              nudge=lambda row, waited, sentence: nudged.append((row["sessionId"], waited, sentence)) or True,
                              nudge_enabled=lambda: True)
     controller.sessions_changed.connect(callout.sync)
@@ -285,13 +285,13 @@ def test_restored_conversations_are_not_called_out_but_are_next_up_candidates(sh
     assert [item[0] for item in nudged] == ["B", "A"], "每次等待只提一次，接着轮到下一个"
 
 
-def test_a_finished_turn_is_called_out_when_nobody_comes_back(shell, controller):
-    """「等你回复 / 等你批准」之后人没回来 → 念一句；去看过就不念（标签还是等你回复）。接的是登记表的 sessions_changed。"""
+def test_a_finished_turn_is_called_out_unless_it_was_looked_at_first(shell, controller):
+    """「等你回复 / 等你批准」之后几秒 → 念一句；先去看过就不念（标签还是等你回复）。接的是登记表的 sessions_changed。"""
     from pet.waiting_callout import WaitingCallout
 
     now, spoken = [100.0], []
-    callout = WaitingCallout(sessions=controller.sessions, settings=lambda: (True, 30.0),
-                             speak=lambda text: spoken.append(text) or True, away=lambda limit: True,
+    callout = WaitingCallout(sessions=controller.sessions, enabled=lambda: True,
+                             speak=lambda text: spoken.append(text) or True,
                              clock=lambda: now[0])
     controller.sessions_changed.connect(callout.sync)
 

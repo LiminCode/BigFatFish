@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""会话「等你」的两种拉回：人走开了就念一句；人刚给别的对话发了指令，就把等得最久的那个推到面前。
+"""会话「等你」的两种拉回：一个对话停下来就念一句；人刚给别的对话发了指令，就把等得最久的那个推到面前。
 
-为什么要有：小鱼换标签、提示音响一声，都要人正看着屏幕才有用；人走开了（拿着手机、在看别的窗口），就没有
-东西把他叫回来，答完的对话只能干等。另一头，人刚发出一条指令、正要等的那几秒，是最容易滑走的时刻——
+为什么要有：小鱼换标签、提示音响一声，都说不清是哪个对话；人在别的窗口、在跟另一个对话说话，或者拿着手机，
+答完的对话只能干等。另一头，人刚发出一条指令、正要等的那几秒，是最容易滑走的时刻——
 这时候如果已经有别的对话在等，直接告诉他下一个是谁。
 
 机制（全在 GUI 线程；不读对话内容、不起线程、不碰磁盘）：
@@ -11,19 +11,21 @@
   算起；阶段一变（回复了、会话没了）这次等待就作废，下一次答完重新算。清单里带 ``quiet`` 的等待（按对话记录恢复出来的、
   用户去看过的）**不念**，但照样是「下一个」的候选；恢复出来的从清单给的时刻算起，所以它排在等得最久的位置上。
 - **念一句**：一次等待开始 ``GRACE`` 秒后到点（留这几秒：同时答完的合成一句「3 个对话在等你」，那句话也来得及备好）。
-  到点先问要不要闭嘴（肥鱼隐藏 / 系统勿扰，此时留着不丢），再问人在不在（``is_away``：前台不是能看到对话的窗口，
-  或者键鼠闲满设置的秒数），人不在才念；人在就每 ``RECHECK`` 秒再看一眼。每次等待只念一次。
-- **定时器是单发的**，定在下一件事到点的那一刻（下一个等待到点 / 隔一会儿再看人在不在 / 通道忙时再问预先合成）；
+  到点只问要不要闭嘴（``muted``：肥鱼隐藏 / 系统勿扰 / 全屏 / 锁屏），要就留着不丢，每 ``RECHECK`` 秒再看一眼。
+  **不看人在哪个窗口**：2026-12-27 之前前台是编辑器 / 终端 / Claude 时要等键鼠闲满 30 秒才念，而同时开几个对话的人
+  几乎总在这些窗口里：一周里 218 次答完，103 次在 5 秒内念出来（没念的有一部分是人先回了），用户以为语音坏了。每次等待只念一次。
+- **定时器是单发的**，定在下一件事到点的那一刻（下一个等待到点 / 隔一会儿再看还要不要闭嘴 / 通道忙时再问预先合成）；
   没有要念、要备的就不转。2026-12-20 之前是「等满设置的秒数 + 5 秒一跳」，实测每次答完 35 秒才念。
 - **下一个**：``sync()`` 里看到某个会话从「休息 / 等你回复」变成「工作中」（= 人刚给它发了指令），而别的会话
   还在等，就把等得最久、还没提过的那个交给 ``nudge``（壳：冒一个能点的气泡，那句话备好了就同时念出来）。
-  每次等待只提一次；批准一次工具调用不算发指令。
+  每次等待只提一次；批准一次工具调用不算发指令。答完时念过的照样出声（那是「刚刚完成」，这是「下一个」，两件事），
+  只有还不满 ``JUST_NOW`` 秒的不把同一句再念一遍，只出气泡。
 - **措辞跟着事实走**：等了不到 ``JUST_NOW`` 秒的说「刚刚完成」，不论是哪条路念出来的；更久的，「下一个」说
   「下一个：某某，之前就完成了」，念一句说「之前就完成了，还在等」。2026-12-25 之前两条路念同一句「某某，等你回复」，
   回完一个马上听到它，会以为那个是刚完成的。起点不知道的（认领进来时就停着等批准）按「之前」说，不编时长。
 - **预先合成**：一次等待开始时就把它那句话交给 ``prepare``（语音通道合成进缓存、不出声）。现合成一句要一秒多，
   「下一个」要的是立即出声；备好之后念一句那条路也是即时的。跨过 ``JUST_NOW`` 之前 ``PREPARE_LEAD`` 秒，
-  再备「下一个」要念的那句（只在它还可能被念时：合成可能要付费）。
+  再备「下一个」要念的那句（只在它还可能被提到时：合成可能要付费）。
 
 念的是对话名（标题，没有就用项目文件夹名），不是回答内容。对话名会经语音通道发给合成服务，所以两个功能都默认关。
 """
@@ -45,7 +47,7 @@ log = logging.getLogger(__name__)
 NAME_MAX = 40
 #: 答完到念的最短间隔（秒）：同时答完的几个合成一句；预先合成一句约 1–2 秒，这几秒里正好备好
 GRACE = 3.0
-#: 到点了但这会儿不该念（人在 agent 窗口前、勿扰）：隔这么久再看一眼（两次系统调用，几十微秒）
+#: 到点了但这会儿不该念（勿扰、锁屏、肥鱼隐藏）：隔这么久再看一眼
 RECHECK = 2.0
 #: 停下来不到这么久才能说「刚刚」；气泡和语音共用这一条线
 JUST_NOW = 60.0
@@ -57,38 +59,6 @@ PREPARE_RETRY = 2.0
 PREPARE_TRIES = 6
 #: 这几个阶段变成「工作中」算人刚发了指令；「等你批准 → 工作中」是批准了一次工具调用，不算
 _PROMPTED_FROM = (None, "review", "resting")
-#: 桌面客户端的主窗口进程（Claude Code 自己的 claude.exe 没有可见窗口，不会成为前台）
-_DESKTOP_PROCESSES = frozenset({"claude.exe", "antigravity.exe", "gemini.exe"})
-_host_cache: frozenset[str] | None = None
-
-
-def _host_processes() -> frozenset[str]:
-    """能看到 agent 对话的那几种窗口：编辑器、终端、Claude 桌面版。名单与「跳到对话」同一份。"""
-    global _host_cache
-    if _host_cache is None:
-        from . import claude_session_jump as jump   # 惰性：用到才带进来
-
-        _host_cache = frozenset(jump.VSCODE_PROCESSES | jump.TERMINAL_PROCESSES | _DESKTOP_PROCESSES)
-    return _host_cache
-
-
-def is_away(idle_limit: float, *, input_age: Callable[[], float | None] | None = None,
-            foreground: Callable[[], dict | None] | None = None) -> bool:
-    """人是不是「不在 agent 这边」：键鼠闲了 ``idle_limit`` 秒以上（多半拿着手机），或者前台不是能看到对话的窗口。
-
-    锁屏 / 探测失败（``input_age`` 给 None）算「屋里没人」：返回 False，这次等待留着，人回来了再判断。
-    两个探测都是几十微秒的系统调用，可以在 GUI 线程上直接问。"""
-    if input_age is None:
-        from .activity_log import last_input_age as input_age
-    age = input_age()
-    if age is None:
-        return False
-    if age >= idle_limit:
-        return True
-    if foreground is None:
-        from .vision import foreground_window_info as foreground
-    info = foreground() or {}
-    return str(info.get("process") or "").lower() not in _host_processes()
 
 
 def display_name(row: dict) -> str:
@@ -121,7 +91,7 @@ class _Wait:
     phase: str
     since: float
     known: bool = True          # since 是真的停下来的时刻；False = 只是第一次看见它的时刻，之前等了多久不知道
-    said: bool = False          # 念过了（念一句，或者「下一个」出了声）
+    said: bool = False          # 念过了（念一句，或者「下一个」出了声）：不再「念一句」
     quiet: bool = False         # 不用念的：按对话记录恢复出来的（不是刚答完）、用户去看过的。照样是「下一个」的候选
     nudged: bool = False        # 作为「下一个」提过了
     prepared: set[str] = field(default_factory=set)     # 已经交给语音通道备好的那几句话
@@ -143,13 +113,13 @@ def _no() -> bool:
 
 
 class WaitingCallout(QObject):
-    """见模块说明。注入点：会话清单、设置（开没开、等多久）、发声、人在不在、要不要闭嘴；
+    """见模块说明。注入点：会话清单、开没开、发声、要不要闭嘴；
     可选的三个：``prepare``（预先合成一句）、``nudge``（把下一个推到面前，返回有没有出声）、``nudge_enabled``。"""
 
     PHASES = ("waiting", "review")
 
-    def __init__(self, *, sessions: Callable[[], list[dict]], settings: Callable[[], tuple[bool, float]],
-                 speak: Callable[[str], bool], away: Callable[[float], bool],
+    def __init__(self, *, sessions: Callable[[], list[dict]], enabled: Callable[[], bool],
+                 speak: Callable[[str], bool],
                  muted: Callable[[], bool] = _no, clock: Callable[[], float] = time.time,
                  prepare: Callable[[str], bool] | None = None,
                  nudge: Callable[[dict, float | None, str], bool] | None = None,
@@ -157,9 +127,8 @@ class WaitingCallout(QObject):
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._sessions = sessions
-        self._settings = settings
+        self._enabled = enabled
         self._speak = speak
-        self._away = away
         self._muted = muted
         self._clock = clock
         self._prepare = prepare
@@ -220,11 +189,10 @@ class WaitingCallout(QObject):
         self._arm()
 
     def check(self) -> None:
-        """定时器的落点：补备还没备好的句子；到点、不用闭嘴、人又不在 → 念一句。"""
-        enabled, seconds = self._settings()
+        """定时器的落点：补备还没备好的句子；到点、又不用闭嘴 → 念一句。"""
         self._prepare_pending()
         self._held = False
-        if not enabled:
+        if not self._enabled():
             self._arm()
             return
         now = self._clock()
@@ -232,7 +200,7 @@ class WaitingCallout(QObject):
         if not due:
             self._arm()
             return
-        if self._muted() or not self._away(seconds):
+        if self._muted():
             self._held = True
             self._arm()
             return
@@ -257,7 +225,7 @@ class WaitingCallout(QObject):
     def _next_delay(self) -> float | None:
         """下一次检查在几秒之后；None = 没有要念、要备的。"""
         delays, now = [], self._clock()
-        if self._settings()[0]:
+        if self._enabled():
             for wait in self._waits.values():
                 if self._pending(wait):
                     left = wait.since + GRACE - now
@@ -278,17 +246,17 @@ class WaitingCallout(QObject):
             self._timer.start(max(0, int(delay * 1000)))
 
     def _preparing(self) -> bool:
-        return self._prepare is not None and (bool(self._settings()[0]) or bool(self._nudge_enabled()))
+        return self._prepare is not None and (bool(self._enabled()) or bool(self._nudge_enabled()))
 
     def _next_may_speak(self, wait: _Wait) -> bool:
-        """「下一个」还可能念这次等待：没提过，也没念过。"""
-        return bool(self._nudge_enabled()) and not wait.nudged and not wait.said
+        """「下一个」还可能念这次等待：没提过。答完时念过一句不算——那时说的是「刚刚完成」。"""
+        return bool(self._nudge_enabled()) and not wait.nudged
 
     def _sentence_to_prepare(self, key: tuple[str, str], wait: _Wait, now: float) -> str:
         """这次等待接下来可能要立即念的那句；不会再念就是空串——合成可能要付费，用不上的不备。"""
         if wait.just_now(now + PREPARE_LEAD):
-            due = self._next_may_speak(wait) or (bool(self._settings()[0]) and self._pending(wait))
-            return self._sentence([key], now) if due else ""
+            due = self._next_may_speak(wait) or (bool(self._enabled()) and self._pending(wait))
+            return self._sentence([key], now) if due and not wait.said else ""
         return self._next_up(key, wait) if self._next_may_speak(wait) else ""
 
     def _unprepared(self, now: float) -> list[tuple[_Wait, str]]:
@@ -328,8 +296,11 @@ class WaitingCallout(QObject):
         since, key = waiting[0]
         wait = self._waits[key]
         wait.nudged = True
-        # 已经念过的不再念第二遍：只出气泡。它自己也是刚停下来的（你回这个时那个恰好完成），就照实说「刚刚完成」
-        sentence = "" if wait.said else self._sentence([key], now) if wait.just_now(now) else self._next_up(key, wait)
+        # 它自己也是刚停下来的（你回这个时那个恰好完成）：照实说「刚刚完成」；这句几秒前念过了，就只出气泡
+        if wait.just_now(now):
+            sentence = "" if wait.said else self._sentence([key], now)
+        else:
+            sentence = self._next_up(key, wait)
         try:
             spoken = bool(self._nudge(self._rows[key], wait.waited(now), sentence))
         except Exception:
