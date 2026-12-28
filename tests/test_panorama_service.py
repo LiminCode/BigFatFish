@@ -553,6 +553,17 @@ def test_an_off_gui_report_is_rebuilt_on_the_request_thread_every_time_the_page_
     assert box == {"first": "build 1", "second": "build 2"} and built == [worker, worker], "每次打开 / 刷新都是此刻的"
 
 
+def test_a_page_left_open_across_a_restart_gets_a_fresh_report_for_its_old_revision(tmp_path):
+    """重启前就开着、当时藏在后台的页面：没有请求断过，回来后还带着旧编号等。这时发布台是空的，光等永远等不到
+    （2026-12-28：看板留着旧表，服务手里没有那些行，「打开」全都落空）。"""
+    built = []
+    service = _off_gui_report(tmp_path, built)
+    body = service.report("slow", 41, 0)
+    assert body is not None and json.loads(body)["revision"] == 1 and len(built) == 1
+    assert service.report("slow", 1, 0) is None and len(built) == 1, "拿到之后照常等更新的，不重做"
+    assert service.refresh_report("slow") is True, "从这时起会话有变化它也跟着更新"
+
+
 def test_the_gui_thread_never_builds_an_off_gui_report(tmp_path):
     built = []
     service = _off_gui_report(tmp_path, built)

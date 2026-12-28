@@ -129,6 +129,11 @@ class BoardScanner:
             self._at, self._stale = self._clock(), False
             return self._cached
 
+    @property
+    def scanned(self) -> bool:
+        """扫过至少一遍（肥鱼刚重启时还没有）。"""
+        return self._cached is not None
+
     def row(self, key) -> dict | None:
         cached = self._cached
         return (cached or {}).get("index", {}).get(tuple(key))
@@ -290,17 +295,50 @@ def _agy_argv(session_id: str, distro: str) -> list[str] | None:
     return [terminal, exe, *(["-d", distro] if distro else []), "--", "bash", "-lic", claude_launchers.wt_script(f"agy --resume {session_id}; exec bash")]
 
 
+def row_finder(scanner: BoardScanner, context: Callable[[], dict]) -> Callable[[tuple], Callable[[], dict | None] | None]:
+    """``opener`` 的 ``find``：一遍都没扫过时，给一个「扫完再查这一行」的函数（阻塞，后台线程上调）；扫过了就是 None——
+    那时查不到就是真没有。``context()`` 在界面线程上取。"""
+    def prepare(key):
+        if scanner.scanned:
+            return None
+        ctx = context()
+
+        def find() -> dict | None:
+            scanner.read(with_wsl=bool(ctx.get("wsl")), clients=ctx.get("clients") or frozenset())
+            return scanner.row(key)
+        return find
+    return prepare
+
+
 def opener(pets_of: Callable[[], object | None], actions_of: Callable[[], object | None], *,
+           find: Callable[[tuple], Callable[[], dict | None] | None] | None = None,
            reopen: Callable = session_reopen.reopen, popen: Callable[[list], bool] = session_reopen.popen,
            spawn: Callable = _spawn) -> Callable[[tuple, dict | None], str]:
     """「打开」：会话小鱼认识的会话（活着的、冻结的）走它自己的跳转——调对窗口、切到那个对话、「等你回复」落回休息；
     更早的对话按扫描到的那一行重开（``session_reopen``）。回 ``started`` / ``missing``（不知道它在哪个目录、终端没开成）。
-    慢的那几步（读 VS Code 的记录、等窗口）在后台线程里，结果只记日志。"""
+    慢的那几步（读 VS Code 的记录、等窗口）在后台线程里，结果只记日志。
+    还没扫过对话记录（肥鱼刚重启，页面是之前开着的）时没有那一行可看：``find``（``row_finder``）在后台扫完再开。"""
     def run(key, row) -> str:
         pets, actions = pets_of(), actions_of()
         if pets is not None and actions is not None and pets.describe(key) is not None:
             return "started" if actions.jump_key(key) else "missing"
-        row = row or {}
+        look = find(key) if row is None and find is not None else None
+        if look is None:
+            return open_row(key, row or {}, spawn)
+
+        def scan_then_open() -> None:
+            try:
+                state = open_row(key, look() or {}, lambda work: work())
+            except Exception:  # noqa: BLE001 - 后台线程：记下来，不带倒别的
+                log.exception("会话看板：扫描后打开会话失败")
+                return
+            if state != "started":
+                log.warning("会话看板：扫描后也打不开 session=%s（%s）", key[1][:8], state)
+
+        spawn(scan_then_open)
+        return "started"
+
+    def open_row(key, row: dict, spawn: Callable) -> str:
         if key[0] == sb.ANTIGRAVITY_WSL:                 # WSL 里的命令行对话：开个终端接着聊，不挑目录
             argv = _agy_argv(key[1], str(row.get("distro") or ""))
             return "started" if argv and popen(argv) else "missing"
@@ -314,7 +352,8 @@ def opener(pets_of: Callable[[], object | None], actions_of: Callable[[], object
 
         def work() -> None:
             try:
-                log.info("会话看板：重开 session=%s ok=%s", key[1][:8], reopen(detail).ok)
+                result = reopen(detail)
+                log.info("会话看板：重开 session=%s ok=%s：%s", key[1][:8], result.ok, result.message)
             except Exception:  # noqa: BLE001 - 后台线程：记下来，不带倒别的
                 log.exception("会话看板：重开会话失败")
 
