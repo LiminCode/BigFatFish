@@ -42,7 +42,8 @@ ACTIONS = ("add", "change", "retire")
 SCOPES = ("global", "project")
 TYPES = ("user", "feedback", "project")
 STATUS_PENDING, STATUS_ACCEPTED, STATUS_REJECTED, STATUS_SKIPPED = "pending", "accepted", "rejected", "skipped"
-STATUSES = (STATUS_PENDING, STATUS_ACCEPTED, STATUS_REJECTED, STATUS_SKIPPED)
+STATUS_EXPIRED = "expired"              # 放太久没审，收起来了；不算拒绝，再说到还会再提
+STATUSES = (STATUS_PENDING, STATUS_ACCEPTED, STATUS_REJECTED, STATUS_SKIPPED, STATUS_EXPIRED)
 
 _PRIORITY = {md.TAG_RULE: 0, md.TAG_DECISION: 0, md.TAG_CORRECTION: 1, md.TAG_TASK: 2}
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)
@@ -401,10 +402,11 @@ class ProposalStore:
     def save(self, items: Iterable[Proposal]) -> None:
         json_store.save(self.path, {"items": [p.to_dict() for p in items]})
 
-    def add(self, proposals: Iterable[Proposal]) -> int:
-        """并入新提案：和已有（任何状态）同 id 的不重复；返回真正新增的条数。"""
+    def add(self, proposals: list[Proposal]) -> int:
+        """并入新提案：和已有同 id 的不重复（过期收起的除外：又提出来就换成新的）；返回真正新增的条数。"""
         with json_store.LOCK:                        # 蒸馏线程在这里加，界面线程同时可能在审（``update``）
-            items = self.load()
+            fresh = {p.id for p in proposals}
+            items = [p for p in self.load() if p.status != STATUS_EXPIRED or p.id not in fresh]
             known = {p.id for p in items}
             added = 0
             for proposal in proposals:
@@ -426,6 +428,17 @@ class ProposalStore:
                 proposal.status, proposal.reviewed_at = STATUS_PENDING, ""
             if skipped:
                 self.save(items)
+
+    def expire(self, side: str, before: str) -> int:
+        """这一侧 ``before``（和 ``run_at`` 同一种本地时间写法）之前提的、还在待审的收起来；返回收了几条。"""
+        with json_store.LOCK:
+            items = self.load()
+            old = [p for p in items if p.status == STATUS_PENDING and p.side == side and p.run_at and p.run_at < before]
+            for proposal in old:
+                proposal.status = STATUS_EXPIRED
+            if old:
+                self.save(items)
+            return len(old)
 
     def pending(self) -> list[Proposal]:
         return [p for p in self.load() if p.status == STATUS_PENDING]
@@ -472,6 +485,7 @@ class RunResult:
     truncated: bool = False       # 输出到了 max_tokens，只抢救到了前面几条
     dropped: int = 0              # 模型输出里解不出来、被丢掉的项数（截断的那半项不算）
     resend: bool = False          # 因为丢了项，这批候选下次整批重送
+    expired: int = 0              # 放太久没审、这次收起来的旧提案（公司侧）
     side: str = md.SIDE_PERSONAL
 
 

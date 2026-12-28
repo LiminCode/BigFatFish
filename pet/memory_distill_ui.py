@@ -214,7 +214,7 @@ def run_line(stats: dict, key: str = "distill") -> str:
              effort=last.get("effort") or "?", tokens_in=f"{int(last.get('tokens_in', 0)):,}",
              tokens_out=f"{int(last.get('tokens_out', 0)):,}", seconds=f"{float(last.get('seconds', 0)):.0f}",
              candidates=int(last.get("candidates", 0)), proposals=int(last.get("proposals", 0))
-             ) + dropped_note(int(last.get("dropped", 0) or 0), False)
+             ) + dropped_note(int(last.get("dropped", 0) or 0), False) + expired_note(int(last.get("expired", 0) or 0))
 
 
 def _side_prefix(side: str) -> str:
@@ -226,6 +226,10 @@ def dropped_note(dropped: int, resend: bool) -> str:
     if not dropped:
         return ""
     return " " + t("distill.run.dropped_resend" if resend else "distill.run.dropped", n=dropped)
+
+
+def expired_note(expired: int) -> str:
+    return " " + t("distill.run.expired", n=expired) if expired else ""
 
 
 def proposal_label(item: run.Proposal) -> str:
@@ -954,8 +958,9 @@ class MemoryDistillWindow(QWidget):
         self.title_edit.setText(item.title)
         self.why_edit.setPlainText(item.why)
         self.how_edit.setPlainText(item.how)
-        self.evidence_label.setText(t("distill.proposal.evidence") + "\n" + "\n".join(f"· {e}" for e in item.evidence)
-                                    if item.evidence else t("distill.proposal.no_evidence"))
+        by_hand = t("distill.proposal.handwritten", line=item.handwritten) + "\n\n" if item.handwritten else ""
+        self.evidence_label.setText(by_hand + t("distill.proposal.evidence") + "\n" + "\n".join(f"· {e}" for e in item.evidence)
+                                    if item.evidence else by_hand + t("distill.proposal.no_evidence"))
 
     def _review(self, status: str) -> None:
         pid = self.current_proposal_id()
@@ -1082,7 +1087,7 @@ class MemoryDistillController(QObject):
             text = t("distill.run.done", candidates=result.candidates, proposals=result.proposals, added=result.added)
             if result.truncated:
                 text += " " + t("distill.run.truncated")
-            text += dropped_note(result.dropped, result.resend)
+            text += dropped_note(result.dropped, result.resend) + expired_note(result.expired)
         else:
             text = t("distill.run.error", error=result.error[-160:])
         prefix = _side_prefix(result.side)

@@ -32,6 +32,7 @@ MAX_MEMORY_CHARS = 120_000            # 实测 15 个文件 4.2 万字
 MAX_QUOTES = 4
 MAX_QUOTE_CHARS = 120
 TIMEOUT_S = 600.0
+EXPIRE_DAYS = 28                      # 待审的放过这么久就收起来：四次总结都没审，多半已经过时
 
 _PROMPTS = {
     "zh": """你在整理一个人最近 {days} 天在公司的 Claude Code 里说过的话，找出他反复要求、却还没写进全局记忆的规矩。
@@ -257,6 +258,7 @@ def run_once(now: dt.datetime, settings: dict, rows: list[dict], state: dict, *,
     result = run.RunResult(run_at=run_at, side=md.SIDE_WORK, model=str(settings.get("model") or ""),
                            effort=str(settings.get("effort") or ""))
     attempted = run.mark_attempt(state, now)
+    expire_before = (now - dt.timedelta(days=EXPIRE_DAYS)).isoformat(timespec="seconds")
 
     def failed(reason: str) -> tuple[run.RunResult, dict]:
         result.error = reason
@@ -266,7 +268,7 @@ def run_once(now: dt.datetime, settings: dict, rows: list[dict], state: dict, *,
         result.ok = True
         return result, {**attempted, "done_date": now.date().isoformat(), "last_run_at": run_at, "last_error": "",
                         "last_result": {"candidates": result.candidates, "proposals": result.proposals, "added": result.added,
-                                        "dropped": result.dropped, "model": result.model, "effort": result.effort,
+                                        "dropped": result.dropped, "expired": result.expired, "model": result.model, "effort": result.effort,
                                         "tokens_in": result.tokens_in, "tokens_out": result.tokens_out,
                                         "seconds": result.seconds}}
 
@@ -277,7 +279,8 @@ def run_once(now: dt.datetime, settings: dict, rows: list[dict], state: dict, *,
         return done()
     try:
         store.revive_skipped(md.SIDE_WORK)
-        pending = [p.title for p in store.pending() if p.side == md.SIDE_WORK]
+        # 快过期的不告诉模型「已经提过」：还在说的，这次会带着新的依据再提出来
+        pending = [p.title for p in store.pending() if p.side == md.SIDE_WORK and (not p.run_at or p.run_at >= expire_before)]
         dismissed = store.dismissed_titles(md.SIDE_WORK)
         prompt = build_prompt(settings, candidates, mask(memory_fn()), pending=pending, dismissed=dismissed)
     except Exception as exc:  # noqa: BLE001 - 提案库或现有记忆读不了：先停下，不拿缺了的东西去问
@@ -299,6 +302,7 @@ def run_once(now: dt.datetime, settings: dict, rows: list[dict], state: dict, *,
     proposals = parse_proposals(data, numbered, entry_titles, run_at=run_at)
     result.proposals = len(proposals)
     try:
+        result.expired = store.expire(md.SIDE_WORK, expire_before)          # 总结成了才收，失败时旧的还在
         result.added = store.add(proposals)
     except OSError as exc:
         return failed(str(exc))

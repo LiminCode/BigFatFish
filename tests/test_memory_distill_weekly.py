@@ -156,6 +156,36 @@ def test_a_change_to_a_handwritten_line_is_flagged_and_one_to_our_own_entry_is_n
     assert run.Proposal.from_dict(by_hand.to_dict()).handwritten == "Prose is bilingual"
 
 
+# ---------------------------------------------------------------- 放太久没审的
+
+
+def _old(pid: str, title: str, run_at: str, *, side: str = md.SIDE_WORK, status: str = run.STATUS_PENDING) -> run.Proposal:
+    return run.Proposal(id=pid, action="add", scope="global", project="", type="feedback", title=title, side=side, run_at=run_at,
+                        status=status)
+
+
+def test_proposals_left_for_four_weeks_are_put_away_and_can_come_back_with_new_evidence(tmp_path):
+    again = run.proposal_id("add", "global", "", "还在说的", md.SIDE_WORK)
+    store = run.ProposalStore(tmp_path)
+    store.add([_old("a", "过时的", "2026-11-10T15:48:40"), _old(again, "还在说的", "2026-11-10T15:48:40"),
+               _old("b", "三周前的", "2026-12-04T21:31:00"), _old("c", "个人侧的", "2026-11-10T15:48:40", side=md.SIDE_PERSONAL),
+               _old("d", "接受过的", "2026-11-10T15:48:40", status=run.STATUS_ACCEPTED)])
+    out = _run(tmp_path, [_row(1, "还在说的那句")], [{"action": "add", "title": "还在说的", "ids": [1]}])
+    waiting = out.prompts[0].split("已经提过")[1].split("被他拒掉的")[0]
+    assert "三周前的" in waiting and "过时的" not in waiting and "还在说的" not in waiting
+    assert out.result.expired == 2 and out.result.added == 1 and out.state["last_result"]["expired"] == 2
+    assert sorted(p.title for p in out.pending) == ["三周前的", "个人侧的", "还在说的"]
+    assert store.get("a").status == run.STATUS_EXPIRED and store.get("d").status == run.STATUS_ACCEPTED
+    assert store.get(again).evidence and store.get(again).run_at == "2026-12-25T21:35:00", "换成带新依据的那条，不留两份"
+    assert store.dismissed_titles(md.SIDE_WORK) == [], "收起不等于拒绝"
+
+
+def test_a_failed_run_puts_nothing_away(tmp_path):
+    run.ProposalStore(tmp_path).add([_old("a", "很久了", "2026-11-10T15:48:40")])
+    out = _run(tmp_path, [_row(1, "一句话")], "不是 JSON")
+    assert not out.result.ok and [p.title for p in out.pending] == ["很久了"]
+
+
 # ---------------------------------------------------------------- 失败与空
 
 

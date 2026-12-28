@@ -159,7 +159,7 @@ def test_proposal_store_merges_tracks_status_and_dismissed(tmp_path):
     first.status = run.STATUS_REJECTED
     store.update(first)
     assert store.dismissed_titles() == ["回复用中文"]
-    assert store.counts() == {"pending": 2, "accepted": 0, "rejected": 1, "skipped": 0, "total": 3}
+    assert store.counts() == {"pending": 2, "accepted": 0, "rejected": 1, "skipped": 0, "expired": 0, "total": 3}
     assert store.add(items) == 0, "拒掉的也不会再进来"
     data = json.loads((tmp_path / run.PROPOSALS_FILE).read_text(encoding="utf-8"))
     assert data["items"][0]["status"] == "rejected"
