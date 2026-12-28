@@ -2,7 +2,7 @@
 """定时记下「人在电脑前」（GUI 线程上的 QObject）：仪表盘上下班 / 专注时间的数据来源。
 
 每 ``INTERVAL_MS`` 问一次距最后一次键鼠输入多少秒（``activity_log.last_input_age``，
-一次 ``OpenInputDesktop`` + ``GetLastInputInfo``，微秒级），把那次输入所在的一分钟记进
+一次会话锁定标志 + ``OpenInputDesktop`` + ``GetLastInputInfo``，微秒级），把那次输入所在的一分钟记进
 ``ActivityLog``。同一分钟重复记是幂等的，所以半分钟一次足够不漏分钟。睡眠时定时器不
 走、锁屏时探测返回 None，这两段自然不算。
 

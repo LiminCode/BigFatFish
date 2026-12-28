@@ -8,7 +8,7 @@
 和简报不一样的几点：
 
 - **频率**：每 ``interval_minutes``（默认 15）分钟一次，而不是一天一次；
-- **只在人在的时候**：会话没锁（输入桌面是 ``Default``，锁屏时是 ``Winlogon``）而且最近
+- **只在人在的时候**：会话没锁（``screen_locked``）而且最近
   ``idle_minutes`` 分钟内有键鼠输入（``session_active``）——锁着、离开了、睡着了都不跑，省钱也省得醒来一堆气泡；
 - **只报新的**：模型返回的每条都有一个键（链接或「来源 + 标题」），上次已经提醒过的不再冒泡（``fresh_items``）；
   什么新的都没有就安静；
@@ -39,7 +39,7 @@ DEFAULT_IDLE_MIN = 10
 IDLE_RANGE = (1, 240)
 FIRST_LOOKBACK_MIN = 60
 MAX_LOOKBACK_MIN = 24 * 60
-#: 锁屏短于这么久不算：每分钟才看一眼，更短的分不清是锁屏还是弹了一下 UAC（它也在安全桌面上）
+#: 锁屏短于这么久不算：每分钟才看一眼，更短的说不准真的耽误了哪一次
 LOCK_MIN_S = 2 * 60
 #: 解锁后补查：最多往回看一周、最多报这么多条（一个周末攒下的比平常十几分钟多）
 CATCHUP_LOOKBACK_MIN = 7 * 24 * 60
@@ -88,7 +88,9 @@ def normalize(value) -> dict:
 # ---------------------------------------------------------------- 人在不在
 
 def input_desktop_name() -> str:
-    """当前输入桌面的名字：没锁是 ``Default``，锁屏 / 安全桌面时打不开（返回空）或是 ``Winlogon``。非 Windows 返回 ``Default``。"""
+    """当前输入桌面的名字：平常是 ``Default``，输密码 / 弹 UAC 时打不开（返回空）或是 ``Winlogon``。非 Windows 返回 ``Default``。
+
+    **认不出锁屏**：Windows 11 刚锁上时那张锁屏画面（LockApp）还画在 ``Default`` 上。锁没锁问 ``session_lock_flag``。"""
     if sys.platform != "win32":
         return "Default"
     import ctypes
@@ -109,9 +111,40 @@ def input_desktop_name() -> str:
         user32.CloseDesktop(desktop)
 
 
-def screen_locked(desktop: Callable[[], str] | None = None) -> bool:
-    """锁着屏没有。探测本身出错按「没锁」算：不能凭一次探测失败就记成跳过。"""
+_WTS_CURRENT_SESSION = 0xFFFFFFFF
+_WTS_SESSION_INFO_EX = 25
+#: WTSINFOEXW 里 SessionFlags 的位置：Level（4）+ 对齐（4）+ SessionId（4）+ SessionState（4）
+_SESSION_FLAGS_OFFSET = 16
+
+
+def session_lock_flag() -> bool | None:
+    """系统自己记的「这个会话锁没锁」（``WTSSessionInfoEx`` 的 ``SessionFlags``：0 = 锁着，1 = 没锁）；问不到、说不清是 ``None``。"""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    wtsapi32 = ctypes.WinDLL("wtsapi32")
+    query, free = wtsapi32.WTSQuerySessionInformationW, wtsapi32.WTSFreeMemory
+    query.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD)]
+    query.restype, free.argtypes, free.restype = wintypes.BOOL, [ctypes.c_void_p], None
+    buffer, size = ctypes.c_void_p(), wintypes.DWORD(0)
+    if not query(None, _WTS_CURRENT_SESSION, _WTS_SESSION_INFO_EX, ctypes.byref(buffer), ctypes.byref(size)) or not buffer.value:
+        return None
     try:
+        if size.value < _SESSION_FLAGS_OFFSET + 4:
+            return None
+        return {0: True, 1: False}.get(ctypes.c_uint32.from_address(buffer.value + _SESSION_FLAGS_OFFSET).value)
+    finally:
+        free(buffer)
+
+
+def screen_locked(*, flag: Callable[[], bool | None] | None = None, desktop: Callable[[], str] | None = None) -> bool:
+    """锁着屏没有：先问系统的锁定标志，它说不清才退回看输入桌面。探测本身出错按「没锁」算：不能凭一次探测失败就记成跳过。"""
+    try:
+        locked = (flag or session_lock_flag)()
+        if locked is not None:
+            return locked
         return (desktop or input_desktop_name)().lower() != "default"
     except Exception:  # noqa: BLE001
         return False
@@ -124,10 +157,12 @@ def idle_seconds() -> float:
     return get_system_idle_seconds() or 0.0
 
 
-def session_active(idle_limit_s: float, *, desktop: Callable[[], str] | None = None,
+def session_active(idle_limit_s: float, *, flag: Callable[[], bool | None] | None = None, desktop: Callable[[], str] | None = None,
                    idle: Callable[[], float] | None = None) -> bool:
     """人在电脑前：没锁屏，而且最近 ``idle_limit_s`` 秒内动过键鼠。"""
     try:
+        if (flag or session_lock_flag)():
+            return False
         name = (desktop or input_desktop_name)()
         if name.lower() != "default":
             return False

@@ -159,6 +159,10 @@ def test_idle_time_is_right_however_long_the_machine_has_been_up(monkeypatch, up
     monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=User32, kernel32=Kernel32), raising=False)
     monkeypatch.setattr(vision.sys, "platform", "win32")
     monkeypatch.setattr(slack_watch, "input_desktop_name", lambda: "Default")
+    monkeypatch.setattr(slack_watch, "session_lock_flag", lambda: False)
 
     assert slack_watch.idle_seconds() == pytest.approx(90)
     assert activity_log.last_input_age() == pytest.approx(90)
+
+    monkeypatch.setattr(slack_watch, "session_lock_flag", lambda: True)
+    assert activity_log.last_input_age() is None, "Windows 11 锁屏时输入桌面仍是 Default，要问系统的锁定标志"

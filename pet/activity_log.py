@@ -169,10 +169,10 @@ def last_input_age() -> float | None:
     if sys.platform != "win32":
         return None
     try:
-        from .slack_watch import input_desktop_name
+        from .slack_watch import input_desktop_name, session_lock_flag
         from .vision import get_system_idle_seconds
 
-        if input_desktop_name().lower() != "default":
+        if session_lock_flag() or input_desktop_name().lower() != "default":
             return None                                    # 锁屏 / 安全桌面
         return get_system_idle_seconds()
     except Exception:  # noqa: BLE001 - 探测本身出错就这一刻不记

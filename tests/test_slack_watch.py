@@ -73,15 +73,15 @@ def test_lookback_starts_at_the_last_success_but_never_more_than_a_day():
 
 
 def test_session_active_needs_an_unlocked_desktop_and_recent_input():
-    assert sw.session_active(600, desktop=lambda: "Default", idle=lambda: 30.0)
-    assert not sw.session_active(600, desktop=lambda: "Winlogon", idle=lambda: 1.0), "锁屏"
-    assert not sw.session_active(600, desktop=lambda: "", idle=lambda: 1.0), "打不开输入桌面也算锁着"
-    assert not sw.session_active(600, desktop=lambda: "Default", idle=lambda: 601.0), "离开太久"
+    assert sw.session_active(600, flag=lambda: None, desktop=lambda: "Default", idle=lambda: 30.0)
+    assert not sw.session_active(600, flag=lambda: None, desktop=lambda: "Winlogon", idle=lambda: 1.0), "锁屏"
+    assert not sw.session_active(600, flag=lambda: None, desktop=lambda: "", idle=lambda: 1.0), "打不开输入桌面也算锁着"
+    assert not sw.session_active(600, flag=lambda: None, desktop=lambda: "Default", idle=lambda: 601.0), "离开太久"
 
     def boom():
         raise OSError("no user32")
 
-    assert not sw.session_active(600, desktop=boom, idle=lambda: 0.0)
+    assert not sw.session_active(600, flag=lambda: None, desktop=boom, idle=lambda: 0.0)
 
 
 # ---------------------------------------------------------------- 命令与提示词
