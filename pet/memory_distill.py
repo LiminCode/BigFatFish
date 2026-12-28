@@ -30,6 +30,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Iterable
 
 from . import work_briefing as wb
+from .secret_mask import mask
 
 log = logging.getLogger("big-fat-fish")
 
@@ -260,7 +261,10 @@ def _candidate_from(record: dict, *, text: str, tag: str, before: str, work_root
 def extract(text: str, *, work_roots: Iterable[str], state: ScanState | None = None,
             side: str | None = None) -> tuple[list[Candidate], ScanState]:
     """从 transcript 全文（或其前缀）抽候选。``state`` 是上次读到的位置：只处理新字节、只处理以换行结尾的整行。
-    ``side`` 给了就不再按 cwd 判：这份 transcript 来自哪一侧调用方已经知道（WSL 里的一律公司侧）。"""
+    ``side`` 给了就不再按 cwd 判：这份 transcript 来自哪一侧调用方已经知道（WSL 里的一律公司侧）。
+
+    公司侧的字在这里就打码（``secret_mask``），之后存的、发的、当依据写出去的都是打过码的；客户端自动插进来的
+    （``isMeta``，例如技能说明）也不要。个人侧照原样。"""
     state = state or ScanState()
     data = text.encode("utf-8")
     end = data.rfind(b"\n", state.offset) + 1
@@ -280,22 +284,27 @@ def extract(text: str, *, work_roots: Iterable[str], state: ScanState | None = N
             continue
         kind = record.get("type")
         content = (record.get("message") or {}).get("content") if isinstance(record.get("message"), dict) else None
+        work = (side or classify_side(str(record.get("cwd") or ""), work_roots)) == SIDE_WORK
+        if work and record.get("isMeta"):
+            continue
+        tidy = mask if work else str
         if kind == "assistant":
             spoken = clean_text("\n".join(_text_blocks(content)))
             if spoken:
-                before = _clip(spoken, MAX_BEFORE_CHARS)
+                before = _clip(tidy(spoken), MAX_BEFORE_CHARS)         # 先打码再截：截断会把一串密钥切成认不出的半截
             continue
         if kind != "user":
             continue
         if _has_tool_result(content):
             for index, (question, answer) in enumerate(_ask_answers(record)):
+                question, answer = tidy(question), tidy(answer)
                 found.append(_candidate_from(record, text=f"{question} → {answer}", tag=TAG_DECISION, before=before,
                                              work_roots=work_roots, suffix=f"#{index}" if index else "",
                                              question=question, answer=answer, side=side))
             continue
         if not is_human_turn(record):
             continue
-        spoken = clean_text("\n".join(_text_blocks(content)))
+        spoken = tidy(clean_text("\n".join(_text_blocks(content))))
         if is_noise(spoken):
             continue
         found.append(_candidate_from(record, text=_clip(spoken, MAX_TEXT_CHARS), tag=tag_for(spoken), before=before,
