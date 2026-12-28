@@ -9,6 +9,7 @@
 | 文件 | 职责 |
 |---|---|
 | `pet/memory_distill.py` | 纯函数：分侧 `classify_side`、清洗 `clean_text` / `is_noise` / `is_human_turn`、打标 `tag_for`、`extract`、`CandidateStore`（游标 + 候选库）、配置 `normalize` / `side_settings`、提示词模板 |
+| `pet/secret_mask.py` | `mask`：把一段话里的密码、密钥、令牌换成 `[已打码]` |
 | `pet/memory_distill_run.py` | 蒸馏：`is_due`、`select_candidates`、`memory_context`、`parse_output` / `parse_proposals`、`ProposalStore`、`run_once`；目录编码 `encode_project_dir` / `project_dir` |
 | `pet/json_store.py` | 条目库、提案库和会话看板的记号怎么读写：读不了 / 看不懂就抛 `StoreUnreadable`（看不懂的另存一份 `.corrupt-*`），绝不当成空的 |
 | `pet/memory_distill_sink.py` | 个人侧落盘：`EntriesStore`、受管块 `render_block` / `splice_block` / `write_claude_md`、项目 memory 文件与索引、知识库那篇 |
@@ -46,6 +47,10 @@ flowchart TD
   监视器消息、压缩摘要（「This session is being continued…」，里面满是 always / never，会被误判成规则）、只是一声「好 / ok」的。
 - 每条带上 Claude 上一条正文（截 500 字）作为「当时问了什么」；`AskUserQuestion` 的回答直接取 tool_result 记录的
   `toolUseResult.answers`，算「决定」。去重键是 user 记录的 `uuid`（一次问多题后缀 `#1`、`#2`）。
+- **公司侧的字在抽取时就打码**（`extract` 里过 `secret_mask.mask`，先打码再截断）：我说的、Claude 上一条、问答都算，游标里存的上一条正文也算；
+  之后存的、发的、当依据写出去的都是打过码的。认三类：写明了「密码 / password / token …」的值、几家令牌的固定开头、32 位以上混着大小写和
+  数字的一整串。没写明是密码又短的（「root / abc123」）认不出，所以它是保险，不是保证。2026-12-28 之前存进候选库的旧行没有回头改，随保留期删掉。
+- 公司侧还丢掉 `isMeta` 的记录（客户端自动插进来的技能说明）：里面满是 always / never，会被标成规则。个人侧这两样都没动。
 - **打标不用模型**，按词表：规则 > 决定 > 纠正 > 任务。标签不过滤候选，只决定超预算时先丢谁。
 - **游标**（`cursors.json`）：每个文件记字节偏移 + 前 256 字节指纹 + 上一条 assistant 正文。只处理以 `\n` 结尾的整行；
   文件变短或指纹变了 = 被整个重写，从头重扫（靠 `uuid` 去重，不会存两遍）。
