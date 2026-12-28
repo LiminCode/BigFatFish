@@ -377,7 +377,12 @@ def test_wsl_store_reports_missing_file_as_empty_and_failure_as_none():
 
 
 def _distro(home: Path, *, cut_input: int | None = None):
-    """拿本机的 sh 当发行版：``~`` 指到临时目录，真跑那几段脚本。``cut_input``：只送得到这么多字节。"""
+    """拿本机的 sh 当发行版：``~`` 指到临时目录，真跑那几段脚本。``cut_input``：只送得到这么多字节。
+
+    macOS 顶替不了：脚本只经 ``wsl.exe`` 在 Linux 里跑，照抄权限用的 ``stat -c`` 是 GNU / busybox 的写法，
+    macOS 自带的 BSD ``stat`` 不认，文件已经存在时必然写不成。Linux 上缺了它仍然要红，所以按平台跳过，不按有没有这个写法。"""
+    if sys.platform == "darwin":
+        pytest.skip("macOS 的命令行工具不是发行版里的那一套（BSD stat 没有 -c）")
     shell = _shell()
     if shell is None:
         pytest.skip("本机没有可用的 sh / Git Bash")
