@@ -130,12 +130,22 @@ def _ago(then: dt.datetime, now: dt.datetime) -> str:
     return L("ui.ago_days", n=int(seconds // 86400))
 
 
+def _catchup_block(report: dict) -> dict | None:
+    if not report:
+        return None
+    items = [{key: item.get(key) or "" for key in ("title", "from", "link", "urgency")} | {"fresh": bool(item.get("fresh"))}
+             for item in report.get("items") or []]
+    return {"text": t("slack.catchup.page", span=sw.lock_span(report), n=int(report.get("missed") or 0), found=len(items),
+                      new=sum(item["fresh"] for item in items)), "items": items}
+
+
 def watch_block(service, now: dt.datetime) -> dict:
     """Slack 关注的检查状态条：上次检查（几点、多久前、发现几条、概要）、下一次大约几点（上次 + 间隔）、失败原因、忙不忙。
+    ``catchup``：最近一次锁屏补查的报告（``{text, items}``，一直留到下一次补查），没有过是 ``None``。
     上次的结果来自 ``service.latest()``（状态文件里的最近一次成功）；失败原因是 ``last_error()``（自动检查失败不冒气泡，只在这里看得到）。"""
     latest = service.latest()
     block = {"checked_at": "", "checked_text": "", "ago_text": "", "found": None, "next_text": "", "summary": "",
-             "error": str(service.last_error() or ""), "busy": bool(service.busy)}
+             "error": str(service.last_error() or ""), "busy": bool(service.busy), "catchup": _catchup_block(service.last_catchup())}
     if latest is None or not latest.checked_at:
         return block
     try:

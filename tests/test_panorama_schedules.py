@@ -149,3 +149,20 @@ def test_the_timeline_describes_model_runs_and_look_ups_in_their_own_words():
     assert activity.describe(_run("x", "work_briefing", "failed", kind="model", model="")) == "没办成"
     rows = activity.timeline([_run("2026-11-22 09:00:00", "work_briefing", "ok", kind="model", model="m", tokens_in=1, tokens_out=1)], [])
     assert "工作简报" in activity.render(rows, activity.job_status([rows[0]["run"]]))
+
+
+def test_a_run_that_changed_nothing_is_white_not_the_grey_of_could_not_tell():
+    runs = [_run("2026-12-27 10:00:00", "slack_watch", "noop"), _run("2026-12-27 09:50:00", "slack_watch", "failed"),
+            _run("2026-12-27 09:40:00", "slack_watch", "没见过的结果")]
+    tile = _node(_graph("slack", runs=runs, every_minutes=10, when=""), "f_slack")
+    assert [item["state"] for item in tile["items"]] == ["quiet", "bad", "unknown"]
+
+
+def test_the_slack_tile_carries_its_workflow_and_it_is_the_same_text_as_on_the_settings_form():
+    from pet import settings_table
+    from pet.i18n import t
+
+    flow = _node(_graph("slack", every_minutes=10, when=""), "f_slack")["flow"]
+    group = next(group for group in settings_table.GROUPS if group.id == "slack_watch")
+    assert flow == t(group.help) and "锁屏" in flow and "补查" in flow
+    assert "flow" not in _node(_graph("briefing"), "f_briefing"), "没写流程的功能不多出一段"

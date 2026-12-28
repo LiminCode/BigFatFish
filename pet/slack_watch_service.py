@@ -3,6 +3,8 @@
 
 每分钟看一眼「该不该查」：开关开着、人在电脑前、距上次够了一个间隔。真要查时在 daemon 线程里跑
 （一次 wsl.exe，几十秒），结果经信号排队回到 GUI 线程，在那里落盘、算出哪些是新的，发 ``finished``。
+
+同一眼里也看锁屏：锁着不查；解锁后的第一眼数出跳过了几次，跳过了就马上补查（``slack_watch.note_lock`` / ``catch_up_now``）。
 """
 
 from __future__ import annotations
@@ -26,9 +28,9 @@ def _spawn_thread(target: Callable[[], None]) -> None:
 
 
 class SlackWatchService(QObject):
-    """``started(手动?)`` / ``finished(WatchResult, 手动?, 新条目列表)``。"""
+    """``started(手动?, 触发原因)`` / ``finished(WatchResult, 手动?, 新条目列表)``。触发原因只有补查写 ``unlock``，别的是空串。"""
 
-    started = Signal(bool)
+    started = Signal(bool, str)
     finished = Signal(object, bool, object)
     _done = Signal(int, object, bool)
 
@@ -37,13 +39,14 @@ class SlackWatchService(QObject):
 
     def __init__(self, config, *, generate: Callable | None = None, spawn: Callable | None = None,
                  now: Callable[[], dt.datetime] | None = None, active: Callable[[float], bool] | None = None,
-                 parent: QObject | None = None) -> None:
+                 locked: Callable[[], bool] | None = None, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._config = config
         self._generate = generate or sw.generate
         self._spawn = spawn or _spawn_thread
         self._now = now or dt.datetime.now
         self._active = active or sw.session_active
+        self._locked = locked or sw.screen_locked
         self._generation = 0
         self._busy = False
         self._timer = QTimer(self)
@@ -66,6 +69,9 @@ class SlackWatchService(QObject):
     def last_error(self) -> str:
         return str(sw.load_state(self._config.dir).get("error") or "")
 
+    def last_catchup(self) -> dict:
+        return sw.last_catchup(self._config.dir)
+
     def start(self) -> None:
         QTimer.singleShot(self.STARTUP_DELAY_MS, self.check)
         self._timer.start(self.CHECK_INTERVAL_MS)
@@ -80,11 +86,13 @@ class SlackWatchService(QObject):
         return bool(self._active(self.settings()["idle_minutes"] * 60))
 
     def check(self) -> bool:
-        if self._busy:
-            return False
         try:
-            settings = self.settings()
-            due = sw.is_due(settings, sw.load_state(self._config.dir), self._now(), active=self.is_active())
+            settings, state, now, locked = self.settings(), sw.load_state(self._config.dir), self._now(), bool(self._locked())
+            if sw.note_lock(settings, state, now, locked=locked):       # 正在查的时候锁上也要记，所以在「忙」的前面
+                sw.save_state(self._config.dir, state)
+            if self._busy or locked:
+                return False
+            due = sw.catch_up_now(state) or sw.is_due(settings, state, now, active=self.is_active())
         except Exception:  # noqa: BLE001
             log.exception("Slack 关注：读取配置失败")
             return False
@@ -99,10 +107,12 @@ class SlackWatchService(QObject):
         generation, generate = self._generation, self._generate
         now = self._now()
         settings = self.settings()
-        since, model = sw.since_for(sw.load_state(self._config.dir), now), settings["model"]
-        extra = {"effort": settings.get("effort", sw.wb.EFFORT), "template": settings.get("prompt", "")}
+        state = sw.load_state(self._config.dir)
+        since, model, catchup = sw.since_for(state, now), settings["model"], dict(state.get("catchup") or {})
+        extra = {"effort": settings.get("effort", sw.wb.EFFORT), "template": settings.get("prompt", ""),
+                 "max_items": sw.CATCHUP_MAX_ITEMS if catchup else sw.MAX_ITEMS}
         self._busy = True
-        self.started.emit(manual)
+        self.started.emit(manual, "unlock" if catchup and not manual else "")
 
         def run() -> None:
             try:
@@ -110,6 +120,7 @@ class SlackWatchService(QObject):
             except Exception as exc:  # noqa: BLE001
                 result = sw.WatchResult(error=t("slack.error.crashed", name=type(exc).__name__),
                                         checked_at=now.isoformat(timespec="seconds"))
+            result.catchup = catchup
             try:
                 self._done.emit(generation, result, manual)
             except RuntimeError:
@@ -128,7 +139,8 @@ class SlackWatchService(QObject):
             return
         self._busy = False
         _state, fresh = sw.record(self._config.dir, result, self._now())
-        log.info("Slack 关注%s：用时 %.0f 秒，%d 轮，%d 条，新 %d 条%s", "完成" if result.ok else "失败",
+        log.info("Slack 关注%s%s：用时 %.0f 秒，%d 轮，%d 条，新 %d 条%s", "完成" if result.ok else "失败",
+                 f"（锁屏跳过 {result.catchup.get('missed')} 次后补查）" if result.catchup else "",
                  result.seconds, result.turns, len(result.items), len(fresh),
                  f"，被拒的工具 {len(result.denied)} 个" if result.denied else "")
         self.finished.emit(result, manual, fresh)

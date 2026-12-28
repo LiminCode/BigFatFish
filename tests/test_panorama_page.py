@@ -1045,3 +1045,15 @@ def test_both_pages_carry_the_timeline_styles():
     assert ".waterfall{" in render.render(sources.build(samples.facts())), "离线快照也带着（样式内联进页面）"
     assert 'href="/activity.css"' in render.shell() and 'href="/activity.css"' in render.report_shell()
     assert ".waterfall{" not in render.asset("report.css").decode("utf-8"), "只在一处定义"
+
+
+def test_the_sidebar_shows_the_workflow_above_the_run_history_and_keeps_runs_in_time_order(engine):
+    facts = samples.facts()
+    runs = [{"at": f"2026-12-27 1{n}:00:00", "job": "slack_watch", "trigger": "schedule", "result": result, "effects": []}
+            for n, result in ((3, "noop"), (2, "ok"), (1, "noop"))]
+    facts["schedules"] = {"slack": {"runs": runs, "last_age_s": 60}}
+    detail = _details(engine, sources.build(facts), "f_slack", "null")
+    assert '<div class="flow"><b>1 到点</b>' in detail and "&lt;br&gt;" not in detail, "加粗和换行照画，不当文字显示"
+    assert detail.index('class="flow"') < detail.index('class="list"')
+    assert detail.count('<i class="dot quiet">') == 2
+    assert detail.index("12-27 13:00") < detail.index("12-27 12:00") < detail.index("12-27 11:00"), "白的不是「要处理」，不排到前面去"

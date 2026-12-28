@@ -445,7 +445,7 @@ def test_the_schedule_tile_shows_its_rhythm_its_last_run_and_a_strip_of_recent_r
     assert tile["title"] == "知识库定时同步" and tile["state"] == "ok" and tile["size"] == "tall"
     assert tile["sub"] == "每 60 分钟 · 自动提交" and tile["lines"] == ["上次 13:00"]
     assert [(item["name"], item["state"]) for item in tile["items"]] == [
-        ("11-22 13:00", "ok"), ("11-22 12:00", "unknown"), ("11-22 11:00", "warn"), ("11-22 10:05", "bad")], "新的在前：有变化绿、没事灰、等你琥珀、失败红"
+        ("11-22 13:00", "ok"), ("11-22 12:00", "quiet"), ("11-22 11:00", "warn"), ("11-22 10:05", "bad")], "新的在前：有变化绿、没事白、等你琥珀、失败红"
     assert tile["items"][0]["detail"] == "定时 · 拉 3 · 推 1" and tile["items"][3]["detail"].startswith("停笔后 · ")
     assert ["做到哪一步", "自动提交"] in tile["facts"] and ["每隔多久", "每 60 分钟"] in tile["facts"] and ["停笔后同步", "停笔 5 分钟后"] in tile["facts"]
     assert any(label == "上次运行" and value.startswith("2026-11-22 13:00 · ") for label, value in tile["facts"])

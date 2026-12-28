@@ -477,7 +477,8 @@ def fish_features(g: Graph, f: dict) -> None:
         g.node(node_id, "win", column, kind, L(f"feature.{feature.id}"), sub, "ok" if s["enabled"] else "off", "row",
                icon=feature.icon, group=FISH_NODE, parent=f"f_{feature.inside}" if feature.inside else "", folder=feature.id in folders,
                facts=facts, source=_src(f["cfg_path"], feature.config_key),
-               settings=feature.settings_group or settings_table.group_for_config_key(feature.config_key), **view)
+               settings=feature.settings_group or settings_table.group_for_config_key(feature.config_key),
+               flow=t(feature.flow) if feature.flow else "", **view)
         if not s["enabled"]:
             off.append(L(f"feature.{feature.id}"))
         if feature.route == "personal" and active:
@@ -892,8 +893,9 @@ def _work_mirror(g: Graph, f: dict, clone: dict | None) -> str:
     return state
 
 
-#: 一次运行的结果 → 历史条上那一格的颜色（节点状态那一套）
-_RUN_STATES = {"ok": "ok", "noop": "unknown", "needs_you": "warn", "failed": "bad", "skipped": "off"}
+#: 一次运行的结果 → 历史条上那一格的颜色（节点状态那一套，外加 ``quiet`` = 白：跑成了、没有变化。不能用 ``unknown`` 的灰，
+#: 那是「探测不到」，看着像没跑成）
+_RUN_STATES = {"ok": "ok", "noop": "quiet", "needs_you": "warn", "failed": "bad", "skipped": "off"}
 #: 开着、却超过这么多个周期没跑过：算「迟了」（电脑一直睡着、肥鱼没开，或服务出了问题）
 SCHEDULE_LATE_AFTER = 2
 #: 每天一次的功能，超过这么久没跑才算迟：工作日才跑的简报，周五到周一隔三天是正常的

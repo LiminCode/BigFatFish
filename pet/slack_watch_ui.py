@@ -5,6 +5,8 @@
 自动检查什么新的都没有时一声不吭；用户点「现在检查」时不管有没有都回一句。失败只在手动时说，
 自动检查失败记在状态文件里（页面的检查状态条能看到），不每 15 分钟冒一次。
 
+解锁后的补查（``result.catchup``）是例外：它是一份报告，没有新的也说一声「锁了多久、跳过几次」；没补成说一次。
+
 接了「Slack 关注」存档（``notes``，一个 ``WorkNotesController(slack=True)``）之后：每条新的先存成仓库 ``slack/``
 里的 Markdown（防止错过），总提醒多一个「稍后 1 小时」把这批都放到一小时后，「查看」开到页面上那一条。
 
@@ -17,6 +19,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject
 
+from . import slack_watch as sw
 from .i18n import t
 
 ALERT_ID = "slack-watch"
@@ -52,13 +55,18 @@ class SlackWatchController(QObject):
 
     # ---------------------------------------------------------- 服务回调
     def _on_finished(self, result, manual: bool, fresh) -> None:
-        fresh = list(fresh or [])
+        fresh, catchup = list(fresh or []), result.catchup or {}
+        lock = {"span": sw.lock_span(catchup), "n": int(catchup.get("missed") or 0)} if catchup else {}
         if not result.ok:
             if manual:
                 self._host.show_bubble(t("slack.bubble.failed", error=result.error), 8000)
+            elif catchup and not catchup.get("tries"):          # 只在第一次没补成时说；之后按平常的节奏自己再试
+                self._host.show_bubble(t("slack.catchup.failed", error=result.error, **lock), 10_000)
             return
         if not fresh:
-            if manual:
+            if catchup:
+                self._host.show_bubble(t("slack.catchup.nothing", **lock), 10_000)
+            elif manual:
                 self._host.show_bubble(t("slack.bubble.nothing"), 4000)
             return
         urgent = any(item.get("urgency") == "high" for item in fresh)
@@ -68,8 +76,9 @@ class SlackWatchController(QObject):
         if self._notes is not None:
             buttons.append((t("notes.alert.snooze"), lambda: self._on_snooze(names)))
         buttons.append((t("briefing.alert.dismiss"), self._on_dismiss))
+        subtitle = t("slack.catchup.subtitle", found=len(fresh), **lock) if catchup else t("slack.alert.subtitle", n=len(fresh))
         self._host.show_alert(
-            text, subtitle=t("slack.alert.subtitle", n=len(fresh)) + (t("slack.alert.urgent") if urgent else ""), sticky=True,
+            text, subtitle=subtitle + (t("slack.alert.urgent") if urgent else ""), sticky=True,
             buttons=buttons, alert_id=ALERT_ID, priority=1 if urgent else 2, alert_type="slack_watch",
         )
 

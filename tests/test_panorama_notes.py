@@ -177,6 +177,9 @@ class _Watch:
     def last_error(self):
         return self._error
 
+    def last_catchup(self):
+        return {}
+
     def settings(self):
         return {"interval_minutes": self._interval}
 
@@ -195,14 +198,14 @@ def test_the_slack_page_has_the_check_strip_the_check_button_and_the_archive_wit
     assert data["id"] == "slack_watch" and data["page"] == "notes" and data["title"] == "Slack 关注" and data["available"] is True
     assert data["composer"] is False and data["placeholder"] == "" and data["settings_focus"] == "slack_watch" and "Slack 关注记录" in data["empty_text"]
     assert data["watch"] == {"checked_at": "2026-11-20T17:48:00", "checked_text": "11-20 17:48", "ago_text": "12 分钟前", "found": 2,
-                             "next_text": "18:18", "summary": "发布窗口在等你拍板", "error": "", "busy": False}
+                             "next_text": "18:18", "summary": "发布窗口在等你拍板", "error": "", "busy": False, "catchup": None}
     assert data["action"] == {"name": "generate_report", "report": "slack_watch", "label": "现在检查", "hint": ""}
     assert [n["name"] for n in data["notes"]] == ["n-old", "n-done"] and data["counts"]["open"] == 1
 
 
 def test_the_check_strip_shows_busy_failure_and_nothing_yet():
     data = notes.slack_watch(lambda: _Service(), lambda: _Watch(None, busy=True, error="没登录"), _config(), now=lambda: NOW)()
-    assert data["watch"] == {"checked_at": "", "checked_text": "", "ago_text": "", "found": None, "next_text": "", "summary": "", "error": "没登录", "busy": True}
+    assert data["watch"] == {"checked_at": "", "checked_text": "", "ago_text": "", "found": None, "next_text": "", "summary": "", "error": "没登录", "busy": True, "catchup": None}
     old = sw.WatchResult(ok=True, checked_at="2026-11-18T09:00:00")
     assert notes.watch_block(_Watch(old), NOW)["ago_text"] == "2 天前" and notes.watch_block(_Watch(sw.WatchResult(ok=True, checked_at="坏")), NOW)["checked_text"] == ""
     assert notes.watch_block(_Watch(sw.WatchResult(ok=True, checked_at="2026-11-20T17:59:30")), NOW)["ago_text"] == "刚刚"

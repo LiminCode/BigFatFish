@@ -138,7 +138,7 @@ def timeline(runs: list[dict], commits: list[dict]) -> list[dict]:
                 rows.append(row)
             continue
         run = row["run"]
-        if run.get("result") == "noop":
+        if run.get("result") == "noop" and not _missed(run):
             if last and last["kind"] == "quiet" and last["job"] == run.get("job") and last["since"][:10] == row["at"][:10]:
                 last["count"] += 1
                 last["since"] = row["at"]
@@ -184,6 +184,11 @@ def _windows_sentence(effect: dict, result) -> str:
     return " · ".join(parts) or t("activity.result.noop")
 
 
+def _missed(run: dict) -> int:
+    """解锁后的补查：锁屏期间跳过了几次（别的运行是 0）。这一次就算没有新的也单独占一行，不折进「N 次，没有变化」。"""
+    return next((int(e.get("missed") or 0) for e in run.get("effects") or [] if isinstance(e, dict) and e.get("kind") == "found"), 0)
+
+
 def describe(run: dict) -> str:
     """一次运行做了什么，一句话。"""
     effect, result = _git_effect(run), run.get("result")
@@ -199,6 +204,9 @@ def describe(run: dict) -> str:
         return _windows_sentence(windows, result)
     if result == "failed":
         return t("activity.did.failed")
+    if _missed(run):                                        # Slack 关注解锁后的补查：跳过几次、新的几条
+        new = next(int(e.get("new") or 0) for e in effects if e.get("kind") == "found")
+        return t("activity.did.caught_up", n=_missed(run)) + " · " + (t("activity.did.found", n=new) if new else t("activity.did.found_none"))
     if result == "noop":
         return t("activity.result.noop")
     reviewed = next((e for e in effects if e.get("kind") == "reviewed"), None)

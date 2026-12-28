@@ -46,6 +46,10 @@ main{padding-top:18px;padding-bottom:48px}
 .watch .sum{flex-basis:100%;font-size:16px;font-weight:600;color:var(--m-title);margin:0}
 .watch .bad{color:var(--bad);font-size:13px;flex-basis:100%}
 .watch .btn{margin-left:auto}
+/* 锁屏报告：补查找到的每一条；急的左边一道红 */
+.watch .catchup{flex-basis:100%;border-top:1px solid var(--m-divider);padding-top:8px}
+.watch .catchup ul{list-style:none;margin:6px 0 0;padding:0}.watch .catchup li{padding:3px 0 3px 10px;border-left:3px solid transparent;font-size:14px;overflow-wrap:anywhere}
+.watch .catchup li.high{border-left-color:var(--bad)}.watch .catchup li b{color:var(--ok);font-size:12.5px}.watch .catchup a{color:var(--link)}
 
 /* 两栏：左 380 列表（筛选片 + 搜索 + 行），右详情卡。窄屏单栏，列表在上。 */
 .grid{display:grid;grid-template-columns:380px minmax(0,1fr);gap:0 26px;align-items:start}

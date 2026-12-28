@@ -21,7 +21,7 @@
    send(changes, base) 返回一个 Promise，结果是 {status, body}；连不上就 reject。页面上怎么发请求由调用方定。
    act(name, body) 同样（动作走 POST /api/actions/<name>）；不给 act 就不画动作按钮。
    所有来自服务的文字都转义后再进页面。 */
-import {esc} from './util.js';
+import {esc, rich} from './util.js';
 
 export function settingsForm(host, S, send, on, act) {
 const CUSTOM = '__custom__';
@@ -125,7 +125,6 @@ function rowHtml(r) {
     (error ? `<p class="ferr" role="alert">${esc(errorText(r, error))}</p>` : '') + '</div>';
 }
 
-const rich = text => esc(text).replace(/&lt;(\/?b|br)&gt;/g, '<$1>');
 const helpHtml = text => text ? `<button class="fadv fhow" data-help="" aria-expanded="${st.help}">${esc(S.form_help)}</button>` +
   (st.help ? `<div class="fhelp">${rich(text)}</div>` : '') : '';
 

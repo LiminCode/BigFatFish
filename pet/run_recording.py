@@ -35,8 +35,10 @@ def briefing_outcome(briefing, manual: bool = False) -> tuple[bool, str, str, li
 
 
 def slack_outcome(result, manual: bool = False, fresh=()) -> tuple[bool, str, str, list[dict]]:
-    """Slack 关注的 ``finished(WatchResult, 手动?, 新的几条)``。看了一眼、没有新的 = 跑了没事可做。"""
+    """Slack 关注的 ``finished(WatchResult, 手动?, 新的几条)``。看了一眼、没有新的 = 跑了没事可做。解锁后的补查多记一个跳过了几次。"""
     effect = {"kind": "found", "items": len(result.items or []), "new": len(fresh or []), "turns": int(result.turns or 0)}
+    if result.catchup:
+        effect["missed"] = int(result.catchup.get("missed") or 0)
     state = "failed" if not result.ok else "ok" if fresh else "noop"
     return bool(manual), state, "" if result.ok else str(result.error or ""), [effect]
 
@@ -103,9 +105,10 @@ class Recorder:
         self._journal, self._job, self._outcome, self._after = journal, job, outcome, after
         self._run = None
 
-    def started(self, manual: bool = False, *_more) -> None:
+    def started(self, manual: bool = False, trigger: str = "", *_more) -> None:
+        """``trigger``：服务自己说得出更具体的触发原因时给（Slack 关注的 ``unlock``）；不给就是「你点的」或「定时」。"""
         try:
-            self._run = self._journal.start(self._job, "manual" if manual else "schedule")
+            self._run = self._journal.start(self._job, trigger or ("manual" if manual else "schedule"))
         except Exception:  # noqa: BLE001 - 见模块说明：绝不往外抛
             log.exception("运行记录：%s 开始时没记上", self._job)
             self._run = None
