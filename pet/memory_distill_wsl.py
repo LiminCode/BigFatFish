@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Iterable
+from typing import Callable
 
 from . import claude_hooks
 from . import memory_distill as md
@@ -130,9 +130,14 @@ def make_complete(runner: WslRunner = claude_hooks.run_wsl) -> Callable:
 # ---------------------------------------------------------------- 现有记忆（在 WSL 里）
 
 FILE_MARK = "@@BFF-FILE@@"
-MAX_FILE_BYTES = 16000
+END_MARK = "@@BFF-END@@"
+MAX_FILE_BYTES = 200_000
 READ_TIMEOUT_S = 30.0
 GLOBAL_CLAUDE_MD = "$HOME/.claude/CLAUDE.md"
+#: 全局 CLAUDE.md 和每个项目的 MEMORY.md，存在的每个先出一行「标记 + 路径」再出正文；全读完才有末尾那个标记
+READ_MEMORY_COMMAND = (
+    f"for f in \"{GLOBAL_CLAUDE_MD}\" \"$HOME\"/.claude/projects/*/memory/MEMORY.md; do [ -f \"$f\" ] || continue; "
+    f"printf '\\n%s %s\\n' '{FILE_MARK}' \"$f\"; head -c {MAX_FILE_BYTES} \"$f\"; done; printf '\\n%s\\n' '{END_MARK}'")
 
 
 def project_memory_dir(cwd: str) -> str:
@@ -140,65 +145,42 @@ def project_memory_dir(cwd: str) -> str:
     return f"$HOME/.claude/projects/{run.encode_project_dir(cwd)}/memory"
 
 
-def read_command(paths: Iterable[str]) -> str:
-    """一次读多个文件：存在的每个先出一行「标记 + 传进来的那个写法」，再出文件开头 ``MAX_FILE_BYTES`` 字节。
+def read_memory(*, runner: WslRunner = claude_hooks.run_wsl, entries_text: str = "", limit: int = 120_000) -> str:
+    """送给公司账号看的「现有记忆」全文：全局 CLAUDE.md、已落盘的蒸馏条目、每个项目的 MEMORY.md 索引（一次 wsl.exe）。
 
-    路径只来自 ``GLOBAL_CLAUDE_MD`` / ``project_memory_dir``（编码后只有字母数字和 ``-``），可以放进双引号里。"""
-    calls = " ".join(f"p {wb._sq(path)} \"{path}\";" for path in paths)
-    return (f"p() {{ [ -f \"$2\" ] || return 0; printf '\\n%s %s\\n' '{FILE_MARK}' \"$1\"; head -c {MAX_FILE_BYTES} \"$2\"; }}; "
-            f"{calls}")
-
-
-def read_files(paths: Iterable[str], runner: WslRunner = claude_hooks.run_wsl) -> dict[str, str]:
-    """{传进来的写法: 内容}；不存在的不在结果里。问不到返回空表。"""
-    wanted = list(dict.fromkeys(paths))
-    if not wanted:
-        return {}
+    没读全就抛 ``WslError``：拿缺了一块的记忆去问，模型会把已经写过的规矩再提一遍。总量超了 ``limit`` 时从最长的索引截起，
+    全局那份不截。"""
     try:
-        code, out = runner(["-e", "sh", "-c", read_command(wanted)], timeout=READ_TIMEOUT_S)
-    except Exception:  # noqa: BLE001
-        return {}
-    if code != 0:
-        return {}
-    found: dict[str, str] = {}
-    current: str | None = None
-    lines: list[str] = []
-    for line in out.replace("\r\n", "\n").split("\n"):        # 不用 splitlines：正文里的 U+2028 也会被它当成换行
-        if line.startswith(FILE_MARK + " "):
-            if current is not None:
-                found[current] = "\n".join(lines).strip()
-            current, lines = line[len(FILE_MARK) + 1:].strip(), []
-        elif current is not None:
-            lines.append(line)
-    if current is not None:
-        found[current] = "\n".join(lines).strip()
-    return {path: body for path, body in found.items() if path in wanted}
-
-
-def memory_context(rows: Iterable[dict], *, runner: WslRunner = claude_hooks.run_wsl, entries_text: str = "") -> str:
-    """送给公司账号看的「现有记忆」：WSL 里的全局 CLAUDE.md、本次候选涉及的每个项目的 MEMORY.md 索引。
-
-    和 ``memory_distill_run.memory_context`` 同样的形状与上限，只是文件在 WSL 里、一次 wsl.exe 读完。"""
-    projects: dict[str, str] = {}
-    for row in rows:
-        cwd = run.repo_root(str(row.get("project") or ""))
-        if cwd and cwd not in projects:
-            projects[cwd] = project_memory_dir(cwd) + "/MEMORY.md"
-    files = read_files([GLOBAL_CLAUDE_MD, *projects.values()], runner)
-    parts = [f"### 全局 ~/.claude/CLAUDE.md（WSL）\n{_clip(files.get(GLOBAL_CLAUDE_MD, '')) or '(空)'}"]
+        code, out = runner(["-e", "sh", "-c", READ_MEMORY_COMMAND], timeout=READ_TIMEOUT_S)
+    except Exception as exc:  # noqa: BLE001
+        raise WslError(t("distill.work.memory_unread")) from exc
+    body, mark, _rest = out.replace("\r\n", "\n").rpartition(f"\n{END_MARK}")
+    if code != 0 or not mark:
+        raise WslError(t("distill.work.memory_unread"))
+    files: dict[str, str] = {}
+    for part in ("\n" + body).split(f"\n{FILE_MARK} ")[1:]:
+        path, _newline, text = part.partition("\n")
+        files[path.strip()] = text.strip()
+    everything = next((text for path, text in files.items() if path.endswith("/.claude/CLAUDE.md")), "")
+    indexes = {path.split("/")[-3]: text for path, text in files.items() if path.endswith("/memory/MEMORY.md") and text}
+    room = limit - len(everything) - len(entries_text)
+    fair = _fair_share([len(text) for text in indexes.values()], room)
+    parts = [f"### 全局 ~/.claude/CLAUDE.md（WSL）\n{everything or '(空)'}"]
     if entries_text:
         parts.append(f"### 已落盘的蒸馏条目\n{entries_text}")
-    for cwd, path in projects.items():
-        index = _clip(files.get(path, ""))
-        if index:
-            parts.append(f"### 项目 {cwd} 的 memory/MEMORY.md\n{index}")
-    out = "\n\n".join(parts)
-    return out if len(out) <= run.MAX_MEMORY_TOTAL_CHARS else out[:run.MAX_MEMORY_TOTAL_CHARS - 1] + "…"
+    parts += [f"### 项目 {name} 的 memory/MEMORY.md\n{text if len(text) <= fair else text[:fair] + '…（太长，只到这里）'}"
+              for name, text in indexes.items()]
+    return "\n\n".join(parts)
 
 
-def _clip(text: str, limit: int = run.MAX_MEMORY_FILE_CHARS) -> str:
-    text = str(text or "").strip()
-    return text if len(text) <= limit else text[:limit - 1] + "…"
+def _fair_share(sizes: list[int], room: int) -> int:
+    """每份最多多长，总和才不超过 ``room``：短的全给，省下的匀给长的。"""
+    left, count = max(room, 0), len(sizes)
+    for size in sorted(sizes):
+        if size > left // count:
+            return left // count
+        left, count = left - size, count - 1
+    return max(sizes, default=0)
 
 
 def _looks_like_dir(line: str) -> bool:

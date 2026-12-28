@@ -261,6 +261,7 @@ class Proposal:
     reviewed_at: str = ""
     applied: dict = field(default_factory=dict)
     side: str = md.SIDE_PERSONAL      # 哪一侧的候选蒸出来的：决定落到哪（公司侧 → WSL 里的 CLAUDE.md / memory）
+    handwritten: str = ""             # 这条和他手写的哪一行说的是同一件事：那行不会自动改，审的时候提醒他
 
     def to_dict(self) -> dict:
         return dataclasses.asdict(self)

@@ -42,6 +42,11 @@ DEFAULT_KEEP_DAYS = 90
 KEEP_DAYS_RANGE = (1, 3650)              # 候选保留天数能取的范围（配置全景照抄给页面看）
 TIME_CHOICES = ("20:00", "21:00", "21:30", "22:00", "23:00")     # 每日蒸馏时刻的常用值；任何 HH:MM 都收
 DEFAULT_DAILY_AT = "21:30"
+#: 公司侧每周哪天总结（``dt.date.weekday()`` 的顺序）、看最近多少天
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+DEFAULT_WEEKDAY = "fri"
+DEFAULT_WORK_WINDOW_DAYS = 30
+WORK_WINDOW_RANGE = (7, 90)
 DEFAULT_MODEL = ""                       # 空 = 跟「AI 对话」里的模型一致（个人助理同一约定）
 #: 设置页模型下拉里的几个常用名
 MODEL_CHOICES = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1")
@@ -552,13 +557,13 @@ def _normalize_roots(value) -> list[str]:
     return roots or [default_work_root()]
 
 
-def _normalize_days(value) -> int:
+def _normalize_days(value, default: int = DEFAULT_KEEP_DAYS, bounds: tuple[int, int] = KEEP_DAYS_RANGE) -> int:
     try:
         days = int(value)
     except (TypeError, ValueError):
-        return DEFAULT_KEEP_DAYS
-    low, high = KEEP_DAYS_RANGE
-    return days if low <= days <= high else DEFAULT_KEEP_DAYS
+        return default
+    low, high = bounds
+    return days if low <= days <= high else default
 
 
 _TIME_RE = re.compile(r"\s*(\d{1,2})(?::(\d{2}))?\s*")
@@ -590,7 +595,9 @@ def normalize(value) -> dict:
         "scan_wsl": bool(data.get("scan_wsl", True)),                    # 抽取时也扫 WSL 默认发行版里的会话（第三期）
         # 公司侧（第三期）：候选只交给 WSL 里的公司账号蒸馏，时刻 / 模型 / 强度 / 提示词和个人侧分开存
         "work_distill": bool(data.get("work_distill", True)),
+        "work_weekday": data.get("work_weekday") if data.get("work_weekday") in WEEKDAYS else DEFAULT_WEEKDAY,
         "work_daily_at": normalize_time(data.get("work_daily_at", DEFAULT_DAILY_AT)),
+        "work_window_days": _normalize_days(data.get("work_window_days"), DEFAULT_WORK_WINDOW_DAYS, WORK_WINDOW_RANGE),
         "work_model": wb.normalize_model(data.get("work_model") or WORK_DEFAULT_MODEL),   # 会拼进 shell 命令
         "work_effort": wb.normalize_effort(data.get("work_effort", wb.EFFORT)),
         "work_prompt_zh": wb.normalize_text(data.get("work_prompt_zh")),
@@ -601,11 +608,13 @@ def normalize(value) -> dict:
 
 def side_settings(settings: dict, side: str) -> dict:
     """蒸馏这一步按侧看到的设置：公司侧把 ``work_*`` 那几项换到通用的键上（``daily_at`` / ``model`` / ``effort`` /
-    ``prompt_*``），``enabled`` = 总开关开着且公司侧每日蒸馏开着。个人侧原样。这样 ``memory_distill_run`` 不用分侧。"""
+    ``prompt_*``），``enabled`` = 总开关开着且公司侧总结开着；另有个人侧没有的 ``weekday`` / ``window_days``。个人侧原样。"""
     if side != SIDE_WORK:
         return dict(settings)
     return {**settings,
             "enabled": bool(settings.get("enabled")) and bool(settings.get("work_distill", True)),
+            "weekday": settings.get("work_weekday", DEFAULT_WEEKDAY),
+            "window_days": settings.get("work_window_days", DEFAULT_WORK_WINDOW_DAYS),
             "daily_at": settings.get("work_daily_at", DEFAULT_DAILY_AT),
             "model": settings.get("work_model", WORK_DEFAULT_MODEL),
             "effort": settings.get("work_effort", wb.EFFORT),

@@ -31,6 +31,7 @@ from .. import vault_sync
 from .. import voice_chime
 from .. import work_briefing as wb
 from .. import work_notes
+from ..i18n import t
 
 ROUTES = ("personal", "work", "link")
 
@@ -70,7 +71,9 @@ def _chat_look_facts(cfg) -> list:
 def _distill(side):
     def read(cfg):
         s = md.side_settings(md.normalize(cfg.get(md.CONFIG_KEY)), side)
-        return _settings(s["enabled"], s["model"], s["effort"], s["daily_at"], prompt_chars=_chars(s, "prompt_zh", "prompt_en"))
+        when = s["daily_at"] if side == md.SIDE_PERSONAL else t("distill.weekly.when", day=t(f"distill.weekday.{s['weekday']}"),
+                                                                 time=s["daily_at"])
+        return _settings(s["enabled"], s["model"], s["effort"], when, prompt_chars=_chars(s, "prompt_zh", "prompt_en"))
     return read
 
 

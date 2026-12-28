@@ -319,6 +319,7 @@ def test_module_does_not_import_qt():
 
 def test_memory_distill_is_two_groups_on_one_config_key():
     from pet import memory_distill as md
+    from pet import memory_distill_weekly as weekly
 
     personal, work = st.group("distill_personal"), st.group("distill_work")
     assert personal.config_key == work.config_key == md.CONFIG_KEY and personal.normalize is work.normalize is md.normalize
@@ -327,8 +328,8 @@ def test_memory_distill_is_two_groups_on_one_config_key():
     theirs = {s.id: s for s in work.settings}
     assert list(mine) == ["enabled", "scan_wsl", "keep_days", "work_roots", "daily_at", "model", "effort", "mirror_to_vault",
                           "prompt_zh", "prompt_en"]
-    assert list(theirs) == ["work_distill", "work_daily_at", "work_model", "work_effort", "work_mirror_to_vault",
-                            "work_prompt_zh", "work_prompt_en"]
+    assert list(theirs) == ["work_distill", "work_weekday", "work_daily_at", "work_window_days", "work_model", "work_effort",
+                            "work_mirror_to_vault", "work_prompt_zh", "work_prompt_en"]
     assert not set(mine) & set(theirs), "一项设置只有一个编辑入口"
     assert set(personal.not_editable) == set(theirs) and set(work.not_editable) == set(mine), "另一组的键写明去哪改"
     assert mine["work_roots"].control == "lines" and mine["keep_days"].bounds == (1, 3650)
@@ -336,7 +337,7 @@ def test_memory_distill_is_two_groups_on_one_config_key():
     assert theirs["work_model"].choices == md.WORK_MODEL_CHOICES
     for language in ("zh", "en"):
         assert mine[f"prompt_{language}"].builtin(md.normalize({})) == md.default_prompt_template(language)
-        assert theirs[f"work_prompt_{language}"].builtin(md.normalize({})) == md.default_prompt_template(language)
+        assert theirs[f"work_prompt_{language}"].builtin(md.normalize({})) == weekly.default_prompt_template(language)
     assert personal.available is None, "抽取和个人侧蒸馏不靠 WSL"
     assert work.available is not None and work.unavailable_text == "distill.settings.work_no_wsl"
 
@@ -357,6 +358,8 @@ def test_memory_distill_writes_go_through_its_normalize_and_leave_the_other_side
     assert st.check_changes(personal, {}, {"work_roots": [" ", ""]}) == (None, [{"id": "work_roots", "code": "rejected"}])
     assert st.check_changes(personal, {}, {"model": "bad model!"}) == (None, [{"id": "model", "code": "rejected"}])
     assert st.check_changes(work, {}, {"work_model": "a b; c"}) == (None, [{"id": "work_model", "code": "rejected"}])
+    assert st.check_changes(work, {}, {"work_window_days": 91}) == (None, [{"id": "work_window_days", "code": "out_of_range"}])
+    assert st.check_changes(work, {}, {"work_weekday": "mon", "work_window_days": 14})[0]["work_weekday"] == "mon"
     assert st.check_changes(work, {}, {"enabled": True}) == (None, [{"id": "enabled", "code": "unknown"}]), "总开关在个人侧那一组"
 
 

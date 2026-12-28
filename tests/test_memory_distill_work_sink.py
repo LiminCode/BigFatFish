@@ -24,6 +24,7 @@ from pet import memory_distill_run as run
 from pet import memory_distill_service as svc
 from pet import memory_distill_sink as sink
 from pet import memory_distill_ui as ui
+from pet import memory_distill_wsl as wsl
 from pet import memory_distill_wsl_sink as wsink
 from pet.config import Config
 
@@ -205,12 +206,7 @@ def test_two_accepts_at_once_do_not_undo_each_other(tmp_path):
 # ---------------------------------------------------------------- 服务与页面
 
 
-WORK_RAW = json.dumps([
-    {"action": "add", "scope": "global", "type": "feedback", "title": "文档按模板写", "how": "新文档先套模板",
-     "evidence": ["2026-11-10 corp：原话"]},
-    {"action": "add", "scope": "project", "project": "corp", "type": "project", "title": "接口先别动",
-     "evidence": ["2026-11-10 corp：原话"]},
-], ensure_ascii=False)
+WORK_RAW = json.dumps([{"action": "add", "title": "文档按模板写", "how": "新文档先套模板", "ids": [1]}], ensure_ascii=False)
 PERSONAL_RAW = json.dumps([{"action": "add", "scope": "global", "title": "回复用中文", "how": "解释用中文"}], ensure_ascii=False)
 
 
@@ -227,6 +223,8 @@ class _Wsl(_WslFs):
             self.claude.append(input_text)
             return 0, json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": WORK_RAW,
                                   "stop_reason": "end_turn", "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 5, "outputTokens": 7}}})
+        if wsl.READ_MEMORY_COMMAND == command:
+            return 0, f"\n{wsl.END_MARK}\n"
         return super().__call__(args, input_text=input_text, timeout=timeout)
 
 
@@ -277,6 +275,7 @@ def test_accepting_a_work_proposal_writes_wsl_and_leaves_every_personal_target_a
     runner = _Wsl({CLAUDE_MD: ORIGINAL})
     service, home, vault = _service(tmp_path, runner)
     service.distill_now(side=md.SIDE_WORK)
+    service.proposals().add([_proposal("add", "project", "接口先别动", project="/home/me/corp")])      # 每周流程之前留下的项目级提案
     first, second = service.proposals().pending()
     reviewed: list = []
     service.reviewed.connect(lambda pid, applied: reviewed.append((pid, applied)))
@@ -338,7 +337,8 @@ def test_page_tells_the_sides_apart_and_has_a_work_side_button(tmp_path):
         assert window.distill_btn.text() == "现在总结" and window.distill_work_btn.text() == "总结公司侧"
         window.distill_work_btn.click()
         assert len(runner.claude) == 1 and window.tabs.currentIndex() == 2
-        assert window.status_label.text() == "公司侧 · 总结完成：1 条候选 → 2 条提案，新增 2 条待审"
+        assert window.status_label.text() == "公司侧 · 总结完成：1 条候选 → 1 条提案，新增 1 条待审"
+        service.proposals().add([_proposal("add", "project", "接口先别动", project="/home/me/corp")])
         window.distill_btn.click()
         labels = [window.proposal_list.item(i).text() for i in range(window.proposal_list.count())]
         assert labels == ["公司 · 新增 · 全局 · 文档按模板写", "公司 · 新增 · corp · 接口先别动", "新增 · 全局 · 回复用中文"]
