@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""会话「等你」的口头提醒：agent 答完 / 停下来等批准之后人没回来，用现有的语音通道念一句。
+"""会话「等你」的口头提醒：agent 答完 / 停下来等批准，几秒内用现有的语音通道念一句。
 
 只在公共面上测：``WaitingCallout.sync()``（接会话登记表的 ``sessions_changed``）、``check()``（定时器的落点）、
-纯函数 ``is_away()``，以及 AppShell 上给它接线的那几个入口。时钟、在场探测、发声全部注入——不等真实时间。
+以及 AppShell 上给它接线的那几个入口。时钟、要不要闭嘴、发声全部注入——不等真实时间。
 """
 
 from __future__ import annotations
@@ -22,26 +22,23 @@ def _s(sid="A", phase="review", title="改登录", project="web", agent="claude"
 
 
 class _World:
-    """一桌替身：会话清单、时钟、人在不在、要不要闭嘴，以及记下念了什么。"""
+    """一桌替身：会话清单、时钟、要不要闭嘴，以及记下念了什么。"""
 
-    def __init__(self, *, enabled=True, seconds=30.0, speak_ok=True):
+    def __init__(self, *, enabled=True, speak_ok=True):
         self.sessions: list[dict] = []
         self.now = 1000.0
-        self.away = True
         self.muted = False
         self.enabled = enabled
-        self.seconds = seconds
         self.speak_ok = speak_ok
         self.spoken: list[str] = []
-        self.away_limits: list[float] = []
         self.next_on = False
         self.prepare_ok = True
         self.prepared: list[str] = []
         self.nudge_spoke = False
         self.nudges: list[tuple[str, int, str]] = []
         self.callout = wc.WaitingCallout(
-            sessions=lambda: list(self.sessions), settings=lambda: (self.enabled, self.seconds),
-            speak=self._speak, away=self._away, muted=lambda: self.muted, clock=lambda: self.now,
+            sessions=lambda: list(self.sessions), enabled=lambda: self.enabled,
+            speak=self._speak, muted=lambda: self.muted, clock=lambda: self.now,
             prepare=self._prepare, nudge=self._nudge, nudge_enabled=lambda: self.next_on)
 
     def _prepare(self, text):
@@ -56,10 +53,6 @@ class _World:
         self.spoken.append(text)
         return self.speak_ok
 
-    def _away(self, limit):
-        self.away_limits.append(limit)
-        return self.away
-
     def set(self, *sessions):
         self.sessions = [dict(s) for s in sessions]
         self.callout.sync()
@@ -72,7 +65,7 @@ class _World:
 # ---------------------------------------------------------------- 什么时候念
 
 def test_a_session_left_waiting_is_called_out_within_seconds_once():
-    """答完了、人没在看 → 几秒内念一句对话名 + 等什么（不是等满设置的秒数）；这一次「等你」只念一次，念完定时器停。
+    """答完了 → 几秒内念一句对话名 + 等什么；这一次「等你」只念一次，念完定时器停。
 
     2026-12-20 实测：每次都在回合结束后 35 秒才念（固定等 30 秒 + 5 秒一跳的轮询），用户说「不能及时报告」。"""
     world = _World()
@@ -96,31 +89,11 @@ def test_an_approval_prompt_says_it_is_waiting_for_approval():
     assert world.spoken == ["迁移数据库，刚刚停下，等你批准"]
 
 
-def test_nothing_is_said_while_the_human_is_still_there_and_it_catches_them_leaving_later():
-    """人还在 agent 窗口前（在读回答，或者在跟另一个对话说话）→ 不念，但留着，隔一会儿再看一眼；
-    之后滑走了（换到别的窗口，或者键鼠闲满设置的秒数），下一次检查就念。设置的秒数只管「多久算走开」。"""
-    world = _World()
-    world.away = False
-    world.set(_s())
-
-    world.after(wc.GRACE)
-    assert world.spoken == [] and world.callout.is_armed()
-    assert world.callout.next_check_ms() == int(wc.RECHECK * 1000), "到点了只是人在：很快再看一眼，不等 5 秒一跳"
-    world.after(wc.RECHECK)
-    assert world.spoken == [] and world.away_limits == [30.0, 30.0]
-
-    world.away = True
-    world.after(wc.RECHECK)
-    assert world.spoken == ["改登录，刚刚完成，等你回复"]
-
-
 def test_replying_in_time_cancels_it_and_the_next_finish_starts_over():
     world = _World()
-    world.away = False                        # 用户在窗口前读回答
     world.set(_s())
-    world.after(20)
-    world.set(_s(phase="working"))            # 他回了，agent 又开始干活
-    world.away = True
+    world.after(wc.GRACE - 1)
+    world.set(_s(phase="working"))            # 那几秒里他就回了，agent 又开始干活
     world.after(60)
     assert world.spoken == [] and not world.callout.is_armed()
 
@@ -148,11 +121,11 @@ def test_a_quiet_wait_is_never_called_out_and_starts_when_its_row_says():
     assert world.callout._waits[("claude", "A")].since == world.now - wc.GRACE - 5000
 
     later = _World()
-    later.away = False
+    later.muted = True
     later.set(_s("A"))
     later.after(10)
     later.set({**_s("A"), "quiet": True, "since": later.now - 10})        # 等到一半，用户去看了一眼
-    later.away = True
+    later.muted = False
     later.after(60)
     assert later.spoken == [] and not later.callout.is_armed()
 
@@ -207,7 +180,7 @@ def test_do_not_disturb_or_a_hidden_fish_holds_it_back_until_lifted():
     world.set(_s())
     world.after(60)
     assert world.spoken == [] and world.callout.is_armed(), "开会时不念，但没丢"
-    assert world.away_limits == [], "闭嘴的时候连在场都不用探"
+    assert world.callout.next_check_ms() == int(wc.RECHECK * 1000), "很快再看一眼"
 
     world.muted = False
     world.after(5)
@@ -234,14 +207,6 @@ def test_switching_it_off_stops_the_ticking_at_the_next_check():
     world.enabled = False
     world.after(wc.GRACE)
     assert world.spoken == [] and not world.callout.is_armed()
-
-
-def test_the_configured_seconds_are_how_long_without_input_counts_as_away():
-    """设置的秒数不再是「答完先等多久」：它只交给在场探测，当「多久没碰键鼠算走开」的门槛。"""
-    world = _World(seconds=120.0)
-    world.set(_s())
-    world.after(wc.GRACE)
-    assert world.spoken == ["改登录，刚刚完成，等你回复"] and world.away_limits == [120.0]
 
 
 def test_the_timer_is_set_for_the_moment_something_is_due_and_stops_when_nothing_is():
@@ -271,8 +236,7 @@ def test_the_real_timer_speaks_without_waiting_for_a_tick(monkeypatch):
         loop.quit()
         return True
 
-    callout = wc.WaitingCallout(sessions=lambda: [_s()], settings=lambda: (True, 30.0), speak=speak,
-                                away=lambda _limit: True, clock=_time.time)
+    callout = wc.WaitingCallout(sessions=lambda: [_s()], enabled=lambda: True, speak=speak, clock=_time.time)
     started = _time.monotonic()
     callout.sync()
     QTimer.singleShot(10_000, loop.quit)            # 宽预算：慢机器上也不赌时序
@@ -294,7 +258,7 @@ def test_a_failed_speak_is_not_retried_every_tick():
 
 def test_a_new_wait_has_its_sentence_prepared_once_so_it_can_be_spoken_instantly():
     world = _World()
-    world.away = False                            # 人在窗口前：还没念，那句话之后还用得上
+    world.muted = True                            # 勿扰压着：还没念，那句话之后还用得上
     world.set(_s(title="改登录"))
     assert world.prepared == ["改登录，刚刚完成，等你回复"]
     world.set(_s(title="改登录"))                 # 清单又变了一次，句子没变：不重复合成
@@ -448,24 +412,24 @@ def test_replying_while_one_waited_long_and_another_just_finished_names_each_cor
     """答完丙的同一刻乙刚完成，甲早就在等：先提的是甲（下一个、之前），几秒后乙自己那句说的是刚刚。"""
     world = _World()
     world.next_on = world.nudge_spoke = True
-    world.away = False                                          # 人在窗口前：甲完成时没念
     world.set(_s("C", title="丙"), _s("A", title="甲"))
-    world.now += 1200
+    world.after(wc.GRACE)
+    world.spoken.clear()                                        # 丙、甲各自答完时已经念过
+    world.now += 1200 - wc.GRACE
     world.set(_s("C", phase="working", title="丙"), _s("A", title="甲"), _s("B", title="乙"))
     assert world.nudges == [("A", 1200, "下一个：甲，之前就完成了，等你回复")]
-    world.away = True
     world.after(wc.GRACE)
     assert world.spoken == ["乙，刚刚完成，等你回复"]
 
 
-def test_leaving_long_after_it_finished_does_not_claim_it_just_finished():
-    """完成时人在窗口前，二十分钟后才走开：念的是「之前就完成了」。等批准的同理。"""
+def test_speaking_long_after_it_finished_does_not_claim_it_just_finished():
+    """完成时在勿扰，二十分钟后才解除：念的是「之前就完成了」。等批准的同理。"""
     for phase, sentence in (("review", "甲，之前就完成了，还在等你回复"), ("waiting", "甲，之前就停下了，还在等你批准")):
         world = _World()
-        world.away = False
+        world.muted = True
         world.set(_s("A", phase=phase, title="甲"))
         world.after(1200)
-        world.away = True
+        world.muted = False
         world.after(wc.RECHECK)
         assert world.spoken == [sentence]
 
@@ -481,11 +445,11 @@ def test_an_approval_that_waited_long_is_named_as_the_next_one_too():
 
 def test_several_at_once_only_say_just_now_when_all_of_them_are():
     world = _World()
-    world.away = False
+    world.muted = True
     world.set(_s("A", title="甲"))
     world.now += 1200
     world.set(_s("A", title="甲"), _s("B", title="乙"))
-    world.away = True
+    world.muted = False
     world.after(wc.GRACE)
     assert world.spoken == ["2 个对话在等你"], "一个早就在等、一个刚完成：不说「刚刚」"
 
@@ -546,18 +510,43 @@ def test_the_next_up_sentence_is_ready_before_the_wait_stops_counting_as_just_no
 
 
 def test_the_next_up_sentence_is_not_synthesized_when_it_will_never_be_spoken():
-    """每一句合成都可能要付费：「下一个」关着、或者这次等待已经念过了，就不备那一句。"""
+    """每一句合成都可能要付费：「下一个」关着、或者这次等待已经作为下一个提过了，就不备那一句。"""
     off = _World()
-    off.away = False
     off.set(_s("A", title="甲"))
     off.after(300)
     assert off.prepared == ["甲，刚刚完成，等你回复"]
-    said = _World()
-    said.next_on = True
-    said.set(_s("A", title="甲"))
-    said.after(wc.GRACE)
-    said.after(300)
-    assert said.spoken and said.prepared == ["甲，刚刚完成，等你回复"] and not said.callout.is_armed()
+    nudged = _World()
+    nudged.next_on = True
+    nudged.set(_s("C", phase="resting", title="丙"), _s("A", title="甲"))
+    nudged.set(_s("C", phase="working", title="丙"), _s("A", title="甲"))
+    assert len(nudged.nudges) == 1
+    nudged.after(300)
+    assert nudged.prepared == ["甲，刚刚完成，等你回复"] and not nudged.callout.is_armed()
+
+
+def test_a_wait_called_out_when_it_finished_is_still_spoken_later_as_the_next_one():
+    """每个对话答完都念，「下一个」就不能再拿「念过了」当理由闭嘴，否则它永远只剩气泡。两句说的是两件事。"""
+    world = _World()
+    world.next_on = world.nudge_spoke = True
+    world.set(_s("C", phase="resting", title="丙"), _s("A", title="甲"))
+    world.after(wc.GRACE)
+    assert world.spoken == ["甲，刚刚完成，等你回复"]
+    world.after(wc.JUST_NOW)
+    assert "下一个：甲，之前就完成了，等你回复" in world.prepared, "没备好就出不了声"
+    world.set(_s("C", phase="working", title="丙"), _s("A", title="甲"))
+    assert world.nudges == [("A", 63, "下一个：甲，之前就完成了，等你回复")]
+    world.after(600)
+    assert len(world.spoken) == 1, "之后不再念"
+
+
+def test_a_wait_called_out_seconds_ago_is_only_a_bubble_when_pointed_at():
+    """刚念过「甲，刚刚完成」，你马上回了丙：不把同一句再念一遍，只出气泡。"""
+    world = _World()
+    world.next_on = True
+    world.set(_s("C", phase="resting", title="丙"), _s("A", title="甲"))
+    world.after(wc.GRACE)
+    world.set(_s("C", phase="working", title="丙"), _s("A", title="甲"))
+    assert world.nudges == [("A", 3, "")]
 
 
 def test_english_tells_the_two_apart_as_well():
@@ -599,56 +588,24 @@ def test_a_long_title_is_cut_for_speech():
     assert sentence == "很" * wc.NAME_MAX + "，刚刚完成，等你回复"
 
 
-# ---------------------------------------------------------------- 人在不在
-
-@pytest.mark.parametrize("age, process, expected", [
-    (45.0, "Code.exe", True),               # 半分多钟没碰键鼠：多半拿着手机
-    (2.0, "Code.exe", False),               # 在编辑器里（读回答，或者在跟另一个 agent 说话）
-    (2.0, "WindowsTerminal.exe", False),
-    (2.0, "claude.exe", False),             # Claude 桌面版
-    (2.0, "chrome.exe", True),              # 人在电脑前，但前台是别的
-    (2.0, "", True),                        # 前台认不出来（点在桌面上）
-    (None, "Code.exe", False),              # 锁屏 / 探测失败：屋里没人，留着等回来再说
-])
-def test_away_means_idle_or_looking_at_something_that_is_not_an_agent_host(age, process, expected):
-    foreground = (lambda: {"process": process}) if process else (lambda: None)
-    assert wc.is_away(30.0, input_age=lambda: age, foreground=foreground) is expected
-
-
-def test_the_foreground_is_not_probed_when_the_input_is_already_idle():
-    def boom():
-        raise AssertionError("键鼠已经闲着了，不该再去问前台窗口")
-
-    assert wc.is_away(30.0, input_age=lambda: 30.0, foreground=boom) is True
-
-
 # ---------------------------------------------------------------- 设置：默认、往返、旧配置、夹值
 
-def test_the_two_settings_default_to_off_and_thirty_seconds_and_are_cleaned_on_read():
+def test_the_two_switches_default_to_off_and_the_retired_seconds_are_dropped():
     clean = _clean_agent_link_data({})
-    assert clean["waiting_callout_enabled"] is False and clean["waiting_callout_seconds"] == 30.0
-
-    old = _clean_agent_link_data({"sound_enabled": True})           # 这个功能之前存下的配置
-    assert old["waiting_callout_enabled"] is False and old["waiting_callout_seconds"] == 30.0
-    assert clean["waiting_next_enabled"] is False and old["waiting_next_enabled"] is False
+    assert clean["waiting_callout_enabled"] is False and clean["waiting_next_enabled"] is False
+    old = _clean_agent_link_data({"sound_enabled": True, "waiting_callout_enabled": 1, "waiting_callout_seconds": 45.0})
+    assert old["waiting_callout_enabled"] is True and old["sound_enabled"] is True
+    assert "waiting_callout_seconds" not in old, "「多久没碰键鼠算走开」2026-12-27 起没有了：读到就丢，不留死键"
     assert _clean_agent_link_data({"waiting_next_enabled": "yes"})["waiting_next_enabled"] is True
-    assert old["sound_enabled"] is True
-
-    dirty = _clean_agent_link_data({"waiting_callout_enabled": 1, "waiting_callout_seconds": "9999"})
-    assert dirty["waiting_callout_enabled"] is True and dirty["waiting_callout_seconds"] == 600.0
-    assert _clean_agent_link_data({"waiting_callout_seconds": 0})["waiting_callout_seconds"] == 5.0
-    assert _clean_agent_link_data({"waiting_callout_seconds": "abc"})["waiting_callout_seconds"] == 30.0
 
 
 def test_the_settings_survive_a_save_and_reload(tmp_path):
     cfg = Config(base=tmp_path)
     link = dict(cfg.get("agent_link"))
-    link.update({"waiting_callout_enabled": True, "waiting_callout_seconds": 45})
+    link.update({"waiting_callout_enabled": True})
     cfg.set("agent_link", link)
     assert cfg.save()
-
-    again = Config(base=tmp_path).get("agent_link")
-    assert again["waiting_callout_enabled"] is True and again["waiting_callout_seconds"] == 45.0
+    assert Config(base=tmp_path).get("agent_link")["waiting_callout_enabled"] is True
 
 
 # ---------------------------------------------------------------- AppShell 上的接线
@@ -668,11 +625,11 @@ def _enable(cfg, **extra):
 
 def test_the_shell_reads_the_settings_and_keeps_the_voice_channel_while_it_is_on(tmp_path):
     shell, cfg = _shell(tmp_path)
-    assert shell.waiting_callout_settings() == (False, 30.0)
+    assert shell.waiting_callout_enabled() is False
     assert shell._chime_wanted() is False
 
-    _enable(cfg, waiting_callout_seconds=45)
-    assert shell.waiting_callout_settings() == (True, 45.0)
+    _enable(cfg)
+    assert shell.waiting_callout_enabled() is True
     assert shell._chime_wanted() is True, "开着它，保存设置时就不能把语音通道拆掉"
 
 
@@ -737,6 +694,33 @@ def test_the_shell_wires_the_callout_to_the_session_registry(tmp_path, monkeypat
     registry.rows = []
     registry.sessions_changed.emit()
     assert not callout.is_armed()
+
+
+@pytest.mark.parametrize("input_age, spoken", [
+    (2.0, ["改登录，刚刚完成，等你回复"]),       # 正在编辑器里打字
+    (None, []),                                 # 锁屏：屋里没人，留着等解锁
+])
+def test_the_shell_speaks_even_while_the_human_is_typing_in_an_editor(tmp_path, monkeypatch, input_age, spoken):
+    """用户 2026-12-27：「会话语音提示没有工作」。以前前台是编辑器 / 终端 / Claude 就不念，要键鼠闲满 30 秒；
+    同时开几个对话的人几乎总在这些窗口里，等于静音。现在答完就念，不看人在哪个窗口。"""
+    from pet import activity_log, vision
+
+    shell, cfg = _shell(tmp_path)
+    registry, said = _Registry(), []
+    monkeypatch.setattr(shell, "_claude_session_registry", lambda: registry)
+    monkeypatch.setattr(shell, "_waiting_callout_muted", lambda: False)      # 不读这台机器真实的勿扰 / 全屏状态
+    monkeypatch.setattr(shell, "prepare_waiting_sentence", lambda _text="": True)
+    monkeypatch.setattr(shell, "speak_waiting_callout", lambda text="": said.append(text) or True)
+    monkeypatch.setattr(activity_log, "last_input_age", lambda: input_age)
+    monkeypatch.setattr(vision, "foreground_window_info", lambda: {"process": "Code.exe"})
+    monkeypatch.setattr(wc, "GRACE", 0.0)
+    _enable(cfg)
+    shell._wire_waiting_callout()
+    registry.rows = [_s()]
+    registry.sessions_changed.emit()
+    shell.waiting_callout.check()
+    assert said == spoken
+    assert shell.waiting_callout.is_armed() is (input_age is None), "锁屏时没丢，过会儿再看"
 
 
 def test_without_a_session_registry_there_is_no_callout(tmp_path, monkeypatch):

@@ -548,7 +548,7 @@ _AGENT_LINK_GROUPS = {
     "session_history": ("session_history", "session_history_days", "session_history_max"),
     "link_sounds": ("sound_enabled", "sound_start_enabled", "sound_start_path", "sound_attention_enabled", "sound_attention_path",
                     "sound_done_enabled", "sound_done_path", "sound_error_enabled", "sound_error_path", "sound_volume",
-                    "sound_cooldown_seconds", "waiting_callout_enabled", "waiting_callout_seconds", "waiting_next_enabled"),
+                    "sound_cooldown_seconds", "waiting_callout_enabled", "waiting_next_enabled"),
 }
 
 _SOUND_CHOICES = tuple(f"builtin:{sound_id}" for sound_id, _file in BUILTIN_AGENT_SOUNDS)
@@ -979,13 +979,10 @@ GROUPS: tuple[Group, ...] = (
                 hint="settings.link_sounds.volume_hint"),
         Setting("sound_cooldown_seconds", "number", bounds=(0.0, 30.0), unit="settings.unit.seconds", disclosure="advanced",
                 depends_on="sound_enabled", text="settings.dlg.cooldown", hint="settings.dlg.keeps_sounds_from_firing_too"),
-        # 等你时念一句（2026-12-13，pet/waiting_callout.py）：不挂在提示音总开关下——提示音是「响一声」，这个是「人没回来才开口」，
-        # 两个可以各开各的。秒数 5~600 照抄 _clean_agent_link_data 的夹值；每 5 秒一次的检查读配置的当前值，存了就生效。
+        # 等你时念一句（2026-12-13，pet/waiting_callout.py）：不挂在提示音总开关下——提示音是「响一声」，这个是「说出是哪个对话」，
+        # 两个可以各开各的。每次检查读配置的当前值，存了就生效。
         Setting("waiting_callout_enabled", "toggle", text="settings.link_sounds.waiting_callout_enabled",
                 hint="settings.link_sounds.waiting_callout_enabled_hint"),
-        Setting("waiting_callout_seconds", "number", bounds=(5.0, 600.0), unit="settings.unit.seconds",
-                depends_on="waiting_callout_enabled", text="settings.link_sounds.waiting_callout_seconds",
-                hint="settings.link_sounds.waiting_callout_seconds_hint"),
         # 下一个（2026-12-13）：发出指令的那一刻把等得最久的对话推到面前；和上面那项各开各的
         Setting("waiting_next_enabled", "toggle", text="settings.link_sounds.waiting_next_enabled",
                 hint="settings.link_sounds.waiting_next_enabled_hint"),
