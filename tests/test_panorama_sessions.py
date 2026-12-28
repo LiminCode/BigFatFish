@@ -347,7 +347,7 @@ def test_bad_requests_are_refused_before_anything_changes(board, tmp_path):
 
 # ───────────────────────── 「打开」 ─────────────────────────
 
-def _opener(log, *, pets=None, fish_actions=None):
+def _opener(log, *, pets=None, fish_actions=None, find=None, spawn=lambda work: work()):
     def terminal_argv(detail):
         log.append(("argv", detail.agent, detail.cwd))
         return ["wt", "-d", detail.cwd]
@@ -358,7 +358,7 @@ def _opener(log, *, pets=None, fish_actions=None):
         resume_vscode=lambda detail: log.append(("vscode", detail.session_id, detail.cwd, dict(detail.extra))) or JumpResult(True, ""),
         raise_app=lambda: log.append(("desktop",)) or JumpResult(True, ""), terminal_argv=terminal_argv,
         start=lambda argv: log.append(("popen", argv)) or True)
-    return sessions.opener(lambda: pets, lambda: fish_actions, reopen=reopen, spawn=lambda work: work())
+    return sessions.opener(lambda: pets, lambda: fish_actions, reopen=reopen, find=find, spawn=spawn)
 
 
 def test_a_session_the_fish_layer_knows_goes_through_its_own_jump():
@@ -394,6 +394,31 @@ def test_older_conversations_reopen_where_they_were_started():
     assert run((WIN, SID[2]), _scanned(SID[2], 40, agent=WIN, cwd="C:\\code\\a", entry="cli")) == "started"
     assert log == [("argv", WIN, "C:\\code\\a"), ("popen", ["wt", "-d", "C:\\code\\a"])]
     assert run((WIN, SID[3]), None) == "missing" and run((WIN, SID[3]), _scanned(SID[3], 1, cwd="")) == "missing"
+
+
+def test_opening_a_row_before_the_first_scan_scans_and_then_reopens_it():
+    """肥鱼刚重启、第一遍扫描还没做完，开着的页面上点了「打开」：不是「不知道在哪个目录」，扫完再开。"""
+    log, scans, later = [], [], []
+
+    def wsl():
+        scans.append("wsl")
+        return [_scanned(SID[0], 40, title="t")]
+
+    scanner = sessions.BoardScanner(local=list, wsl=wsl, tabs=dict)
+    run = _opener(log, find=sessions.row_finder(scanner, lambda: {"wsl": True}), spawn=later.append)
+    assert run((WSL, SID[0]), scanner.row((WSL, SID[0]))) == "started" and scans == [], "扫描不许占着界面线程"
+    later.pop()()
+    assert scans == ["wsl"] and [item[0] for item in log] == ["find", "vscode"] and log[1][1] == SID[0]
+    assert run((WSL, SID[5]), scanner.row((WSL, SID[5]))) == "missing" and later == [], "扫过了还没有的：当场说"
+
+
+def test_a_row_the_first_scan_does_not_find_is_logged_and_opens_nothing(caplog):
+    log = []
+    scanner = sessions.BoardScanner(local=list, wsl=list, tabs=dict)
+    run = _opener(log, find=sessions.row_finder(scanner, lambda: {"wsl": True}))
+    with caplog.at_level("WARNING"):
+        assert run((WSL, SID[0]), None) == "started"
+    assert log == [] and SID[0][:8] in caplog.text
 
 
 # ───────────────────────── VS Code 的标签页索引 ─────────────────────────

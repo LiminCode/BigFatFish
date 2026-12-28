@@ -559,11 +559,14 @@ class PanoramaService(QObject):
 
     def report(self, name: str, after: int | None, wait_seconds: float) -> bytes | None:
         """（请求线程）一份报告的数据。``after`` 是 None：要现成的，还没有就先到界面线程上做一份；
-        否则等比 ``after`` 更新的那份，最多 ``wait_seconds`` 秒，没有就 None。不认识的名字抛 ``ActionError(404)``。"""
+        否则等比 ``after`` 更新的那份，最多 ``wait_seconds`` 秒，没有就 None。不认识的名字抛 ``ActionError(404)``。
+
+        带着编号来、这里却一份都没做过：编号是肥鱼重启之前的（页面那时藏在后台，没有请求断过，不知道要重新要）。
+        光等等不到——没人开过的报告不会自己做，``refresh_report`` 也跳过它——所以当成第一次来要。"""
         feed = self._report_feeds.get(name)
         if feed is None:
             raise ActionError(404, "unknown_report")
-        if after is None:
+        if after is None or feed.latest() is None:
             self._page_loaded.emit(name)            # 页面刚载入 / 刷新：浏览器会把应用窗口的图标设回糊的那张
             if getattr(self._reports.get(name), "off_gui", False):
                 self._publish_off_gui(name)             # 每次打开 / 刷新都重做：它读的是 git 和文件，没有「生成结束」的信号可等

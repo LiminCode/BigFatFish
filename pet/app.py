@@ -2652,7 +2652,8 @@ class AppShell:
                              self._session_board_decisions, board_scanner,
                              jump=panorama_sessions.opener(
                                  self._claude_session_registry,
-                                 lambda: getattr(getattr(self, "_overlay_shell", None), "session_actions", None)),
+                                 lambda: getattr(getattr(self, "_overlay_shell", None), "session_actions", None),
+                                 find=panorama_sessions.row_finder(board_scanner, self._session_board_context)),
                              dismiss=self._session_board_dismiss, after=lambda: self._refresh_session_board(force=True))},
                 reports={panorama_activity.REPORT: panorama_activity.provider(
                              self._runs(), timeline_context, lambda work: self._panorama_service.on_gui(work)),
