@@ -275,10 +275,9 @@ def _default_agent_link_data() -> dict:
         "sound_attention_enabled": True,
         "sound_done_enabled": True,
         "sound_error_enabled": True,
-        # 等你时念一句（pet/waiting_callout.py）：会话停在「等你回复 / 等你批准」这么多秒（5~600）而人没回来，
-        # 用语音通道念一句对话名。对话名会发给语音合成服务，所以默认关。
+        # 等你时念一句（pet/waiting_callout.py）：会话停在「等你回复 / 等你批准」，几秒内用语音通道念一句对话名。
+        # 对话名会发给语音合成服务，所以默认关。
         "waiting_callout_enabled": False,
-        "waiting_callout_seconds": 30.0,
         # 下一个：人刚给一个对话发了指令、而别的对话在等时，冒一个能点的气泡说下一个是谁（那句话备好了就同时念）
         "waiting_next_enabled": False,
     }
@@ -315,6 +314,7 @@ _CUSTOM_AGENT_MAX = 8
 # （report_gates 及旧布尔/百分比前身）、卡住检测、行为模式检测、探索看门狗。
 # 读入即丢弃，不再写回。
 _AGENT_LINK_REMOVED_KEYS = (
+    "waiting_callout_seconds",       # 多久没碰键鼠算走开：2026-12-27 起答完就念，不看人在不在
     "dsh",                           # DSH 联动 2026-12-24 整个删掉（ADR 0035）
     "report_gates",
     "notify_state", "notify_activity", "notify_approval", "notify_done",
@@ -413,9 +413,6 @@ def _clean_agent_link_data(raw: Any) -> dict:
         result["sound_volume"] = _float_or_default(raw.get("sound_volume"), defaults["sound_volume"], 0.0, 1.0)
     if "sound_cooldown_seconds" in raw:
         result["sound_cooldown_seconds"] = _float_or_default(raw.get("sound_cooldown_seconds"), defaults["sound_cooldown_seconds"], 0.0, 30.0)
-    if "waiting_callout_seconds" in raw:
-        result["waiting_callout_seconds"] = _float_or_default(raw.get("waiting_callout_seconds"),
-                                                              defaults["waiting_callout_seconds"], 5.0, 600.0)
     # 减法后退役的键（概率门 / 卡住检测 / 行为模式 / 探索看门狗，含它们的旧
     # 布尔/百分比前身）：读入即丢弃，保存时不再写回，配置里不留死键。
     for dead_key in _AGENT_LINK_REMOVED_KEYS:
