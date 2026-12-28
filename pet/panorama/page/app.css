@@ -3,7 +3,7 @@
    - 输入框、按钮这类「控件」用 --m-* 变量，它们来自和 Qt 设置窗口共用的令牌表（tokens.css，由 theme_tokens 生成）。
    以后页面上加表单，控件一律用 --m-*，不要再写死颜色。 */
 :root{color-scheme:dark;--bg:#101418;--panel:#1a2027;--text:#e8edf2;--muted:#93a0ad;--faint:#5d6a78;
-  --live:#5fd79a;--ok:#54c58a;--warn:#f0b03f;--bad:#f06363;--fog:#8b97a6;--off:#56616d;--info:#6aa5e8;
+  --live:#5fd79a;--ok:#54c58a;--warn:#f0b03f;--bad:#f06363;--fog:#8b97a6;--off:#56616d;--info:#6aa5e8;--quiet:#fff;--quiet-edge:transparent;
   --strong:#fff;--soft:#c5ced8;--label:#9fb0c2;--rule:#252e38;--chip:#1b222a;--chip-hover:#242d37;--chip-on:#2c3742;
   --btn:var(--m-tile);--btn-hover:var(--m-tile-hover);--nb:var(--m-field);
   --stage:#0b0f13;--well:#0c1014;--sheet:#161c23;--sheet-edge:#2c3742;--row-on:#1f2730;--scrim:rgba(5,8,11,.72);--sheet-shadow:0 18px 60px rgba(0,0,0,.6);
@@ -12,7 +12,7 @@
   --p1:#ff6b61;--p2:#ffa94d;--src-jira:#3b7dc4;--src-pr:#7a62b8;--src-calendar:#2f8f86}
 /* 浅色（顶栏的钮，theme.js）：只换这张表。磁贴的底色两套共用，白字压得住；磁贴上的状态点也留着亮的那组（见下面 .tile） */
 :root[data-theme="light"]{color-scheme:light;--bg:#f1f3f5;--panel:#fff;--text:#1c232b;--muted:#5b6672;--faint:#7d8894;
-  --live:#1f9d61;--ok:#2b8a5c;--warn:#b26a00;--bad:#d93025;--fog:#7b8794;--off:#a9b2bb;--info:#2f78c8;
+  --live:#1f9d61;--ok:#2b8a5c;--warn:#b26a00;--bad:#d93025;--fog:#7b8794;--off:#a9b2bb;--info:#2f78c8;--quiet:#fff;--quiet-edge:var(--fog);
   --strong:#111;--soft:#333d47;--label:#4d5a67;--rule:#dde2e7;--chip:#e3e7eb;--chip-hover:#d7dde3;--chip-on:#c6ced6;
   --btn:#e7ebef;--btn-hover:#d9dfe5;--nb:#eef1f4;
   --stage:#e6eaee;--well:#f1f3f5;--sheet:#fff;--sheet-edge:#c9d1d8;--row-on:#eaeef2;--scrim:rgba(40,50,60,.38);--sheet-shadow:0 18px 60px rgba(30,40,50,.28);
@@ -88,7 +88,7 @@ svg.roads{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 .cut{animation:throb 1.4s ease-in-out infinite}
 .tile{position:absolute;display:flex;color:#fff;cursor:pointer;overflow:hidden;background:var(--tc);
   box-shadow:var(--tile-shadow),inset 0 1px 0 rgba(255,255,255,.16);transition:filter .12s,opacity .15s,transform .14s;animation:rise .45s ease-out backwards}
-:root[data-theme="light"] .tile{--live:#5fd79a;--ok:#54c58a;--warn:#f0b03f;--bad:#f06363;--fog:#8b97a6;--off:#56616d;--info:#6aa5e8}
+:root[data-theme="light"] .tile{--live:#5fd79a;--ok:#54c58a;--warn:#f0b03f;--bad:#f06363;--fog:#8b97a6;--off:#56616d;--info:#6aa5e8;--quiet-edge:transparent}
 .map.redraw .tile{animation:none}
 .tile:hover{filter:brightness(1.16);transform:translateY(-2px)}
 .tile.sel{outline:2px solid var(--strong);outline-offset:2px}
@@ -124,6 +124,8 @@ svg.roads{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 .dot.live{background:var(--live);animation:pulse 1.5s ease-out infinite}
 .dot.ok{background:var(--ok)}.dot.warn{background:var(--warn);animation:blink 1.1s ease-in-out infinite}
 .dot.bad{background:var(--bad);animation:pulseBad 1.2s ease-out infinite}.dot.unknown{background:var(--fog)}.dot.off{background:var(--off)}.dot.info{background:var(--info)}
+/* 跑成了、没有变化：白。灰留给「探测不到」。浅色主题的右栏是白底，描一圈灰边才看得见 */
+.dot.quiet,.pips i.quiet{background:var(--quiet);box-shadow:inset 0 0 0 1px var(--quiet-edge)}
 .pips{display:flex;flex-wrap:wrap;gap:3px;margin-top:5px}
 .pips i{width:9px;height:9px;background:var(--fog)}
 .pips i.ok{background:var(--live)}.pips i.auth{background:var(--warn);animation:blink 1.6s ease-in-out infinite}.pips i.bad{background:var(--bad)}
@@ -262,6 +264,7 @@ aside>*{flex:none}
 .quest:first-of-type{border-top:0}.quest:hover{color:var(--strong)}.quest .dot{margin-top:4px}
 .quest span{flex:1}.btn.mini{padding:2px 8px;font-size:11.5px;flex:none;align-self:center}
 .hint{color:var(--muted);font-size:12px}
+.flow{margin:6px 0 12px;padding:10px 12px;background:var(--nb);font-size:12.5px;line-height:1.7;overflow-wrap:anywhere}
 .pending{margin:8px 16px 0;padding:6px 12px;background:var(--note-warn);color:var(--warn);font-size:12.5px;animation:blink 1.6s ease-in-out infinite}
 .pending.lost{background:var(--note-bad);color:var(--bad);animation:none}
 footer{color:var(--faint);font-size:12px;padding:0 16px 10px}

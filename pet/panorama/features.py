@@ -221,6 +221,7 @@ class Feature:
                                           # activity = 时间轴，在右栏里看
     more: tuple = ()                      # 详情里「查看」后面的动作按钮（页面上的动作 dict，见 repair.js）；没有页的功能也可以有
     inside: str = ""                      # 收在哪块磁贴里（点开才展开）：``settings`` = 「大肥鱼设置」，别的是功能 id（「语音」）。图上没有线的才行
+    flow: str = ""                        # 详情里「工作流程」那一段的文案键（和设置表单上的 ``Group.help`` 用同一条，免得两处说法不一样）
     facts: Callable[[dict], list] | None = None     # 详情里多几行：cfg → [(文案键, 参数)]，键在 panorama.* 下
 
 
@@ -287,7 +288,7 @@ FEATURES: tuple[Feature, ...] = (
             settings_group="link_wsl", writes=(("set_wsl", "config", _always),), note="link_wsl"),
     # 设置已经搬到配置全景（settings_table 里登记了这个键）：磁贴上是「设置」按钮，不再指向设置窗口的哪一页
     Feature("briefing", "work", "news", "work_briefing", _briefing, jobs=("work_briefing",), late="daily", report="work_briefing"),
-    Feature("slack", "work", "hash", "slack_watch", _slack, jobs=("slack_watch",), report="slack_watch"),
+    Feature("slack", "work", "hash", "slack_watch", _slack, jobs=("slack_watch",), report="slack_watch", flow="slack.notes.flow"),
     Feature("notes", "work", "note", "work_notes", _notes,
             writes=(("vault_work", "memory", _always),), report="work_notes"),
     Feature("distill_work", "work", "funnel", "memory_distill.work_*", _distill(md.SIDE_WORK), settings_group="distill_work",

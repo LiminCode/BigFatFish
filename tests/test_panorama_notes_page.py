@@ -115,6 +115,15 @@ def test_repo_status_and_watch_strip(engine):
     assert _pure(engine, "watchHtml({checked_text: 'x', error: '坏了'}, S)").endswith('<span class="bad">坏了</span>')
 
 
+def test_the_lock_report_lists_what_the_catch_up_found(engine):
+    html = _pure(engine, "watchHtml({catchup: {text: '跳过 6 次', items: [{title: '急 <b>', from: '#r', link: 'https://x.slack.com/a?b=1&c=2', urgency: 'high', fresh: true},"
+                         " {title: '旧的', from: '', link: '', urgency: 'normal', fresh: false}]}}, S)")
+    assert html.endswith('<div class="catchup"><span class="w">跳过 6 次</span><ul><li class="high"><b>[notes_catchup_new]</b> '
+                         '<a href="https://x.slack.com/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">急 &lt;b&gt;</a> <span class="w">#r</span></li>'
+                         '<li>旧的</li></ul></div>')
+    assert _pure(engine, "watchHtml({catchup: {text: '没有新的', items: []}}, S)").endswith('<div class="catchup"><span class="w">没有新的</span></div>')
+
+
 # ───────────────────────── 页面脚本 ─────────────────────────
 
 NOTES_DOM = """

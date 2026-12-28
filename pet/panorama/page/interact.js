@@ -2,7 +2,7 @@
 
    数据换了页面会原地重画，所以这里可以反复调：每次调用挂的监听都带同一个中止信号，返回的 dispose() 一次摘干净；
    kept 是上一次 capture() 记下的「用户正看着什么」，重画后照原样恢复（那个节点或那条线还在的话）。 */
-import {esc, ago, rowMatches, clampAside} from './util.js';
+import {esc, rich, ago, rowMatches, clampAside} from './util.js';
 import {viewer} from './viewer.js';
 import {memory} from './memory.js';
 import {settingsPanel} from './settings.js';
@@ -79,7 +79,7 @@ function detail(id) { const box = document.getElementById('detail');
     : src.distro ? `vscode://vscode-remote/wsl+${src.distro}${enc(src.path)}${src.dir ? '' : ':1'}` : '';
   const link = target && target + '?windowId=_blank';
   /* 要处理的（坏了、待授权、警告）在前，这台机器上没有的垫底；探测不到的和正常的不分先后，保持数据给的顺序 */
-  const rank = r => r.state === 'off' ? 2 : r.state === 'ok' || r.state === 'unknown' || r.state === 'live' ? 1 : 0;
+  const rank = r => r.state === 'off' ? 2 : r.state === 'ok' || r.state === 'unknown' || r.state === 'live' || r.state === 'quiet' ? 1 : 0;
   const rows = (n.items || []).slice().sort((a, b) => rank(a) - rank(b));
   const todo = G.quests.find(q => q.node === id && q.action);     /* 这块磁贴名下有带动作的待处理（装 hooks）：详情里也给一个按钮；磁贴自己带 actions 的（知识库克隆）用它的，一直都在 */
   const own = n.actions ? n.actions.map(a => ({action: a})) : todo ? [todo] : [];      /* 标了 last 的（添加、删除）排到这排按钮的最后 */
@@ -94,6 +94,7 @@ function detail(id) { const box = document.getElementById('detail');
   box.innerHTML = `<h2>${esc(k.name || n.kind)} · ${esc(R[n.region].title)}</h2><h3>${esc(n.title)}</h3>
     ${n.folder && !out.length && !inn.length ? '' : `<div style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-top:4px"><i class="dot ${n.state}"></i>${STATE[n.state] || ''}</div>`}
     <dl class="kv">${(n.facts || []).filter(f => f[1] !== undefined && f[1] !== null && f[1] !== '').map(([a, b]) => `<dt>${esc(a)}</dt><dd>${when(b)}</dd>`).join('')}</dl>
+    ${n.flow ? `<h2>${esc(S.flow_title)}</h2><div class="flow">${rich(n.flow)}</div>` : ''}
     ${rows.length ? tools + `<div class="list">${rows.map(r => `<div class="item" data-row="${esc(r.name)}"${rowMatches(r, q) ? '' : ' hidden'}><div class="row">` +
       (r.more ? `<button class="fold" data-toggle="${esc(r.name)}" aria-expanded="${open(r)}">${open(r) ? '▾' : '▸'}</button>` : '<i class="fold-gap"></i>') +
       `<i class="dot ${r.state === 'auth' ? 'warn' : r.state}"></i>${esc(r.name)}<small>${esc(r.detail || '')}</small>${r.view ? viewBtn(r.view, r.name, 'peek') : ''}</div>` +

@@ -60,7 +60,7 @@ class Graph:
 
     def node(self, node_id: str, region: str, col: int, kind: str, title: str, sub: str = "", state: str = "ok",
              size: str = "std", **extra) -> str:
-        """``extra``：icon lines badge facts items source page settings group head anchor gap heading view memory actions folder parent（空值不写进去）。
+        """``extra``：icon lines badge facts items source page settings group head anchor gap heading view memory actions folder parent flow（空值不写进去）。
 
         ``folder`` / ``parent``：点了会展开的磁贴，和收在它里面的磁贴（``parent`` = 它的 id）。子磁贴不进版面、不画线，
         点开时摆在浮在地图上的一块面板里，所以只收没有连线的（会展开的那块自己可以有，比如「语音」）；按加进来的先后排。

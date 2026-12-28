@@ -39,8 +39,8 @@ log = logging.getLogger("big-fat-fish")
 DIR_NAME = "run-journal"
 KEEP_DAYS = 90
 ERROR_LIMIT = 200
-#: 被什么触发：到点 / 停笔一会儿之后 / 肥鱼启动后 / 睡眠唤醒后 / 用户点的 / 肥鱼自己的某个功能写完东西之后
-TRIGGERS = ("schedule", "idle", "startup", "wake", "manual", "feature")
+#: 被什么触发：到点 / 停笔一会儿之后 / 肥鱼启动后 / 睡眠唤醒后 / 屏幕解锁后 / 用户点的 / 肥鱼自己的某个功能写完东西之后
+TRIGGERS = ("schedule", "idle", "startup", "wake", "unlock", "manual", "feature")
 #: 结果：办成了并且有变化 / 跑了、没事可做 / 没办成 / 停下来等用户（冲突、待审核）/ 这次跳过（上一次还没跑完）
 RESULTS = ("ok", "noop", "failed", "needs_you", "skipped")
 

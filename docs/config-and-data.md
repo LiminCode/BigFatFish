@@ -176,7 +176,7 @@ Token 与知识库同步 / GitHub 连接器共用（钥匙串 `connector/github`
 
 - 落在数据目录的 `run-journal/<年>-<月>.jsonl`，一次运行一行：`id`、`job`（任务名）、`trigger`（被什么触发）、`at`（开始时间）、
   `seconds`、`result`、`steps`（每步的名字和耗时）、`effects`（它对外面做了什么）、没办成时的 `error`（报错的末 200 个字符）。
-- `trigger` 只能取 `TRIGGERS`（到点 / 停笔后 / 启动后 / 唤醒后 / 用户点的 / 某个功能写完之后），`result` 只能取 `RESULTS`
+- `trigger` 只能取 `TRIGGERS`（到点 / 停笔后 / 启动后 / 唤醒后 / 解锁后 / 用户点的 / 某个功能写完之后），`result` 只能取 `RESULTS`
   （`ok` 办成且有变化 / `noop` 跑了没事可做 / `failed` / `needs_you` 停下来等用户 / `skipped`）。别的值当场抛 `ValueError`。
 - 用法：`run = journal.start(任务, 触发)` → `with run.step("fetch"): …`（那一步抛了也照样计时）→ `run.effect("git", …)` →
   `run.finish(结果, 报错)`。`finish` 只落一次盘；写不进去只进日志、返回 `False`，不抛。
@@ -188,7 +188,8 @@ Token 与知识库同步 / GitHub 连接器共用（钥匙串 `connector/github`
 - 写入者（2026-11-22）：
   - 知识库的核对和同步（任务 `vault_check` / `vault_sync`，手点的和定时的，见[知识库同步](vault-sync.md)）：效果是 `git`；
   - 工作简报、个人简报（`work_briefing` / `personal_briefing`）：效果是 `model`（模型名、effort、token 数、轮数）；
-  - Slack 关注（`slack_watch`）：效果是 `found`（看到几条、新的几条、轮数）；有新的 = `ok`，没有 = `noop`。
+  - Slack 关注（`slack_watch`）：效果是 `found`（看到几条、新的几条、轮数）；有新的 = `ok`，没有 = `noop`；
+    解锁后的补查多记一个 `missed`（锁屏期间跳过几次）。
   - 随手记的整理（`capture_organize`，2026-11-25，`organize_outcome`）：效果是 `model`、`notes`（整理 / 跳过 / 失败 / 剩下几条），
     推上去了再加一条 `git`（`op: commit`、`pushed_ids`）；全都整理不了 = `needs_you`。笔记标题不进运行记录。
   - 随手记的复习推送（`capture_review`，2026-11-26，`review_outcome`）：效果是 `reviewed`（推了几条）和推上去时的 `git`。

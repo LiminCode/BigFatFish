@@ -1,7 +1,7 @@
 /* 时间轴（activity.py 渲染的 .waterfall）的样式：时间轴页（report.html）和配置全景右栏里的时间轴（shell.html，timeline.js）共用。
    只用 tokens.css 里的令牌。右栏比整页窄，那里的紧凑版写在 app.css 的 .tl 下面。 */
 /* 时间轴页（/report/activity）：整页内容是服务端渲染的 .waterfall（activity.py）。一行 = 时间 · 谁 · 做了什么 · 效果；
-   能展开的行是 <details>。结果的颜色：有变化 = 绿，没事可做 = 灰，等你 = 琥珀，没办成 = 红（和全景图上同一套意思）。 */
+   能展开的行是 <details>。结果的颜色：有变化 = 绿，没事可做 = 白（字是灰的），跳过 = 灰，等你 = 琥珀，没办成 = 红（和全景图上同一套意思）。 */
 .waterfall{font-size:14px}
 .waterfall h3{margin:18px 0 6px}
 .waterfall .wjobs{margin-bottom:8px}
@@ -18,6 +18,7 @@ details.wrow{display:block}.wrow>summary{cursor:pointer;list-style:none}.wrow>su
 .r-ok{color:#3cb371}.r-noop{color:var(--m-muted)}.r-needs_you{color:var(--p2)}.r-failed{color:var(--p1)}.r-skipped{color:var(--m-muted)}
 .wstrip{display:flex;gap:3px;align-items:center}.wstrip i{width:8px;height:15px;display:block;background:var(--m-tile-hover)}
 .wstrip .s-ok{background:#3cb371}.wstrip .s-needs_you{background:var(--p2)}.wstrip .s-failed{background:var(--p1)}
+.wstrip .s-noop{background:#fff}:root[data-theme="light"] .wstrip .s-noop{box-shadow:inset 0 0 0 1px var(--m-muted)}
 .wsteps{display:flex;gap:2px;margin:8px 0 6px 108px;height:20px}
 .wsteps span{background:var(--src-jira);color:#fff;font-size:11.5px;display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;min-width:0;padding:0 4px}
 .waterfall ul.wcommits{list-style:none;margin:4px 0 6px 108px;padding:0}

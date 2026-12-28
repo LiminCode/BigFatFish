@@ -101,7 +101,7 @@ PAGE_KEYS = ("title", "search_placeholder", "motion_on", "motion_off", "motion_t
              *(f"service_add{suffix}" for suffix in ("", "_working", "_added", "_missing", "_failed", "_lost")),
              *(f"service_delete{suffix}" for suffix in ("", "_confirm_win", "_working", "_deleted", "_in_use", "_missing", "_failed", "_lost")),
              "review_open", "review_open_working", "review_open_opened", "review_open_failed",
-             "list_count", "list_filter", "expand_all", "collapse_all", "ago_now", "ago_minutes", "ago_hours", "ago_days", "gutter_tip",
+             "flow_title", "list_count", "list_filter", "expand_all", "collapse_all", "ago_now", "ago_minutes", "ago_hours", "ago_days", "gutter_tip",
              *("form_" + key for key in (
                  "saving", "saved", "stale", "invalid", "busy", "unavailable", "failed", "lost", "save", "revert", "restore_builtin",
                  "using_builtin", "dirty", "custom", "custom_label", "help", "advanced", "err_unknown", "err_type", "err_not_a_choice",
@@ -130,7 +130,7 @@ NOTES_KEYS = ("report_lost", "report_action_started", "report_action_busy", "rep
               "notes_btn_folder", "notes_btn_settings", "notes_snooze", "notes_snooze_hour", "notes_snooze_three", "notes_snooze_tomorrow",
               "notes_confirm_delete", "notes_saved", "notes_empty_text", "notes_failed", "notes_started", "notes_opened",
               "notes_folder_opened", "notes_no_link", "notes_missing", "notes_lost",
-              "notes_watch_last", "notes_watch_found", "notes_watch_next", "notes_watch_never", "notes_watch_busy")
+              "notes_watch_last", "notes_watch_found", "notes_watch_next", "notes_watch_never", "notes_watch_busy", "notes_catchup_new")
 #: 复习页的界面文字（卡片上的字、三个回答之后的那句、推送按钮和它的回答）
 REVIEW_KEYS = ("report_lost", "report_action_lost", "review_left", "review_show", "review_points", "review_words", "review_counts", "review_push",
                "review_keys", "review_graded", "review_busy", "review_missing", "review_failed", "review_flush_started",

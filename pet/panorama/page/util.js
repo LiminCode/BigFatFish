@@ -1,5 +1,7 @@
 /* 配置全景页面的小工具：转义、图标、颜色。不碰 DOM，不认识图的结构。 */
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+/* 自己文案库里的长说明：只放行加粗和换行，别的照样转义 */
+export const rich = text => esc(text).replace(/&lt;(\/?b|br)&gt;/g, '<$1>');
 export const ICONS = {
   terminal:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/>',
   window:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6.5 6.5h.01M9.5 6.5h.01"/>',

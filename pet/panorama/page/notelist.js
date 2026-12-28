@@ -99,6 +99,16 @@ export function repoHtml(repo, S) {
   return '<span title="' + esc(r.status) + '">' + esc(r.status) + '</span>' + (r.ready ? btn('push', S.notes_btn_push) : '');
 }
 
+/* 最近一次锁屏补查的报告：一句话，下面是找到的每一条（新的标出来，有链接的点了就开那条消息） */
+function catchupHtml(report, S) {
+  var items = (report.items || []).map(function (item) {
+    var title = item.link ? '<a href="' + esc(item.link) + '" target="_blank" rel="noopener noreferrer">' + esc(item.title) + '</a>' : esc(item.title);
+    return '<li' + (item.urgency === 'high' ? ' class="high"' : '') + '>' + (item.fresh ? '<b>' + esc(S.notes_catchup_new) + '</b> ' : '') + title +
+      (item.from ? ' <span class="w">' + esc(item.from) + '</span>' : '') + '</li>';
+  }).join('');
+  return '<div class="catchup"><span class="w">' + esc(report.text) + '</span>' + (items ? '<ul>' + items + '</ul>' : '') + '</div>';
+}
+
 /* Slack 页的检查状态条：上次检查 · 发现几条 · 下一次约几点 · 概要 · 失败原因；按钮由页面另放 */
 export function watchHtml(watch, S) {
   var w = watch || {};
@@ -110,5 +120,6 @@ export function watchHtml(watch, S) {
   if (w.busy) bits.push('<span class="w busy">' + esc(S.notes_watch_busy) + '</span>');
   if (w.summary) bits.push('<p class="sum">' + esc(w.summary) + '</p>');
   if (w.error) bits.push('<span class="bad">' + esc(w.error) + '</span>');
+  if (w.catchup) bits.push(catchupHtml(w.catchup, S));
   return bits.join('');
 }
