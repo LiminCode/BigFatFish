@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -218,8 +219,26 @@ def test_a_probe_that_breaks_is_not_a_lock():
     def boom():
         raise OSError("no user32")
 
-    assert sw.screen_locked(lambda: "Winlogon") and sw.screen_locked(lambda: "") and not sw.screen_locked(lambda: "Default")
-    assert not sw.screen_locked(boom)
+    assert not sw.screen_locked(flag=boom) and not sw.screen_locked(flag=lambda: None, desktop=boom)
+
+
+def test_the_windows_11_lock_screen_counts_as_locked_although_the_input_desktop_is_still_the_normal_one():
+    """2026-12-28 实机：02:28 锁屏，02:38 照查不误——锁屏画面画在 Default 桌面上，桌面名认不出来。"""
+    assert sw.screen_locked(flag=lambda: True, desktop=lambda: "Default")
+    assert not sw.session_active(600, flag=lambda: True, desktop=lambda: "Default", idle=lambda: 1.0)
+    assert not sw.screen_locked(flag=lambda: False, desktop=lambda: "Winlogon"), "弹 UAC：安全桌面，但没锁屏"
+    assert not sw.session_active(600, flag=lambda: False, desktop=lambda: "Winlogon", idle=lambda: 1.0)
+
+
+def test_when_the_system_cannot_say_the_input_desktop_decides():
+    unknown = {"flag": lambda: None}
+    assert sw.screen_locked(**unknown, desktop=lambda: "Winlogon") and sw.screen_locked(**unknown, desktop=lambda: "")
+    assert not sw.screen_locked(**unknown, desktop=lambda: "Default")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows session API")
+def test_the_real_session_flag_can_be_read():
+    assert sw.session_lock_flag() in (True, False, None)
 
 
 # ---------------------------------------------------------------- 报告

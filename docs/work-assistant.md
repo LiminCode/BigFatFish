@@ -155,15 +155,18 @@ flowchart LR
   本机服务起不来时冒一句气泡。
 - **设置在配置全景上改**：点「Slack 关注」磁贴的「设置」。两个分钟数的范围（间隔 5–240、离开 1–240）照抄 `slack_watch` 的
   `INTERVAL_RANGE` / `IDLE_RANGE`，改范围时两处一起改（`tests/test_settings_table.py` 会对）。
-- **人在才跑**（`session_active`）：输入桌面名是 `Default`（`OpenInputDesktop` + `GetUserObjectInformationW`；锁屏 / 安全桌面
-  时打不开或是 `Winlogon`）**且**最近 `idle_minutes` 分钟内动过键鼠（`GetLastInputInfo`）。探测出错按「不在」算。不用
-  `session_watcher` 收到的 WTS 锁屏消息：它是关机闸门的一部分，没有可查询的锁屏状态；直接问系统一次 0.04 ms。
+- **人在才跑**（`session_active`）：没锁屏、输入桌面名是 `Default`（输密码 / 弹 UAC 时打不开或是 `Winlogon`）**且**最近
+  `idle_minutes` 分钟内动过键鼠（`GetLastInputInfo`）。探测出错按「不在」算。
+- **锁没锁问系统的锁定标志**（`session_lock_flag`：`WTSQuerySessionInformationW` 的 `WTSSessionInfoEx`，`SessionFlags` 0 = 锁着、
+  1 = 没锁，一次约 0.07 ms），它说不清才退回看输入桌面名。**输入桌面名认不出 Windows 11 的锁屏**：锁屏画面还画在 `Default`
+  上（2026-12-28 实机：02:28 锁屏，02:38 照查，早上解锁也没有补查）。活动记录的 `last_input_age` 用同一个标志。不用
+  `session_watcher` 收到的 WTS 锁屏消息：它是关机闸门的一部分，没有可查询的锁屏状态，肥鱼在锁屏时启动也会漏掉。
 - **节奏**（`is_due`）：每分钟看一眼；开着、人在、距上次尝试够一个间隔（默认 15 分钟）才查；连着失败 3 次改为一小时一次。
   手动「现在检查」不看人在不在。范围（`since_for`）：上次成功之后到现在，第一次看 1 小时，最多 1 天。
 - **锁屏后的补查**（2026-12-27）：每分钟那一眼先问锁没锁（`screen_locked`），变化记进状态文件（`note_lock`）。锁上记
   `locked_since`；解锁后的第一眼按时间算出跳过几次（`missed_checks`：从「锁上」和「本来该查的那一刻」里晚的那个起，每个间隔一次），
   有跳过就欠一笔 `catchup: {from, to, missed, tries}`，**马上**补查一次，不等间隔、不看键鼠。
-  - 次数按钟点算、不是一次次数的：睡眠、锁屏时重启肥鱼都不影响。锁不到 2 分钟（`LOCK_MIN_S`）不算——弹一下 UAC 也在安全桌面上。
+  - 次数按钟点算、不是一次次数的：睡眠、锁屏时重启肥鱼都不影响。锁不到 2 分钟（`LOCK_MIN_S`）不算。
   - 补查从锁屏前最后一次成功看起，最多 7 天、最多 20 条（平常 1 天、8 条）；从没成功过就从锁屏那一刻起。
   - 没补成：那笔欠着，说一次，之后按平常的节奏再试；又锁了一次就把两段并成一段。手动「现在检查」成了也算补上。
   - **报告**：有新的 = 平常那个提醒，副标题换成「锁屏几点到几点 · 跳过几次 · 新的几条」；没有新的也冒一句（平常是安静的）。
@@ -259,7 +262,7 @@ flowchart LR
 - **Jira 链接形状** `https://<站点>/browse/<项目>-<数字>`（`linkify` 靠它认站点）。
 - **Obsidian**：`%APPDATA%\obsidian\obsidian.json` 的 `vaults.<id>.path`；`obsidian://open` 只打开**已登记的库**里的路径，不会
   新建库。
-- **Windows 输入桌面名** `Default` / `Winlogon`。
+- **Windows 会话锁定标志**（`WTSSessionInfoEx`）和**输入桌面名** `Default` / `Winlogon`。
 
 ## 排障
 
