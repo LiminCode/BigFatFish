@@ -25,12 +25,8 @@ app = QApplication.instance() or QApplication([])
 
 NOW = dt.datetime(2026, 11, 10, 21, 35)
 WORK_SECRET = "corp-only：以后文档都按内部模板写"
-WORK_RAW = json.dumps([
-    {"action": "add", "scope": "global", "type": "feedback", "title": "文档按模板写", "how": "新文档先套模板",
-     "evidence": ["2026-11-10 corp：以后文档都按内部模板写"]},
-    {"action": "add", "scope": "project", "project": "corp", "type": "project", "title": "接口先别动",
-     "evidence": ["2026-11-10 corp：这个接口先别动"]},
-], ensure_ascii=False)
+WORK_RAW = json.dumps([{"action": "add", "title": "文档按模板写", "how": "新文档先套模板", "ids": [1]},
+                       {"action": "add", "title": "接口先别动", "ids": [2]}], ensure_ascii=False)
 PERSONAL_RAW = json.dumps([{"action": "add", "scope": "global", "title": "回复用中文"}], ensure_ascii=False)
 
 
@@ -63,9 +59,8 @@ class _Wsl:
             self.reads.append(command)
             out = []
             for path, body in self.files.items():
-                if path in command:
-                    out.append(f"{wsl.FILE_MARK} {path}\n{body}")
-            return 0, "\n".join(out) + "\n"
+                out.append(f"\n{wsl.FILE_MARK} {path.replace('$HOME', '/home/me')}\n{body}")
+            return 0, "".join(out) + f"\n{wsl.END_MARK}\n"
         return 1, ""
 
 
@@ -104,19 +99,28 @@ def test_complete_turns_every_failure_into_an_error(runner, needle):
     assert needle in str(info.value) and str(info.value)
 
 
-def test_memory_context_reads_the_wsl_claude_md_and_project_indexes_in_one_call():
-    rows = [{"project": "/home/me/corp"}, {"project": "/home/me/corp/.claude/worktrees/x"}, {"project": "/home/me/other"}]
-    runner = _Wsl(files={"$HOME/.claude/CLAUDE.md": "# 公司侧全局\n- 已有规矩",
+def test_read_memory_gives_the_global_file_and_every_project_index_in_full():
+    long_rules = "规矩\n" * 4000
+    runner = _Wsl(files={"$HOME/.claude/CLAUDE.md": long_rules + "最后一条",
                          "$HOME/.claude/projects/-home-me-corp/memory/MEMORY.md": "- [x](x.md) — corp 的索引"})
-    text = wsl.memory_context(rows, runner=runner, entries_text="- 已落盘条目")
+    text = wsl.read_memory(runner=runner, entries_text="- 已落盘条目")
     assert len(runner.reads) == 1, "一次 wsl.exe 读完"
-    assert "-home-me-other/memory/MEMORY.md" in runner.reads[0]
-    assert runner.reads[0].count("-home-me-corp/memory/MEMORY.md") == 2, "worktree 归主仓库：只读一次（标签 + 路径各出现一回）"
-    assert "### 全局 ~/.claude/CLAUDE.md（WSL）\n# 公司侧全局\n- 已有规矩" in text
-    assert "### 已落盘的蒸馏条目\n- 已落盘条目" in text
-    assert "### 项目 /home/me/corp 的 memory/MEMORY.md\n- [x](x.md) — corp 的索引" in text
-    assert "/home/me/other" not in text, "没有索引的项目不列"
-    assert "(空)" in wsl.memory_context([], runner=lambda *a, **k: (1, ""), entries_text="")
+    assert "最后一条\n\n### 已落盘的蒸馏条目\n- 已落盘条目" in text, "以前只送开头 4000 字，后面写过的规矩会被再提一遍"
+    assert "### 项目 -home-me-corp 的 memory/MEMORY.md\n- [x](x.md) — corp 的索引" in text
+    assert "(空)" in wsl.read_memory(runner=_Wsl()), "读到了、里面没有：照常总结"
+
+
+def test_read_memory_refuses_to_go_on_with_half_of_it():
+    for answer in ((1, ""), (0, ""), (0, f"\n{wsl.FILE_MARK} /home/me/.claude/CLAUDE.md\n只读到一半")):
+        with pytest.raises(wsl.WslError):
+            wsl.read_memory(runner=lambda *a, answer=answer, **k: answer)
+
+
+def test_read_memory_over_the_limit_cuts_the_longest_index_and_never_the_global_file():
+    index = "$HOME/.claude/projects/{}/memory/MEMORY.md"
+    text = wsl.read_memory(runner=_Wsl(files={"$HOME/.claude/CLAUDE.md": "全" * 300, index.format("-big"): "大" * 900,
+                                              index.format("-small"): "小" * 50}), limit=600)
+    assert text.count("全") == 301 and text.count("小") == 50 and text.count("大") == 250 and "太长，只到这里" in text
 
 
 # ---------------------------------------------------------------- 跑一次（按侧）
@@ -132,17 +136,19 @@ ROWS = [_row("以后回复用中文", 1, side=md.SIDE_PERSONAL, project=r"C:\Use
         _row("这个接口先别动", 3, side=md.SIDE_WORK, project="/home/me/corp")]
 
 
-def test_run_once_for_the_work_side_only_sees_work_rows_and_work_rejections(tmp_path):
+def test_the_shared_run_once_keeps_the_sides_apart_and_their_rejections(tmp_path):
     store = run.ProposalStore(tmp_path)
     store.add([run.Proposal(id="p", action="add", scope="global", project="", type="feedback", title="个人侧拒过的",
                             status=run.STATUS_REJECTED),
                run.Proposal(id="w", action="add", scope="global", project="", type="feedback", title="公司侧拒过的",
                             status=run.STATUS_REJECTED, side=md.SIDE_WORK)])
     prompts: list[str] = []
+    raw = json.dumps([{"action": "add", "title": "文档按模板写"},
+                      {"action": "add", "scope": "project", "project": "corp", "title": "接口先别动"}], ensure_ascii=False)
 
     def complete(prompt, system, provider, *, model="", effort="", timeout=None, max_tokens=0):
         prompts.append(prompt)
-        return SimpleNamespace(text=WORK_RAW, model="claude-sonnet-5-5", input_tokens=1, output_tokens=2)
+        return SimpleNamespace(text=raw, model="claude-sonnet-5-5", input_tokens=1, output_tokens=2)
 
     settings = {**md.normalize(None), "enabled": True, "model": "sonnet"}
     result, state = run.run_once(NOW, settings, ROWS, {}, None, store=store, complete=complete, memory_fn=lambda rows: "M",
@@ -270,7 +276,8 @@ def test_work_distill_failure_is_reported_on_the_work_side_only(tmp_path):
 def test_daily_check_distills_each_side_on_its_own_clock(tmp_path):
     runner = _Wsl()
     service, personal, _home = _service(tmp_path, runner, now=NOW.replace(hour=20))
-    service._config.set(md.CONFIG_KEY, {**service.settings(), "work_daily_at": "22:00"})
+    service._config.set(md.CONFIG_KEY, {**service.settings(), "work_weekday": "tue", "work_daily_at": "22:00"})      # NOW 是周二
+    run.save_state(service.root, {"last_run_at": "2026-11-03T22:01:00"}, md.SIDE_WORK)
     service._clock["now"] = NOW                       # 21:35：个人侧到点，公司侧没到
     service.check()
     assert len(personal.prompts) == 1 and runner.claude == []
@@ -278,7 +285,10 @@ def test_daily_check_distills_each_side_on_its_own_clock(tmp_path):
     service.check()
     assert len(personal.prompts) == 1 and len(runner.claude) == 1
     service.check()
-    assert len(runner.claude) == 1, "今天做过了"
+    assert len(runner.claude) == 1, "做过了"
+    service._clock["now"] = NOW.replace(day=11, hour=23)
+    service.check()
+    assert service.distill_state()["done_date"] == "2026-11-11" and len(runner.claude) == 1, "第二天只有个人侧再做，公司侧等下周二"
 
 
 def test_both_sides_and_an_extraction_can_overlap_without_losing_anyones_result(tmp_path):

@@ -82,6 +82,7 @@ from . import general_settings as gs
 from . import i18n
 from . import island_settings as isl
 from . import memory_distill as md
+from . import memory_distill_weekly as weekly
 from .click_sound import BUILTIN_AGENT_SOUNDS      # 导入时不碰 Qt（QtMultimedia 在它里面是惰性的）
 from . import session_card_themes as sct
 from . import personal_vault as pv
@@ -512,7 +513,7 @@ _MODEL_CHOICES = ("sonnet", "haiku", "opus")
 _FOLLOW_CHAT = "personal.settings.same_as_chat"
 
 #: 会话记忆蒸馏两组共用一个配置键：一组的键在另一组里写明去哪改
-_DISTILL_WORK = ("work_distill", "work_daily_at", "work_model", "work_effort", "work_mirror_to_vault", "work_prompt_zh",
+_DISTILL_WORK = ("work_distill", "work_weekday", "work_daily_at", "work_window_days", "work_model", "work_effort", "work_mirror_to_vault", "work_prompt_zh",
                  "work_prompt_en")
 _DISTILL_PERSONAL = ("enabled", "scan_wsl", "keep_days", "work_roots", "daily_at", "model", "effort", "mirror_to_vault",
                      "prompt_zh", "prompt_en")
@@ -528,7 +529,7 @@ def _distill_prompt(prefix: str, language: str) -> Setting:
     hint = "distill.settings.work_prompt_hint" if prefix else "distill.settings.prompt_hint"
     side = "distill_work" if prefix else "distill_personal"
     return Setting(f"{prefix}prompt_{language}", "long_text", disclosure="advanced",
-                   builtin=lambda _effective: md.default_prompt_template(language),
+                   builtin=lambda _effective: (weekly if prefix else md).default_prompt_template(language),
                    text=f"settings.{side}.prompt_{language}", hint=hint)
 
 
@@ -919,8 +920,12 @@ GROUPS: tuple[Group, ...] = (
         not_editable={key: "公司侧那一组（distill_work）里改" for key in _DISTILL_WORK}),
     Group("distill_work", "briefing", md.CONFIG_KEY, "work", md.normalize, (
         Setting("work_distill", "toggle", text="distill.settings.work_distill_label", hint="distill.settings.work_distill_hint"),
+        Setting("work_weekday", "choice", choices=md.WEEKDAYS, labels=tuple((day, f"distill.weekday.{day}") for day in md.WEEKDAYS),
+                plain=True, text="distill.settings.work_weekday_label", hint="distill.settings.work_weekday_hint"),
         Setting("work_daily_at", "choice_or_text", choices=md.TIME_CHOICES, text="distill.settings.work_daily_at_label",
                 hint="distill.settings.work_daily_at_hint"),
+        Setting("work_window_days", "number", bounds=md.WORK_WINDOW_RANGE, unit="settings.unit.days",
+                text="distill.settings.work_window_days_label", hint="distill.settings.work_window_days_hint"),
         Setting("work_model", "choice_or_text", choices=md.WORK_MODEL_CHOICES, text="distill.settings.work_model_label",
                 hint="distill.settings.work_model_hint"),
         Setting("work_effort", "choice", choices=wb.EFFORT_CHOICES, text="distill.settings.work_effort_label",

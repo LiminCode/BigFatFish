@@ -1,7 +1,7 @@
 # 会话记忆蒸馏
 
-> 从 Claude Code 的会话记录里抽出「我说过的话」（决定、偏好、纠正），每天让模型蒸馏成对记忆的
-> 增 / 改 / 废提案，逐条人工审核后写进 Claude Code 会读的地方。入口：右键菜单根菜单的「会话记忆蒸馏」（2026-11-21 起和
+> 从 Claude Code 的会话记录里抽出「我说过的话」（决定、偏好、纠正），让模型蒸馏成对记忆的
+> 增 / 改 / 废提案（个人侧每天，公司侧每周），逐条人工审核后写进 Claude Code 会读的地方。入口：右键菜单根菜单的「会话记忆蒸馏」（2026-11-21 起和
 > AI 对话 / 待办一组，之前在 Agent 联动里；托盘也有），四页：流程 / 候选 / 提案 / 统计。默认关。
 
 ## 模块
@@ -10,10 +10,11 @@
 |---|---|
 | `pet/memory_distill.py` | 纯函数：分侧 `classify_side`、清洗 `clean_text` / `is_noise` / `is_human_turn`、打标 `tag_for`、`extract`、`CandidateStore`（游标 + 候选库）、配置 `normalize` / `side_settings`、提示词模板 |
 | `pet/secret_mask.py` | `mask`：把一段话里的密码、密钥、令牌换成 `[已打码]` |
-| `pet/memory_distill_run.py` | 蒸馏：`is_due`、`select_candidates`、`memory_context`、`parse_output` / `parse_proposals`、`ProposalStore`、`run_once`；目录编码 `encode_project_dir` / `project_dir` |
+| `pet/memory_distill_run.py` | 个人侧蒸馏，和两侧共用的提案库、状态：`is_due`、`select_candidates`、`memory_context`、`parse_output` / `parse_proposals`、`ProposalStore`、`run_once`；目录编码 `encode_project_dir` / `project_dir` |
+| `pet/memory_distill_weekly.py` | 公司侧每周总结：`last_slot` / `is_due`、`collect` / `format_said`（合并计数）、`evidence_of`、`parse_proposals`、提示词、`run_once` |
 | `pet/json_store.py` | 条目库、提案库和会话看板的记号怎么读写：读不了 / 看不懂就抛 `StoreUnreadable`（看不懂的另存一份 `.corrupt-*`），绝不当成空的 |
 | `pet/memory_distill_sink.py` | 个人侧落盘：`EntriesStore`、受管块 `render_block` / `splice_block` / `write_claude_md`、项目 memory 文件与索引、知识库那篇 |
-| `pet/memory_distill_wsl.py` | 要进 WSL 才能做的事：`default_distro_running`、`list_transcripts`、`claude_command` / `make_complete`、WSL 里的 `memory_context` |
+| `pet/memory_distill_wsl.py` | 要进 WSL 才能做的事：`default_distro_running`、`list_transcripts`、`claude_command` / `make_complete`、WSL 里现有记忆的全文 `read_memory` |
 | `pet/memory_distill_wsl_sink.py` | 公司侧落盘：经 `wsl.exe` 的 `read_text` / `write_text` / `remove`、`apply_proposal`（失败回滚条目库） |
 | `pet/memory_distill_service.py` | `MemoryDistillService(QObject)`：定时、后台线程、信号回 GUI、`review()`、两侧镜像推送 |
 | `pet/memory_distill_ui.py` | 流程页窗口与控制器（流程图、入口磁贴、提案页） |
@@ -26,8 +27,8 @@ flowchart TD
     W["Windows 的 ~/.claude/projects<br/>（含桌面版开的 WSL 会话 ssh-*）"] -->|"字节游标增量读，按 cwd 分侧"| C
     L["WSL 的 ~/.claude/projects"] -->|"WSL 里 find 列清单，经共享只读长了的文件；整份算公司侧"| C
     C[("候选库 candidates/日期.jsonl<br/>本地、不进 git、滚动 90 天")]
-    C -->|"side=personal"| DP["蒸馏：个人 key<br/>anthropic_provider.complete"]
-    C -->|"side=work"| DW["蒸馏：wsl.exe 里 claude -p<br/>WSL 里的公司账号"]
+    C -->|"side=personal，每天：上次之后的"| DP["蒸馏：个人 key<br/>anthropic_provider.complete"]
+    C -->|"side=work，每周：最近 30 天全部"| DW["蒸馏：wsl.exe 里 claude -p<br/>WSL 里的公司账号"]
     DP --> P[("proposals.json（每条带 side）")]
     DW --> P
     P --> R{"人工审核：接受 / 改 / 拒 / 跳过"}
@@ -77,10 +78,10 @@ flowchart TD
 不进 git 的原因：git 里「滚动删除」删不掉历史，而且原话含公司内容和路径。候选页会显示公司侧原话（本机页面），
 但它们不进个人 key 的任何调用。
 
-### 蒸馏
+### 蒸馏：两侧都守的
 
-- `run_once` 对两侧是同一段代码；隔离放在「谁来 complete」而不是「过滤内容」。调用方按侧注入 `complete`、`memory_fn`、
-  `side_settings(settings, side)`；公司侧 `provider=None`，分支里没有任何拿到个人服务商的路径。
+- 隔离放在「谁来 complete」而不是「过滤内容」：公司侧走 `memory_distill_weekly.run_once`，它的参数里没有服务商，
+  拿不到个人 key；个人侧走 `memory_distill_run.run_once`。
 - **红线：公司侧的任何文字（候选、现有记忆、拒过的标题、提案）不出现在发给个人 key 的提示词里。**
   `tests/test_memory_distill_work.py::test_work_distill_goes_through_wsl_and_never_reaches_the_personal_key`
   对个人 key 替身收到的每份提示词逐字断言。拒过的标题、已落盘条目、状态文件（`distill-state.json` /
@@ -89,18 +90,37 @@ flowchart TD
   **`--no-session-persistence` 不能去掉**：否则这次调用在 WSL 留一份 transcript，「用户消息」就是整份提示词，
   下一轮抽取会把 150 条候选原话当成「我说过的话」抽回来。模型名 / 强度会拼进 shell，必须先过
   `work_briefing.normalize_model` / `normalize_effort`。现有记忆也在 WSL 里读（一次 `wsl.exe`）。
+- **单项 JSON 坏了**（见过字符串里没转义的直引号）：整段解析失败时逐项 `raw_decode`，只丢坏的那一项，`dropped` 记数并显示
+  在状态行。不去猜哪个引号该转义（猜错会改内容）。一项都解不出 = 失败。
+- 提案按 id（动作 + 作用域 + 项目 + 标题的哈希）去重。
+- 每小时一次的 `check()` 先抽取，**抽完再看到没到点**（总结要用刚抽到的），所以实际触发最晚比设定时刻晚一小时。失败后歇 20 分钟、
+  一天最多 3 次。两侧各按各的时刻，可以同时跑。
+
+### 蒸馏：公司侧（每周，[ADR 0037](adr/0037-work-distill-weekly-window.md)）
+
+- **看一个滚动窗口，不看「处理过没有」**：每次送最近 `work_window_days`（默认 30）天公司侧的全部原话。一条习惯隔几天说一次，按批次看
+  哪一批里都只出现一次。没有游标，这次没解出来的下次还在窗口里。
+- **同一句话合成一行并计数**（大小写、标点、空白不计）：`#编号 [最近日期 项目 会话] ×次数 原话`，每行最多 350 字。不看标签。总量 12 万字，
+  超了先留说过几次的、再留新的。
+- **现有记忆给全文**（`read_memory`）：全局 `CLAUDE.md` + 每个项目的 `MEMORY.md` 索引 + 已落盘条目。以前每个文件只送开头 4000 字，写在
+  后面的规矩会被再提一遍。末尾标记没读到 = 没读全 = 这次失败，不拿缺了的去问。还在待审的和拒过的标题也给，别再提。
+- **只要全局的规矩**：3 个会话、2 个项目里都出现过，或明说以后都这样。项目里的事实那边的 Claude 自己当场就记了。一次最多 5 条。
+- **依据由程序数**：模型只交代编号，次数、会话数、项目数、原话都从候选里数出来、摘出来；编号一条都对不上的新增 / 修改直接丢。
+  第一行依据会写进 `CLAUDE.md`。
+- **到点**：找最近一个已经过去的「每周几几点」，那之后没做成过就做。所以那天没赶上（WSL 没在跑、电脑关着、过了午夜）以后哪天都补。
+- `change` 指的不是蒸馏写的条目 = 他手写的那行：不改手写的字，提案的 `handwritten` 记下是哪一行。`retire` 手写的直接丢（做不到）。
+
+### 蒸馏：个人侧（每天）
+
 - 送什么：上次蒸馏之后本侧的候选，最多 150 条（超了先丢「任务」再丢最老的）+ 全局 `CLAUDE.md` 和涉及项目的 `MEMORY.md` 索引
   （每个文件最多送开头 4000 字）+ 已落盘条目 + 拒过的标题。**超预算被丢的候选不会再送**。候选标的项目是仓库（worktree 归主仓库）。
 - **哪些送过了**：状态里记最新一条的时间（`last_candidate_time`）和最近 30 天内送过的候选 id（`seen_ids`）。时间更新的一定送；
   更早、但不在 id 表里的也送——那是晚抽到的（WSL 当时没在跑），只看时间就永远漏掉了。
 - `MAX_TOKENS=32000`、超时 300 s：high 强度下 16000 个输出 token 几乎全花在思考上，正文在第 6 项中间断掉过。
 - **输出到顶**（`stop_reason=max_tokens`）：留下已完整的项，结果标 `truncated`，游标只推到这批的一半，后一半下次重送。
-- **单项 JSON 坏了**（见过字符串里没转义的直引号）：整段解析失败时逐项 `raw_decode`，只丢坏的那一项，`dropped` 记数并显示
-  在状态行；这批候选不推游标、下次整批重送**一次**（状态 `dropped_streak`），连着两次都丢就放行。只重送一次是因为同一批
-  候选可能稳定诱发同样的坏输出，无限重送会永远卡住。不去猜哪个引号该转义（猜错会改内容）。一项都解不出 = 失败、游标不动。
-- 重送无害的前提：提案按 id（动作 + 作用域 + 项目 + 标题的哈希）去重。
-- 定时：`is_due` = 过了 `daily_at`、今天没做过、失败后歇 20 分钟、一天最多 3 次。每小时一次的 `check()` 先抽取，**抽完再看到没到点**
-  （总结要用刚抽到的），所以实际触发最晚比设定时刻晚一小时。两侧各按各的时刻，可以同时跑。
+- 丢了坏项的那批候选不推游标、下次整批重送**一次**（状态 `dropped_streak`），连着两次都丢就放行。只重送一次是因为同一批
+  候选可能稳定诱发同样的坏输出，无限重送会永远卡住。一项都解不出时游标不动。
+- 定时：`is_due` = 过了 `daily_at`、今天没做过。
 
 ### 提案与审核
 
@@ -150,10 +170,10 @@ flowchart TD
 
 ### 设置（`config.json` → `memory_distill`）
 
-`enabled`（默认关，只管自动抽取与每日蒸馏）、`keep_days`、`work_roots`（列表；写成字符串算写错、退回默认）、`scan_wsl`、
+`enabled`（默认关，只管自动抽取与定时蒸馏）、`keep_days`、`work_roots`（列表；写成字符串算写错、退回默认）、`scan_wsl`、
 `daily_at`（21:30）、`model`（空 = 跟 AI 对话一致）、`effort`、`prompt_zh` / `prompt_en`、`mirror_to_vault`；公司侧另存一套
-`work_distill`、`work_daily_at`、`work_model`（Claude Code 别名，默认同工作简报）、`work_effort`、`work_prompt_*`、
-`work_mirror_to_vault`。提示词明文可改，占位符 `{candidates}` / `{memory}` / `{dismissed}` 由 `work_briefing.render_template`
+`work_distill`、`work_weekday`（默认周五）、`work_daily_at`、`work_window_days`（7–90，默认 30）、`work_model`（Claude Code 别名，默认同工作简报）、`work_effort`、`work_prompt_*`、
+`work_mirror_to_vault`。提示词明文可改，占位符 `{candidates}` / `{memory}` / `{dismissed}`（公司侧还有 `{pending}` / `{days}` / `{max_items}`）由 `work_briefing.render_template`
 填（只换白名单里的名字，模板里的 JSON 花括号不会炸）。
 
 **在配置全景上改**（2026-11-18 起，设置窗口那一节只剩跳转）：一个配置键分成两组，对应两块磁贴的「设置」按钮。
@@ -200,6 +220,7 @@ flowchart TD
 | 流程页 WSL 入口灰着 | `wslpath` 没问到（没装 WSL / 发行版起不来）；没问到的，再打开流程页会再问一次 |
 | 接受时报「大肥鱼那一段的起止标记不成对」 | `CLAUDE.md` 里起止标记被改过。文件没动；把多余的那行标记删掉（或整块删掉），再接受一次就会重写整块 |
 | 页面上说条目库 / 提案库读不了 | 文件坏了或被占着。坏了的已另存 `.corrupt-*`：修好原文件，或删掉它从空的开始（受管块会在下次接受时按新的条目库重写） |
+| 公司侧报「没读全 WSL 里现有的记忆」 | 读 `~/.claude` 那条命令没跑完（发行版刚起来、卡住）；没问模型，20 分钟后再试 |
 | 到点了公司侧没总结 | 发行版没在跑（页面上会写）；它起来后一小时内会做，也可以手动点 |
 | 「用 VS Code 打开」WSL 目录没反应 | 必须在 WSL 里跑 `code .`；Windows 侧 `code --remote wsl+<发行版> <路径>` 返回 0 却不开窗 |
 | 切英文后流程页还有中文 | 看到的是切换前缓存的窗口；候选原话和提案标题是数据本身的语言，不翻 |

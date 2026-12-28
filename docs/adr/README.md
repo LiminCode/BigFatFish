@@ -84,3 +84,4 @@ PR 满足下面**任意一条**才新增一份 ADR：
 | [0034](0034-secrets-go-in-through-the-page.md) | 密钥从配置全景的页面存进系统钥匙串，只进不出：页面只见末 4 位，审计只记「改过」 |
 | [0035](0035-drop-dsh-harness-and-balance.md) | 下线就连代码一起删；DSH 联动、Harness 启动器、DeepSeek 余额整个删掉（推翻 0012） |
 | [0036](0036-one-overlay-window-only.md) | 只留单合成窗渲染；一鱼一窗的旧渲染、直播捕获兼容和共享解码整个删掉 |
+| [0037](0037-work-distill-weekly-window.md) | 公司侧蒸馏每周一次、看最近 30 天全部原话、只要全局的规矩；依据由程序数；个人侧仍每天 |

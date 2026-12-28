@@ -64,6 +64,8 @@ class _Wsl:
             lines = [str(self.root)] + [f"{p.stat().st_size}\t{p.relative_to(self.root).as_posix()}"
                                         for p in sorted(self.root.glob("*/*.jsonl"))]
             return 0, "\n".join(lines) + "\n"
+        if args[-1] == wsl.READ_MEMORY_COMMAND:
+            return 0, f"\n{wsl.END_MARK}\n"
         return 1, ""
 
     @property

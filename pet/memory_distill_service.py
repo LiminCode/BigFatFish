@@ -25,6 +25,7 @@ from . import json_store
 from . import memory_distill as md
 from . import memory_distill_run as run
 from . import memory_distill_sink as sink
+from . import memory_distill_weekly as weekly
 from . import memory_distill_wsl as mdw
 from . import memory_distill_wsl_sink as wsink
 from . import personal_vault as pv
@@ -203,8 +204,9 @@ class MemoryDistillService(QObject):
 
     def _distill_if_due(self) -> None:
         settings = self.settings()
-        for side in md.SIDES:                # 两侧各有各的时刻（公司侧还有自己的开关）
-            if run.is_due(md.side_settings(settings, side), self.distill_state(side), self._now()):
+        for side in md.SIDES:                # 两侧各有各的时刻：个人侧每天，公司侧每周（还有自己的开关）
+            is_due = weekly.is_due if side == md.SIDE_WORK else run.is_due
+            if is_due(md.side_settings(settings, side), self.distill_state(side), self._now()):
                 self.distill_now(manual=False, side=side)
 
     def probe_wsl(self) -> bool:
@@ -380,7 +382,8 @@ class MemoryDistillService(QObject):
         return ap.complete
 
     def distill_now(self, manual: bool = True, side: str = md.SIDE_PERSONAL) -> bool:
-        """把上次之后这一侧的候选交给模型，提案进提案库。后台线程；这一侧忙着不叠加。
+        """把这一侧的候选交给模型，提案进提案库。后台线程；这一侧忙着不叠加。个人侧送上次之后的新话，公司侧送最近一段时间的全部
+        （``memory_distill_weekly``）。
 
         两侧走的路完全分开：个人侧用「AI 对话」里的服务商（个人 key）；公司侧只经 ``wsl.exe`` 交给 WSL 里登录着
         公司账号的 Claude Code，现有记忆也读 WSL 那份——公司会话的原话、公司侧的记忆与拒过的标题都不进个人 key。
@@ -416,12 +419,14 @@ class MemoryDistillService(QObject):
             entries_text = "\n".join(f"- [{e.scope}{' ' + e.project if e.project else ''}] {e.title} — {e.how or e.why}"
                                      for e in entries.active())      # 只带这一侧已落盘的条目
 
-            def work_memory(picked: list[dict]) -> str:
-                return mdw.memory_context(picked, runner=runner, entries_text=entries_text)
-
-            result, new_state = run.run_once(now, settings, candidates.read_all(), state, provider, store=store,
-                                             complete=complete, home=home, entries_text=entries_text, side=side,
-                                             memory_fn=work_memory if side == md.SIDE_WORK else None)
+            if side == md.SIDE_WORK:
+                result, new_state = weekly.run_once(
+                    now, settings, candidates.read_all(), state, store=store, complete=complete,
+                    memory_fn=lambda: mdw.read_memory(runner=runner, entries_text=entries_text),
+                    entry_titles=[e.title for e in entries.active("global")])
+            else:
+                result, new_state = run.run_once(now, settings, candidates.read_all(), state, provider, store=store,
+                                                 complete=complete, home=home, entries_text=entries_text)
             run.save_state(root, new_state, side)
             return result
 
