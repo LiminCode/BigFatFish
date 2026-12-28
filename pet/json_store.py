@@ -3,12 +3,13 @@
 
 「读不到就返回空、下一次改动把只剩一条的表存回去」会把整份库清掉，所以这里分三种：文件不存在 = 空；一时读不到
 （杀毒、同步软件占着）或内容坏了（断电写了半截、形状不对）= 抛 ``StoreUnreadable``，坏的那份另存一份
-``<文件名>.corrupt-<改动时间>``，原文件不动。调用方把这句话给用户看。
+``<文件名>.corrupt-<改动时间>-<内容校验>``，原文件不动。调用方把这句话给用户看。
 """
 from __future__ import annotations
 
 import json
 import threading
+import zlib
 from pathlib import Path
 
 from .i18n import t
@@ -41,9 +42,11 @@ def load_rows(path: Path, key: str, *, bare_list: bool = False) -> list[dict]:
 
 
 def _keep_copy(path: Path, raw: bytes) -> str:
-    """坏的那份另存一份，返回它的文件名；同一份坏文件反复读只存一次。"""
+    """坏的那份另存一份，返回它的文件名；同一份坏文件反复读只存一次。
+
+    名字里要有内容的校验：Windows 的改动时间一格十几毫秒，只按时间认，紧接着坏成另一种样子的那份就不会存。"""
     try:
-        copy = path.with_name(f"{path.name}.corrupt-{path.stat().st_mtime_ns}")
+        copy = path.with_name(f"{path.name}.corrupt-{path.stat().st_mtime_ns}-{zlib.crc32(raw):08x}")
         if not copy.exists():
             copy.write_bytes(raw)
         return copy.name
