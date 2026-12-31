@@ -256,6 +256,8 @@
 朗读页（`/report/reading`，2026-12-13）是第五种：provider 带 `page = "reading"` 和 `off_gui`（要读收件箱里的文件、读钥匙串），外壳 `reading.html`、
 模块 `reading.js` + `player.js`，动作 `POST /api/actions/reading {op: start | cancel}`；从「语音」里「朗读」那张卡片的「查看」进。
 「长文转语音」（`/report/reading_paste`，2026-12-22）用同一个外壳和脚本，provider 带 `paste=True`。机制见[长材料朗读](reading.md)。
+工单页（`/report/work_tickets`，2026-12-31）是第六种：provider 带 `page = "tickets"` 和 `off_gui`（要起 `wsl.exe`），外壳 `tickets.html`、
+模块 `tickets.js`，动作 `POST /api/actions/work_tickets {op: refresh | refetch}`；从「工单」那块磁贴的「查看」进。它只展示。机制见[公司侧助理](work-assistant.md)「工单页」。
 provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--app` 开成独立窗口（`app_window.py`），开不了退回默认浏览器；
 所有报告页都这样标（`render.own_window`；2026-12-23 起，之前只有会话看板和工作简报，其余开标签页）。机制见[会话看板](session-board.md)。
 
