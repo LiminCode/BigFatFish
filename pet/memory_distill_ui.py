@@ -857,14 +857,18 @@ class MemoryDistillWindow(QWidget):
         self.sides_label.setText(sides_html(settings, stats))
         self.run_label.setText(run_lines(stats))
         self.distill_btn.setEnabled(not (stats.get("distill") or {}).get("busy"))
-        self.distill_work_btn.setEnabled(not (stats.get("distill_work") or {}).get("busy"))
-        self.refresh_btn.setEnabled(not stats.get("busy"))
+        work = stats.get("distill_work") or {}
+        self.distill_work_btn.setEnabled(not (work.get("busy") or work.get("waiting")))
+        scanning = stats.get("busy") or work.get("waiting")
+        self.refresh_btn.setEnabled(not scanning)
         if stats.get("store_error"):
             self.status_label.setText(str(stats["store_error"]))
         elif stats.get("error"):
             self.status_label.setText(t("distill.status.error", error=str(stats["error"])[-160:]))
-        elif stats.get("busy"):
+        elif scanning:
             self.status_label.setText(t("distill.status.busy"))
+        elif work.get("busy"):
+            self.status_label.setText(_side_prefix(md.SIDE_WORK) + t("distill.run.busy"))
         else:
             self.status_label.setText("")
 
@@ -1050,7 +1054,7 @@ class MemoryDistillController(QObject):
             self.window.place_requested.connect(self.open_place)
             self.window.settings_requested.connect(self.open_settings)
             self.window.distill_requested.connect(self.distill_now)
-            self.window.distill_work_requested.connect(lambda: self.distill_now(md.SIDE_WORK))
+            self.window.distill_work_requested.connect(self.service.distill_work_now)
             self.window.review_requested.connect(self.review)
             self.window.vscode_requested.connect(self.open_in_vscode)
         self.service.probe_wsl()             # WSL 那条入口的路径要问 wsl.exe；抽取没开也得知道
@@ -1072,12 +1076,12 @@ class MemoryDistillController(QObject):
         self.window.show_candidates(self.service.recent())
         self.window.show_proposals(self.service.pending())
 
-    def distill_now(self, side: str = md.SIDE_PERSONAL) -> None:
-        if self.service.is_distilling(side):
+    def distill_now(self) -> None:
+        if self.service.is_distilling(md.SIDE_PERSONAL):
             return
         if self.window is not None:
-            self.window.show_status(_side_prefix(side) + t("distill.run.busy"))
-        self.service.distill_now(manual=True, side=side)
+            self.window.show_status(t("distill.run.busy"))
+        self.service.distill_now()
 
     def review(self, pid: str, status: str, title: str, why: str, how: str) -> None:
         self.service.review(pid, status, title=title, why=why, how=how)

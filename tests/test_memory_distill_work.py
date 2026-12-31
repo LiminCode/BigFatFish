@@ -20,6 +20,7 @@ from pet import memory_distill_run as run
 from pet import memory_distill_service as svc
 from pet import memory_distill_wsl as wsl
 from pet.config import Config
+from pet.memory_distill_ui import MemoryDistillController
 
 app = QApplication.instance() or QApplication([])
 
@@ -320,3 +321,104 @@ def test_work_side_can_be_switched_off(tmp_path):
     service.check()
     assert runner.claude == []
     assert service.distill_now(side=md.SIDE_WORK) is True and len(runner.claude) == 1, "手动仍然可以"
+
+
+# ---------------------------------------------------------------- 手动「总结公司侧」：先抽取再总结
+
+
+FRESH = "以后提交前都先跑一遍检查脚本"
+
+
+def _with_transcript(tmp_path, runner, *, scan_wsl: bool = False, **kwargs):
+    """总开关关着、候选库停在很久以前，会话记录里却有今天的话——真机上点「总结公司侧」就是这个样子。"""
+    service, personal, _home = _service(tmp_path, runner, now=NOW + dt.timedelta(days=60), **kwargs)
+    service._config.set(md.CONFIG_KEY, {**service.settings(), "enabled": False, "scan_wsl": scan_wsl})
+    folder = tmp_path / "projects" / "-home-me-corp"
+    folder.mkdir(parents=True)
+    (folder / "s9.jsonl").write_text(json.dumps({
+        "type": "user", "uuid": "u9", "sessionId": "s9", "cwd": "/home/me/corp", "timestamp": "2027-01-09T10:00:00Z",
+        "message": {"role": "user", "content": FRESH}}, ensure_ascii=False) + "\n", encoding="utf-8")
+    service._roots = [tmp_path / "projects"]
+    return service, personal
+
+
+def test_the_button_extracts_first_so_a_stale_store_still_gets_summarised(tmp_path):
+    runner = _Wsl()
+    service, personal = _with_transcript(tmp_path, runner)
+    controller = MemoryDistillController(SimpleNamespace(), service)
+    controller.open_window()
+    try:
+        controller.window.distill_work_btn.click()
+        assert len(runner.claude) == 1, "库里最近 30 天是空的：不先抽取就没东西可送，模型根本不会被问"
+        prompt = runner.claude[0]["prompt"]
+        assert FRESH in prompt and WORK_SECRET not in prompt
+        assert personal.prompts == [], "只总结公司侧"
+        assert service.settings()["enabled"] is False
+    finally:
+        controller.window.close()
+        controller.window.deleteLater()
+
+
+def test_the_button_is_off_and_repeated_clicks_are_ignored_while_it_extracts(tmp_path):
+    queued: list = []
+    runner = _Wsl()
+    service, _personal = _with_transcript(tmp_path, runner, spawn=queued.append)
+    assert service.distill_work_now() is True
+    assert service.stats()["distill_work"]["waiting"] and not service.is_distilling(md.SIDE_WORK)
+    assert service.distill_work_now() is False and len(queued) == 1
+    queued.pop(0)()
+    assert service.is_distilling(md.SIDE_WORK) and not service.stats()["distill_work"]["waiting"]
+    assert service.distill_work_now() is False and len(queued) == 1
+    queued.pop(0)()
+    assert len(runner.claude) == 1 and not service.distilling
+
+
+def test_a_timed_scan_already_under_way_is_followed_by_a_full_one(tmp_path):
+    """定时那趟可能跳过没在跑的 WSL：等它完了要再抽一次，不能拿它的结果当数。"""
+    queued: list = []
+    service, _personal = _with_transcript(tmp_path, _Wsl(), spawn=queued.append)
+    assert service.refresh_now(manual=False) and service.distill_work_now() is True
+    queued.pop(0)()
+    assert service.busy and not service.is_distilling(md.SIDE_WORK), "又抽了一趟，还没去总结"
+    queued.pop(0)()
+    assert service.is_distilling(md.SIDE_WORK)
+
+
+def test_a_manual_scan_already_under_way_is_enough(tmp_path):
+    queued: list = []
+    service, _personal = _with_transcript(tmp_path, _Wsl(), spawn=queued.append)
+    assert service.refresh_now() and service.distill_work_now() is True
+    queued.pop(0)()
+    assert not service.busy and service.is_distilling(md.SIDE_WORK)
+
+
+def test_when_wsl_sessions_cannot_be_listed_it_says_so_instead_of_spending_quota(tmp_path):
+    runner = _Wsl()                                  # 列清单那条它不认：等于没问到
+    service, _personal = _with_transcript(tmp_path, runner, scan_wsl=True)
+    results: list = []
+    service.distilled.connect(lambda result, manual: results.append((result, manual)))
+    assert service.distill_work_now() is True
+    result, manual = results[0]
+    assert manual and not result.ok and result.side == md.SIDE_WORK and "WSL" in result.error
+    assert runner.claude == [] and not service.stats()["distill_work"]["waiting"]
+    assert service.distill_state(md.SIDE_WORK) == {}, "没问模型，不算试过一次"
+
+
+def test_a_failed_extraction_does_not_leave_the_button_stuck(tmp_path, monkeypatch):
+    runner = _Wsl()
+    service, _personal = _with_transcript(tmp_path, runner)
+    failures: list = []
+    service.failed.connect(failures.append)
+    monkeypatch.setattr(md.CandidateStore, "refresh", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    assert service.distill_work_now() is True
+    assert failures and runner.claude == [] and not service.stats()["distill_work"]["waiting"]
+
+
+def test_stopping_drops_a_summary_that_was_waiting_for_the_extraction(tmp_path):
+    queued: list = []
+    runner = _Wsl()
+    service, _personal = _with_transcript(tmp_path, runner, spawn=queued.append)
+    service.distill_work_now()
+    service.stop()
+    queued.pop(0)()
+    assert queued == [] and runner.claude == [] and not service.stats()["distill_work"]["waiting"]
