@@ -57,10 +57,15 @@ READING_SHELL = "reading.html"
 READING_STYLES = ("tokens.css", "reading.css")
 READING_MODULES = ("util.js", "client.js", "player.js", "reading.js")
 READING_SCRIPT_TAG = '<script type="module" src="/reading.js"></script>'
+#: 工单页（``/report/work_tickets``，见 ``tickets.py``）：Jira 里我这个 sprint 的工单 + 笔记 + 对话，只展示。明暗钮和看板共用。
+TICKETS_SHELL = "tickets.html"
+TICKETS_STYLES = ("tokens.css", "tickets.css")
+TICKETS_MODULES = ("util.js", "client.js", "theme.js", "tickets.js")
+TICKETS_SCRIPT_TAG = '<script type="module" src="/tickets.js"></script>'
 #: 报告类页面的种类 → （外壳文件, 它的 script 标签）。provider 函数的 ``page`` 属性选哪一种（没有就是 report）。
 PAGE_SHELLS = {"report": (REPORT_SHELL, REPORT_SCRIPT_TAG), "notes": (NOTES_SHELL, NOTES_SCRIPT_TAG),
                "review": (REVIEW_SHELL, REVIEW_SCRIPT_TAG), "sessions": (SESSIONS_SHELL, SESSIONS_SCRIPT_TAG),
-               "reading": (READING_SHELL, READING_SCRIPT_TAG)}
+               "reading": (READING_SHELL, READING_SCRIPT_TAG), "tickets": (TICKETS_SHELL, TICKETS_SCRIPT_TAG)}
 #: 页面脚本的原生模块，**按依赖顺序**：被 import 的排在前面，入口 ``boot.js`` 在最后。
 #: 本机服务把它们一个个发出去，浏览器按 import 自己装配；离线快照没法这样（``file://`` 页面加载不了模块），
 #: 所以 ``bundle()`` 按这个顺序把它们拼成一段普通脚本。加模块就在这里登记。
@@ -68,12 +73,13 @@ MODULES = ("util.js", "layout.js", "roads.js", "draw.js", "viewer.js", "memory.j
            "client.js", "timeline.js", "motion.js", "theme.js", "zoom.js", "interact.js", "app.js", "boot.js")
 #: 本机服务发的静态文件：名字 → 内容类型。**都不含用户数据**，所以不要令牌。
 ASSETS = {**{name: "text/css; charset=utf-8"
-             for name in STYLES + REPORT_STYLES + NOTES_STYLES + REVIEW_STYLES + SESSIONS_STYLES + READING_STYLES},
+             for name in STYLES + REPORT_STYLES + NOTES_STYLES + REVIEW_STYLES + SESSIONS_STYLES + READING_STYLES + TICKETS_STYLES},
           **{name: "text/javascript; charset=utf-8"
-             for name in MODULES + REPORT_MODULES + NOTES_MODULES + REVIEW_MODULES + SESSIONS_MODULES + READING_MODULES},
+             for name in (MODULES + REPORT_MODULES + NOTES_MODULES + REVIEW_MODULES + SESSIONS_MODULES + READING_MODULES
+                          + TICKETS_MODULES)},
           # 开在 --app 窗口里的页面：浏览器拿页面图标当任务栏图标（没有就是一个地球）。一扇窗一张，底色各不相同
           **{f"{name}-icon.svg": "image/svg+xml" for name in ("sessions", "panorama", "briefing", "personal", "notes", "slack", "review", "activity",
-                                                           "reading")}}
+                                                           "reading", "tickets")}}
 #: 全景图自己那一页的图标，和外壳里写着它的那一行（离线快照是一个文件，没有 ``/panorama-icon.svg``：``render`` 把这行去掉）
 MAIN_ICON = "panorama-icon.svg"
 ICON_LINK = '<link rel="icon" type="image/svg+xml" href="/%s">'
@@ -155,8 +161,19 @@ SESSIONS_KEYS = ("report_lost", "report_action_lost", "ago_now", "ago_minutes", 
                  "sessions_act_saved", "sessions_act_failed", "sessions_act_unreadable", "sessions_next", "sessions_next_go", "sessions_next_tip",
                  "sessions_theme_dark", "sessions_theme_light", "sessions_theme_tip",
                  "sessions_fav", "sessions_unfav", "sessions_fav_mark")
+#: 工单页的界面文字（顶栏、sprint 那一条、筛选、行里的字、展开的那一块、动作的回答）；明暗钮和「多久前」沿用看板 / 全景的
+TICKETS_KEYS = ("report_lost", "report_action_lost", "ago_now", "ago_minutes", "ago_hours", "ago_days",
+                "sessions_theme_dark", "sessions_theme_light", "sessions_theme_tip",
+                "tickets_counts", "tickets_search", "tickets_refresh", "tickets_refreshing", "tickets_refresh_failed",
+                "tickets_days_left", "tickets_sprint_closed", "tickets_time_gone", "tickets_bucket_done", "tickets_bucket_doing",
+                "tickets_bucket_todo", "tickets_points", "tickets_points_one", "tickets_f_status", "tickets_f_notes",
+                "tickets_f_sessions", "tickets_f_clear", "tickets_notes_word", "tickets_sessions_word", "tickets_notes_title",
+                "tickets_notes_none", "tickets_notes_more", "tickets_hits", "tickets_sessions_title", "tickets_sessions_none",
+                "tickets_open_note", "tickets_open_session", "tickets_open_jira", "tickets_not_mine", "tickets_epic",
+                "tickets_stale", "tickets_truncated", "tickets_foot", "tickets_settings", "tickets_empty", "tickets_no_match",
+                "tickets_jump_started", "tickets_jump_missing")
 PAGE_STRING_KEYS = {"report": REPORT_KEYS, "notes": NOTES_KEYS, "review": REVIEW_KEYS, "sessions": SESSIONS_KEYS,
-                    "reading": READING_KEYS}
+                    "reading": READING_KEYS, "tickets": TICKETS_KEYS}
 NODE_STATE_KEYS = ("live", "ok", "warn", "bad", "unknown", "off", "info")
 EDGE_STATE_KEYS = ("live", "ok", "warn", "broken", "unknown", "off")
 

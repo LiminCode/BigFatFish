@@ -94,6 +94,7 @@ from . import vault_sync as vs
 from . import voice_chime as vc
 from . import work_briefing as wb
 from . import work_notes as wn
+from . import work_tickets as wt
 from .voice_chime import VOICE_OPTIONS
 
 ZONES = ("personal", "work")                # 这一组设置管的是哪个账号那一侧的功能
@@ -633,6 +634,17 @@ def _chat_backgrounds(current: Any) -> tuple:
 _STACK_LABELS = {(app, "app"): f"settings.notifications.stack_app_{app}" for app in nc.STACK_CHOICES}
 
 
+def _ticket_site(value: Any) -> str:
+    """工单页的 Jira 站点：留空可以（= 还没填）；填了就得是 ``https://主机``，不然存下去是空的、页面取不到数。"""
+    return "" if not str(value).strip() or wt.normalize_site(value) else "bad_url"
+
+
+def _ticket_field(value: Any) -> str:
+    """Jira 的字段编号（``customfield_10020``）：字母开头，只有字母、数字、下划线。留空可以。"""
+    text = str(value).strip()
+    return "" if not text or wt.normalize({"sprint_field": text})["sprint_field"] == text else "rejected"
+
+
 GROUPS: tuple[Group, ...] = (
     # 工作简报：到点让 WSL 里公司账号的 Claude Code 只读地汇总几个来源。模型名和 effort 会拼进 shell 命令、
     # 提示词会交给带工具的 AI：这一组的每一项写入都要过 work_briefing.normalize 的白名单。
@@ -679,6 +691,24 @@ GROUPS: tuple[Group, ...] = (
         _notes_prompt("en"),
     ), title_key="notes.settings.section", help="notes.settings.flow_tooltip", available=lambda: bool(claude_hooks.wsl_exe()),
         unavailable_text="notes.settings.no_wsl"),
+    # 工单页：只展示。WSL 里的一小段脚本拿那一侧的凭据去问 Jira，再在工作知识库的克隆里找笔记（ADR 0038）；不调模型。
+    # 站点只收 https 的主机；JQL、路径、字段名都只进那段脚本的请求（JSON，从标准输入给），不拼进任何命令行。
+    # 清空会退回默认值的几项声明了 tidy：清空 = 用回默认，不算被改掉。
+    Group("work_tickets", "briefing", wt.CONFIG_KEY, "work", wt.normalize, (
+        Setting("enabled", "toggle"),
+        Setting("site", "text", tidy=wt.normalize_site, check=_ticket_site),
+        Setting("credential_file", "text", tidy=lambda value: wt.one_line(value, wt.PATH_MAX, wt.DEFAULT_CREDENTIAL_FILE)),
+        Setting("credential_section", "text"),
+        Setting("jql", "text", tidy=lambda value: wt.one_line(value, wt.JQL_MAX, wt.DEFAULT_JQL)),
+        Setting("done_statuses", "lines"),
+        Setting("note_folders", "lines"),
+        Setting("refresh_seconds", "number", bounds=wt.REFRESH_RANGE, unit="settings.unit.seconds"),
+        Setting("repo_dir", "text", disclosure="advanced", tidy=lambda value: wt.one_line(value, wt.PATH_MAX, wt.DEFAULT_REPO)),
+        Setting("sprint_field", "text", disclosure="advanced", check=_ticket_field,
+                tidy=lambda value: value.strip() or wt.DEFAULT_SPRINT_FIELD),
+        Setting("points_field", "text", disclosure="advanced", check=_ticket_field),
+    ), title_key="settings.work_tickets.section", help="settings.work_tickets.flow", available=lambda: bool(claude_hooks.wsl_exe()),
+        unavailable_text="tickets.state.no_wsl"),
     # 个人助理：肥鱼自己的 Claude（个人 key）读 AI-Base 克隆写简报。不靠 WSL；没有 Windows 的 git 时简报照样能用，所以总是可用。
     # 模型和 effort 存空串 = 跟 AI 对话一致，下拉上用 labels 写出来。
     Group("personal", "briefing", pv.CONFIG_KEY, "personal", pv.normalize, (

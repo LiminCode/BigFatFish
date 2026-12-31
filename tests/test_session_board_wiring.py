@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -59,6 +60,13 @@ class _Service:
     def refresh_report(self, name):
         self.names.append(name)
         self.refreshed.set()
+
+    def wait_for(self, count, timeout=30.0):
+        """等到重做过 ``count`` 次（各在各的后台线程上）：轮询状态，不猜时间。"""
+        deadline = time.monotonic() + timeout
+        while len(self.names) < count and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return sorted(self.names)
 
 
 def _shell(tmp_path):
@@ -119,4 +127,5 @@ def test_an_open_board_is_redone_off_the_gui_thread_when_sessions_change(tmp_pat
     assert timer.isActive() and timer.isSingleShot(), "一次提问连着来几条更新：攒一下再重做"
     timer.stop()
     timer.timeout.emit()
-    assert service.refreshed.wait(10) and service.names == ["sessions", "sessions"]
+    # 同一声变化也重做工单页（它上面「相关的对话」跟着变）；两页各在各的线程上，先后不定
+    assert service.wait_for(3) == ["sessions", "sessions", "work_tickets"]

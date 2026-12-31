@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="__LANG__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<link rel="icon" type="image/svg+xml" href="/tickets-icon.svg">
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/tickets.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <div class="tl">
+      <h1 id="title"></h1>
+      <span class="counts" id="counts"></span>
+    </div>
+    <div class="tr">
+      <span class="status" id="status"></span>
+      <input class="search" id="search" type="search" autocomplete="off">
+      <button class="btn ghost" id="refresh"></button>
+      <button class="btn ghost" id="theme"></button>
+    </div>
+  </div>
+  <div class="wrap sprint" id="sprint"></div>
+  <div class="wrap facets" id="facets"></div>
+</header>
+<div class="lost" id="lost" data-retry="__RETRY__" hidden>__LOST__</div>
+<main class="wrap">
+  <p class="notice" id="notice" hidden></p>
+  <p class="empty" id="empty" hidden></p>
+  <div id="board"></div>
+  <p class="foot"><span id="foot"></span> <a class="link" id="settings"></a></p>
+</main>
+<script type="module" src="/tickets.js"></script>
+</body>
+</html>

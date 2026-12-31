@@ -31,6 +31,7 @@ from .. import vault_sync
 from .. import voice_chime
 from .. import work_briefing as wb
 from .. import work_notes
+from .. import work_tickets
 from ..i18n import t
 
 ROUTES = ("personal", "work", "link")
@@ -186,6 +187,10 @@ def _notes(cfg):
     return _settings(s["enabled"], s["model"], s["effort"], prompt_chars=_chars(s, "prompt_zh", "prompt_en"))
 
 
+def _tickets(cfg):
+    return _settings(work_tickets.normalize(cfg.get(work_tickets.CONFIG_KEY))["enabled"])
+
+
 def _link(key, default):
     """agent_link 里的一个开关：缺键按默认（2026-11-14 起两条 Claude Code 联动默认开，WSL 那条只在 Windows 上）。"""
     def read(cfg):
@@ -294,6 +299,9 @@ FEATURES: tuple[Feature, ...] = (
     Feature("slack", "work", "hash", "slack_watch", _slack, jobs=("slack_watch",), report="slack_watch", flow="slack.notes.flow"),
     Feature("notes", "work", "note", "work_notes", _notes,
             writes=(("vault_work", "memory", _always),), report="work_notes"),
+    # 工单页：不调模型、不经 Claude Code——WSL 里的一小段脚本直接问 Jira。所以是 link 那一类（没有通到模型的线），说明写在 note 里
+    Feature("tickets", "link", "stack", work_tickets.CONFIG_KEY, _tickets, note="tickets", report="work_tickets",
+            flow="settings.work_tickets.flow"),
     Feature("distill_work", "work", "funnel", "memory_distill.work_*", _distill(md.SIDE_WORK), settings_group="distill_work",
             writes=(("md_wsl", "memory", _always), ("mem_wsl", "memory", _always),
                     ("vault_work", "memory", _distill_flag("work_mirror_to_vault")))),
