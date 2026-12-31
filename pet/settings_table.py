@@ -702,6 +702,7 @@ GROUPS: tuple[Group, ...] = (
         Setting("jql", "text", tidy=lambda value: wt.one_line(value, wt.JQL_MAX, wt.DEFAULT_JQL)),
         Setting("done_statuses", "lines"),
         Setting("note_folders", "lines"),
+        Setting("report_folders", "lines"),
         Setting("refresh_seconds", "number", bounds=wt.REFRESH_RANGE, unit="settings.unit.seconds"),
         Setting("repo_dir", "text", disclosure="advanced", tidy=lambda value: wt.one_line(value, wt.PATH_MAX, wt.DEFAULT_REPO)),
         Setting("sprint_field", "text", disclosure="advanced", check=_ticket_field,

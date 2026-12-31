@@ -194,7 +194,7 @@ def _repo(tmp_path) -> Path:
 
 def test_notes_are_found_per_ticket_with_title_date_and_hit_count(tmp_path):
     repo = _repo(tmp_path)
-    info, notes = agent.agent_scan_notes(str(repo), {"DEMO-12", "DEMO-3", "DEMO-99"}, [])
+    info, notes, _reports = agent.agent_scan_notes(str(repo), {"DEMO-12", "DEMO-3", "DEMO-99"}, [])
     assert info["state"] == "ok" and Path(info["root"]) == repo.resolve()
     assert set(notes) == {"DEMO-12", "DEMO-3"}
     files = notes["DEMO-12"]["files"]
@@ -207,7 +207,7 @@ def test_notes_are_found_per_ticket_with_title_date_and_hit_count(tmp_path):
 
 def test_notes_only_look_in_the_named_folders(tmp_path):
     repo = _repo(tmp_path)
-    _info, notes = agent.agent_scan_notes(str(repo), {"DEMO-12", "DEMO-3"}, ["Projects", "Sprints/"])
+    _info, notes, _reports = agent.agent_scan_notes(str(repo), {"DEMO-12", "DEMO-3"}, ["Projects", "Sprints/"])
     assert [row["path"] for row in notes["DEMO-12"]["files"]] == ["Projects/alpha/2026-01-05 kickoff.md",
                                                                   "Projects/alpha/2026-01-02 design/draft.md"]
     assert "DEMO-3" in notes
@@ -215,18 +215,38 @@ def test_notes_only_look_in_the_named_folders(tmp_path):
 
 @pytest.mark.parametrize("folders", [["../outside"], ["-x"], [":(top)"], ["a*"]])
 def test_unsafe_folder_names_fail_instead_of_widening_the_search(tmp_path, folders):
-    info, notes = agent.agent_scan_notes(str(_repo(tmp_path)), {"DEMO-12"}, folders)
+    info, notes, _reports = agent.agent_scan_notes(str(_repo(tmp_path)), {"DEMO-12"}, folders)
     assert (info["state"], notes) == ("failed", {})
+    info, notes, reports = agent.agent_scan_notes(str(_repo(tmp_path / "again")), {"DEMO-12"}, [], folders)
+    assert (info["state"], notes, reports) == ("failed", {}, []), "报告的文件夹名同样把关"
+
+
+def test_files_in_a_report_folder_are_listed_apart_and_not_as_any_tickets_notes(tmp_path):
+    """sprint 报告一份提到几十张工单：摆进每张工单的笔记里，那个数就没有区分度了。"""
+    repo = _repo(tmp_path)
+    info, notes, reports = agent.agent_scan_notes(str(repo), {"DEMO-12", "DEMO-3"}, [], ["Sprints"])
+    assert info["state"] == "ok" and "DEMO-3" not in notes, "只被报告提到的工单：没有笔记"
+    assert all(not row["path"].startswith("Sprints/") for row in notes["DEMO-12"]["files"])
+    assert reports == [{"path": "Sprints/report.md", "title": "report", "date": reports[0]["date"], "tickets": 1}]
+    (repo / "Sprints" / "2026-01-09 second.md").write_text("# Second\nDEMO-12 DEMO-3 DEMO-12\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "Sprints/2026-01-09 second.md"], check=True)
+    _info, _notes, reports = agent.agent_scan_notes(str(repo), {"DEMO-12", "DEMO-3"}, [], ["Sprints"])
+    assert {row["title"]: row["tickets"] for row in reports} == {"Second": 2, "report": 1}, "提到了几张工单，不是提到了几次"
+
+
+def test_a_report_folder_is_searched_even_when_the_note_folders_leave_it_out(tmp_path):
+    _info, notes, reports = agent.agent_scan_notes(str(_repo(tmp_path)), {"DEMO-12", "DEMO-3"}, ["Projects"], ["Sprints"])
+    assert set(notes) == {"DEMO-12"} and [row["path"] for row in reports] == ["Sprints/report.md"]
 
 
 def test_a_missing_clone_is_missing_not_an_error(tmp_path):
-    info, notes = agent.agent_scan_notes(str(tmp_path / "nowhere"), {"DEMO-12"}, [])
+    info, notes, _reports = agent.agent_scan_notes(str(tmp_path / "nowhere"), {"DEMO-12"}, [])
     assert (info["state"], notes) == ("missing", {})
 
 
 def test_ticket_keys_that_do_not_look_like_keys_never_reach_git(tmp_path):
     repo = _repo(tmp_path)
-    _info, notes = agent.agent_scan_notes(str(repo), {"DEMO-12", "--open-files-in-pager=x", "a|b"}, [])
+    _info, notes, _reports = agent.agent_scan_notes(str(repo), {"DEMO-12", "--open-files-in-pager=x", "a|b"}, [])
     assert set(notes) == {"DEMO-12"}
 
 
@@ -237,7 +257,7 @@ def test_each_ticket_carries_at_most_a_dozen_notes_but_the_true_total(tmp_path):
         (repo / f"2026-01-{index + 1:02d} n.md").write_text("DEMO-1\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
-    _info, notes = agent.agent_scan_notes(str(repo), {"DEMO-1"}, [])
+    _info, notes, _reports = agent.agent_scan_notes(str(repo), {"DEMO-1"}, [])
     assert notes["DEMO-1"]["total"] == agent.AGENT_NOTES_PER_KEY + 3
     assert len(notes["DEMO-1"]["files"]) == agent.AGENT_NOTES_PER_KEY
     assert notes["DEMO-1"]["files"][0]["date"] == f"2026-01-{agent.AGENT_NOTES_PER_KEY + 3:02d}"      # 新的在前
@@ -251,6 +271,7 @@ def test_the_answer_joins_issues_with_notes_and_never_carries_the_credential(tmp
     answer = agent.tickets_agent_answer(_request(tmp_path, repo=str(repo), folders=["Projects", "Sprints"]), get=pages)
     assert answer["jira"]["state"] == "ok" and answer["repo"]["state"] == "ok"
     assert set(answer["notes"]) == {"DEMO-12", "DEMO-3"}             # 父工单的笔记也找
+    assert answer["reports"] == []
     text = json.dumps(answer)
     assert "s3cret-token" not in text and "me@example.com" not in text and "Basic " not in text
 
@@ -258,7 +279,7 @@ def test_the_answer_joins_issues_with_notes_and_never_carries_the_credential(tmp
 def test_when_jira_fails_the_clone_is_not_searched(tmp_path):
     answer = agent.tickets_agent_answer(_request(tmp_path, repo=str(_repo(tmp_path))), get=_Pages((401, {})))
     assert answer["jira"]["state"] == "auth" and answer["issues"] == []
-    assert answer["repo"]["state"] == "skipped" and answer["notes"] == {}
+    assert answer["repo"]["state"] == "skipped" and answer["notes"] == {} and answer["reports"] == []
 
 
 def test_main_prints_one_ascii_json_line(tmp_path, capsys, monkeypatch):

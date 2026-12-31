@@ -95,6 +95,7 @@ def normalize(raw: Any) -> dict:
         "done_statuses": normalize_lines(raw.get("done_statuses")),
         "repo_dir": one_line(raw.get("repo_dir"), PATH_MAX, DEFAULT_REPO),
         "note_folders": normalize_folders(raw.get("note_folders")),
+        "report_folders": normalize_folders(raw.get("report_folders")),
         "refresh_seconds": max(REFRESH_RANGE[0], min(REFRESH_RANGE[1], refresh)),
     }
 
@@ -104,7 +105,7 @@ def request(settings: dict, *, timeout: float = 20.0) -> dict:
     return {"site": settings["site"], "jql": settings["jql"], "sprint_field": settings["sprint_field"],
             "points_field": settings["points_field"], "credential_file": settings["credential_file"],
             "credential_section": settings["credential_section"], "repo": settings["repo_dir"],
-            "folders": list(settings["note_folders"]), "timeout": timeout}
+            "folders": list(settings["note_folders"]), "report_folders": list(settings["report_folders"]), "timeout": timeout}
 
 
 # ───────────────────────── 回答 → 页面 ─────────────────────────
@@ -228,5 +229,6 @@ def build(answer: dict, *, settings: dict, sessions: dict | None = None, today: 
     return {"sprint": pick_sprint(issues, today), "counts": counts,
             "statuses": sorted(statuses.values(), key=lambda entry: (rank[entry["bucket"]], -entry["n"], entry["name"])),
             "points": {"total": round(points["total"], 2), "done": round(points["done"], 2)} if settings["points_field"] else None,
-            "groups": ordered, "with_notes": sum(1 for item in every if item["notes"]["total"]),
+            "groups": ordered, "reports": [dict(report) for report in answer.get("reports") or [] if isinstance(report, dict)],
+            "with_notes": sum(1 for item in every if item["notes"]["total"]),
             "with_sessions": sum(1 for item in every if item["sessions"])}

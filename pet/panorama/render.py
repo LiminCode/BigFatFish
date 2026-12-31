@@ -171,7 +171,8 @@ TICKETS_KEYS = ("report_lost", "report_action_lost", "ago_now", "ago_minutes", "
                 "tickets_notes_none", "tickets_notes_more", "tickets_hits", "tickets_sessions_title", "tickets_sessions_none",
                 "tickets_open_note", "tickets_open_session", "tickets_open_jira", "tickets_not_mine", "tickets_epic",
                 "tickets_stale", "tickets_truncated", "tickets_foot", "tickets_settings", "tickets_empty", "tickets_no_match",
-                "tickets_jump_started", "tickets_jump_missing")
+                "tickets_jump_started", "tickets_jump_missing", "tickets_report", "tickets_report_tip", "tickets_group_progress",
+                "tickets_fold")
 PAGE_STRING_KEYS = {"report": REPORT_KEYS, "notes": NOTES_KEYS, "review": REVIEW_KEYS, "sessions": SESSIONS_KEYS,
                     "reading": READING_KEYS, "tickets": TICKETS_KEYS}
 NODE_STATE_KEYS = ("live", "ok", "warn", "bad", "unknown", "off", "info")

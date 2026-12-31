@@ -3,7 +3,7 @@
    这张页面只展示，不改任何东西：没有一个按钮会动 Jira 或工作知识库。能点的只有四样——工单号（在 Jira 里打开）、
    笔记标题（在 VS Code 里打开）、对话后面的「打开」（走会话看板的动作，肥鱼把那个对话调到前面）、顶上的「刷新」。
 
-   页面自己只管看法：搜索词、选着哪几个状态、只看有笔记 / 有对话的、哪一行展开着、深色还是浅色。这些不发给服务，重画后还在；
+   页面自己只管看法：搜索词、选着哪几个状态、只看有笔记 / 有对话的、哪一行展开着、哪一组折着、深色还是浅色。这些不发给服务，重画后还在；
    筛选和明暗记在本机（localStorage）。
 
    什么时候再取一次：数据里的 recheck 是「再过多少秒叫一声」。页面在前台时到点 POST {op: refresh}，服务去问 Jira、发布新的一份；
@@ -36,7 +36,7 @@ export function ticketGroups(groups, view) {
   (groups || []).forEach(function (group) {
     var headOn = !!group.head.mine && ticketMatches(group.head, view);
     var rows = group.rows.filter(function (row) { return ticketMatches(row, view); });
-    if (headOn || rows.length) out.push({head: group.head, rows: rows, dim: !headOn, counts: group.counts || {}});
+    if (headOn || rows.length) out.push({head: group.head, rows: rows, dim: !headOn, counts: group.counts || {}, kids: group.rows.length});
   });
   return out;
 }
@@ -44,6 +44,13 @@ export function ticketGroups(groups, view) {
 function ticketBucketOf(group) {
   var counts = group.counts || {};
   return counts.doing ? 'doing' : counts.todo ? 'todo' : counts.done ? 'done' : group.head.bucket;
+}
+
+/* 这一组折没折：点过那个三角的照点的算；没点过的，子任务全做完的组默认折着——除非正在筛选 / 搜索（那时折着会把筛中的行藏起来） */
+export function ticketFolded(group, view) {
+  var picked = (view.fold || {})[group.head.key], counts = group.counts || {};
+  if (picked !== undefined) return !!picked;
+  return !view.filtering && !counts.doing && !counts.todo && counts.done > 0;
 }
 
 function ticketDetail(item, S, now) {
@@ -76,9 +83,12 @@ function ticketRow(item, S, opts) {
   var epic = item.epic ? '<span class="epic" title="' + esc(item.epic.key + ' ' + item.epic.summary) + '">' + esc(S.tickets_epic) + ' ' +
     (item.epic.url ? '<a href="' + esc(item.epic.url) + '" target="_blank" rel="noopener noreferrer">' + esc(item.epic.key) + '</a>' : esc(item.epic.key)) +
     ' ' + esc(item.epic.summary) + '</span>' : '';
+  /* 组头最左边：有子任务的是一个折叠三角，没有的留同样宽的空位——工单号才对得齐 */
+  var fold = !opts.head ? '' : opts.kids ? '<button class="fold" data-op="fold" data-group="' + esc(item.key) + '" data-folded="' + (opts.folded ? '1' : '0') +
+    '" title="' + esc(S.tickets_fold) + '">' + (opts.folded ? '▸' : '▾') + '</button>' : '<span class="fold"></span>';
   return '<div class="row' + (opts.head ? ' head' : '') + ' ' + esc(item.bucket) + (opts.dim ? ' dim' : '') + '" data-key="' + esc(item.key) + '">' +
-    key + (item.type ? '<span class="type">' + esc(item.type) + '</span>' : '') + '<span class="sum">' + esc(item.summary) + '</span>' + epic +
-    (item.mine ? '' : '<span class="other">' + esc(S.tickets_not_mine) + '</span>') +
+    fold + key + (item.type ? '<span class="type">' + esc(item.type) + '</span>' : '') + '<span class="sum">' + esc(item.summary) + '</span>' + epic +
+    (item.mine ? '' : '<span class="other">' + esc(S.tickets_not_mine) + '</span>') + (opts.progress || '') +
     (item.points === null || item.points === undefined ? '' : '<span class="pts">' + esc(fill(S.tickets_points_one, {n: item.points})) + '</span>') +
     (item.status ? '<span class="pill b-' + esc(item.bucket) + '">' + esc(item.status) + '</span>' : '') +
     '<span class="tag' + (notes ? '' : ' none') + '">' + esc(S.tickets_notes_word) + ' <b>' + notes + '</b></span>' +
@@ -87,10 +97,14 @@ function ticketRow(item, S, opts) {
 }
 
 export function ticketGroupHtml(group, S, view) {
-  var open = view.open || {};
+  var open = view.open || {}, counts = group.counts || {}, folded = !!group.kids && ticketFolded(group, view);
+  var mine = (counts.done || 0) + (counts.doing || 0) + (counts.todo || 0);
+  /* 有子任务的组在头上写「做完几张 / 一共几张」（只数我的），后面一小条同样的比例 */
+  var progress = group.kids && mine ? '<span class="prog" title="' + esc(fill(S.tickets_group_progress, {done: counts.done || 0, n: mine})) + '">' +
+    '<i style="width:' + Math.round(100 * (counts.done || 0) / mine) + '%"></i><b>' + (counts.done || 0) + ' / ' + mine + '</b></span>' : '';
   return '<section class="grp b-' + esc(ticketBucketOf(group)) + '">' +
-    ticketRow(group.head, S, {head: true, dim: group.dim, open: !!open[group.head.key], now: view.now}) +
-    (group.rows.length ? '<div class="kids">' + group.rows.map(function (row) {
+    ticketRow(group.head, S, {head: true, dim: group.dim, open: !!open[group.head.key], now: view.now, kids: group.kids, folded: folded, progress: progress}) +
+    (group.rows.length && !folded ? '<div class="kids">' + group.rows.map(function (row) {
       return ticketRow(row, S, {open: !!open[row.key], now: view.now});
     }).join('') + '</div>' : '') + '</section>';
 }
@@ -98,12 +112,18 @@ export function ticketGroupHtml(group, S, view) {
 /* sprint 那一条：名字、日期、还剩几天，下面三段进度和一道「时间走到哪了」的竖线 */
 export function ticketSprintHtml(R, S) {
   var counts = R.counts || {}, total = counts.total || 0, sprint = R.sprint, html = '';
-  if (!total && !sprint) return '';
-  if (sprint) {
-    var left = sprint.state === 'closed' ? S.tickets_sprint_closed : sprint.days_total ? fill(S.tickets_days_left, {n: sprint.days_left}) : '';
-    html += '<div class="sp-line"><span class="sp-name">' + esc(sprint.name) + '</span>' +
-      (sprint.start && sprint.end ? '<span class="sp-when">' + esc(sprint.start.slice(5)) + ' → ' + esc(sprint.end.slice(5)) + '</span>' : '') +
-      (left ? '<span class="sp-left' + (sprint.days_total && sprint.days_left <= 2 ? ' tight' : '') + '">' + esc(left) + '</span>' : '') + '</div>';
+  /* 「报告文件夹」里提到了工单的那几份（sprint 报告）：一份提到几十张工单，不摆进每张工单的笔记里，在这里放链接，新的在前 */
+  var reports = (R.reports || []).map(function (report) {
+    var tip = fill(S.tickets_report_tip, {n: report.tickets, path: report.path}), words = esc(S.tickets_report) + ' ' + esc(report.date);
+    return report.open ? '<a class="sp-report" href="' + esc(report.open) + '" title="' + esc(tip) + '">' + words + '</a>'
+      : '<span class="sp-report" title="' + esc(tip) + '">' + words + '</span>';
+  }).join('');
+  if (!total && !sprint && !reports) return '';
+  if (sprint || reports) {
+    var left = !sprint ? '' : sprint.state === 'closed' ? S.tickets_sprint_closed : sprint.days_total ? fill(S.tickets_days_left, {n: sprint.days_left}) : '';
+    html += '<div class="sp-line">' + (sprint ? '<span class="sp-name">' + esc(sprint.name) + '</span>' : '') +
+      (sprint && sprint.start && sprint.end ? '<span class="sp-when">' + esc(sprint.start.slice(5)) + ' → ' + esc(sprint.end.slice(5)) + '</span>' : '') +
+      (left ? '<span class="sp-left' + (sprint.days_total && sprint.days_left <= 2 ? ' tight' : '') + '">' + esc(left) + '</span>' : '') + reports + '</div>';
   }
   if (total) {
     var gone = sprint && sprint.days_total ? Math.round(100 * sprint.days_gone / sprint.days_total) : -1;
@@ -124,7 +144,7 @@ export function ticketSprintHtml(R, S) {
   var el = function (id) { return document.getElementById(id); };
   var dead = false, S = {}, R = {}, alarm = 0, busy = false;
   var VIEW_KEY = 'tickets-view', saved = readView(local(VIEW_KEY));
-  var view = {query: '', statuses: saved.statuses, notes: saved.notes, sessions: saved.sessions, open: {}};
+  var view = {query: '', statuses: saved.statuses, notes: saved.notes, sessions: saved.sessions, open: {}, fold: {}, filtering: false};
   var theme = themeSwitch(document, {get: local, set: local}, 'tickets-theme');
 
   function local(key, write) {   /* 本机记着的筛选和明暗；存不了（隐私模式、没有 localStorage）就只在这一页里 */
@@ -159,6 +179,7 @@ export function ticketSprintHtml(R, S) {
   function paint() {
     var ok = R.state === 'ok', groups = ok ? ticketGroups(R.groups, view) : [];
     view.now = Date.now();
+    view.filtering = filtering();
     el('sprint').innerHTML = ok ? ticketSprintHtml(R, S) : '';
     var facets = '';
     if (ok && (R.statuses || []).length) {
@@ -242,7 +263,11 @@ export function ticketSprintHtml(R, S) {
     var target = event.target;
     if (!target || !target.closest) return;
     var button = target.closest('[data-op]');
-    if (button) { if (button.dataset.op === 'jump') jump(button.dataset.session); return; }
+    if (button) {
+      if (button.dataset.op === 'jump') jump(button.dataset.session);
+      else if (button.dataset.op === 'fold') { view.fold[button.dataset.group] = button.dataset.folded !== '1'; paint(); }
+      return;
+    }
     if (target.closest('a') || target.closest('.detail')) return;      /* 链接照常走；展开的那一块里点字是为了选中复制 */
     var row = target.closest('[data-key]');
     if (!row) return;

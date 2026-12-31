@@ -50,6 +50,7 @@ def _answer(*, state="ok", detail="") -> dict:
             "issues": [_issue("DEMO-11", subtask=True, parent="DEMO-3", points=3), _issue("DEMO-12", "Done", "done", subtask=True, parent="DEMO-3", points=2),
                        _issue("DEMO-20", "New", "new"), _issue("DEMO-21", "In Testing", "done")] if ok else [],
             "repo": {"state": "ok" if ok else "skipped", "root": "/home/dev/vault", "head": "abc1234", "seconds": 0.02},
+            "reports": [{"path": "Sprints/Sprint 7/2026-01-09 report.md", "title": "Sprint 7 <report>", "date": "2026-01-09", "tickets": 4}] if ok else [],
             "notes": {"DEMO-11": {"total": 14, "files": [
                 {"path": "Projects/alpha/2026-01-05 <kickoff> notes.md", "title": "Kickoff <b>notes</b>", "date": "2026-01-05", "hits": 2},
                 {"path": "Sprints/report.md", "title": "report", "date": "2026-01-02", "hits": 1}]}} if ok else {}}
@@ -235,6 +236,19 @@ def test_the_page_data_joins_tickets_notes_and_conversations():
     assert (data["with_notes"], data["with_sessions"]) == (1, 2)
 
 
+def test_reports_get_a_link_of_their_own_and_stay_out_of_the_tickets_notes():
+    data = _report()
+    assert data["reports"] == [{"path": "Sprints/Sprint 7/2026-01-09 report.md", "title": "Sprint 7 <report>", "date": "2026-01-09", "tickets": 4,
+                                "open": "vscode://vscode-remote/wsl+Ubuntu-24.04/home/dev/vault/Sprints/Sprint%207/2026-01-09%20report.md"}]
+    assert _provider(_Wsl(), _Scanner(), settings=_settings(enabled=False))()["reports"] == []
+
+
+def test_the_request_names_the_report_folders():
+    wsl = _Wsl(_answer())
+    tickets.TicketFetcher(run_wsl=wsl, clock=lambda: 1.0).read(_settings(report_folders=["Sprints"]))
+    assert '"report_folders": ["Sprints"]' in wsl.sources[0]
+
+
 def test_no_distro_or_root_means_no_link_rather_than_a_broken_one():
     assert tickets.note_link("", "Ubuntu", "a.md") == "" and tickets.note_link("/home/dev/vault", "", "a.md") == ""
     assert tickets.note_link("/home/dev/vault/", "Ubuntu", "a b.md") == "vscode://vscode-remote/wsl+Ubuntu/home/dev/vault/a%20b.md"
@@ -345,6 +359,58 @@ def test_the_tile_opens_the_page_and_draws_no_line_to_a_model_or_to_claude_code(
     assert feature.settings({wt.CONFIG_KEY: {"enabled": True}})["enabled"] is True
 
 
+# ───────────────────────── 菜单里的入口 ─────────────────────────
+
+def _app_shell(tmp_path, monkeypatch, *, wsl=True):
+    from types import SimpleNamespace
+
+    from pet import claude_hooks
+    from pet.app import AppShell
+    from pet.config import Config
+
+    monkeypatch.setattr(claude_hooks, "wsl_exe", lambda: "wsl.exe" if wsl else "")
+    shell = AppShell.__new__(AppShell)
+    shell.config = Config(base=tmp_path)
+    rebuilt = []
+    shell._overlay_shell = SimpleNamespace(refresh_page_entries=lambda: rebuilt.append(1))
+    return shell, rebuilt
+
+
+def test_the_menu_entry_is_there_only_while_the_page_is_on_and_follows_the_setting(tmp_path, monkeypatch):
+    shell, rebuilt = _app_shell(tmp_path, monkeypatch)
+    opened = []
+    shell._open_report = lambda name, **_kw: opened.append(name) or True
+    shell._sync_work_tickets_entry()
+    assert getattr(shell._overlay_shell, "work_tickets", None) is None and rebuilt == [], "默认关着：菜单里没有这一项"
+    shell.config.set(wt.CONFIG_KEY, {**wt.normalize(None), "enabled": True})
+    shell._sync_work_tickets_entry()
+    shell._overlay_shell.work_tickets.open_window()
+    assert opened == ["work_tickets"] and rebuilt == [1], "开了：挂上入口，托盘菜单重建一遍"
+    shell._sync_work_tickets_entry()
+    assert rebuilt == [1], "没变就不重建"
+    shell.config.set(wt.CONFIG_KEY, wt.normalize(None))
+    shell._sync_work_tickets_entry()
+    assert shell._overlay_shell.work_tickets is None and rebuilt == [1, 1]
+
+
+def test_no_wsl_means_no_menu_entry_even_when_switched_on(tmp_path, monkeypatch):
+    shell, _rebuilt = _app_shell(tmp_path, monkeypatch, wsl=False)
+    shell.config.set(wt.CONFIG_KEY, {**wt.normalize(None), "enabled": True})
+    shell._sync_work_tickets_entry()
+    assert getattr(shell._overlay_shell, "work_tickets", None) is None
+
+
+def test_the_entry_is_registered_everywhere_a_page_entry_has_to_be():
+    from pet.context_menus.registry import ACTION_LABELS, MENU_ACTIONS
+    from pet.context_menus.shared import PAGE_ENTRIES
+    from pet.sprite_menu_facade import SpriteMenuFacade
+
+    assert ("work_tickets", "work_tickets", "open_work_tickets", "todo") in PAGE_ENTRIES
+    assert ACTION_LABELS["work_tickets"] == "工单" and MENU_ACTIONS.default_icon("work_tickets") == "todo"
+    assert callable(getattr(SpriteMenuFacade, "open_work_tickets"))
+    assert i18n.table("en")["menu.action.work_tickets"] == "Tickets" and i18n.table("zh")["menu.action.work_tickets"] == "工单"
+
+
 # ───────────────────────── 外壳、静态文件、文字 ─────────────────────────
 
 def test_the_shell_and_assets_are_served_and_every_string_exists_in_both_languages():
@@ -447,6 +513,53 @@ def test_the_page_paints_the_sprint_the_groups_and_the_counts(engine):  # noqa: 
     assert dom["settings"] == "http://127.0.0.1:1/#tok-1&settings=work_tickets" and dom["settingsText"] == "到配置全景里改设置"
 
 
+def test_the_report_sits_next_to_the_sprint_name_as_one_link(engine):  # noqa: F811
+    sprint = _page(engine, [_payload(_report()), HANG])["dom"]["sprint"]
+    assert ('<a class="sp-report" href="vscode://vscode-remote/wsl+Ubuntu-24.04/home/dev/vault/Sprints/Sprint%207/2026-01-09%20report.md"'
+            in sprint) and ">报告 2026-01-09</a>" in sprint
+    assert "提到了 4 张工单" in sprint and "&lt;report&gt;" not in sprint, "标题不摆出来（都叫 sprint 报告）；路径在悬停提示里"
+    assert sprint.index("sp-name") < sprint.index("sp-report") < sprint.index('class="meter"')
+
+
+def _done_group_report() -> dict:
+    answer = _answer()
+    answer["issues"] += [_issue("DEMO-30", "Done", "done"), _issue("DEMO-31", "Done", "done", subtask=True, parent="DEMO-30"),
+                         _issue("DEMO-32", "Done", "done", subtask=True, parent="DEMO-30")]
+    return _provider(_Wsl(answer), _Scanner(_sessions()))()
+
+
+def test_a_group_head_says_how_many_of_my_tickets_in_it_are_done(engine):  # noqa: F811
+    board = _page(engine, [_payload(_done_group_report()), HANG])["dom"]["board"]
+    head = board[board.index('data-key="DEMO-3"'):board.index('data-key="DEMO-11"')]
+    assert '<i style="width:50%"></i><b>1 / 2</b>' in head and "这一组里我的工单做完了 1 / 2" in head, "头不是我的：只数我的两张子任务"
+    done_head = board[board.index('data-key="DEMO-30"'):]
+    assert "<b>3 / 3</b>" in done_head
+    start = board.index('data-key="DEMO-20"')
+    single = board[start:board.index("</section>", start)]
+    assert 'class="prog"' not in single and '<span class="fold"></span>' in single, "没有子任务的组：没有进度，留同样宽的空位"
+
+
+def test_a_group_whose_tickets_are_all_done_starts_folded_and_the_triangle_toggles_it(engine):  # noqa: F811
+    board = _page(engine, [_payload(_done_group_report()), HANG])["dom"]["board"]
+    assert 'data-key="DEMO-30"' in board and 'data-key="DEMO-31"' not in board, "全做完的组默认折着"
+    assert 'data-op="fold" data-group="DEMO-30" data-folded="1"' in board and 'data-op="fold" data-group="DEMO-3" data-folded="0"' in board
+    assert 'data-key="DEMO-11"' in board, "还有没做完的组照常摊开"
+    opened = _page(engine, [_payload(_done_group_report()), HANG], "\nclick('board', {op: 'fold', group: 'DEMO-30', folded: '1'});")["dom"]["board"]
+    assert 'data-key="DEMO-31"' in opened and 'data-op="fold" data-group="DEMO-30" data-folded="0"' in opened
+    closed = _page(engine, [_payload(_done_group_report()), HANG], "\nclick('board', {op: 'fold', group: 'DEMO-3', folded: '0'});")["dom"]["board"]
+    assert 'data-key="DEMO-11"' not in closed and 'data-key="DEMO-3"' in closed, "没做完的组也能自己折"
+
+
+def test_filtering_or_searching_unfolds_the_finished_groups_so_matches_are_not_hidden(engine):  # noqa: F811
+    by_status = _page(engine, [_payload(_done_group_report()), HANG], "\nclick('facets', {op: 'status', name: 'Done'});")["dom"]["board"]
+    assert 'data-key="DEMO-31"' in by_status and 'data-key="DEMO-32"' in by_status
+    found = _page(engine, [_payload(_done_group_report()), HANG], "\nsearch('demo-31');")["dom"]["board"]
+    assert 'data-key="DEMO-31"' in found and 'data-key="DEMO-32"' not in found
+    kept = _page(engine, [_payload(_done_group_report()), HANG],
+                 "\nclick('board', {op: 'fold', group: 'DEMO-30', folded: '0'}); click('facets', {op: 'status', name: 'Done'});")["dom"]["board"]
+    assert 'data-key="DEMO-31"' not in kept, "自己点过折起来的照点的算"
+
+
 def test_opening_a_row_lists_its_notes_and_conversations_and_everything_is_escaped(engine):  # noqa: F811
     board = _page(engine, [_payload(_report()), HANG], "\nclick('board', null, 'DEMO-11');")["dom"]["board"]
     assert '<div class="detail">' in board and "工作知识库里提到它的笔记" in board
@@ -542,7 +655,7 @@ def test_a_failed_fetch_keeps_the_old_table_and_says_what_went_wrong(engine):  #
 
 def test_an_empty_result_is_said_plainly(engine):  # noqa: F811
     answer = _answer()
-    answer["issues"], answer["notes"] = [], {}
+    answer["issues"], answer["notes"], answer["reports"] = [], {}, []
     dom = _page(engine, [_payload(_provider(_Wsl(answer), _Scanner())()), HANG])["dom"]
     assert dom["empty"] == "这次查询没有查到工单。" and dom["emptyHidden"] is False and dom["sprint"] == ""
 

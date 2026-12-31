@@ -3133,5 +3133,12 @@
   "panorama.ui.tickets_empty": "The query found no tickets.",
   "panorama.ui.tickets_no_match": "No ticket matches the filters.",
   "panorama.ui.tickets_jump_started": "Opening that conversation…",
-  "panorama.ui.tickets_jump_missing": "That conversation's location is unknown; it cannot be opened."
+  "panorama.ui.tickets_jump_missing": "That conversation's location is unknown; it cannot be opened.",
+  "settings.work_tickets.report_folders": "Folders that hold reports",
+  "settings.work_tickets.report_folders_hint": "One per line, without a trailing slash. A sprint report mentions dozens of tickets in one file: files in these folders do not count as a ticket's notes, and the page only puts a link next to the sprint's name. Empty = no such folder.",
+  "panorama.ui.tickets_report": "Report",
+  "panorama.ui.tickets_report_tip": "{path} · mentions {n} of these tickets · opens in VS Code",
+  "panorama.ui.tickets_group_progress": "{done} of my {n} tickets in this group are done",
+  "panorama.ui.tickets_fold": "Fold or unfold this group's sub-tasks",
+  "menu.action.work_tickets": "Tickets"
 }

@@ -939,6 +939,8 @@ class AppShell:
                 manager.apply_config()
             except Exception:  # noqa: BLE001 - 联动应用失败不能把别的设置同步也拦下
                 logging.exception("外部配置变更：联动管理器应用失败")
+        self._sync_work_tickets_entry()     # 工单页在设置里开 / 关了：菜单里的入口跟着有 / 没有
+        self._refresh_work_tickets()        # 那一页正开着：照新设置重做（没人看就什么都不做）
         self.instance._sync_animation_prewarm()
         self.instance._refresh_chat_windows()
         _mac_set_dock_icon_visible(bool(self.config.get("show_dock_icon", True)))
@@ -1261,6 +1263,7 @@ class AppShell:
         if sessions_changed is not None:
             sessions_changed.connect(self._on_claude_sessions_changed)
         self._wire_session_board()
+        self._sync_work_tickets_entry()
         self._wire_waiting_callout()
         self._wire_antigravity()
         self._wire_gemini()
@@ -1809,6 +1812,26 @@ class AppShell:
         threading.Thread(target=run, daemon=True, name="pet-session-board").start()
 
     # ------------------------------------------------------------ 工单页（浏览器里的页，见 panorama/tickets.py）
+    def _sync_work_tickets_entry(self) -> None:
+        """壳上挂 / 摘「工单」的入口（右键 / 托盘菜单的页面那一组靠它出现）：这台机器有 WSL、设置里开着才挂。
+        启动时和每次设置变了都叫一遍；接不上只记日志。只做登记，不建本机服务、不起进程。"""
+        shell = getattr(self, "_overlay_shell", None)
+        if shell is None:
+            return
+        try:
+            from . import claude_hooks, work_tickets
+            from .panorama.tickets import REPORT, TicketsEntry
+
+            wanted = bool(claude_hooks.wsl_exe()) and work_tickets.normalize(self.config.get(work_tickets.CONFIG_KEY))["enabled"]
+            if wanted == (getattr(shell, "work_tickets", None) is not None):
+                return
+            shell.work_tickets = TicketsEntry(lambda: self._open_report(REPORT)) if wanted else None
+            refresh = getattr(shell, "refresh_page_entries", None)
+            if refresh is not None:
+                refresh()
+        except Exception:  # noqa: BLE001
+            logging.exception("工单页：入口没接上")
+
     def _work_tickets_context(self) -> dict:
         """（界面线程）工单页这一刻要的东西：主题、这一组设置、有没有 WSL、会话看板的那份上下文（相关的对话靠它）。"""
         from . import claude_hooks, work_tickets

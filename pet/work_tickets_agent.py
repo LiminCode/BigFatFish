@@ -13,7 +13,8 @@
 请求（Windows 那边 ``work_tickets.request`` 拼的，值都过了 ``normalize``）::
 
     {"site": "https://…", "jql": "…", "sprint_field": "customfield_…", "points_field": "",
-     "credential_file": "~/.netrc", "credential_section": "", "repo": "~/…", "folders": ["Projects"], "timeout": 20}
+     "credential_file": "~/.netrc", "credential_section": "", "repo": "~/…", "folders": ["Projects"],
+     "report_folders": ["Sprints"], "timeout": 20}
 
 回答::
 
@@ -24,7 +25,11 @@
                  "parent": {"key", "summary", "status", "category", "type"} | null,
                  "sprints": [{"id", "name", "state", "start", "end"}]}],
      "repo": {"state": "ok" | "missing" | "failed" | "skipped", "root": "/home/…", "head": "abc1234", "seconds": 0.1},
-     "notes": {"<工单号>": {"total": 3, "files": [{"path", "title", "date", "hits"}]}}}
+     "notes": {"<工单号>": {"total": 3, "files": [{"path", "title", "date", "hits"}]}},
+     "reports": [{"path", "title", "date", "tickets"}]}
+
+``reports``：``report_folders`` 里那些提到了工单的 Markdown（sprint 报告这类一份提到几十张工单的）。它们**不算**每张工单的笔记，
+单独列出来，新的在前，最多 ``AGENT_REPORTS`` 份。
 
 输出只用 ASCII（非 ASCII 字符写成 ``\\uXXXX``）：不依赖管道两头的编码设置。
 """
@@ -46,6 +51,7 @@ AGENT_PAGE_SIZE = 100           # 一页要多少张工单（Jira 自己的上�
 AGENT_MAX_PAGES = 5             # 最多翻几页：再多就说「没列全」，让用户把查询收窄
 AGENT_MAX_BODY = 8 * 1024 * 1024
 AGENT_NOTES_PER_KEY = 12        # 一张工单最多带几份笔记回去（新的在前）；总数照实给
+AGENT_REPORTS = 5               # 「报告」最多带几份回去（新的在前）
 AGENT_TITLE_PROBE = 4096        # 读笔记开头这么多字节找标题
 AGENT_GIT_TIMEOUT = 20
 _AGENT_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
@@ -237,21 +243,31 @@ def agent_note_date(root, relative):
         return ""
 
 
-def agent_scan_notes(repo, keys, folders, run=subprocess.run):
-    """克隆里哪些 Markdown 提到了这些工单：``(repo 那一段回答, {工单号: {total, files}})``。
+def _agent_safe_folders(folders):
+    """仓库里的相对文件夹名；有一个不规矩（``..``、通配符、开头的 ``-``、``:``）就整个不认，返回 ``None``。"""
+    safe = [folder.strip("/") for folder in folders]
+    if any(not _AGENT_FOLDER.match(folder) or ".." in folder.split("/") for folder in safe):
+        return None
+    return safe
 
-    只看 git 管着的 ``.md``（``git grep``），整词匹配（``DEMO-12`` 不会命中 ``DEMO-123``）。``folders`` 空 = 整个仓库。"""
+
+def agent_scan_notes(repo, keys, folders, report_folders=(), run=subprocess.run):
+    """克隆里哪些 Markdown 提到了这些工单：``(repo 那一段回答, {工单号: {total, files}}, [报告…])``。
+
+    只看 git 管着的 ``.md``（``git grep``），整词匹配（``DEMO-12`` 不会命中 ``DEMO-123``）。``folders`` 空 = 整个仓库。
+    ``report_folders`` 里的文件不进每张工单的笔记，另成一张「报告」清单（``{path, title, date, tickets}``）。"""
     began = time.time()
     root = os.path.realpath(os.path.expanduser(repo or ""))
     info = {"state": "missing", "root": root, "head": "", "seconds": 0.0}
     if not repo or not os.path.isdir(os.path.join(root, ".git")):
-        return info, {}
+        return info, {}, []
     wanted = sorted({key for key in keys if _AGENT_KEY.match(key)})
-    safe = [folder.strip("/") for folder in folders if _AGENT_FOLDER.match(folder.strip("/")) and ".." not in folder.split("/")]
-    if folders and not safe:
+    safe, report_dirs = _agent_safe_folders(folders), _agent_safe_folders(report_folders)
+    if safe is None or report_dirs is None:
         info["state"] = "failed"
-        return info, {}
-    specs = [f":(glob){folder}/**/*.md" for folder in safe] or [":(glob)**/*.md"]
+        return info, {}, []
+    # 限定了文件夹时，报告的文件夹也要搜到：不然它们既不算笔记、也列不出来
+    specs = [f":(glob){folder}/**/*.md" for folder in dict.fromkeys(safe + report_dirs)] if safe else [":(glob)**/*.md"]
 
     def git(*args):
         return run(["git", "-C", root, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=AGENT_GIT_TIMEOUT)
@@ -262,29 +278,41 @@ def agent_scan_notes(repo, keys, folders, run=subprocess.run):
         found = git("grep", "-I", "-z", "-o", "-w", "-E", "|".join(re.escape(key) for key in wanted), "--", *specs) if wanted else None
     except (OSError, subprocess.SubprocessError):
         info["state"] = "failed"
-        return info, {}
+        return info, {}, []
     if found is not None and found.returncode not in (0, 1):        # 1 = 一处都没提到
         info["state"] = "failed"
-        return info, {}
-    hits = {}
+        return info, {}, []
+    hits, mentioned = {}, {}
     for line in (found.stdout.decode("utf-8", "replace").split("\n") if found is not None else ()):
         path, sep, key = line.partition("\0")
-        if sep and key in wanted:
-            per_key = hits.setdefault(key, {})
-            per_key[path] = per_key.get(path, 0) + 1
-    described, notes = {}, {}
-    for key, files in hits.items():
-        rows = []
-        for path, count in files.items():
-            if path not in described:
-                described[path] = (agent_note_title(os.path.join(root, *path.split("/"))), agent_note_date(root, path))
-            title, date = described[path]
-            rows.append({"path": path, "title": title, "date": date, "hits": count})
+        if not sep or key not in wanted:
+            continue
+        if any(path.startswith(folder + "/") for folder in report_dirs):
+            mentioned.setdefault(path, set()).add(key)
+            continue
+        per_key = hits.setdefault(key, {})
+        per_key[path] = per_key.get(path, 0) + 1
+    described = {}
+
+    def describe(path):
+        if path not in described:
+            described[path] = (agent_note_title(os.path.join(root, *path.split("/"))), agent_note_date(root, path))
+        return described[path]
+
+    def newest_first(rows):
         rows.sort(key=lambda row: row["path"])
         rows.sort(key=lambda row: row["date"], reverse=True)
+        return rows
+
+    notes = {}
+    for key, files in hits.items():
+        rows = newest_first([{"path": path, "title": describe(path)[0], "date": describe(path)[1], "hits": count}
+                             for path, count in files.items()])
         notes[key] = {"total": len(rows), "files": rows[:AGENT_NOTES_PER_KEY]}
+    reports = newest_first([{"path": path, "title": describe(path)[0], "date": describe(path)[1], "tickets": len(found_keys)}
+                            for path, found_keys in mentioned.items()])[:AGENT_REPORTS]
     info.update(state="ok", seconds=round(time.time() - began, 3))
-    return info, notes
+    return info, notes, reports
 
 
 # ───────────────────────── 入口 ─────────────────────────
@@ -292,7 +320,7 @@ def agent_scan_notes(repo, keys, folders, run=subprocess.run):
 def tickets_agent_answer(request, get=None, run=subprocess.run):
     answer = {"at": time.time(), "distro": os.environ.get("WSL_DISTRO_NAME", ""),
               "jira": {"state": "ok", "detail": "", "seconds": 0.0, "truncated": False}, "issues": [],
-              "repo": {"state": "skipped", "root": "", "head": "", "seconds": 0.0}, "notes": {}}
+              "repo": {"state": "skipped", "root": "", "head": "", "seconds": 0.0}, "notes": {}, "reports": []}
     began = time.time()
     try:
         answer["issues"], answer["jira"]["truncated"] = agent_fetch_issues(request, get)
@@ -302,7 +330,9 @@ def tickets_agent_answer(request, get=None, run=subprocess.run):
     if answer["jira"]["state"] == "ok":
         keys = {issue["key"] for issue in answer["issues"]} | {issue["parent"]["key"] for issue in answer["issues"] if issue["parent"]}
         folders = [str(item) for item in request.get("folders") or [] if isinstance(item, str)]
-        answer["repo"], answer["notes"] = agent_scan_notes(str(request.get("repo") or ""), keys, folders, run)
+        report_folders = [str(item) for item in request.get("report_folders") or [] if isinstance(item, str)]
+        answer["repo"], answer["notes"], answer["reports"] = agent_scan_notes(str(request.get("repo") or ""), keys, folders,
+                                                                              report_folders, run)
     return answer
 
 

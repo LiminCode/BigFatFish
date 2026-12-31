@@ -506,6 +506,12 @@ class SpriteMenuFacade:
         if controller is not None:
             controller.open_window()
 
+    def open_work_tickets(self) -> None:
+        """「工单」：浏览器里的工单页——Jira 里这个 sprint 的工单、提到它们的笔记、相关的对话（只展示）。"""
+        controller = getattr(self._shell, "work_tickets", None)
+        if controller is not None:
+            controller.open_window()
+
     def open_memory_distill(self) -> None:
         """「会话记忆蒸馏」：独立流程页；宿主没接这个服务就什么都不做。"""
         controller = getattr(self._shell, "memory_distill", None)

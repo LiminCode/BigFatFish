@@ -15,8 +15,9 @@
 - ``title`` / ``theme`` / ``state``（``ok`` / ``off`` / ``no_wsl`` / ``no_site`` / ``unavailable``）/ ``message``（不是 ok 时的那句话）；
 - ``fetched``（这份是几点取的）/ ``stale``（这一次没取到，摆的是上一次的）/ ``recheck``（再过多少秒页面该叫一声 refresh；0 = 不用）；
 - ``jira``：``{state, text, seconds, truncated}``；``repo``：``{state, text, head}``；
-- ``sprint`` / ``counts`` / ``statuses`` / ``points`` / ``groups``：``work_tickets.build`` 给的，原样；每份笔记多一项 ``open``
-  （在 VS Code 里打开它的地址，拼不出来是空串）。
+- ``sprint`` / ``counts`` / ``statuses`` / ``points`` / ``groups`` / ``reports``：``work_tickets.build`` 给的，原样；每份笔记、每份报告多一项
+  ``open``（在 VS Code 里打开它的地址，拼不出来是空串）。``reports`` 是「报告文件夹」里提到了工单的那几份（sprint 报告）：
+  它们不算每张工单的笔记，页面在 sprint 名字旁边放链接。
 
 动作 ``POST /api/actions/work_tickets {op}``：``refresh``（缓存还新就只重做这一页）/ ``refetch``（丢掉缓存再取）。
 打开一个对话不在这里：页面直接用会话看板的动作（``session_board`` 的 ``jump``）。
@@ -161,7 +162,7 @@ def base_data(theme: str, state: str, message: str = "") -> dict:
             "available": state == "ok", "settings_focus": wt.CONFIG_KEY, "fetched": "", "stale": False, "recheck": 0,
             "jira": {"state": "", "text": "", "seconds": 0.0, "truncated": False}, "repo": {"state": "", "text": "", "head": ""},
             "sprint": None, "counts": dict.fromkeys(("total", *wt.BUCKETS), 0), "statuses": [], "points": None, "groups": [],
-            "with_notes": 0, "with_sessions": 0}
+            "reports": [], "with_notes": 0, "with_sessions": 0}
 
 
 def page_data(result: dict, *, settings: dict, theme: str, sessions: dict, now: float) -> dict:
@@ -187,6 +188,8 @@ def page_data(result: dict, *, settings: dict, theme: str, sessions: dict, now: 
         for item in (group["head"], *group["rows"]):
             for note in item["notes"]["files"]:
                 note["open"] = note_link(root, distro, str(note.get("path") or ""))
+    for report in model["reports"]:
+        report["open"] = note_link(root, distro, str(report.get("path") or ""))
     data.update(model)
     return data
 

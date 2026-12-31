@@ -28,7 +28,7 @@ def test_defaults_are_off_and_ask_for_my_open_sprint():
     s = wt.normalize(None)
     assert s == {"enabled": False, "site": "", "credential_file": "~/.netrc", "credential_section": "", "jql": wt.DEFAULT_JQL,
                  "sprint_field": "customfield_10020", "points_field": "", "done_statuses": [], "repo_dir": wt.DEFAULT_REPO,
-                 "note_folders": [], "refresh_seconds": 120}
+                 "note_folders": [], "report_folders": [], "refresh_seconds": 120}
     assert wt.normalize(s) == s
 
 
@@ -82,10 +82,10 @@ def test_enabled_must_be_exactly_true():
 
 
 def test_request_carries_what_the_agent_needs_and_nothing_secret():
-    request = wt.request(_settings(note_folders=["Projects"], credential_section="Tracker REST"))
+    request = wt.request(_settings(note_folders=["Projects"], report_folders=["Sprints"], credential_section="Tracker REST"))
     assert request == {"site": SITE, "jql": wt.DEFAULT_JQL, "sprint_field": "customfield_10020", "points_field": "",
                        "credential_file": "~/.netrc", "credential_section": "Tracker REST", "repo": wt.DEFAULT_REPO,
-                       "folders": ["Projects"], "timeout": 20.0}
+                       "folders": ["Projects"], "report_folders": ["Sprints"], "timeout": 20.0}
 
 
 # ───────────────────────── 哪一种颜色 ─────────────────────────
@@ -167,6 +167,12 @@ def test_notes_and_sessions_are_attached_by_ticket_key_to_heads_too():
     assert group["rows"][0]["notes"]["total"] == 1 and group["rows"][0]["sessions"] == [{"key": "claude:abc", "title": "fix it"}]
     assert group["head"]["sessions"] == []
     assert (out["with_notes"], out["with_sessions"]) == (2, 1)
+
+
+def test_reports_pass_through_and_junk_is_dropped():
+    report = {"path": "Sprints/r.md", "title": "Report", "date": "2026-01-09", "tickets": 4}
+    assert wt.build({"issues": [_issue("DEMO-1")], "reports": [report, "junk", None]}, settings=_settings())["reports"] == [report]
+    assert wt.build({"issues": []}, settings=_settings())["reports"] == []
 
 
 def test_ticket_links_point_at_the_site():

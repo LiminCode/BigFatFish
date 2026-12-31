@@ -3125,5 +3125,12 @@
   "panorama.ui.tickets_empty": "这次查询没有查到工单。",
   "panorama.ui.tickets_no_match": "没有符合筛选的工单。",
   "panorama.ui.tickets_jump_started": "正在打开那个对话…",
-  "panorama.ui.tickets_jump_missing": "不知道这个对话在哪，打不开。"
+  "panorama.ui.tickets_jump_missing": "不知道这个对话在哪，打不开。",
+  "settings.work_tickets.report_folders": "哪几个文件夹是报告",
+  "settings.work_tickets.report_folders_hint": "一行一个，不带结尾的斜杠。sprint 报告这类文件一份会提到几十张工单：放在这些文件夹里的不算每张工单的笔记，页面只在 sprint 名字旁边放一个链接。留空 = 没有这种文件夹。",
+  "panorama.ui.tickets_report": "报告",
+  "panorama.ui.tickets_report_tip": "{path} · 提到了 {n} 张工单 · 在 VS Code 里打开",
+  "panorama.ui.tickets_group_progress": "这一组里我的工单做完了 {done} / {n}",
+  "panorama.ui.tickets_fold": "收起 / 展开这一组的子任务",
+  "menu.action.work_tickets": "工单"
 }

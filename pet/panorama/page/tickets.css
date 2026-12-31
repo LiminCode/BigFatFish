@@ -37,6 +37,8 @@ a{color:inherit}
 .sp-name{font-size:15px;font-weight:600;color:var(--m-title)}
 .sp-when{color:var(--m-muted);font-size:13px}
 .sp-left{font-size:13px;font-weight:600}.sp-left.tight{color:var(--warn)}
+.sp-report{background:var(--m-tile);color:var(--m-text);padding:1px 9px;font-size:12.5px;line-height:1.6;text-decoration:none;white-space:nowrap}
+a.sp-report:hover{background:var(--m-tile-hover)}
 .meter{position:relative;display:flex;height:14px;background:var(--m-tile)}
 .seg{height:100%}.seg.done{background:var(--done)}.seg.doing{background:var(--doing)}.seg.todo{background:var(--todo)}
 .now{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--m-title)}
@@ -68,9 +70,17 @@ main{padding-top:16px;padding-bottom:56px}
 /* 一行不折：标题自己换行，右边的状态片和两个数总在同一条竖线上，扫一眼能对齐着看。窄窗口（见最后）才放开 */
 .row{display:flex;align-items:center;gap:4px 10px;padding:7px 12px 7px 16px;cursor:pointer}
 .row:hover{background:var(--m-tile-hover)}
-.row.head{padding-top:9px;padding-bottom:9px}
-.kids .row{padding-left:38px;font-size:13.5px;box-shadow:inset 0 1px 0 var(--m-divider)}
+.row.head{padding-top:9px;padding-bottom:9px;padding-left:10px}
+.kids .row{padding-left:56px;font-size:13.5px;box-shadow:inset 0 1px 0 var(--m-divider)}
 .row.dim{opacity:.5}
+/* 组头最左边的折叠三角（没有子任务的组是同样宽的空位） */
+.fold{flex:0 0 18px;width:18px;padding:0;border:0;background:none;color:var(--m-muted);font-size:12px;line-height:1;text-align:center}
+button.fold{cursor:pointer}button.fold:hover{color:var(--m-title)}
+button.fold:focus-visible{outline:2px solid var(--m-outline);outline-offset:1px}
+/* 组头上的「做完几张 / 一共几张」：字压在一小条进度上 */
+.prog{position:relative;flex:0 0 auto;min-width:64px;text-align:center;background:var(--m-page);padding:1px 8px;font-size:12px;line-height:1.6;white-space:nowrap;overflow:hidden}
+.prog i{position:absolute;left:0;top:0;bottom:0;background:var(--done);opacity:.55}
+.prog b{position:relative;color:var(--m-text);font-weight:600}
 .key{font-family:Consolas,"Cascadia Mono",monospace;font-size:13px;color:var(--info);text-decoration:none;white-space:nowrap}
 .key:hover{text-decoration:underline}
 .type{color:var(--m-muted);font-size:12px;white-space:nowrap}
@@ -88,8 +98,8 @@ main{padding-top:16px;padding-bottom:56px}
 .tag.none{opacity:.45}
 
 /* 展开的那一块：笔记和对话各一张小表 */
-.detail{padding:4px 16px 12px 16px;box-shadow:inset 0 1px 0 var(--m-divider);cursor:default}
-.kids .detail{padding-left:38px}
+.detail{padding:4px 16px 12px 38px;box-shadow:inset 0 1px 0 var(--m-divider);cursor:default}
+.kids .detail{padding-left:56px}
 .detail h4{margin:10px 0 4px;font-size:12px;font-weight:600;color:var(--m-muted);letter-spacing:.02em}
 .detail ul{list-style:none;margin:0;padding:0}
 .detail li{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;padding:3px 0;font-size:13px}
