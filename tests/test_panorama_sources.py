@@ -242,11 +242,12 @@ def _page(report: str) -> dict:
 
 
 FEATURE_PAGES = {"f_briefing": "work_briefing", "f_assistant": "personal_briefing", "f_notes": "work_notes", "f_slack": "slack_watch",
-                 "f_reading": "reading", "f_reading_paste": "reading_paste"}      # 「语音」里的两张卡片（长材料朗读，ADR 0025）
+                 "f_reading": "reading", "f_reading_paste": "reading_paste",      # 「语音」里的两张卡片（长材料朗读，ADR 0025）
+                 "f_tickets": "work_tickets"}                                     # 工单页（只展示，ADR 0038）
 
 
 def test_features_with_a_page_of_their_own_open_it_from_their_face():
-    """工作简报、个人助理、工作笔记、Slack 关注、朗读、长文转语音各有一张浏览器页：磁贴正面一个「查看」，详情里也有；知识库同步的页就是时间轴。"""
+    """工作简报、个人助理、工作笔记、Slack 关注、朗读、长文转语音、工单各有一张浏览器页：磁贴正面一个「查看」，详情里也有；知识库同步的页就是时间轴。"""
     graph = sources.build(samples.facts())
     for node_id, report in FEATURE_PAGES.items():
         tile = _node(graph, node_id)
@@ -270,8 +271,9 @@ def test_the_capture_tile_opens_the_page_with_the_box_and_can_organize_now():
 
 
 def test_every_feature_page_is_a_report_the_service_serves():
-    from pet.panorama import activity, notes, reading_page, reports
-    served = {activity.REPORT, reports.WORK_BRIEFING, reports.PERSONAL_BRIEFING, notes.WORK_NOTES, notes.SLACK_WATCH, reading_page.REPORT, reading_page.PASTE_REPORT}
+    from pet.panorama import activity, notes, reading_page, reports, tickets
+    served = {activity.REPORT, reports.WORK_BRIEFING, reports.PERSONAL_BRIEFING, notes.WORK_NOTES, notes.SLACK_WATCH, reading_page.REPORT, reading_page.PASTE_REPORT,
+              tickets.REPORT}
     pages = {feature.report for feature in features.FEATURES if feature.report}
     assert pages == served, "功能表里登记的页面名，必须是应用登记给服务的报告名（app.py 里 reports=）"
 

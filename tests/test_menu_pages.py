@@ -77,7 +77,7 @@ def test_the_pages_are_the_first_group_and_each_entry_only_opens_its_page(shell)
     assert log == ["work_briefing", "personal", ("work_notes", ""), "slack_watch", "memory_distill"]
     icons = {action_id: MENU_ACTIONS.default_icon(action_id) for action_id, *_rest in PAGE_ENTRIES}
     assert icons == {"work_briefing": "briefing", "personal_briefing": "person", "work_notes": "note", "slack_watch": "slack",
-                     "session_board": "multi_select",
+                     "session_board": "multi_select", "work_tickets": "todo",
                      "memory_distill": "automation"}
     assert all(not _find(menu, label).icon().isNull() for label in PAGES)
 
@@ -88,6 +88,26 @@ def test_pages_without_a_controller_do_not_appear(shell):  # noqa: F811
     shell.work_notes = _Notes([], "work_notes")
     root = _root(shell._build_menu_for(shell.sprite))
     assert "工作笔记" in root and not set(root) & {"工作简报", "个人简报", "Slack 关注"}, "只出现挂了控制器的那张"
+
+
+def test_the_ticket_page_is_in_both_menus_only_while_its_entry_is_mounted(shell):  # noqa: F811
+    """工单页：设置里开着应用才挂入口（``AppShell._sync_work_tickets_entry``）。挂了，右键菜单和托盘菜单的页面那一组里就有它。"""
+    log = _mount(shell)
+    assert "工单" not in _root(shell._build_menu_for(shell.sprite))
+    shell.work_tickets = _Controller(log, "work_tickets")
+    menu = shell._build_menu_for(shell.sprite)
+    root = _root(menu)
+    assert root.index("Slack 关注") < root.index("工单") < root.index("AI 对话"), root
+    assert _find(menu, "工单").menu() is None and not _find(menu, "工单").icon().isNull()
+    _find(menu, "工单").trigger()
+    assert log == ["work_tickets"]
+    shell.refresh_page_entries()
+    tray = next(action for action in shell.tray.contextMenu().actions() if action.text() == "工单")
+    tray.trigger()
+    assert log == ["work_tickets", "work_tickets"]
+    shell.work_tickets = None
+    shell.refresh_page_entries()
+    assert all(action.text() != "工单" for action in shell.tray.contextMenu().actions())
 
 
 def test_the_legacy_menu_lists_the_same_pages_flat(shell):  # noqa: F811

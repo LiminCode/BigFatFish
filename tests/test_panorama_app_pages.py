@@ -278,7 +278,7 @@ def _tile(name: str) -> str:
 
 def test_each_window_has_its_own_solid_tile_icon():
     names = [name for name in render.ASSETS if name.endswith(".svg")]
-    assert len(names) == 9
+    assert len(names) == 10
     for name in names:
         assert render.ASSETS[name] == "image/svg+xml", "公开的静态文件：浏览器取页面图标时不带令牌"
         text = render.asset(name).decode("utf-8")

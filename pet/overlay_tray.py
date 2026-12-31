@@ -81,6 +81,11 @@ class TrayMixin:
         except Exception:
             logging.exception("overlay: 重建托盘菜单失败（托盘保留）")
 
+    def refresh_page_entries(self) -> None:
+        """页面那一组的入口有增减（应用在运行中挂上 / 摘下了一个控制器，比如设置里开关了工单页）：托盘菜单重建一遍。
+        右键菜单每次现建，不用管。"""
+        self._refresh_tray_menu()
+
     def _refresh_tray_menu(self) -> None:
         """重建聚合托盘菜单：进程级动作 + 逐只子菜单。
 

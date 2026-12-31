@@ -58,7 +58,7 @@ ACTION_LABELS = {
     "agent_link": "Agent 联动",
     "desktop_layout": "桌面布局",
     "work_briefing": "工作简报", "personal_briefing": "个人简报", "work_notes": "工作笔记", "slack_watch": "Slack 关注",
-    "session_board": "会话看板",
+    "session_board": "会话看板", "work_tickets": "工单",
     "memory_distill": "会话记忆蒸馏",
     "todo_panel": "待办提醒",
     "config_panorama": "配置全景",
@@ -87,7 +87,7 @@ ACTION_ICONS = {
     "agent_link": "automation",
     "desktop_layout": "screen",
     "work_briefing": "briefing", "personal_briefing": "person", "work_notes": "note", "slack_watch": "slack",
-    "session_board": "multi_select",
+    "session_board": "multi_select", "work_tickets": "todo",
     "memory_distill": "automation",
     "todo_panel": "todo",
     "config_panorama": "globe",
@@ -248,7 +248,7 @@ class MenuActionRegistry:
                    (lambda menu, pet, action_id=action_id: add_page_entry(menu, pet, action_id)),
                    (lambda pet, action_id=action_id: page_available(pet, action_id)))
                for action_id in ("work_briefing", "personal_briefing", "work_notes", "slack_watch", "session_board",
-                                 "memory_distill")},
+                                 "work_tickets", "memory_distill")},
             "modern_settings": MenuActionSpec(
                 _build_settings, _callback_available("on_open_modern_settings")
             ),

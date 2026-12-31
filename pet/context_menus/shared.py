@@ -409,6 +409,7 @@ PAGE_ENTRIES = (
     ("work_notes", "work_notes", "open_work_notes", "note"),
     ("slack_watch", "slack_watch", "open_slack_watch", "slack"),
     ("session_board", "session_board", "open_session_board", "multi_select"),
+    ("work_tickets", "work_tickets", "open_work_tickets", "todo"),     # 工单页开着（设置里）才挂，见 AppShell._sync_work_tickets_entry
     ("memory_distill", "memory_distill", "open_memory_distill", "automation"),
 )
 _PAGE_BY_ID = {entry[0]: entry for entry in PAGE_ENTRIES}

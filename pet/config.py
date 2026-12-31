@@ -30,6 +30,7 @@ from .vault_sync import normalize as normalize_vault_sync
 from .tts_settings import LEGACY_KEYS as TTS_LEGACY_KEYS, normalize as normalize_tts
 from .capture_organize import normalize as normalize_capture
 from .desktop_layout import normalize as normalize_desktop_layout
+from .work_tickets import normalize as normalize_work_tickets
 from .work_briefing import normalize as normalize_work_briefing
 from .work_notes import normalize as normalize_work_notes
 
@@ -1018,6 +1019,8 @@ class Config:
             "capture": normalize_capture(None),
             # 桌面布局（哪个窗口放哪个虚拟桌面；登录后放回去），见 pet/desktop_layout.py
             "desktop_layout": normalize_desktop_layout(None),
+            # 工单页（Jira 里我这个 sprint 的工单 + 工作知识库里的笔记 + 相关对话，只展示；默认关），见 pet/work_tickets.py
+            "work_tickets": normalize_work_tickets(None),
             # 会话记忆蒸馏（把我在 Claude Code 里说过的决定 / 偏好抽进本地候选库，定期总结），见 pet/memory_distill.py
             "memory_distill": normalize_memory_distill(None),
             # 配置备份到 GitHub（用户自己的私有仓库；坏了能拉回来），见 pet/config_backup.py
@@ -1529,6 +1532,7 @@ class Config:
         self.data["tts"] = normalize_tts(self.data.get("tts"))
         self.data["capture"] = normalize_capture(self.data.get("capture"))
         self.data["desktop_layout"] = normalize_desktop_layout(self.data.get("desktop_layout"))
+        self.data["work_tickets"] = normalize_work_tickets(self.data.get("work_tickets"))
         self.data["memory_distill"] = normalize_memory_distill(self.data.get("memory_distill"))
         self.data["config_backup"] = config_backup.normalize(self.data.get("config_backup"))
         # 音乐关联 / 消费统计（#129 新增的 5 键）：此前没进归一化——手改成脏值后数值键会让设置页构造直接抛
@@ -1706,6 +1710,7 @@ class Config:
             "tts",
             "capture",
             "desktop_layout",
+            "work_tickets",
             "memory_distill",
             "config_backup",
         }:
