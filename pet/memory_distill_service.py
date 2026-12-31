@@ -31,6 +31,7 @@ from . import memory_distill_wsl_sink as wsink
 from . import personal_vault as pv
 from . import vscode_workspaces as vw
 from . import work_notes as wn
+from .i18n import t
 from .work_notes_service import _GIT_LOCK as WORK_GIT_LOCK      # 和工作笔记 / Slack 关注共用：同一个仓库不并发跑 git
 
 log = logging.getLogger("big-fat-fish")
@@ -142,6 +143,8 @@ class MemoryDistillService(QObject):
         self._syncing = False
         self._sync_again = False             # 推的过程中又写了一条：推完再推一次
         self._distill_after_scan = False     # 定时那一趟：抽完再看要不要总结
+        self._work_after_scan = False        # 手动「总结公司侧」：在等抽取，抽完就总结
+        self._scan_manual = False            # 正在抽的这一趟是不是手动的（手动的一定会去问 WSL）
         self._work_asleep = False            # 公司侧到点了，但发行版没在跑，没去叫醒它
         self._wsl_dir: str | None = None     # None = 还不知道（没问过，或那次没问到）
         self._probing_wsl = False
@@ -194,7 +197,7 @@ class MemoryDistillService(QObject):
         self._applying.clear()
         self._syncing = self._sync_again = False
         self._work_syncing = self._work_sync_again = False
-        self._distill_after_scan = False
+        self._distill_after_scan = self._work_after_scan = False
 
     def check(self) -> None:
         """定时：开着才做。先抽取，抽完（``_on_done``）再看到没到每日时刻——总结用的是刚抽到的，不是上一小时的。"""
@@ -244,6 +247,7 @@ class MemoryDistillService(QObject):
         if self._busy:
             return False
         self._busy = True
+        self._scan_manual = manual
         generation = self._generation
         store = self.store
         roots = self.transcript_roots()
@@ -294,9 +298,24 @@ class MemoryDistillService(QObject):
             self.failed.emit(error)
         else:
             self.refreshed.emit(added)
+        if self._work_after_scan:
+            self._work_scanned(error, wsl_state)
         if self._distill_after_scan:
             self._distill_after_scan = False
             self._distill_if_due()
+
+    def _work_scanned(self, error: str, wsl_state: str) -> None:
+        if not error and not self._scan_manual:      # 等到的是定时那趟，它可能跳过了没在跑的 WSL：再抽一趟完整的
+            self.refresh_now()
+            return
+        self._work_after_scan = False
+        if not error and wsl_state != WSL_FAILED:
+            self.distill_now(side=md.SIDE_WORK)
+            return
+        self.changed.emit()                          # 按钮放开；抽取本身报错时 ``failed`` 已经说过原因
+        if not error:
+            self.distilled.emit(run.RunResult(error=t("distill.work.not_scanned"), side=md.SIDE_WORK,
+                                              run_at=self._now().isoformat(timespec="seconds")), True)
 
     # ---------------------------------------------------------- 给页面的数字
     def stats(self) -> dict:
@@ -311,7 +330,8 @@ class MemoryDistillService(QObject):
             state = self.distill_state(side)
             stats[key] = {"busy": side in self._distilling, "last_run_at": state.get("last_run_at", ""),
                           "last_error": state.get("last_error", ""), "last_result": state.get("last_result") or {},
-                          "attempts": int(state.get("attempts") or 0), "asleep": side == md.SIDE_WORK and self._work_asleep}
+                          "attempts": int(state.get("attempts") or 0), "asleep": side == md.SIDE_WORK and self._work_asleep,
+                          "waiting": side == md.SIDE_WORK and self._work_after_scan}
         unreadable: list[str] = []
 
         def read(load: Callable, default):
@@ -380,6 +400,16 @@ class MemoryDistillService(QObject):
         from .chat import anthropic_provider as ap
 
         return ap.complete
+
+    def distill_work_now(self) -> bool:
+        """手动「总结公司侧」：先抽取，抽完再总结。总开关关着时没有定时抽取，候选库可能停在很久以前，而公司侧只看最近
+        一段时间——直接总结会一条都送不出去。没问到 WSL 就不总结：拿旧的去问只是白花一次额度。"""
+        if self._work_after_scan or md.SIDE_WORK in self._distilling:
+            return False
+        self._work_after_scan = True
+        self.changed.emit()                  # 先让页面显示「正在扫」，再起线程（测试里线程是同步的）
+        self.refresh_now()                   # 正有一趟在抽：等它抽完（``_work_scanned``）
+        return True
 
     def distill_now(self, manual: bool = True, side: str = md.SIDE_PERSONAL) -> bool:
         """把这一侧的候选交给模型，提案进提案库。后台线程；这一侧忙着不叠加。个人侧送上次之后的新话，公司侧送最近一段时间的全部
