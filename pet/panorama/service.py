@@ -747,7 +747,8 @@ class PanoramaService(QObject):
 
                 reader = Reader(config_dir=self._config.dir, home=Path.home(), run_wsl=run_wsl)
                 self._server = PanoramaServer(build_router(self._feed, files=reader, settings=self,
-                                                           instructions=InstructionReader(home=Path.home(), run_wsl=run_wsl),
+                                                           instructions=InstructionReader(home=Path.home(), run_wsl=run_wsl,
+                                                                                           loads_dir=Path(self._config.dir) / "agent-events"),
                                                            collect=lambda: self.on_gui(self.collect_quietly),
                                                            loaded=lambda: self._page_loaded.emit(MAIN_PAGE)),
                                               session=self.session_path)

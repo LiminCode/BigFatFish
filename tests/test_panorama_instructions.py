@@ -175,7 +175,8 @@ def test_a_big_file_is_cut_and_the_list_has_a_ceiling(tmp_path, monkeypatch):
 
 
 def test_a_home_without_claude_code_is_an_empty_list_not_an_error(tmp_path):
-    assert instruction_agent.instr_scan(str(tmp_path / "nobody")) == {"files": [], "truncated": False}
+    out = instruction_agent.instr_scan(str(tmp_path / "nobody"))
+    assert (out["files"], out["truncated"], out["hook"]) == ([], False, False)
 
 
 def test_a_rules_folder_behind_a_link_is_read_and_says_where_it_really_is(tmp_path):
@@ -345,7 +346,7 @@ def _panel(engine, steps: str, *, replies=REPLIES, api: bool = True, graph=SIDES
     """只跑指令清单这一个模块。``steps`` 里用 ``p`` 操作面板，``press`` 点、``type`` 往搜索框里打字。"""
     strings = json.dumps(render.page_strings(), ensure_ascii=False)
     source = f"fakeApi({json.dumps(replies, ensure_ascii=False)})" if api else "null"
-    return _evaluate(engine, FAKE_DOM + PANEL_ENV + render.bundle(("util.js", "viewer.js", "instructions.js")) + f"""
+    return _evaluate(engine, FAKE_DOM + PANEL_ENV + render.bundle(("util.js", "viewer.js", "repair.js", "instructions.js")) + f"""
         var S = {strings}, G = {json.dumps(graph, ensure_ascii=False)};
         var p = instructions(G, S, {{}}, {source});
         {steps}

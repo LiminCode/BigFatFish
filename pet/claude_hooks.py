@@ -18,9 +18,14 @@
    会话，全部写同一个事件文件。按 ``sessionId`` 分别记账，再收敛成一个 Agent 级
    状态——否则一个会话收工会被当成「全都干完了」。
 
+5. **加载记录**（``LOAD_EVENT`` / ``loads_file`` / ``trim_loads``）：Claude Code 每加载一个指令文件报一次
+   ``InstructionsLoaded``。这个事件和联动通不通无关，落在**另一个文件**里（``<agent>.loads.jsonl``），
+   会话记账看不到它；配置全景的指令清单读它，显示「最近的会话实际加载了哪些文件」。
+
 隐私口径（docs/agent-link-protocol.md §6）：脚本落时间戳 / 事件名 / 会话 ID /
 工具名 / 通知类型，回合边界再落对话标题 / 项目文件夹名 / 工作目录 / 记录文件路径 / 模型名；
-提问、回答、代码、命令一律不写。
+加载记录落指令文件的路径 / 类型 / 加载原因 / 谁引用的 / 工作目录。
+提问、回答、代码、命令、指令文件的内容一律不写。
 """
 
 from __future__ import annotations
@@ -43,6 +48,13 @@ HOOK_EVENTS = (
     "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "StopFailure",
     "SessionStart", "SessionEnd", "UserPromptSubmit", "Notification",
 )
+#: 加载记录的事件。**不在 ``HOOK_EVENTS`` 里**：以前装的 hooks 没有它，联动照样算通，不报「缺 hooks」；
+#: 重新安装（菜单开联动、配置全景的「修复」、指令清单里的「装上加载记录」）时和别的一起写进去。
+#: 没有 Git Bash 的 Windows（PowerShell 回退）不装：那份脚本不认这个事件。
+LOAD_EVENT = "InstructionsLoaded"
+EXTRA_HOOK_EVENTS = (LOAD_EVENT,)
+LOADS_TRIM_BYTES = 1024 * 1024      # 加载记录超过这么大，启动时裁一次
+LOADS_KEEP_BYTES = 512 * 1024       # 裁的时候留最新的这么多
 HOOK_FLAG = "x-dsh-pet"            # 本肥鱼注入条目的结构化标记
 HOOK_SCRIPT_NAME = "claude_event_hook.sh"
 #: 肥鱼自己无界面跑 Claude Code 时（工作简报）带上这个环境变量：hook 认出来就什么都
@@ -54,7 +66,7 @@ _SCRIPT_MARKERS = ("claude_event_hook.ps1", "claude_event_hook.py", HOOK_SCRIPT_
 _HOOK_SCRIPT = r"""# dsh-pet: Claude Code 事件 hook。由肥鱼生成、每次启动刷新，请勿手改。
 # 由 hook 命令 source 执行；事件名 / Agent 名 / 输出文件经环境变量传入。
 # 只落元数据：时间戳、事件名、会话 ID、工具名、通知类型、停下时还有没有后台 agent 在跑；回合边界另有对话标题、项目文件夹名、工作目录、
-# 记录文件路径和模型名。提问、回答、代码、命令一概不写。
+# 记录文件路径和模型名；加载了哪些指令文件另记一份（只有路径）。提问、回答、代码、命令一概不写。
 if [ -n "${BASH_VERSION:-}" ]; then
     IFS= read -r -n 4096 _dp_in || :
 else
@@ -76,6 +88,21 @@ _dp_raw() {
 }
 _dp_pick session_id
 _dp_sid=$_dp_v
+_dp_ts=${EPOCHREALTIME:-}
+[ -n "$_dp_ts" ] || _dp_ts=$(date +%s)
+case $_dp_ts in *,*) _dp_ts="${_dp_ts%,*}.${_dp_ts#*,}" ;; esac
+# 加载了一个指令文件：记到另一个文件里（这个事件的 DSH_PET_OUT 指向 <agent>.loads.jsonl），到此为止。
+# 路径是 stdin 里原样截出的 JSON 字符串片段，直接嵌回去；文件内容不在载荷里，也不去读。
+if [ "${DSH_PET_EVENT:-}" = InstructionsLoaded ]; then
+    _dp_raw file_path; _dp_file=$_dp_v
+    _dp_pick memory_type; _dp_kind=$_dp_v
+    _dp_pick load_reason; _dp_why=$_dp_v
+    _dp_raw parent_file_path; _dp_parent=$_dp_v
+    _dp_raw cwd
+    { printf '{"ts":%s,"agent":"%s","sessionId":"%s","file":"%s","type":"%s","reason":"%s","parent":"%s","cwd":"%s"}\n' \
+        "$_dp_ts" "${DSH_PET_AGENT:-claude}" "$_dp_sid" "$_dp_file" "$_dp_kind" "$_dp_why" "$_dp_parent" "$_dp_v" >> "$DSH_PET_OUT"; } 2>/dev/null || :
+    return 0
+fi
 _dp_rec="\"sessionId\":\"$_dp_sid\""
 case ${DSH_PET_EVENT:-} in
     PreToolUse|PostToolUse|PostToolUseFailure)
@@ -93,9 +120,6 @@ case ${DSH_PET_EVENT:-} in
                 _dp_rec="$_dp_rec,\"bg\":1" ;;
         esac ;;
 esac
-_dp_ts=${EPOCHREALTIME:-}
-[ -n "$_dp_ts" ] || _dp_ts=$(date +%s)
-case $_dp_ts in *,*) _dp_ts="${_dp_ts%,*}.${_dp_ts#*,}" ;; esac
 { printf '{"ts":%s,"agent":"%s","event":"%s",%s}\n' \
     "$_dp_ts" "${DSH_PET_AGENT:-claude}" "${DSH_PET_EVENT:-unknown}" "$_dp_rec" >> "$DSH_PET_OUT"; } 2>/dev/null || :
 # 回合边界（每回合两次）再补一行会话标签：项目文件夹名 + 会话的名字（用户改过名就是
@@ -174,6 +198,30 @@ def write_hook_script(path: Path) -> None:
     而 dash 把行尾的 ``\\r`` 当成命令的一部分。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(_HOOK_SCRIPT.encode("utf-8"))
+
+
+def loads_file(events_file: Path) -> Path:
+    """这个通道的加载记录：和事件文件同一个目录，``<agent>.loads.jsonl``。"""
+    return events_file.with_name(events_file.stem + ".loads.jsonl")
+
+
+def trim_loads(path: Path, *, limit: int = LOADS_TRIM_BYTES, keep: int = LOADS_KEEP_BYTES) -> bool:
+    """加载记录超过 ``limit`` 就只留最新的 ``keep`` 字节（从一行的开头起）。返回裁没裁。
+
+    hook 每次都是打开、追加、关上，所以换掉文件不会卡住它；正好撞上的那一条可能丢，这份记录丢一条无关痛痒。"""
+    try:
+        if path.stat().st_size <= limit:
+            return False
+        with open(path, "rb") as handle:
+            handle.seek(-keep, os.SEEK_END)
+            tail = handle.read()
+        tail = tail[tail.find(b"\n") + 1:]
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(tail)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        return False
 
 
 def _sq(value: str) -> str:

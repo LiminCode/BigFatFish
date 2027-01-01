@@ -122,6 +122,12 @@ Agent 侧（写方）                          肥鱼侧（读方）
 
 - **hook 脚本**：`agent-events/claude_event_hook.sh`，POSIX sh，由 hook 命令 `source` 执行，只用 shell 内建命令；事件名 / Agent 名 / 输出文件经环境变量（`DSH_PET_EVENT` / `DSH_PET_AGENT` / `DSH_PET_OUT`）传入，所以两个通道是同一份脚本。Windows 上 Claude Code 用 Git Bash 跑 hook（命令带 `"shell": "bash"`）；找不到 Git Bash 才回退到 PowerShell 脚本。脚本只读 stdin 的前 4096 字节：需要的字段都排在最前面，而 `PostToolUse` 的载荷可以有几百 KB。只有 `Stop` 另读末尾 64 KB（见下一条「停下来等后台 agent」）。
 - **注入的事件**：`PreToolUse` / `PostToolUse` / `PostToolUseFailure` / `Stop` / `StopFailure` / `SessionStart` / `SessionEnd` / `UserPromptSubmit` / `Notification`。hook 全部同步执行——事件顺序即落盘顺序（异步 hook 会让 `Stop` 抢在迟到的工具事件前面）。
+- **加载记录（附加事件 `InstructionsLoaded`）**：Claude Code 每加载一个指令文件报一次（`CLAUDE.md`、它 `@` 引用的、规则文件、进到子目录时遇到的）。
+  它和联动通不通无关：**不在 `HOOK_EVENTS` 里**（`EXTRA_HOOK_EVENTS`），旧的安装没有它也不报「缺 hooks」；重新安装时和别的事件一起写进去，
+  没有 Git Bash 的 Windows（PowerShell 回退）不装。这个事件的 `DSH_PET_OUT` 指向**另一个文件** `agent-events/<agent>.loads.jsonl`，
+  一行一条：`ts` / `agent` / `sessionId` / `file` / `type`（`User` / `Project` / …）/ `reason`（`session_start` / `include` / `nested_traversal` /
+  `path_glob_match` / `compact`）/ `parent`（谁引用的）/ `cwd`。会话记账读的是 `<agent>.jsonl`，看不到它。文件超过 1 MB 时肥鱼启动会裁到最新的
+  512 KB（`claude_hooks.trim_loads`）。载荷形状 2027-01-01 在 Claude Code 2.1.310 上实机抓过。读它的是配置全景的指令清单（`docs/config-panorama.md`）。
 - **多会话收敛**（`ClaudeSessionTracker`）：按 `sessionId` 分别记「忙 / 不忙」，Agent 级状态 = 任一会话在忙。一个会话收工而别的还在忙时只弹一条提示，不切待机；最后一个会话收工才走完整的完成流程。
 - **与 §2.4 通用映射的差异**：`PostToolUseFailure` 算 `working`（工具失败后回合照常继续，回合失败是 `StopFailure`）；`SessionStart` 不产生状态（自动压缩上下文会在回合中途触发它）；非忙状态只在该会话此前确实在忙时才上报。
 - **停下来等后台 agent**：Claude 派出后台 agent 后会先结束这一回合，它们干完再把会话叫起来。这时的 `Stop` 带着还在跑的 `background_tasks`（Claude Code 自己给的，2.1.310 核对过），
@@ -196,6 +202,6 @@ printf '{"ts": %s, "state": "idle"}\n' "$(date +%s)" >> ~/.gemini/pet-events.jso
 
 1. **没同意就不写**：有的联动默认开着（见 §1），但那只是读本机文件；往 Agent 的配置里写东西一律先经用户同意（第 4 条）。
 2. **不访问外网**：联动链路只碰本地文件/本地数据库；任何一方不得向外网发起网络请求。
-3. **只存元数据**：事件文件只有状态/事件名/工具名/错误码/身份标识，绝不写截图、代码内容、命令全文、消息正文。有意的例外是 Claude Code 通道的 `SessionMeta`（项目文件夹名、会话标题、工作目录与 transcript 的路径，见 §3.1）——会话小鱼的标签、详情与跳转要用它们。会话标题是对话内容的摘要：WSL 通道的标题会随事件文件落到 Windows 侧。**提问正文不在此列**：详情卡里的「最近的问题」是用户点开时从本机的 transcript 现读进内存的，不写事件文件、日志或配置（hook 输入里虽然有 `prompt` 字段，脚本不取）。
+3. **只存元数据**（加载记录同样：只有指令文件的路径、类型、加载原因，不读也不存文件内容）：事件文件只有状态/事件名/工具名/错误码/身份标识，绝不写截图、代码内容、命令全文、消息正文。有意的例外是 Claude Code 通道的 `SessionMeta`（项目文件夹名、会话标题、工作目录与 transcript 的路径，见 §3.1）——会话小鱼的标签、详情与跳转要用它们。会话标题是对话内容的摘要：WSL 通道的标题会随事件文件落到 Windows 侧。**提问正文不在此列**：详情卡里的「最近的问题」是用户点开时从本机的 transcript 现读进内存的，不写事件文件、日志或配置（hook 输入里虽然有 `prompt` 字段，脚本不取）。
 4. **写外部配置必须先弹窗**：任何向 Agent 配置（如 `~/.claude/settings.json`）注入内容的操作，必须先经用户确认，且卸载时只清理本肥鱼自己的那几条命令（与用户的命令在同一个组里也只拿走自己的）。
 5. **自定义通道只读**：`custom_agents` 仅监听用户指定的文件，不创建目录、不写任何外部位置。
