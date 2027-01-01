@@ -5,6 +5,7 @@
 import {esc, rich, ago, rowMatches, clampAside} from './util.js';
 import {viewer} from './viewer.js';
 import {memory} from './memory.js';
+import {instructions} from './instructions.js';
 import {settingsPanel} from './settings.js';
 import {actionButton, runAction} from './repair.js';
 import {timelinePanel} from './timeline.js';
@@ -32,6 +33,7 @@ const S = G.strings, STATE = S.state, ESTATE = S.edge_state;
 const off = new AbortController(), on = {signal: off.signal};
 const files = viewer(api, S, on);
 const memo = memory(G, S, on, api ? files.open : null);
+const instr = instructions(G, S, on, api);
 const panel = settingsPanel(api, S);      /* 整页只有一个，重画时拿到的还是它（见 settings.js） */
 const tl = timelinePanel(api, S);        /* 右栏里的时间轴：同样整页一个，跨重画开着（见 timeline.js） */
 /* 右栏自己滚动；点了什么要看详情时回到最上面，详情在那儿 */
@@ -100,7 +102,7 @@ function detail(id) { const box = document.getElementById('detail');
       `<i class="dot ${r.state === 'auth' ? 'warn' : r.state}"></i>${esc(r.name)}<small>${esc(r.detail || '')}</small>${r.view ? viewBtn(r.view, r.name, 'peek') : ''}</div>` +
       (r.more ? `<dl class="more"${open(r) ? '' : ' hidden'}>${r.more.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${when(b)}</dd>`).join('')}</dl>` : '') + '</div>').join('')}</div>` : ''}
     ${src.path ? `<div class="path">${esc(src.path)}${src.key ? '<br>→ ' + esc(src.key) : ''}</div>` : ''}
-    <div class="btns">${buttons(own.filter(q => !q.action.last))}${n.settings ? `<button class="btn" data-settings="${esc(n.settings)}" data-title="${esc(n.title)}"${api ? '' : ` disabled title="${esc(S.settings_needs_service)}"`}>${esc(S.settings_open)}</button>` : ''}${n.view ? viewBtn(n.view, n.title, 'btn') : ''}${n.memory ? `<button class="btn" data-memory="1">${esc(S.memory_button)}</button>` : ''}${link ? `<a class="btn" href="${esc(link)}">${esc(S.open_vscode)}</a>` : ''}${src.path ? `<button class="btn" data-copy="${esc(src.path)}">${esc(S.copy_path)}</button>` : ''}
+    <div class="btns">${buttons(own.filter(q => !q.action.last))}${n.settings ? `<button class="btn" data-settings="${esc(n.settings)}" data-title="${esc(n.title)}"${api ? '' : ` disabled title="${esc(S.settings_needs_service)}"`}>${esc(S.settings_open)}</button>` : ''}${n.view ? viewBtn(n.view, n.title, 'btn') : ''}${n.memory ? `<button class="btn" data-memory="1">${esc(S.memory_button)}</button>` : ''}${n.instructions ? `<button class="btn" data-instructions="1">${esc(S.instr_button)}</button>` : ''}${link ? `<a class="btn" href="${esc(link)}">${esc(S.open_vscode)}</a>` : ''}${src.path ? `<button class="btn" data-copy="${esc(src.path)}">${esc(S.copy_path)}</button>` : ''}
       ${n.page ? `<span class="btn ghost" title="${esc(S.settings_hint)}">${esc(S.settings_at.replace('{page}', n.page))}</span>` : ''}${buttons(own.filter(q => q.action.last))}</div>
     ${n.folder ? `<h2 style="margin-top:14px">${esc(S.folder_inside)}</h2><div class="nb">${G.nodes.filter(m => m.parent === id).map(m => m.face      /* 有自己的页的：去它那张卡片；只有设置的：直接打开设置 */
       ? `<button data-go="${m.id}"><i class="dot ${m.state}"></i>${esc(m.title)}</button>`
@@ -134,6 +136,7 @@ document.getElementById('detail').addEventListener('click', ev => {
   const see = ev.target.closest('[data-view]'); if (see) return files.open(see.dataset.view, see.dataset.title);
   const set = ev.target.closest('[data-settings]'); if (set) return panel.open(set.dataset.settings, set.dataset.title);
   if (ev.target.closest('[data-memory]')) return memo.open();
+  if (ev.target.closest('[data-instructions]')) return instr.open();
   const cp = ev.target.closest('[data-copy]'); if (cp) { navigator.clipboard?.writeText(cp.dataset.copy); cp.textContent = S.copied; } }, on);
 document.getElementById('quests').innerHTML = !G.quests.length ? `<p class="hint">${esc(S.no_quests)}</p>` : G.quests.map(q => `<div class="quest" data-go="${q.node}"><i class="dot ${q.sev}"></i><span>${esc(q.text)}</span>${actionButton(S, q, api)}</div>`).join('');
 document.getElementById('quests').addEventListener('click', ev => {
@@ -168,6 +171,8 @@ sayTheme(theme.follow((G.page || {}).theme)); themeBtn.title = S.theme_tip || ''
 themeBtn.addEventListener('click', () => sayTheme(theme.flip()), on);
 document.getElementById('memory-open').textContent = S.memory_button;
 document.getElementById('memory-open').addEventListener('click', () => memo.open(), on);
+document.getElementById('instructions-open').textContent = S.instr_button;
+document.getElementById('instructions-open').addEventListener('click', () => instr.open(), on);
 document.getElementById('quests-title').textContent = S.quests_title;
 document.getElementById('meta').textContent = G.meta.summary;
 document.getElementById('foot').textContent = S.footer;

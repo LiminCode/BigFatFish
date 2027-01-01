@@ -69,7 +69,7 @@ PAGE_SHELLS = {"report": (REPORT_SHELL, REPORT_SCRIPT_TAG), "notes": (NOTES_SHEL
 #: 页面脚本的原生模块，**按依赖顺序**：被 import 的排在前面，入口 ``boot.js`` 在最后。
 #: 本机服务把它们一个个发出去，浏览器按 import 自己装配；离线快照没法这样（``file://`` 页面加载不了模块），
 #: 所以 ``bundle()`` 按这个顺序把它们拼成一段普通脚本。加模块就在这里登记。
-MODULES = ("util.js", "layout.js", "roads.js", "draw.js", "viewer.js", "memory.js", "form.js", "settings.js", "repair.js",
+MODULES = ("util.js", "layout.js", "roads.js", "draw.js", "viewer.js", "memory.js", "instructions.js", "form.js", "settings.js", "repair.js",
            "client.js", "timeline.js", "motion.js", "theme.js", "zoom.js", "interact.js", "app.js", "boot.js")
 #: 本机服务发的静态文件：名字 → 内容类型。**都不含用户数据**，所以不要令牌。
 ASSETS = {**{name: "text/css; charset=utf-8"
@@ -92,7 +92,12 @@ PAGE_KEYS = ("title", "search_placeholder", "motion_on", "motion_off", "motion_t
              "lost", "view", "view_needs_service", "viewer_close", "viewer_loading", "viewer_failed", "viewer_empty",
              "viewer_truncated", "viewer_managed", "viewer_more", "viewer_binary", "memory_button", "memory_title", "memory_global",
              "memory_project", "memory_own", "memory_none", "memory_only_flagged", "memory_all", "memory_note", "memory_count",
-             "memory_truncated", "memory_empty", "timeline_newtab", "timeline_failed", "folder_inside", "settings_open", "settings_needs_service", "settings_failed", "settings_unsaved",
+             "memory_truncated", "memory_empty",
+             "instr_button", "instr_title", "instr_note", "instr_search", "instr_loading", "instr_unavailable", "instr_needs_service",
+             "instr_empty", "instr_no_hits", "instr_origin_user", "instr_origin_import", "instr_origin_rule", "instr_state_missing",
+             "instr_state_not_text", "instr_state_repeat", "instr_real", "instr_paths", "instr_sections", "instr_lines", "instr_count",
+             "instr_hits", "instr_more_hits", "instr_show", "instr_hide", "instr_truncated", "instr_list_truncated",
+             "timeline_newtab", "timeline_failed", "folder_inside", "settings_open", "settings_needs_service", "settings_failed", "settings_unsaved",
              "repair", "repair_confirm_win", "repair_confirm_wsl", "repair_working", "repair_installed", "repair_pending",
              "repair_failed", "repair_lost", "action_needs_service",
              "check", "check_working", "check_checked", "check_failed", "check_busy", "check_missing",

@@ -739,6 +739,7 @@ class PanoramaService(QObject):
         try:
             if self._server is None:
                 from .files import Reader
+                from .instructions import InstructionReader
                 from .routes import build_router
                 from .server import PanoramaServer
 
@@ -746,6 +747,7 @@ class PanoramaService(QObject):
 
                 reader = Reader(config_dir=self._config.dir, home=Path.home(), run_wsl=run_wsl)
                 self._server = PanoramaServer(build_router(self._feed, files=reader, settings=self,
+                                                           instructions=InstructionReader(home=Path.home(), run_wsl=run_wsl),
                                                            collect=lambda: self.on_gui(self.collect_quietly),
                                                            loaded=lambda: self._page_loaded.emit(MAIN_PAGE)),
                                               session=self.session_path)
