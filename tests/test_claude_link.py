@@ -124,7 +124,7 @@ def test_windows_install_sources_the_sh_script_under_git_bash(tmp_path, monkeypa
 
     hooks = _install(tmp_path, monkeypatch)
 
-    assert set(hooks) == set(ClaudeCodeMonitor.HOOK_EVENTS)
+    assert set(hooks) == set(ClaudeCodeMonitor.HOOK_EVENTS) | set(claude_hooks.EXTRA_HOOK_EVENTS)     # 加载记录那一条跟着一起装
     assert {"Notification", "SessionEnd", "StopFailure"} <= set(hooks)
     hook = hooks["Stop"][-1]["hooks"][0]
     assert hook["shell"] == "bash"
@@ -402,14 +402,14 @@ def test_wsl_install_merges_into_the_distro_settings(tmp_path):
     assert "DSH_PET_AGENT=claude_wsl " in hook["command"]
     assert "/mnt/" in hook["command"] and "claude_wsl.jsonl" in hook["command"]
     assert "\\" not in hook["command"], "发行版里只认 Linux 路径"
-    assert set(data["hooks"]) == set(ClaudeCodeMonitor.HOOK_EVENTS)
+    assert set(data["hooks"]) == set(ClaudeCodeMonitor.HOOK_EVENTS) | set(claude_hooks.EXTRA_HOOK_EVENTS)     # 加载记录那一条跟着一起装
     assert events_file.is_file() and (events_file.parent / "claude_event_hook.sh").is_file()
 
 
 def test_wsl_install_creates_settings_when_the_distro_has_none(tmp_path):
     fake = _FakeWsl(None)
     assert ClaudeCodeMonitor.install_wsl_hooks(_wsl_events_file(tmp_path), runner=fake)[0] is True
-    assert set(json.loads(fake.content)["hooks"]) == set(ClaudeCodeMonitor.HOOK_EVENTS)
+    assert set(json.loads(fake.content)["hooks"]) == set(ClaudeCodeMonitor.HOOK_EVENTS) | set(claude_hooks.EXTRA_HOOK_EVENTS)     # 加载记录那一条跟着一起装
 
 
 @pytest.mark.parametrize("fake", [

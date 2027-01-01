@@ -17,25 +17,42 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from . import instruction_agent
+from .. import claude_hooks
+from . import instruction_agent, instruction_loads
 from .files import FileError
 
 SIDES = ("win", "wsl")
+AGENTS = {"win": "claude", "wsl": "claude_wsl"}     # 那一侧的联动通道：加载记录按它分文件，装 hook 的动作也认它
 WSL_TIMEOUT_S = 20.0        # 去 WSL 里扫一遍最多等这么久（发行版冷启动要几秒）
 
 
 class InstructionReader:
-    """``read(side)`` → ``{"side": 哪一侧, "files": [每个文件一行，带正文], "truncated": 是不是没列全}``。"""
+    """``read(side)`` → ``{"side": 哪一侧, "agent": 它的联动通道, "files": [每个文件一行，带正文], "truncated": 是不是没列全,
+    "hook": 装没装加载记录的 hook, "loads": 最近的会话各自加载了什么（没给 ``loads_dir`` 时是 None）}``。
 
-    def __init__(self, *, home: str | Path, run_wsl=None) -> None:
+    ``loads_dir`` 是肥鱼数据目录下的 ``agent-events``：给了，每个文件多一项 ``loaded``——最近几个会话加载过它、上次什么时候
+    （没加载过是 None）。比的是给人看的路径，清单里那一行的 ``path`` 或 ``real`` 对上一个就算。"""
+
+    def __init__(self, *, home: str | Path, run_wsl=None, loads_dir: str | Path | None = None) -> None:
         self._home = Path(home)
         self._run_wsl = run_wsl
+        self._loads_dir = None if loads_dir is None else Path(loads_dir)
 
     def read(self, side: str) -> dict:
         if side not in SIDES or (side == "wsl" and self._run_wsl is None):
             raise FileError("not_viewable")
         answer = instruction_agent.instr_scan(str(self._home)) if side == "win" else self._ask_wsl()
-        return {"side": side, "files": list(answer.get("files") or []), "truncated": bool(answer.get("truncated"))}
+        out = {"side": side, "agent": AGENTS[side], "files": list(answer.get("files") or []), "truncated": bool(answer.get("truncated")),
+               "hook": bool(answer.get("hook")), "loads": None}
+        if self._loads_dir is not None:
+            home = str(answer.get("home") or (self._home if side == "win" else ""))
+            found = instruction_loads.summary(claude_hooks.loads_file(self._loads_dir / f"{AGENTS[side]}.jsonl"), home)
+            seen, fold = found.pop("seen"), instruction_loads.folds(home)
+            for row in out["files"]:
+                names = [name.lower() if fold else name for name in (row.get("path"), row.get("real")) if name]
+                row["loaded"] = next((seen[name] for name in names if name in seen), None)
+            out["loads"] = found
+        return out
 
     def _ask_wsl(self) -> dict:
         source = Path(instruction_agent.__file__).read_text(encoding="utf-8") + f"\ninstr_main({json.dumps({'op': 'scan'})!r})\n"

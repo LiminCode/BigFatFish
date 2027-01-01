@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import posixpath
 import sys
 import threading
 import time
@@ -544,6 +545,7 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
         try:
             self._ensure_hook_script(self.events_file)
             self.events_file.touch(exist_ok=True)
+            claude_hooks.trim_loads(claude_hooks.loads_file(self.events_file))     # 加载记录只在这里裁：平时没有人去量它
         except Exception as exc:
             log.debug("刷新 Claude hook 脚本失败: %s", exc)
         self._sessions.reset()
@@ -583,10 +585,16 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
         shell = None
         if sys.platform == "win32":
             shell = "powershell" if script.suffix == ".ps1" else "bash"
-        return {
+        entries = {
             name: claude_hooks.hook_entry(cmd_tmpl.replace("{event}", name), shell)
             for name in cls.HOOK_EVENTS
         }
+        if script.suffix != ".ps1":         # 加载记录：同一份脚本，落到另一个文件；PowerShell 那份不认这个事件
+            loads = claude_hooks.loads_file(events_file).as_posix()
+            for name in claude_hooks.EXTRA_HOOK_EVENTS:
+                entries[name] = claude_hooks.hook_entry(
+                    claude_hooks.sh_hook_command(script.as_posix(), loads, events_file.stem, name), shell)
+        return entries
 
     @classmethod
     def install_hooks(cls, events_file: Path) -> bool:
@@ -691,6 +699,10 @@ class ClaudeCodeMonitor(BaseAgentMonitor):
                     claude_hooks.sh_hook_command(wsl_script, wsl_out, events_file.stem, name))
                 for name in cls.HOOK_EVENTS
             }
+            wsl_loads = posixpath.join(posixpath.dirname(wsl_out), claude_hooks.loads_file(events_file).name)
+            for name in claude_hooks.EXTRA_HOOK_EVENTS:      # 加载记录：落到事件文件旁边的另一个文件
+                entries[name] = claude_hooks.hook_entry(
+                    claude_hooks.sh_hook_command(wsl_script, wsl_loads, events_file.stem, name))
             claude_hooks.merge_hooks(data, entries)
             if not store.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n"):
                 return False, "写入 WSL 里的 settings.json 失败，或它刚被别处改过（没有改动它），再试一次"
@@ -1610,7 +1622,7 @@ class AgentLinkManager(QObject):
                     "开启联动需要在 ~/.claude/settings.json 中配置事件 hooks，\n"
                     "用于在 Agent 干活时同步通知肥鱼播放对应动作。\n"
                     "事件只写到本机肥鱼目录，内容有时间、事件名、会话 ID、工具名，以及对话标题、项目文件夹、\n"
-                    "工作目录、记录文件路径和模型名。\n\n"
+                    "工作目录、记录文件路径和模型名；另外记下每个会话加载了哪些指令文件（只记路径）。\n\n"
                     "是否允许注入 hooks 配置？（关闭联动时会自动移除）",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )
@@ -1629,7 +1641,7 @@ class AgentLinkManager(QObject):
                     "开启 Claude Code (WSL) 联动",
                     "开启联动需要在 WSL 默认发行版的 ~/.claude/settings.json 中配置事件 hooks。\n"
                     "事件只写到本机肥鱼目录，内容有时间、事件名、会话 ID、工具名，以及对话标题、项目文件夹、\n"
-                    "工作目录、记录文件路径和模型名。\n\n"
+                    "工作目录、记录文件路径和模型名；另外记下每个会话加载了哪些指令文件（只记路径）。\n\n"
                     "是否允许注入 hooks 配置？（关闭联动时会自动移除）",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 )

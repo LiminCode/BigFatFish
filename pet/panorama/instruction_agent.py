@@ -34,6 +34,8 @@ INSTR_TOTAL_BYTES = 2 * 1024 * 1024     # 所有正文加起来最多这么多
 INSTR_HEADINGS = 40                     # 一个文件最多报这么多个小节
 INSTR_BINARY_PROBE = 8192               # 开头这么多字节里有 NUL 就当它不是文字
 INSTR_TEXT_SUFFIXES = (".md", ".markdown", ".txt")
+INSTR_HOOK_EVENT = "InstructionsLoaded"         # 加载记录的 hook 事件（``claude_hooks.LOAD_EVENT``；这里不能 import 它）
+INSTR_HOOK_MARK = "claude_event_hook.sh"        # 命令里带这个脚本名才算肥鱼装的（``claude_hooks.HOOK_SCRIPT_NAME``）
 
 _INSTR_IMPORT = re.compile(r"(?:^|(?<=\s))@((?:\\ |\S)+)")
 _INSTR_FENCE = re.compile(r"^\s*(```|~~~)")
@@ -196,8 +198,19 @@ def _instr_rule_files(folder):
     return sorted(found, key=lambda path: os.path.relpath(path, folder).replace(os.sep, "/"))
 
 
+def _instr_hook_installed(claude):
+    """``settings.json`` 里有没有肥鱼的加载记录 hook。读不到、读不懂都算没有。"""
+    try:
+        with open(os.path.join(claude, "settings.json"), encoding="utf-8") as handle:
+            groups = json.load(handle)["hooks"][INSTR_HOOK_EVENT]
+        return any(INSTR_HOOK_MARK in str(hook.get("command", "")) for group in groups for hook in group.get("hooks") or [])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def instr_scan(home):
-    """这个家目录的用户级指令文件：``{"files": [每个文件一行，带正文], "truncated": 是不是没列全}``。"""
+    """这个家目录的用户级指令文件：``{"files": [每个文件一行，带正文], "truncated": 是不是没列全,
+    "home": 家目录, "hook": 装没装加载记录的 hook}``。"""
     home = os.path.abspath(home)
     claude = os.path.join(home, ".claude")
     rows, loaded, state = [], set(), {"left": INSTR_TOTAL_BYTES, "cut": False}
@@ -232,7 +245,7 @@ def instr_scan(home):
     rules = os.path.join(claude, "rules")
     for path in (_instr_rule_files(rules) if os.path.isdir(rules) else ()):
         add(path, "rule")
-    return {"files": rows, "truncated": state["cut"]}
+    return {"files": rows, "truncated": state["cut"], "home": home, "hook": _instr_hook_installed(claude)}
 
 
 def instr_main(request):

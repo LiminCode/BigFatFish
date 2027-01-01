@@ -19,6 +19,7 @@
 | `pet/panorama/wsl_file_agent.py` | 在 WSL 里替页面列文件、读文件的那一小段（`agent_main`）。**只用标准库**，由 `files.Reader` 喂给发行版里的 `python3 -` |
 | `pet/panorama/instruction_agent.py` | 指令清单的「去读」：`instr_scan` 照 Claude Code 的加载规则找出用户级的指令文件（`CLAUDE.md` → `@` 引用 → `rules/`），每个带正文。**只用标准库**，Windows 上直接调，WSL 里整段喂给 `python3 -` |
 | `pet/panorama/instructions.py` | `InstructionReader.read(side)`：去哪一侧读（这台机器 / 经 `wsl.exe`）。页面只能给 `side`，给不了路径 |
+| `pet/panorama/instruction_loads.py` | 加载记录的「读」：`summary` 把 `agent-events/<agent>.loads.jsonl` 的末尾读成最近的会话各自加载了哪些文件，路径换成和指令清单一样的写法 |
 | `pet/panorama/features.py` | 肥鱼的 AI 功能表 `FEATURES`，一行一项：走哪条线、生效的设置、写到哪 |
 | `pet/panorama/memory_scope.py` | 记忆按作用域：`analyse` 把两台机器的记忆索引摊平比对，给每条标上 `dup` / `to_global` / `in_global` / `both_sides`。纯函数 |
 | `pet/panorama/places.py` | 存储画在图上哪里：`PLACES`（一个地方 = 几个根 + 分区 + 列 + 谁往这里写）、`OWN_TILE`、`ALSO_ON` |
@@ -394,6 +395,25 @@ provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--
   命令行上什么都没有。那边没回话 → 503 `unavailable`，那一栏说「这一侧没有回话」，另一栏照常。
 - 图每重画一次面板脚本会换一份新的；读到的内容、搜索词、展开了哪几个记在面板元素上，搜索框不重建，正在打的字不丢。
 - 这一步**只看不改**：不能在页面上增、删、改规则。
+
+**加载记录**（清单说的是「按规则应该加载什么」，这一段说的是「会话实际加载了什么」）：
+
+- **来源**是 Claude Code 的 `InstructionsLoaded` hook：每加载一个指令文件报一次，肥鱼的 hook 脚本把路径、类型、加载原因、谁引用的、
+  工作目录追加到 `agent-events/<agent>.loads.jsonl`（写方见 `docs/agent-link-protocol.md` §3.1）。只记路径，不读也不存内容。
+  肥鱼自己起的无界面运行不记。
+- **装不装由你定。** 这条 hook 不算联动的一部分：没装不报「缺 hooks」，联动那条线不受影响。`/api/instructions` 的回答里带
+  `hook`（那一侧的 `settings.json` 里有没有肥鱼的这一条，扫的时候顺手读）。没装时面板在那一栏的末尾说明并给一个「装上加载记录」——
+  它就是 `repair_hooks` 动作（先 `confirm()`，文案写明多记什么），把肥鱼的全部 hooks 重写一遍，连这一条。本机当场装好、面板重新读；
+  WSL 后台装，按钮上说明。
+- **读**在打开面板的那一次请求里做（`instruction_loads.summary`）：只读文件末尾 512 KB，按会话分组，最新的 10 个给页面，一个会话最多列
+  200 个文件。路径换成给人看的写法（家目录写成 `~`、正斜杠；WSL 一侧的家目录由那边扫的时候报回来），和清单里那一行的 `path` 或 `real`
+  对上就算同一个文件；带盘符的路径不分大小写。
+- **页面上**：每个文件下面一行「最近几个会话里加载过 · 上次什么时候」。装了 hook、有会话记录、这个文件却一次没出现的，标
+  「最近 N 个会话里没有加载记录」——带 `paths` 条件的规则不标（它本来就不是每次都加载）。清单后面是「最近的会话实际加载了什么」：
+  时间、项目文件夹、几个文件，点开看每个文件和加载原因（启动时 / 被引用 / 进到子目录时 / 路径匹配时 / 压缩后重新加载）。
+  这里也会出现清单里没有的文件：项目自己的 `CLAUDE.md`、项目规则、子目录里的。搜索时这一块不画。
+- **开销**：一次加载多起一个 shell。实测（2027-01-01，本机）Git Bash 下每次比空壳多约 2 毫秒（空壳本身约 37 毫秒），WSL 里约 4 毫秒
+  （空壳约 4 毫秒）。记录每行约 300 字节；超过 1 MB 时肥鱼启动会裁到最新的 512 KB。
 
 ### 改设置：写入链路
 
