@@ -1189,7 +1189,7 @@ def memory_scopes(g: Graph, f: dict) -> None:
     for side in memory_scope.analyse(_memory_sides(f))["sides"]:
         memory_tile, rules_tile = _MEMORY_TILES[side["id"]]
         g.mark(memory_tile, memory=side["id"])
-        g.mark(rules_tile, memory=side["id"])
+        g.mark(rules_tile, memory=side["id"], instructions=side["id"])     # CLAUDE.md 磁贴上多一个「指令清单」的入口
         counts = side["counts"]
         if counts["dup"] or counts["misplaced"]:
             g.quest("info", L("quest.memory_flags", side=L(f"zone.{'personal' if side['id'] == 'win' else 'work'}"),

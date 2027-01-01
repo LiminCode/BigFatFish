@@ -86,3 +86,4 @@ PR 满足下面**任意一条**才新增一份 ADR：
 | [0036](0036-one-overlay-window-only.md) | 只留单合成窗渲染；一鱼一窗的旧渲染、直播捕获兼容和共享解码整个删掉 |
 | [0037](0037-work-distill-weekly-window.md) | 公司侧蒸馏每周一次、看最近 30 天全部原话、只要全局的规矩；依据由程序数；个人侧仍每天 |
 | [0038](0038-ticket-page-asks-jira-from-wsl.md) | 工单页在 WSL 里直接问 Jira（REST，只读），不经模型；凭据不出 WSL，数据不落盘，页面只展示 |
+| [0039](0039-instruction-files-are-read-the-way-they-load.md) | 指令清单照 Claude Code 的加载规则读文件（跟着 `@` 引用和软链接），带正文、可全文搜索；页面指不了路径，只读文字页 |

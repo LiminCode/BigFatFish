@@ -13,6 +13,10 @@
   文件，要令牌。能读哪些由 ``files.py`` 把关；这里只把它的拒绝翻成状态码（``not_viewable`` / ``not_found`` → 404，
   ``bad_path`` → 400，``unavailable`` → 503：要去 WSL 里读而那边没回话）。没给读取器（``files=None``）时这两个网址不存在。
 
+- ``GET /api/instructions?side=<win|wsl>``：那一侧的 Claude Code 每个会话都会加载的指令文件（``CLAUDE.md``、它 ``@`` 引用的、
+  ``rules`` 目录里的），每个带正文，要令牌。页面只能说要哪一侧，指不了路径（见 ``instructions.py``）。不认识的一侧、
+  那一侧没法读 → 404 ``not_viewable``；WSL 没回话 → 503 ``unavailable``。没给读取器（``instructions=None``）时这个网址不存在。
+
 - ``POST /api/actions/<动作>``：页面上的一个动作（``repair_hooks`` 给联动通道装 hooks、``check_remote`` 让克隆去问一次远端……），要令牌。处理器在
   ``actions.py``，由应用登记进服务；这里只把 ``ActionError`` 翻成状态码。没给设置入口时这个网址也不存在。
 
@@ -66,6 +70,17 @@ def _add_file_routes(router: Router, reader) -> None:
 
     router.add("GET", "/api/files", lambda request: guarded(lambda: reader.listing(one(request, "store"))))
     router.add("GET", "/api/file", lambda request: guarded(lambda: reader.read(one(request, "store"), one(request, "path"))))
+
+
+def _add_instruction_routes(router: Router, reader) -> None:
+    def listing(request: Request) -> Response:
+        values = parse_qs(request.query, keep_blank_values=True).get("side")
+        try:
+            return Response.json(reader.read(values[-1] if values else ""))
+        except FileError as exc:
+            raise HttpError(_FILE_ERROR_STATUS.get(exc.code, 400), exc.code) from None
+
+    router.add("GET", "/api/instructions", listing)
 
 
 AUDIT_DEFAULT, AUDIT_MAX = 100, 500
@@ -159,7 +174,7 @@ def _add_report_routes(router: Router, port, wait_seconds: float) -> None:
     router.add("GET", "/api/report/{name}", data)
 
 
-def build_router(feed: Feed, *, files=None, settings=None, wait_seconds: float = LONG_POLL_SECONDS,
+def build_router(feed: Feed, *, files=None, instructions=None, settings=None, wait_seconds: float = LONG_POLL_SECONDS,
                  collect: Callable[[], object] | None = None, loaded: Callable[[], object] | None = None) -> Router:
     """``collect``：发布台还是空的时候（肥鱼刚重启、开着的标签页重连上来）怎么现采一轮——不开浏览器，采完自己发布。
     ``loaded``：页面刚载入 / 刷新（不带编号来要现成的那份）时叫一声——全景图的应用窗口要重新照看图标。请求线程上调。"""
@@ -198,6 +213,8 @@ def build_router(feed: Feed, *, files=None, settings=None, wait_seconds: float =
     router.add("GET", "/api/graph", graph)
     if files is not None:
         _add_file_routes(router, files)
+    if instructions is not None:
+        _add_instruction_routes(router, instructions)
     if settings is not None:
         _add_settings_routes(router, settings)
         _add_action_routes(router, settings)

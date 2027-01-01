@@ -17,17 +17,19 @@
 | `pet/panorama/storage_probe.py` | 存储探针：把数据目录和个人 Claude Code 家目录走一遍，每个文件归到[存储表](config-and-data.md)的哪一项；配置备份此刻的状态；朗读目录里的朗读库有多大（`reading`，不往里走）。只看文件名、大小、修改时间 |
 | `pet/panorama/store_walk.py` | 走目录、按存储表数文件的那段代码（`survey_tree`）。**只用标准库、不 import 肥鱼的模块**：这台机器上和 WSL 里跑的是同一段 |
 | `pet/panorama/wsl_file_agent.py` | 在 WSL 里替页面列文件、读文件的那一小段（`agent_main`）。**只用标准库**，由 `files.Reader` 喂给发行版里的 `python3 -` |
+| `pet/panorama/instruction_agent.py` | 指令清单的「去读」：`instr_scan` 照 Claude Code 的加载规则找出用户级的指令文件（`CLAUDE.md` → `@` 引用 → `rules/`），每个带正文。**只用标准库**，Windows 上直接调，WSL 里整段喂给 `python3 -` |
+| `pet/panorama/instructions.py` | `InstructionReader.read(side)`：去哪一侧读（这台机器 / 经 `wsl.exe`）。页面只能给 `side`，给不了路径 |
 | `pet/panorama/features.py` | 肥鱼的 AI 功能表 `FEATURES`，一行一项：走哪条线、生效的设置、写到哪 |
 | `pet/panorama/memory_scope.py` | 记忆按作用域：`analyse` 把两台机器的记忆索引摊平比对，给每条标上 `dup` / `to_global` / `in_global` / `both_sides`。纯函数 |
 | `pet/panorama/places.py` | 存储画在图上哪里：`PLACES`（一个地方 = 几个根 + 分区 + 列 + 谁往这里写）、`OWN_TILE`、`ALSO_ON` |
 | `pet/panorama/model.py` | 图模型 `Graph`：账号带 `ZONES`、层 `TIERS`、分区、列、节点、连线、待处理；状态取值校验。没有坐标 |
 | `pet/panorama/sources.py` | 来源：若干 `@source` 纯函数，把事实翻译成节点 / 连线 / 待处理；`build(facts)` |
-| `pet/panorama/page/` | 页面代码，两种交付方式共用：`shell.html`（外壳）、`app.css`，和一组原生模块——`util.js`（转义、图标、颜色）、`layout.js`（版面）、`roads.js`（走线）、`draw.js`（画）、`viewer.js`（文件查看面板）、`memory.js`（记忆一览面板）、`form.js`（设置表单）、`settings.js`（设置面板：开、关、跨重画存活）、`repair.js`（待处理里的「修复」）、`timeline.js`（右栏里的时间轴）、`motion.js`（动效闸门：循环的动画只放一小段，会话看板也用它）、`zoom.js`（地图的缩放和拖动）、`interact.js`（追踪、详情、搜索、筛选）、`app.js`（`start(G)` 把四步串起来）、`client.js`（取令牌、带令牌的 fetch、`api.blob` 取音频，各张页共用）、`player.js`（朗读的播放器：blob → `<audio>`、倍速，复习页和朗读页共用）、`boot.js`（入口：数据从哪来、等新数据、连接断了）；报告页自己的 `report.html` / `report.css` / `report.js`；`activity.css`（时间轴的样式，两张页共用） |
+| `pet/panorama/page/` | 页面代码，两种交付方式共用：`shell.html`（外壳）、`app.css`，和一组原生模块——`util.js`（转义、图标、颜色）、`layout.js`（版面）、`roads.js`（走线）、`draw.js`（画）、`viewer.js`（文件查看面板）、`memory.js`（记忆一览面板）、`instructions.js`（指令清单面板：清单、全文搜索、原地展开）、`form.js`（设置表单）、`settings.js`（设置面板：开、关、跨重画存活）、`repair.js`（待处理里的「修复」）、`timeline.js`（右栏里的时间轴）、`motion.js`（动效闸门：循环的动画只放一小段，会话看板也用它）、`zoom.js`（地图的缩放和拖动）、`interact.js`（追踪、详情、搜索、筛选）、`app.js`（`start(G)` 把四步串起来）、`client.js`（取令牌、带令牌的 fetch、`api.blob` 取音频，各张页共用）、`player.js`（朗读的播放器：blob → `<audio>`、倍速，复习页和朗读页共用）、`boot.js`（入口：数据从哪来、等新数据、连接断了）；报告页自己的 `report.html` / `report.css` / `report.js`；`activity.css`（时间轴的样式，两张页共用） |
 | `pet/panorama/render.py` | 把图变成页面要的那份数据（`page_data` / `payload`）；`shell()` / `asset()` 给本机服务；`render()` / `write()` 出离线快照 |
 | `pet/panorama/service.py` | `PanoramaService`：应用里的后台两段采集与发布；持有本机服务 |
 | `pet/panorama/server.py` | 本机回环服务 `PanoramaServer` + 路由表 `Router`：生命周期、守门检查、分发。**只用标准库、不碰 Qt** |
 | `pet/panorama/feed.py` | 发布台 `Feed`：存最近一次发布的数据和它的编号，让「等新数据」的请求等到有为止。**只用标准库** |
-| `pet/panorama/routes.py` | `build_router`：登记有哪些网址（外壳、静态文件、`/api/ping`、`/api/graph` 及它的「等更新的」用法、`/api/files`、`/api/file`、`/api/settings/<组>`、`/api/audit`、`/api/actions/<动作>`、`/report/<名字>` + `/api/report/<名字>`、`/api/audio/<标识>`） |
+| `pet/panorama/routes.py` | `build_router`：登记有哪些网址（外壳、静态文件、`/api/ping`、`/api/graph` 及它的「等更新的」用法、`/api/files`、`/api/file`、`/api/instructions`、`/api/settings/<组>`、`/api/audit`、`/api/actions/<动作>`、`/report/<名字>` + `/api/report/<名字>`、`/api/audio/<标识>`） |
 | `pet/panorama/actions.py` | 页面动作的处理器，一个动作一个：装 hooks、重新生成报告、核对 / 同步克隆、试听、试 Key、加删模型服务、选文件…… 登记在 `pet/app.py` 建 `PanoramaService` 的地方 |
 | `pet/panorama/reports.py` | 报告页的数据：`work_briefing` / `personal_briefing(service_of, config)` 把各自服务的最近一份翻成页面要摆的字典；`split_sections`、`trace_sections` / `personal_details`、`generate_briefing`、`capture_composer` / `add_capture`（个人简报页顶部的随手记，可带图）、`organize_captures`（随手记磁贴的「现在整理」）、`open_obsidian` |
 | `pet/panorama/notes.py` | 笔记页的数据与动作：`work_notes(service_of, config)` / `slack_watch(notes_of, watch_of, config)` 把 `WorkNotesService`（和 Slack 关注的检查状态）翻成页面字典（provider 带 `page = "notes"`）；`note_action` 把页面的 `add / done / snooze / delete / resummarize / open_link / obsidian / folder / push` 分发到服务；`check_slack` 是 Slack 页「现在检查」的分发项 |
@@ -365,6 +367,33 @@ provider 还可以带 `window = "app"`：`open_report` 用 Chrome / Edge 的 `--
 - 面板不向服务要东西，数据就在图里（`G.memory`，文字由 `sources.memory_view` 配好）。条目带「查看」，
   点了直接在文件查看面板里翻到那个文件（WSL 一侧的经 `wsl.exe` 读）；离线快照里没有。Esc 一次只关最上面那一层。
 - 这一步**只看不改**：不能在页面上合并、移动或删除记忆。
+
+### 指令清单（每个会话都会加载的文件）
+
+页面右上角的「指令清单」，和两块 `CLAUDE.md` 磁贴详情里的同名按钮，打开一张面板：每台机器一栏，每个文件一行。
+决定和没选的路见 [ADR 0039](adr/0039-instruction-files-are-read-the-way-they-load.md)。
+
+- **列的是 Claude Code 在用户级自动加载的文件**，照它自己的规则找（`instruction_agent.instr_scan`）：
+  1. `~/.claude/CLAUDE.md`；
+  2. 它用 `@路径` 引用的文件，一层层跟下去，最多 5 层。`~` 是家目录，相对路径按写这行引用的那个文件算；
+     代码块和行内代码里的 `@` 不算；前面紧贴着字的 `@`（邮箱）不算；指向不存在的文件时，只有写成路径的
+     （`~/`、`./`、`../`、`/` 开头，或以 `.md` 结尾）才列成「文件不存在」，`@某人` 这种不列；
+  3. `~/.claude/rules/` 下的每个 `.md`，子目录也算。目录或文件是软链接就跟过去，行上写出真实位置。
+  各仓库自己的 `CLAUDE.md` / `.claude/rules` 不在这里。规则文件里的 `@` 引用不跟（文档没说会跟）。
+- **每行有什么**：路径、怎么被加载的（全局指令 / `@` 引用并写明来自哪个文件第几行 / 规则目录）、标题和说明（文件头里的
+  `title` / `name` / `description`，没有就拿第一个小节）、行数、大小、修改时间、小节名、`paths` 条件（带条件的规则只标出
+  条件，不判断此刻生效没有）。同一个文件第二次被加载时再列一次，标「前面已经列过」，正文不重复带。
+- **搜索查的是正文**，在页面里做：不分大小写，命中的行带行号列在文件下面（一个文件最多 30 行，再多说还有几处），
+  文件名和标题命中也算。右上角写「几处，几个文件」。「展开全文」在原地看整个文件，带行号。
+- **数据不在图里。** 面板每次打开向本机服务要一遍（`GET /api/instructions?side=win|wsl`，一侧一次），看到的是此刻磁盘上的
+  样子；不缓存、不落盘、不进离线快照（快照里这张面板只说要肥鱼开着）。正文原样给，不脱敏，和文件查看一样。
+- **这条通道和文件查看不是同一道门**：它跟着链接、跟着引用走到 `~/.claude` 之外，因为这些文件就是这样被加载的。
+  换来的约束是**页面指不了路径**（请求里只有 `side`，多给的参数没人看）、**只读文字页**（`.md` / `.markdown` / `.txt`，
+  开头没有 NUL；别的只报名字）、一个文件最多 256 KB，一共最多 200 个、2 MB。
+- **WSL 一侧**把 `instruction_agent.py` 的源码加一行 `instr_main('{"op": "scan"}')` 从标准输入喂给 `python3 -`，
+  命令行上什么都没有。那边没回话 → 503 `unavailable`，那一栏说「这一侧没有回话」，另一栏照常。
+- 图每重画一次面板脚本会换一份新的；读到的内容、搜索词、展开了哪几个记在面板元素上，搜索框不重建，正在打的字不丢。
+- 这一步**只看不改**：不能在页面上增、删、改规则。
 
 ### 改设置：写入链路
 
